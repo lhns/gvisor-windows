@@ -3144,3 +3144,22 @@
   - https://github.com/lhns/podman-portable/actions/runs/46188006986
   plain: 'podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve.'
   notes: 'Fixed in podman-portable e844d7d: a registries.conf.d drop-in in the engine image; its CI runs postgres:16-alpine and redis by short name, with and without -t, on Windows and Linux (green). Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  start: '2026-11-28'
+  end: ''
+  folded: []
+  overview: false
+  id: workloads-first-run-unpack
+  title: Smaller first-run unpack
+  track: workloads
+  kind: experiment
+  state: next
+  lane: windows-ci
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/46190726236
+  plain: 'The podman-portable binary unpacks about 830 MB on the first start of each version (12 s in CI on Windows, 8 s on Linux), and old version folders are never removed.'
+  notes: 'Plan: remove old version folders, measure the first start on a real machine (Defender), slim the engine image (owner call). Mapping the image from the exe (bigger download) or a compressed image read by the Sentry (loses the shared mapping) only as an owner decision with numbers.'

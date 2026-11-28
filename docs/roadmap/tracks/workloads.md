@@ -35,6 +35,7 @@ flowchart TB
     workloads_portable_bundle["✔ One download with<br/>Podman inside"]
     workloads_slow_cold_pull>"⚠ Slow first image<br/>pull"]
     workloads_short_names_need_tty>"✔ Short image names<br/>fail without a prompt"]
+    workloads_first_run_unpack[/"○ Smaller first-run<br/>unpack"/]
     workloads_acceptance_test ~~~ workloads_podman_on_gvisor_linux
     workloads_acceptance_test ~~~ workloads_acceptance_test_windows
     workloads_acceptance_test ~~~ workloads_gvisor_bridge_netlink
@@ -63,7 +64,7 @@ flowchart TB
     workloads_dev_null_eacces ~~~ workloads_portable_bundle
     workloads_podman_without_fsgsbase ~~~ workloads_slow_cold_pull
     workloads_podman_client_on_pipe ~~~ workloads_short_names_need_tty
-    workloads_portable_bundle ~~~ workloads_short_names_need_tty
+    workloads_portable_bundle ~~~ workloads_first_run_unpack
     workloads_acceptance_test --> workloads_podman_on_gvisor_linux
     workloads_podman_on_gvisor_linux -.-> workloads_gvisor_port_publishing
     workloads_acceptance_test --> workloads_acceptance_test_windows
@@ -100,6 +101,7 @@ flowchart TB
     class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe,workloads_short_names_need_tty succ
     class workloads_bar_host_network decided
     class workloads_slow_cold_pull finding
+    class workloads_first_run_unpack next
 ```
 <!-- END GENERATED: track-workloads -->
 
@@ -134,6 +136,7 @@ flowchart TB
 | `workloads-portable-bundle` | One download with Podman inside | feature | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0023-podman-bundle-in-its-own-repo.md |
 | `workloads-slow-cold-pull` | Slow first image pull | defect | windows-local | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/5-podman-windows.md |
 | `workloads-short-names-need-tty` | Short image names fail without a prompt | defect | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0002-what-done-means.md; https://github.com/lhns/podman-portable/blob/main/docs/adr/0005-short-names-resolve-to-docker-io.md; https://github.com/lhns/podman-portable/actions/runs/46188006986 |
+| `workloads-first-run-unpack` | Smaller first-run unpack | experiment | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/46190726236 |
 
 ### Details per node
 
@@ -165,6 +168,7 @@ flowchart TB
 | `workloads-portable-bundle` | One download with Podman inside |  |  | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. | Its own repo (ADR 0023). Since e844d7d: releases carry one file per platform without versions in the names (its ADR 0006); CI runs all three Windows modes, Ubuntu 22.04, 24.04 and 26.04, and Fedora with SELinux enforcing in a VM. |  |  |  |  |
 | `workloads-slow-cold-pull` | Slow first image pull |  |  | On the development VM a cold docker run of debian through podman-portable took about 6 minutes: runsc used 1.6 cores while the store grew 0.4 MB/s, and the pull was requested twice. | Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable. |  |  |  |  |
 | `workloads-short-names-need-tty` | Short image names fail without a prompt |  |  | podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve. | Fixed in podman-portable e844d7d: a registries.conf.d drop-in in the engine image; its CI runs postgres:16-alpine and redis by short name, with and without -t, on Windows and Linux (green). Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux. |  |  |  |  |
+| `workloads-first-run-unpack` | Smaller first-run unpack |  |  | The podman-portable binary unpacks about 830 MB on the first start of each version (12 s in CI on Windows, 8 s on Linux), and old version folders are never removed. | Plan: remove old version folders, measure the first start on a real machine (Defender), slim the engine image (owner call). Mapping the image from the exe (bigger download) or a compressed image read by the Sentry (loses the shared mapping) only as an owner decision with numbers. |  |  |  |  |
 
 ### Folded items per node
 
