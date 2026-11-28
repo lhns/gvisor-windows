@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'steps to run, e.g. 4 (default all)', default: ''}
-      modes: {description: 'comma list of fs modes to compare: default, native, rewrite (rewrite also keeps AVX-512), rewrite-fxsave', default: 'default'}
+      modes: {description: 'comma list of fs modes to compare: default, native, rewrite, rewrite-fxsave', default: 'default'}
       runs: {description: 'how many times to run the whole acceptance, in parallel (flakiness)', default: '1'}
 concurrency:
   group: podman-windows-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || github.event_name) }}

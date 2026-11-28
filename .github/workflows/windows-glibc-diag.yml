@@ -24,7 +24,6 @@ jobs:
     runs-on: windows-latest
     env:
       WINSTUB_FSMODE: rewrite
-      WINSTUB_KEEP_AVX512: "1"
       WINSTUB_DEBUG: "1"
     steps:
       - uses: actions/checkout@v4

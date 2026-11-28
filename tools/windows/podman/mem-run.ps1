@@ -39,7 +39,7 @@ $env:RUNSC_HANG_DUMP = "$Out\$Variant-stacks-150s.txt:150"
 $ctl = @{ Runsc = $runsc; Work = $work; Name = 'ci'; Podman = $podman; Quiet = $true }
 switch ($Variant) {
   'erofs' { $ctl.Image = "$Root\podman.erofs" }
-  'erofs-rewrite' { $ctl.Image = "$Root\podman.erofs"; $env:WINSTUB_FSMODE = 'rewrite'; $env:WINSTUB_KEEP_AVX512 = '1' }
+  'erofs-rewrite' { $ctl.Image = "$Root\podman.erofs"; $env:WINSTUB_FSMODE = 'rewrite' }
   'folder' { $ctl.Rootfs = "$Root\rootfs" }
   'folder-none' { $ctl.Rootfs = "$Root\rootfs"; $env:RUNSC_EXTRA_FLAGS = '--overlay2=none' }
   default { throw "unknown variant $Variant" }
