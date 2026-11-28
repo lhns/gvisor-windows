@@ -33,6 +33,8 @@ flowchart TB
     workloads_podman_without_fsgsbase["✔ Podman on CPUs<br/>without FSGSBASE"]
     workloads_podman_client_on_pipe>"✔ Podman client over<br/>the named pipe"]
     workloads_portable_bundle["✔ One download with<br/>Podman inside"]
+    workloads_slow_cold_pull>"⚠ Slow first image<br/>pull"]
+    workloads_short_names_need_tty>"⚠ Short image names<br/>fail without a prompt"]
     workloads_acceptance_test ~~~ workloads_podman_on_gvisor_linux
     workloads_acceptance_test ~~~ workloads_acceptance_test_windows
     workloads_acceptance_test ~~~ workloads_gvisor_bridge_netlink
@@ -59,6 +61,9 @@ flowchart TB
     workloads_podman_on_windows ~~~ workloads_podman_without_fsgsbase
     workloads_dev_null_eacces ~~~ workloads_podman_client_on_pipe
     workloads_dev_null_eacces ~~~ workloads_portable_bundle
+    workloads_podman_without_fsgsbase ~~~ workloads_slow_cold_pull
+    workloads_podman_client_on_pipe ~~~ workloads_short_names_need_tty
+    workloads_portable_bundle ~~~ workloads_short_names_need_tty
     workloads_acceptance_test --> workloads_podman_on_gvisor_linux
     workloads_podman_on_gvisor_linux -.-> workloads_gvisor_port_publishing
     workloads_acceptance_test --> workloads_acceptance_test_windows
@@ -75,7 +80,7 @@ flowchart TB
     workloads_volume_lost_on_restart --> workloads_podman_on_windows
     workloads_buildah_thinks_rootless --> workloads_podman_on_windows
     workloads_podman_on_windows --> workloads_podman_without_fsgsbase
-    linkStyle 27 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 30 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -94,6 +99,7 @@ flowchart TB
     class workloads_podman_on_gvisor_linux,workloads_strict_bar_linux,workloads_end_to_end_speed mixed
     class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe succ
     class workloads_bar_host_network decided
+    class workloads_slow_cold_pull,workloads_short_names_need_tty finding
 ```
 <!-- END GENERATED: track-workloads -->
 
@@ -126,6 +132,8 @@ flowchart TB
 | `workloads-podman-without-fsgsbase` | Podman on CPUs without FSGSBASE | feature | windows-ci | done | successful | 2026-11-27 | 2026-11-27 | workloads-podman-on-windows, platform-unrewritten-fs-in-library, platform-rewrite-heap-corruption, platform-resume-inside-fs-window |  |  | Podman passes without FSGSBASE too | docs/results/5-podman-windows.md; docs/results/1q-window-resume.md; docs/results/1p-rewrite-heap.md |
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | tools/windows/ci/README-release.md |
 | `workloads-portable-bundle` | One download with Podman inside | feature | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0023-podman-bundle-in-its-own-repo.md |
+| `workloads-slow-cold-pull` | Slow first image pull | defect | windows-local | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/5-podman-windows.md |
+| `workloads-short-names-need-tty` | Short image names fail without a prompt | defect | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/adr/0002-what-done-means.md |
 
 ### Details per node
 
@@ -155,6 +163,8 @@ flowchart TB
 | `workloads-podman-without-fsgsbase` | Podman on CPUs without FSGSBASE | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on gVisor on Windows as a standard user in all three CPU modes, 24 of 24 runs on the merged head, under the conditions listed in ADR 0002. | Podman passes without FSGSBASE too | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. | Run 46041026851 on the merged head: native, rewrite and rewrite-fxsave each 8 of 8 with all 10 steps. |  |  |  |  |
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe |  |  | The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe. | Fixed in lhns/podman-portable: podman 6.2.0 has no npipe:// support, so the client uses unix:////./C:/... which works from any drive; the docker-compatible API is on the per-user pipe. |  |  |  |  |
 | `workloads-portable-bundle` | One download with Podman inside |  |  | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. | Its own repo (ADR 0023). Open there: one file per platform on the release page (the unversioned copies duplicate the versioned ones, and the latest link 404s while releases are pre-releases); rewrite modes not run in its CI since the clients were embedded; Linux shown only on ubuntu-latest. |  |  |  |  |
+| `workloads-slow-cold-pull` | Slow first image pull |  |  | On the development VM a cold docker run of debian through podman-portable took about 6 minutes: runsc used 1.6 cores while the store grew 0.4 MB/s, and the pull was requested twice. | Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable. |  |  |  |  |
+| `workloads-short-names-need-tty` | Short image names fail without a prompt |  |  | podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve. | Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux. |  |  |  |  |
 
 ### Folded items per node
 

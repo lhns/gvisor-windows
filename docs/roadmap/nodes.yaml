@@ -3105,3 +3105,41 @@
   - docs/results/1m-platform-repair.md
   plain: AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more.
   notes: 'Fixed when: the default is checked, guests get AVX-512 where the CPU has it, and the stale variable is gone from the scripts.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: &id033 []
+  replaced_by: &id034 []
+  start: '2026-11-28'
+  end: ''
+  folded: &id035 []
+  overview: false
+  id: workloads-slow-cold-pull
+  title: Slow first image pull
+  track: workloads
+  kind: defect
+  state: next
+  lane: windows-local
+  evidence:
+  - docs/results/5-podman-windows.md
+  plain: 'On the development VM a cold docker run of debian through podman-portable took about 6 minutes: runsc used 1.6 cores while the store grew 0.4 MB/s, and the pull was requested twice.'
+  notes: 'Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: *id033
+  replaced_by: *id034
+  start: '2026-11-28'
+  end: ''
+  folded: *id035
+  overview: false
+  id: workloads-short-names-need-tty
+  title: Short image names fail without a prompt
+  track: workloads
+  kind: defect
+  state: next
+  lane: windows-ci
+  evidence:
+  - docs/adr/0002-what-done-means.md
+  plain: 'podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve.'
+  notes: 'Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux.'
