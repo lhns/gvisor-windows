@@ -37,7 +37,7 @@ function Run([string]$tag, [bool]$exec) {
 $A = @(); $B = @()
 for ($i = 1; $i -le 3; $i++) { $A += , (Run "A$i" $false); $B += , (Run "B$i" $true) }
 $A = $A | Where-Object { $_ }; $B = $B | Where-Object { $_ }
-if ($A.Count -lt 3 -or $B.Count -lt 3) { "STARTUP $Mode: runs failed (A $($A.Count), B $($B.Count))" | Tee-Object -Append "$Out\startup-$Mode.txt"; exit 0 }
+if ($A.Count -lt 3 -or $B.Count -lt 3) { "STARTUP ${Mode}: runs failed (A $($A.Count), B $($B.Count))" | Tee-Object -Append "$Out\startup-$Mode.txt"; exit 0 }
 $med = { param($xs) ($xs | Sort-Object)[1] }
 $o = @(
   "STARTUP $Mode engine start (answers): wall $('{0:N2}' -f (& $med ($A | ForEach-Object { $_.Start }))) s median, patching $('{0:N0}' -f (& $med ($A | ForEach-Object { $_.Patch.Ms }))) ms in $(& $med ($A | ForEach-Object { $_.Patch.Count })) patched texts",

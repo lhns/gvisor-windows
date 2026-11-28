@@ -528,7 +528,7 @@ jobs:
       - name: Workloads, pull and build
         run: |
           if [ '${{ matrix.kind }}' = runsc ]; then export SOCK=/tmp/podman-runsc.sock; else export SOCK=/tmp/podman-native.sock; fi
-          tools/windows/bench/speed-driver.sh linux-${{ matrix.kind }} out/speed-linux-${{ matrix.kind }}.txt
+          bash tools/windows/bench/speed-driver.sh linux-${{ matrix.kind }} out/speed-linux-${{ matrix.kind }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

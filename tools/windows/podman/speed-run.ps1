@@ -13,7 +13,7 @@ $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
 if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
 $img = 'mirror.gcr.io/library/alpine:3.20'; $deb = 'mirror.gcr.io/library/debian:12-slim'
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
-$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\', '/')
+$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
 $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$repo\tools\windows\bench\speed-inner.sh"))
 $vals = [ordered]@{}
 function Add($n, $v) { if (-not $vals.Contains($n)) { $vals[$n] = @() }; $vals[$n] += $v }
