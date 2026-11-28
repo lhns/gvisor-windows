@@ -68,7 +68,7 @@ CI, podman-windows `modes=native,rewrite,rewrite-fxsave runs=2`, step seconds pe
 | 5 build-apt | 137-338 | 15-24 |
 | 7 port-publish | 45-280 | 8-21 |
 
-Second commit (bc593027e), run 46194101526, `runs=4`: all 12 acceptance jobs green; pull 8-18 s, build-apt 12-24 s, port-publish 8-13 s. windows-fs (46194079225, both new tests pass) and fs-flakes (46194086159) green.
+Second commit (bc593027e), run 46194101526, `runs=4`: all 12 acceptance jobs green; pull 8-18 s, build-apt 12-24 s, port-publish 8-13 s. windows-fs (46194079225, both new tests pass) and fs-flakes (46194086159) green. Third commit (698626c0c, the 64 KiB fallback of the watch buffer and this page): windows-fs green (46198670364); podman-windows was not rerun for it.
 
 ## Open
 
