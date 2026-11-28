@@ -206,7 +206,6 @@ flowchart TB
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
 | One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. |
 | Slow first image pull | ⚠ open | A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s. |
-| Smaller first-run unpack | ○ next | The podman-portable binary unpacks about 830 MB on the first start of each version (12 s in CI on Windows, 8 s on Linux), and old version folders are never removed. |
 | Pick gVisor as the base | ✔ done · unrated | Of all ways to run Linux code on Windows without admin, gVisor's user-space Linux kernel is the only one that already runs containers. |
 | Podman on Linux without root | ✔ done · successful | This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT. |
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
@@ -223,7 +222,6 @@ flowchart TB
 - `platform-windows-streaming-text-decode`: Decode text without a full list
 - `ops-perf-baseline-table`: Speed table against Linux and native
 - `platform-avx512-default-check`: Is AVX-512 still hidden
-- `workloads-first-run-unpack`: Smaller first-run unpack
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 <!-- END GENERATED: ready-now -->
 
@@ -256,7 +254,7 @@ Generated on 2026-11-28.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Nov 2026</b>: 133 done, 7 abandoned</summary>
+<details><summary><b>Nov 2026</b>: 132 done, 7 abandoned</summary>
 
 - `fs-attribute-cache`: Faster stat walks on host folders (✔ done · mixed). A git-status-like walk of 20000 files takes 1.2-2.4 s through the host folder; an attribute cache fed by the change watcher would bring stat near native.
   - Cold stat walk on a fresh mount is still about 4x native, 99-105 us per file (2026-11-26)
@@ -449,7 +447,6 @@ Generated on 2026-11-28.
 - `sentry-sh-wait-status-flake`: Flaky shell wait status test (✔ fixed). The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave).
 - `workloads-podman-client-on-pipe`: Podman client over the named pipe (✔ fixed). The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe.
 - `workloads-portable-bundle`: One download with Podman inside (✔ done · unrated). lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux.
-- `workloads-short-names-need-tty`: Short image names fail without a prompt (✔ fixed). podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve.
 
 </details>
 <!-- END GENERATED: done-by-month -->
@@ -464,7 +461,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 23 nodes (23 done)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
-- [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (25 done, 1 in progress, 1 next)
+- [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (24 done, 1 in progress)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 14 nodes (12 done, 2 next)
 <!-- END GENERATED: tracks -->
