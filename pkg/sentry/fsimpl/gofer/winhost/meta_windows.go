@@ -3,6 +3,7 @@
 package winhost
 
 import (
+	"bytes"
 	"sort"
 	"unsafe"
 
@@ -97,7 +98,7 @@ func (fs *FS) defaultMeta(h windows.Handle) (*Metadata, error) {
 }
 
 // updateMeta reads the metadata (or the defaults), applies fn and stores the
-// result. fs.metaMu must be held.
+// result unless fn changed nothing. fs.metaMu must be held.
 func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) error {
 	m := fs.readMeta(h)
 	if m == nil {
@@ -106,8 +107,16 @@ func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) erro
 			return err
 		}
 	}
+	before := m.Encode()
 	if err := fn(m); err != nil {
 		return err
+	}
+	// An unpacker sets mode and owner of every file it creates, mostly to what the file
+	// already has (0644 root:root, the defaults): writing the stream anyway cost two NT
+	// opens per call and gave every file a stream (docs/results/2t-cold-pull.md).
+	// The ctime of a no-op chmod or chown is not bumped.
+	if bytes.Equal(before, m.Encode()) {
+		return nil
 	}
 	if err := fs.writeMeta(h, m); err != nil {
 		return err
