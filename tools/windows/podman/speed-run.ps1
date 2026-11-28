@@ -1,0 +1,33 @@
+# Windows half of the speed table (docs/results/1w-speed-table.md), as the standard CI user: starts the engine in
+# runsc.exe (erofs root) in the given fs mode and runs the workloads of tools/windows/bench/speed-inner.sh, an image
+# pull and a small apt build through it, three times each (the Linux twin is tools/windows/bench/speed-driver.sh).
+# Writes "SPEED <mode> <name> <v1> <v2> <v3>" lines to -Out\speed-<mode>.txt.
+param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode, [Parameter(Mandatory)][string]$Out)
+$ErrorActionPreference = 'Continue'
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+$runsc = "$Root\bin\runsc.exe"
+$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$work = "$Root\std\engine-$Mode"
+New-Item -ItemType Directory -Force $Out | Out-Null
+$env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
+if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+$img = 'mirror.gcr.io/library/alpine:3.20'; $deb = 'mirror.gcr.io/library/debian:12-slim'
+try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
+$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\', '/')
+$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$repo\tools\windows\bench\speed-inner.sh"))
+$vals = [ordered]@{}
+function Add($n, $v) { if (-not $vals.Contains($n)) { $vals[$n] = @() }; $vals[$n] += $v }
+& $podman --url $url pull -q $img | Out-Null
+$cf = "$Root\std\speed-build"; New-Item -ItemType Directory -Force $cf | Out-Null
+"FROM $deb`nRUN apt-get update -qq && apt-get install -y -qq --no-install-recommends file >/dev/null`n" | Set-Content "$cf\Containerfile" -Encoding ascii
+for ($i = 1; $i -le 3; $i++) {
+  & $podman --url $url run --rm -e "SPEED_SH=$b64" $img sh -c 'printf %s $SPEED_SH | base64 -d | sh' 2>&1 | ForEach-Object {
+    if ($_ -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host $_ } }
+  & $podman --url $url rmi -f $deb 2>&1 | Out-Null
+  $t = Get-Date; & $podman --url $url pull -q $deb 2>&1 | Out-Null; Add 'pull' ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds)
+  $t = Get-Date; & $podman --url $url build -q --no-cache -t speed-build $cf 2>&1 | Select-Object -Last 3 | Write-Host; Add 'build' ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds)
+  & $podman --url $url rmi -f speed-build 2>&1 | Out-Null
+}
+foreach ($k in $vals.Keys) { "SPEED $Mode $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Mode.txt" }
+& "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci
+exit 0

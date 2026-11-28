@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	"gvisor.dev/gvisor/pkg/cpuid"
+	"golang.org/x/sys/cpu"
 )
 
 var (
@@ -927,7 +927,7 @@ func testLogStall() error {
 // usable) zmm and mask registers across syscalls and signal handlers. It fails when the host CPU has
 // AVX-512 and the guest does not see it, or when state is lost (docs/results/1w-speed-table.md).
 func testAvx512() error {
-	host := cpuid.HostFeatureSet().HasFeature(cpuid.X86FeatureAVX512F)
+	host := cpu.X86.HasAVX512F
 	fmt.Printf("avx512: host AVX512F %v\n", host)
 	p, err := runsc("avx512-probe", []string{"/bin/avx512"}, nil)
 	if err != nil {
