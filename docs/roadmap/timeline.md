@@ -138,7 +138,7 @@ gantt
     Podman on CPUs without FSGSBASE :workloads_podman_without_fsgsbase, 2026-11-27, 2026-11-27
     Podman client over the named pipe :workloads_podman_client_on_pipe, 2026-11-28, 2026-11-28
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
-    Slow first image pull :workloads_slow_cold_pull, 2026-11-28, 2026-11-28
+    Slow first image pull :active, workloads_slow_cold_pull, 2026-11-28, 2026-11-28
     Short image names fail without a prompt :workloads_short_names_need_tty, 2026-11-28, 2026-11-28
     Smaller first-run unpack :workloads_first_run_unpack, 2026-11-28, 2026-11-28
     section research - research
