@@ -619,6 +619,33 @@ func TestVFSWatchedOverflowDropsTheCache(t *testing.T) {
 	}
 }
 
+// A watched mount whose watch ends goes back to revalidating. Negative entries
+// and listings the drop does not reach (below a mount point, or cached while it
+// runs) must neither crash revalidation (a nil child: the engine's panic in
+// docs/results/2t-cold-pull.md) nor hide a file made since.
+func TestVFSRevalidatingAfterWatchedKeepsNoNegatives(t *testing.T) {
+	testNoWatcher = true
+	defer func() { testNoWatcher = false }()
+	e := newEnv(t, HostFolderOptions{Watched: true})
+	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/d"), &vfs.MkdirOptions{Mode: 0o755}))
+	for _, p := range []string{"/d/missing", "/d/other"} {
+		if _, err := e.stat(p); !linuxerr.Equals(linuxerr.ENOENT, err) {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+	}
+	_ = e.list("/d") // caches the listing
+	// The state watchEnded leaves for a dentry the drop did not reach.
+	hostFS(e).opts.interop = InteropModeShared
+	os.WriteFile(filepath.Join(e.dir, "d", "missing"), []byte("x"), 0o666)
+	os.WriteFile(filepath.Join(e.dir, "d", "other"), []byte("yz"), 0o666)
+	if st, err := e.stat("/d/missing"); err != nil || st.Size != 1 {
+		t.Errorf("stat /d/missing after the fallback: %+v %v", st, err)
+	}
+	if st, err := e.stat("/d/other"); err != nil || st.Size != 2 {
+		t.Errorf("stat /d/other after the fallback: %+v %v", st, err)
+	}
+}
+
 // The default is to revalidate: a change is seen at once without the watch.
 func TestVFSDefaultRevalidates(t *testing.T) {
 	testNoWatcher = true

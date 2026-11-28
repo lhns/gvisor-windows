@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/log"
 )
 
 // ChangeAction is what happened to a path.
@@ -61,7 +62,9 @@ func (fs *FS) Watch(fn func(Change)) error {
 		return fmt.Errorf("watch: creating an event: %w", err)
 	}
 	w := &watcher{stop: make(chan struct{}), done: make(chan struct{})}
-	backing := make([]uint64, 8*1024)
+	// 1 MiB of change records: an unpacker in the guest (a pull, a build) makes
+	// thousands of changes a second, and each overflow drops the whole cache.
+	backing := make([]uint64, 128*1024)
 	buf := unsafe.Slice((*byte)(unsafe.Pointer(&backing[0])), len(backing)*8)
 	const filter = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40 // names, attributes, size, last write, creation
 	ov := windows.Overlapped{HEvent: ev}
@@ -100,10 +103,15 @@ func (fs *FS) Watch(fn func(Change)) error {
 			}
 			var n uint32
 			if err := windows.GetOverlappedResult(h, &ov, &n, false); err != nil {
-				return
+				if err != windows.ERROR_NOTIFY_ENUM_DIR && err != windows.ERROR_MORE_DATA {
+					log.Warningf("winhost: watch of %q ended: %v", fs.path, err)
+					return
+				}
+				n = 0 // records were lost: an overflow, the watch goes on
 			}
 			data := append([]byte(nil), buf[:n]...)
 			if err := arm(); err != nil {
+				log.Warningf("winhost: watch of %q ended, re-arming failed: %v", fs.path, err)
 				return
 			}
 			if n == 0 {
