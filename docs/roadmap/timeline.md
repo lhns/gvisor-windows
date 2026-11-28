@@ -62,7 +62,7 @@ gantt
     Fault reported under a patch jump :platform_fault_under_fs_jump, 2026-11-27, 2026-11-27
     Patched-text cache for PIE programs :platform_text_cache_pie, 2026-11-28, 2026-11-28
     Shared veneer area fills up :platform_shared_veneers_fill, 2026-11-28, 2026-11-28
-    Engine memory on Windows :platform_windows_engine_memory, 2026-11-28, 2026-11-28
+    Engine memory on Windows :active, platform_windows_engine_memory, 2026-11-28, 2026-11-28
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-28
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
@@ -165,5 +165,5 @@ gantt
     Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-28
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-windows-streaming-text-decode`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

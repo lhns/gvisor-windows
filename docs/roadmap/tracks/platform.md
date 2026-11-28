@@ -57,6 +57,7 @@ flowchart TB
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
+    platform_windows_streaming_text_decode["○ Decode text without<br/>a full list"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -109,6 +110,9 @@ flowchart TB
     platform_shared_veneers_fill ~~~ platform_64k_mapping_conflicts
     platform_windows_engine_memory ~~~ platform_hardware_acceleration
     platform_avx512_default_check ~~~ platform_binary_translation_fallback
+    platform_64k_mapping_conflicts ~~~ platform_windows_streaming_text_decode
+    platform_hardware_acceleration ~~~ platform_windows_streaming_text_decode
+    platform_binary_translation_fallback ~~~ platform_windows_streaming_text_decode
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -133,7 +137,7 @@ flowchart TB
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
-    linkStyle 52,53 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 55,56 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -155,6 +159,7 @@ flowchart TB
     class platform_fast_process_start,platform_recycle_stubs vsucc
     class platform_windows_engine_memory,platform_avx512_default_check finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_windows_streaming_text_decode next
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -209,7 +214,8 @@ flowchart TB
 | `platform-fault-under-fs-jump` | Fault reported under a patch jump | defect | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/1q-window-resume.md; docs/results/1s-veneers.md |
 | `platform-text-cache-pie` | Patched-text cache for PIE programs | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1t-pie-cache.md; docs/adr/0024-text-cache-relative-to-region-bases.md |
 | `platform-shared-veneers-fill` | Shared veneer area fills up | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1t-pie-cache.md; docs/results/1u-veneer-reclaim.md; docs/adr/0025-shared-veneers-reclaimed.md |
-| `platform-windows-engine-memory` | Engine memory on Windows | defect | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/1r-platform-speed.md |
+| `platform-windows-engine-memory` | Engine memory on Windows | defect | windows-ci | in-progress | unrated | 2026-11-28 |  |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1v-engine-memory.md |
+| `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/1m-platform-repair.md |
 
 ### Details per node
@@ -262,7 +268,8 @@ flowchart TB
 | `platform-fault-under-fs-jump` | Fault reported under a patch jump |  |  | A fault in an instruction displaced into a veneer can still be reported at an address under the jump; a signal handler returning there with ret would run the jump bytes. No case is known. | Fixed: a fault under the jump is reported at the window start only when the earlier displaced instructions re-run with the same result and write nothing the faulting one reads; otherwise the planner refuses the window. TestFSFaultUnderJump covers repair-and-sigreturn. |  |  |  |  |
 | `platform-text-cache-pie` | Patched-text cache for PIE programs |  |  | The patched-text cache is keyed by address, so PIE and dynamically linked programs loaded at random addresses miss it; the 4 to 6 times fork+exec gain was measured with static busybox. | Fixed: a fetch fault cleared the cache flag for every dynamic library, and keys were absolute; keys are now relative to region bases with relocation (ADR 0024). 100 dynamic PIE fork+exec: 0.53 vs 0.92 s in rewrite mode. |  |  |  |  |
 | `platform-shared-veneers-fill` | Shared veneer area fills up |  |  | Shared veneers (where a syscall returns into) are allocated per site address and never freed; after about 500 dynamic execs at new addresses in one sandbox the 224 KiB area is full and those sites fall back to the slow debugger path. | Fixed: address spaces and cached states hold their veneers until release; idle veneers are reused when the area is full (ADR 0025). 1000 dynamic execs in one sandbox: 0 area-full fallbacks (was 980). |  |  |  |  |
-| `platform-windows-engine-memory` | Engine memory on Windows |  |  | The Podman engine sandbox takes about 1.4 GB at start on Windows against about 0.4 to 0.5 GB on Linux; nobody has broken down where it goes. | Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. |  |  |  |  |
+| `platform-windows-engine-memory` | Engine memory on Windows |  |  | The 1.4 GB the Podman engine took at start on Windows was free Go heap left by decoding program text for patching; the engine now takes 0.2 to 0.5 GB at start and about 0.45 GB idle. | Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. Measured with runsc memdump (RUNSC_MEM_DUMP=1) in windows-profile jobs=engine-memory, runs 46194970188 (before) and 46196107944 (after): started 1431 -> 204 MB, idle 865 -> 429 MB, peak 1456 -> 772 MB working set. Open: the decode peak (streaming decoder drafted in 1v), heap kept after pulls until the Go scavenger returns it, memdump -free hangs with a folder root and the memory overlay. |  | merge of branch engine-memory |  |  |
+| `platform-windows-streaming-text-decode` | Decode text without a full list |  |  | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. | Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md. |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more. | Fixed when: the default is checked, guests get AVX-512 where the CPU has it, and the stale variable is gone from the scripts. |  |  |  |  |
 
 ### Folded items per node
