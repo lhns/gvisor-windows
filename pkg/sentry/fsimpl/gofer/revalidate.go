@@ -73,6 +73,11 @@ func (fs *filesystem) revalidateOne(ctx context.Context, vfsObj *vfs.VirtualFile
 
 	parent.childrenMu.Lock()
 	child, ok := parent.children[name]
+	if ok && child == nil {
+		// gvisor-windows: a negative entry left from a cached mode (see revalidateStep).
+		dropNegativeLocked(parent, name)
+		ok = false
+	}
 	parent.childrenMu.Unlock()
 	if !ok {
 		return nil
@@ -174,6 +179,14 @@ func (fs *filesystem) revalidateStep(ctx context.Context, rp resolvingPath, d *d
 	default:
 		d.childrenMu.Lock()
 		child, ok := d.children[name]
+		if ok && child == nil {
+			// gvisor-windows: a negative entry. A host folder mount that trusted its
+			// watch (cache=watched) caches them and falls back to revalidating when
+			// the watch ends; entries the drop did not reach (below a mount point, or
+			// made while it ran) must not be trusted now: forget it and look again.
+			dropNegativeLocked(d, name)
+			ok = false
+		}
 		d.childrenMu.Unlock()
 		if !ok {
 			// child is not cached, no need to validate any further.
@@ -365,4 +378,16 @@ func (r *revalidateState) reset(start *dentry, refreshStart bool) {
 	r.refreshStart = refreshStart
 	r.names = r.names[:0]
 	r.dentries = r.dentries[:0]
+}
+
+// dropNegativeLocked forgets the negative entry name of d and d's cached
+// listing (which said name does not exist).
+//
+// gvisor-windows.
+//
+// +checklocks:d.childrenMu
+func dropNegativeLocked(d *dentry, name string) {
+	delete(d.children, name)
+	d.negativeChildren--
+	d.clearDirentsLocked()
 }

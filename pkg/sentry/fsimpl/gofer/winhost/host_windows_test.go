@@ -298,6 +298,39 @@ func TestChmodChownRoundTrip(t *testing.T) {
 	}
 }
 
+// A chmod or chown to what the file already has writes no metadata stream (an
+// unpacker does that for every file); a real change still does.
+func TestNoOpChmodWritesNoStream(t *testing.T) {
+	fs, dir := newFS(t, Options{})
+	root := fs.Root()
+	a := mustCreate(t, fs, root, "f", Spec{Mode: 0o644})
+	hasStream := func() bool {
+		_, err := os.Stat(filepath.Join(dir, "f") + ":" + MetaStream)
+		return err == nil
+	}
+	if hasStream() {
+		t.Fatal("a file with the defaults has a stream after create")
+	}
+	if err := fs.SetAttr(a.ID, SetAttr{HasMode: true, Mode: 0o644, HasUID: true, UID: 0, HasGID: true, GID: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if hasStream() {
+		t.Error("a no-op chmod/chown wrote a stream")
+	}
+	if err := fs.SetAttr(a.ID, SetAttr{HasMode: true, Mode: 0o600}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasStream() {
+		t.Error("chmod 0600 wrote no stream")
+	}
+	if err := fs.SetAttr(a.ID, SetAttr{HasMode: true, Mode: 0o600}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := fs.Stat(a.ID); err != nil || st.Mode != SIFREG|0o600 {
+		t.Errorf("after a repeated chmod: %+v %v", st, err)
+	}
+}
+
 func TestMknodRoundTrip(t *testing.T) {
 	fs, dir := newFS(t, Options{})
 	root := fs.Root()

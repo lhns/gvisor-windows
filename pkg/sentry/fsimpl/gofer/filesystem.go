@@ -355,7 +355,7 @@ func (d *dentry) getCachedChildLocked(name string) (*dentry, error) {
 		return child, nil
 	}
 
-	if d.childrenSet != nil {
+	if d.childrenSet != nil && d.inode.fs.opts.interop != InteropModeShared { // gvisor-windows: a listing left from a cached mode is not trusted
 		// Is the child even there? Don't make RPC if not.
 		if _, ok := d.childrenSet[name]; !ok {
 			return nil, linuxerr.ENOENT
