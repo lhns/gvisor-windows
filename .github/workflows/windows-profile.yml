@@ -531,7 +531,9 @@ jobs:
           tools/windows/bench/speed-driver.sh linux-${{ matrix.kind }} out/speed-linux-${{ matrix.kind }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: results-speed-linux-${{ matrix.kind }}, path: out}
+        with:
+          name: results-speed-linux-${{ matrix.kind }}
+          path: out
   speed-table:
     needs: [speed-windows, speed-linux]
     if: always() && contains(format(',{0},', inputs.jobs), ',speed,')
