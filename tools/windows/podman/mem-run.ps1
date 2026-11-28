@@ -27,12 +27,15 @@ function Point([string]$name, [switch]$Free) {
   Write-Host ("MEMORY {0} {1}: runsc working set {2} MB, private {3} MB, peak WS {4} MB; {5} stubs working set {6} MB (shared pages counted per stub), private {7} MB; system commit {8} MB (baseline {9}); other: {10}" -f
     $Variant, $name, [int]($r.WorkingSet64 / 1MB), [int]($r.PrivateMemorySize64 / 1MB), [int]($r.PeakWorkingSet64 / 1MB), $stubs.Count, [int]($sws / 1MB), [int]($spriv / 1MB), (SysCommitMB), $script:base, $others)
   $a = @('memdump'); if ($Free) { $a += '-free' }
-  & $runsc @a podman-ci "$Out\$Variant-$name" 2>&1 | Write-Host
+  $d = Start-Process -FilePath $runsc -ArgumentList ($a + @('podman-ci', "$Out\$Variant-$name")) -NoNewWindow -PassThru
+  if (-not $d.WaitForExit(90000)) { Write-Host "memdump $name: no answer in 90 s"; $d.Kill() }
   Get-Content "$Out\$Variant-$name.txt" -ErrorAction SilentlyContinue | ForEach-Object { "  $_" } | Write-Host
 }
 
 $script:base = SysCommitMB
 $env:RUNSC_MEM_DUMP = '1'
+# Goroutine stacks 150 s after the start (after the idle point), in case a dump hangs.
+$env:RUNSC_HANG_DUMP = "$Out\$Variant-stacks-150s.txt:150"
 $ctl = @{ Runsc = $runsc; Work = $work; Name = 'ci'; Podman = $podman; Quiet = $true }
 switch ($Variant) {
   'erofs' { $ctl.Image = "$Root\podman.erofs" }
@@ -52,5 +55,6 @@ Point 'first-container'
 & $podman --url $url run --rm $img sh -c 'head -8 /proc/meminfo' 2>&1 | Write-Host
 Start-Sleep 30
 Point 'idle30' -Free
+Start-Sleep ([math]::Max(0, 165 - $sw.Elapsed.TotalSeconds))   # let the stack dump happen
 & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci
 exit 0
