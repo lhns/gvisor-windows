@@ -3,7 +3,8 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all)', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory only when named', default: ''}
+      mem_variants: {description: 'engine-memory: comma list of roots: erofs, folder, folder-none', default: 'erofs,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -352,3 +353,93 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: results-windows-profile-dyn-forkexec, path: out}
+  # Memory of the Podman engine at three points, Windows and Linux (docs/results/1v-engine-memory.md).
+  mem-image:
+    if: contains(format(',{0},', inputs.jobs), ',engine-memory,')
+    runs-on: ubuntu-latest
+    outputs:
+      variants: ${{ steps.v.outputs.variants }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "variants=$(echo '${{ inputs.mem_variants }}' | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/')" >> $GITHUB_OUTPUT
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0"}
+      - name: Folder root (the image's tree)
+        run: |
+          sudo apt-get install -y -qq erofs-utils
+          sudo rm -rf /tmp/root && sudo fsck.erofs --extract=/tmp/root podman.erofs
+          sudo tar -C /tmp/root -czf rootfs.tar.gz . && ls -l rootfs.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: {name: tmp-mem-rootfs, path: rootfs.tar.gz, compression-level: 0, retention-days: 1}
+  engine-memory:
+    needs: mem-image
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.mem-image.outputs.variants) }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - uses: actions/download-artifact@v4
+        with: {name: tmp-mem-rootfs, path: dl}
+      - name: Client and root
+        shell: pwsh
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          if ('${{ matrix.variant }}' -like 'folder*') {
+            New-Item -ItemType Directory -Force C:\ci\rootfs | Out-Null
+            tar -xzf dl\rootfs.tar.gz -C C:\ci\rootfs 2>&1 | Select-Object -Last 10
+            "extracted: $((Get-ChildItem C:\ci\rootfs).Count) top-level entries"
+          }
+      - name: Memory at three points (standard user)
+        shell: pwsh
+        run: |
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+            -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\mem-run.ps1",'-Root','C:\ci','-Variant','${{ matrix.variant }}','-Out','C:\ci\out' `
+            -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out,C:\ci\rootfs -TimeoutSeconds 1500
+      - name: Heap profiles
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem C:\ci\out -Filter *.heap.pprof | ForEach-Object {
+            "===== $($_.Name) inuse"; go tool pprof -top -nodecount=25 -sample_index=inuse_space C:\ci\bin\runsc.exe $_.FullName 2>&1 | Select-Object -First 36
+            "===== $($_.Name) alloc"; go tool pprof -top -nodecount=15 -sample_index=alloc_space C:\ci\bin\runsc.exe $_.FullName 2>&1 | Select-Object -First 26
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-engine-memory-${{ matrix.variant }}
+          path: 'C:\ci\out'
+  engine-memory-linux:
+    if: contains(format(',{0},', inputs.jobs), ',engine-memory,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: mkdir -p out && BUILD_RUNSC=1 PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=out test/e2e/podman-acceptance/harness/install.sh
+      - name: Memory at three points
+        run: PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 bash tools/windows/podman/mem-linux.sh out
+      - name: Heap profiles
+        if: always()
+        run: |
+          for f in out/*.heap.pprof; do
+            echo "===== $f inuse"; go tool pprof -top -nodecount=25 -sample_index=inuse_space "$f" 2>&1 | head -36
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-engine-memory-linux, path: out}

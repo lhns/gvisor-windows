@@ -23,3 +23,6 @@ var hostLimitResources []int
 // createMemoryFileBacking returns nil: on Windows pgalloc backs the
 // MemoryFile with sections it creates itself.
 func createMemoryFileBacking(name string) (*os.File, error) { return nil, nil }
+
+// MemoryFile returns the sandbox's memory file (memory diagnostics, runsc memdump).
+func (l *Loader) MemoryFile() *pgalloc.MemoryFile { return l.k.MemoryFile() }

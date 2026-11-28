@@ -128,6 +128,8 @@ func run(args []string) int {
 		return execCmd(flag.CommandLine.Args()[1:])
 	case "wait":
 		return waitCmd(flag.CommandLine.Args()[1:])
+	case "memdump": // diagnostics, needs RUNSC_MEM_DUMP=1 in the sandbox (memdump_windows.go)
+		return memDumpCmd(flag.CommandLine.Args()[1:])
 	case "sandbox": // internal: the process `create` starts
 		return sandboxCmd(flag.CommandLine.Args()[1:])
 	case "version":
