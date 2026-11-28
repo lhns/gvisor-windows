@@ -546,3 +546,23 @@ jobs:
       - run: python3 tools/windows/bench/speed-table.py dl | tee table.md
       - uses: actions/upload-artifact@v4
         with: {name: results-speed-table, path: table.md}
+  # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
+  release-runsc:
+    if: contains(format(',{0},', inputs.jobs), ',release-runsc,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the asset and run it alone, then with the sentry next to it
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set +e; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName'); echo "release $tag"
+          mkdir -p alone && cd alone && gh release download "$tag" -R "$GITHUB_REPOSITORY" -p runsc-linux-amd64 && chmod +x runsc-linux-amd64 && ls -l && file runsc-linux-amd64
+          ./runsc-linux-amd64 --version
+          echo "== alone: rootless do"; ./runsc-linux-amd64 --rootless --network=none --platform=systrap do /bin/true; echo "exit $?"
+          echo "== alone: rootless do, as root"; sudo ./runsc-linux-amd64 --network=none --platform=systrap do /bin/true; echo "exit $?"
+          cd ..; mkdir with/gvisor-bin -p; cp alone/runsc-linux-amd64 with/runsc; cd with
+          # the sentry and sidecars of the same release line, as install.sh gets them
+          wget -q https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/gvisor.tar.bz2 && mkdir x && tar -xjf gvisor.tar.bz2 -C x && find x -type f | head -20
+          cp x/gvisor-bin/* gvisor-bin/ 2>/dev/null; ls -l gvisor-bin
+          echo "== with gvisor-bin: rootless do"; ./runsc --rootless --network=none --platform=systrap do /bin/true; echo "exit $?"
