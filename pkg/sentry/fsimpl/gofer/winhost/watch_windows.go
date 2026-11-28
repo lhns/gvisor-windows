@@ -76,7 +76,13 @@ func (fs *FS) Watch(fn func(Change)) error {
 		windows.ResetEvent(ev)
 		return windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, filter, nil, &ov, 0)
 	}
-	if err := arm(); err != nil {
+	err = arm()
+	if err == windows.ERROR_INVALID_PARAMETER {
+		// A folder on a network share takes at most 64 KiB.
+		buf = buf[:64*1024]
+		err = arm()
+	}
+	if err != nil {
 		windows.CloseHandle(ev)
 		windows.CloseHandle(h)
 		return fmt.Errorf("watch: first read: %w", err)
