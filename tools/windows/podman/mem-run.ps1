@@ -1,6 +1,6 @@
-# Memory of the Podman engine at three points (started, after the first container, idle 30 s), as the standard CI user
+# Memory of the Podman engine at three points (host counters, then a Sentry dump; the idle dump also frees the heap) (started, after the first container, idle 30 s), as the standard CI user
 # (docs/results/1v-engine-memory.md). Root: erofs image (erofs), unpacked folder with the memory overlay (folder) or
-# without an overlay (folder-none, writes go to the folder). Results and Sentry dumps (runsc memdump) go to -Out.
+# without an overlay (folder-none, writes go to the folder); erofs-rewrite is erofs in the rewrite fs mode. Results and Sentry dumps (runsc memdump) go to -Out.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Variant, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -19,15 +19,15 @@ function Tree([int]$rootPid) {
 }
 function Point([string]$name, [switch]$Free) {
   $rpid = [int](Get-Content "$work\runsc.pid")
-  $a = @('memdump'); if ($Free) { $a += '-free' }
-  & $runsc @a podman-ci "$Out\$Variant-$name" 2>&1 | Write-Host
-  $ps = @(Tree $rpid)
+  $ps = @(Tree $rpid)   # host counters first: memdump -free returns the free heap
   $r = $ps | Where-Object Id -eq $rpid
   $stubs = @($ps | Where-Object { $_.ProcessName -like '*stub*' })
   $sws = ($stubs | Measure-Object WorkingSet64 -Sum).Sum; $spriv = ($stubs | Measure-Object PrivateMemorySize64 -Sum).Sum
   $others = @($ps | Where-Object { $_.Id -ne $rpid -and $_.ProcessName -notlike '*stub*' } | ForEach-Object { "$($_.ProcessName) $([int]($_.WorkingSet64/1MB))" }) -join ', '
   Write-Host ("MEMORY {0} {1}: runsc working set {2} MB, private {3} MB, peak WS {4} MB; {5} stubs working set {6} MB (shared pages counted per stub), private {7} MB; system commit {8} MB (baseline {9}); other: {10}" -f
     $Variant, $name, [int]($r.WorkingSet64 / 1MB), [int]($r.PrivateMemorySize64 / 1MB), [int]($r.PeakWorkingSet64 / 1MB), $stubs.Count, [int]($sws / 1MB), [int]($spriv / 1MB), (SysCommitMB), $script:base, $others)
+  $a = @('memdump'); if ($Free) { $a += '-free' }
+  & $runsc @a podman-ci "$Out\$Variant-$name" 2>&1 | Write-Host
   Get-Content "$Out\$Variant-$name.txt" -ErrorAction SilentlyContinue | ForEach-Object { "  $_" } | Write-Host
 }
 
@@ -36,6 +36,7 @@ $env:RUNSC_MEM_DUMP = '1'
 $ctl = @{ Runsc = $runsc; Work = $work; Name = 'ci'; Podman = $podman; Quiet = $true }
 switch ($Variant) {
   'erofs' { $ctl.Image = "$Root\podman.erofs" }
+  'erofs-rewrite' { $ctl.Image = "$Root\podman.erofs"; $env:WINSTUB_FSMODE = 'rewrite'; $env:WINSTUB_KEEP_AVX512 = '1' }
   'folder' { $ctl.Rootfs = "$Root\rootfs" }
   'folder-none' { $ctl.Rootfs = "$Root\rootfs"; $env:RUNSC_EXTRA_FLAGS = '--overlay2=none' }
   default { throw "unknown variant $Variant" }

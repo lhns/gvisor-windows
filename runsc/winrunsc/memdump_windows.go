@@ -100,11 +100,14 @@ func memCounters(w io.Writer, l *boot.Loader) {
 		mf.TotalSize()/mb, st.LiveExtents, st.LiveExtents*2, resident/mb, st.Waste/mb)
 	fmt.Fprint(w, "memfile used by kind:")
 	for k, n := range st.ByKind {
-		fmt.Fprintf(w, " %s %d MB", susage.MemoryKind(k), n/mb)
+		fmt.Fprintf(w, " %s %d MB", kindNames[k], n/mb)
 	}
 	fmt.Fprintln(w)
 	regions(w, st)
 }
+
+var kindNames = [...]string{susage.System: "system", susage.Anonymous: "anonymous", susage.PageCache: "page cache",
+	susage.Tmpfs: "tmpfs", susage.Ramdiskfs: "ramdiskfs", susage.Mapped: "mapped"}
 
 // regions walks the address space of the process and sums committed memory
 // and working set by kind, and lists the largest private allocations.
@@ -141,10 +144,8 @@ func regions(w io.Writer, st pgalloc.HostMemoryStats) {
 				k = "mapped: memory file"
 			case mbi.Type == memMapped:
 				k = "mapped: other (erofs image, ...)"
-			case mbi.BaseAddress >= 0xc000000000 && mbi.BaseAddress < 0x10000000000:
-				k = "private: Go heap arenas"
 			default:
-				k = "private: other"
+				k = "private (Go heap and the rest)"
 			}
 			ws := workingSet(mbi.BaseAddress, mbi.RegionSize)
 			if kinds[k] == nil {

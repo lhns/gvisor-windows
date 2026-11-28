@@ -23,7 +23,12 @@ point() {
     local msz; msz=$(sudo find /proc/$p/fd -lname '/memfd:runsc-memory*' 2>/dev/null | head -1 | xargs -r sudo stat -L -c %s 2>/dev/null)
     echo "  $comm pid $p: RSS $rss MB (anon $(kb RssAnon $p), file $(kb RssFile $p), shmem $(kb RssShmem $p)); memory file mapped resident $mfd MB, size $(( ${msz:-0} / 1048576 )) MB"
   done
-  echo "  total RSS $tot MB"
+  local kids=0 krss=0
+  for k in $(for p in $(pgrep -f "$cid"); do pgrep -P "$p"; done); do
+    pgrep -f "$cid" | grep -qx "$k" && continue
+    local v; v=$(kb VmRSS $k 2>/dev/null); kids=$((kids + 1)); krss=$((krss + ${v:-0}))
+  done
+  echo "  total RSS $tot MB; $kids child processes (systrap stubs) RSS $krss MB (memory-file pages counted per process)"
   local root; root=$(pgrep -af "$cid" | grep -o -- '--root=[^ ]*' | head -1 | cut -d= -f2)
   sudo runsc --root "$root" debug --profile-heap="$out/linux-$name.heap.pprof" "$cid" >/dev/null 2>&1 || echo "  (no heap profile)"
   sudo runsc --root "$root" events --stats "$cid" 2>/dev/null | jq -c '.data.memory // .data' | head -c 600; echo

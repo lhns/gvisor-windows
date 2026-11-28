@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory only when named', default: ''}
-      mem_variants: {description: 'engine-memory: comma list of roots: erofs, folder, folder-none', default: 'erofs,folder,folder-none'}
+      mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
