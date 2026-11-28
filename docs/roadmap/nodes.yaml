@@ -3203,3 +3203,22 @@
   - pkg/sentry/syscalls/linux/sys_thread.go
   plain: 'podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI).'
   notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  start: '2026-11-29'
+  end: ''
+  folded: []
+  overview: false
+  id: fs-host-open-cost
+  title: Fewer host opens per file
+  track: fs
+  kind: experiment
+  state: next
+  lane: windows-local
+  evidence:
+  - docs/results/2t-cold-pull.md
+  plain: 'Each file the guest creates or changes costs several host opens (the file, its metadata stream), about 1 to 3 ms each on the development VM; that is what remains of the slow first pull.'
+  notes: 'Plan: count host opens per guest operation during an unpack, cut the unneeded ones (metadata stream through the open handle, lookups the cache answers, opens relative to the parent handle), retry a directory rename another Windows program blocks. Measure on the VM and in CI; a Defender exclusion A/B only with the owner''s yes.'

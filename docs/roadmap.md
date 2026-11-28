@@ -199,6 +199,7 @@ flowchart TB
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
+| Fewer host opens per file | ○ next | Each file the guest creates or changes costs several host opens (the file, its metadata stream), about 1 to 3 ms each on the development VM; that is what remains of the slow first pull. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -225,6 +226,10 @@ flowchart TB
 - `platform-avx512-default-check`: Is AVX-512 still hidden
 - `workloads-first-run-unpack`: Smaller first-run unpack
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
+
+**windows-local**
+
+- `fs-host-open-cost`: Fewer host opens per file
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -250,7 +255,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-11-28.
+Generated on 2026-11-29.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -462,7 +467,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
 - [platform - platform](roadmap/tracks/platform.md): 49 nodes (43 done, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 23 nodes (23 done)
+- [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 next)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (25 done, 1 in progress, 1 next)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
