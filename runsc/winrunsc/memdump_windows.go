@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
-	"gvisor.dev/gvisor/pkg/sentry/usage"
+	susage "gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/runsc/boot"
 	"gvisor.dev/gvisor/runsc/flag"
 )
@@ -100,7 +100,7 @@ func memCounters(w io.Writer, l *boot.Loader) {
 		mf.TotalSize()/mb, st.LiveExtents, st.LiveExtents*2, resident/mb, st.Waste/mb)
 	fmt.Fprint(w, "memfile used by kind:")
 	for k, n := range st.ByKind {
-		fmt.Fprintf(w, " %s %d MB", usage.MemoryKind(k), n/mb)
+		fmt.Fprintf(w, " %s %d MB", susage.MemoryKind(k), n/mb)
 	}
 	fmt.Fprintln(w)
 	regions(w, st)
