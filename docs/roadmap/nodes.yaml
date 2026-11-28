@@ -3046,8 +3046,7 @@
   evidence:
   - docs/adr/0023-podman-bundle-in-its-own-repo.md
   plain: lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux.
-  notes: 'Its own repo (ADR 0023). Open there: one file per platform on the release page (the unversioned copies duplicate the versioned ones, and the latest link 404s while releases are pre-releases);
-    rewrite modes not run in its CI since the clients were embedded; Linux shown only on ubuntu-latest.'
+  notes: 'Its own repo (ADR 0023). Since e844d7d: releases carry one file per platform without versions in the names (its ADR 0006); CI runs all three Windows modes, Ubuntu 22.04, 24.04 and 26.04, and Fedora with SELinux enforcing in a VM.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
@@ -3130,16 +3129,18 @@
   depends_on: *id033
   replaced_by: *id034
   start: '2026-11-28'
-  end: ''
+  end: '2026-11-28'
   folded: *id035
   overview: false
   id: workloads-short-names-need-tty
   title: Short image names fail without a prompt
   track: workloads
   kind: defect
-  state: next
-  lane: windows-ci
+  state: done
+  lane: none
   evidence:
   - docs/adr/0002-what-done-means.md
+  - https://github.com/lhns/podman-portable/blob/main/docs/adr/0005-short-names-resolve-to-docker-io.md
+  - https://github.com/lhns/podman-portable/actions/runs/46188006986
   plain: 'podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve.'
-  notes: 'Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux.'
+  notes: 'Fixed in podman-portable e844d7d: a registries.conf.d drop-in in the engine image; its CI runs postgres:16-alpine and redis by short name, with and without -t, on Windows and Linux (green). Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux.'

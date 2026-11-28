@@ -26,5 +26,6 @@ The engine is stock Podman 6.2.0 (`quay.io/podman/stable`), started as `podman s
 - **All 41 capabilities** (`docker run --cap-add all` of the Linux harness) and `CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf` (ignores the image's fuse-overlayfs drop-ins, as the Linux harness).
 - **runsc flags** `--overlay2=root:memory` (the image root is read-only; the engine writes to it), `--in-sandbox-cgroup=v2` (cgroupfs manager needs a cgroup2 tree), `--network=windows-nat`. Diagnostics only: `--debug`, `--log-level=info`, hang dump.
 - **Graceful stop**: the harness sends SIGTERM through `runsc kill` before killing, as `docker stop` would.
+- **Not set here: short image names.** The harness pulls fully qualified names. podman-portable adds `unqualified-search-registries = ["docker.io"]` with `short-name-mode = "permissive"` to its engine image (its ADR 0005), because a service without a TTY cannot answer Podman's short-name prompt.
 
 Removed since the first pass: `GODEBUG` for AVX-512, `BUILDAH_ISOLATION=oci` (the Sentry reported the initial user namespace with a different inode number than Linux's `USER_NS_INIT_INO`, so c/storage's `IsRootless()` was true), the tmpfs for the sqlite database, the reduced capability list, `CONTAINERS_CONF`.

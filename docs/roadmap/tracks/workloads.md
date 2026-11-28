@@ -34,7 +34,7 @@ flowchart TB
     workloads_podman_client_on_pipe>"✔ Podman client over<br/>the named pipe"]
     workloads_portable_bundle["✔ One download with<br/>Podman inside"]
     workloads_slow_cold_pull>"⚠ Slow first image<br/>pull"]
-    workloads_short_names_need_tty>"⚠ Short image names<br/>fail without a prompt"]
+    workloads_short_names_need_tty>"✔ Short image names<br/>fail without a prompt"]
     workloads_acceptance_test ~~~ workloads_podman_on_gvisor_linux
     workloads_acceptance_test ~~~ workloads_acceptance_test_windows
     workloads_acceptance_test ~~~ workloads_gvisor_bridge_netlink
@@ -97,9 +97,9 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class workloads_acceptance_test,workloads_acceptance_test_windows,workloads_podman_api_named_pipe,workloads_podman_probe,workloads_podman_harness,workloads_portable_bundle unrated
     class workloads_podman_on_gvisor_linux,workloads_strict_bar_linux,workloads_end_to_end_speed mixed
-    class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe succ
+    class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe,workloads_short_names_need_tty succ
     class workloads_bar_host_network decided
-    class workloads_slow_cold_pull,workloads_short_names_need_tty finding
+    class workloads_slow_cold_pull finding
 ```
 <!-- END GENERATED: track-workloads -->
 
@@ -133,7 +133,7 @@ flowchart TB
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | tools/windows/ci/README-release.md |
 | `workloads-portable-bundle` | One download with Podman inside | feature | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0023-podman-bundle-in-its-own-repo.md |
 | `workloads-slow-cold-pull` | Slow first image pull | defect | windows-local | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/5-podman-windows.md |
-| `workloads-short-names-need-tty` | Short image names fail without a prompt | defect | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/adr/0002-what-done-means.md |
+| `workloads-short-names-need-tty` | Short image names fail without a prompt | defect | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0002-what-done-means.md; https://github.com/lhns/podman-portable/blob/main/docs/adr/0005-short-names-resolve-to-docker-io.md; https://github.com/lhns/podman-portable/actions/runs/46188006986 |
 
 ### Details per node
 
@@ -162,9 +162,9 @@ flowchart TB
 | `workloads-dev-null-eacces` | Rare permission error opening the null device |  |  | Intermittently, apt's unprivileged _apt user gets "cannot create /dev/null: Permission denied" inside a build container, so step 5 fails; dpkg's "cannot stat" of an extracted .deb also still shows up rarely. | Not reproduced on current windows: step 5 passed 80 of 80 native runs; the failures were on heads before the mount-keeping and atomic-replace fixes. A devnull guest test guards it. |  |  |  |  |
 | `workloads-podman-without-fsgsbase` | Podman on CPUs without FSGSBASE | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on gVisor on Windows as a standard user in all three CPU modes, 24 of 24 runs on the merged head, under the conditions listed in ADR 0002. | Podman passes without FSGSBASE too | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. | Run 46041026851 on the merged head: native, rewrite and rewrite-fxsave each 8 of 8 with all 10 steps. |  |  |  |  |
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe |  |  | The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe. | Fixed in lhns/podman-portable: podman 6.2.0 has no npipe:// support, so the client uses unix:////./C:/... which works from any drive; the docker-compatible API is on the per-user pipe. |  |  |  |  |
-| `workloads-portable-bundle` | One download with Podman inside |  |  | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. | Its own repo (ADR 0023). Open there: one file per platform on the release page (the unversioned copies duplicate the versioned ones, and the latest link 404s while releases are pre-releases); rewrite modes not run in its CI since the clients were embedded; Linux shown only on ubuntu-latest. |  |  |  |  |
+| `workloads-portable-bundle` | One download with Podman inside |  |  | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. | Its own repo (ADR 0023). Since e844d7d: releases carry one file per platform without versions in the names (its ADR 0006); CI runs all three Windows modes, Ubuntu 22.04, 24.04 and 26.04, and Fedora with SELinux enforcing in a VM. |  |  |  |  |
 | `workloads-slow-cold-pull` | Slow first image pull |  |  | On the development VM a cold docker run of debian through podman-portable took about 6 minutes: runsc used 1.6 cores while the store grew 0.4 MB/s, and the pull was requested twice. | Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable. |  |  |  |  |
-| `workloads-short-names-need-tty` | Short image names fail without a prompt |  |  | podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve. | Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux. |  |  |  |  |
+| `workloads-short-names-need-tty` | Short image names fail without a prompt |  |  | podman-portable docker run postgres fails with "short-name resolution enforced but cannot prompt without a TTY": the engine is a service, and only names in the image alias file resolve. | Fixed in podman-portable e844d7d: a registries.conf.d drop-in in the engine image; its CI runs postgres:16-alpine and redis by short name, with and without -t, on Windows and Linux (green). Fixed when: podman-portable sets unqualified-search-registries = docker.io with short-name-mode permissive, and CI runs names outside the alias file on Windows and Linux. |  |  |  |  |
 
 ### Folded items per node
 
