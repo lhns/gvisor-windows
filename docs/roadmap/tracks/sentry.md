@@ -26,6 +26,7 @@ flowchart TB
     sentry_epoll_timeout_overshoot>"✔ Rare long epoll<br/>timeout overshoot"]
     sentry_host_io_under_locks>"✔ Host writes that<br/>block for seconds"]
     sentry_sh_wait_status_flake>"✔ Flaky shell wait<br/>status test"]
+    sentry_foreign_arch_containers["○ Foreign-architecture<br/>containers"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
@@ -43,7 +44,10 @@ flowchart TB
     sentry_fchmod_std_stream ~~~ sentry_epoll_timeout_overshoot
     sentry_pasta_in_sandbox ~~~ sentry_host_io_under_locks
     sentry_waitgroup_panic ~~~ sentry_sh_wait_status_flake
-    sentry_epoll_timeout_overshoot ~~~ sentry_event_loop_iocp
+    sentry_epoll_timeout_overshoot ~~~ sentry_foreign_arch_containers
+    sentry_host_io_under_locks ~~~ sentry_event_loop_iocp
+    sentry_sh_wait_status_flake ~~~ sentry_event_loop_iocp
+    sentry_foreign_arch_containers ~~~ sentry_event_loop_iocp
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -68,6 +72,7 @@ flowchart TB
     class sentry_windows_build,sentry_memory_file_sections unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
+    class sentry_foreign_arch_containers next
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -94,6 +99,7 @@ flowchart TB
 | `sentry-epoll-timeout-overshoot` | Rare long epoll timeout overshoot | defect | windows-ci | done | unrated | 2026-11-27 | 2026-11-28 |  |  |  |  | docs/results/3d-clocks-upstream.md; docs/results/3e-signal-latency.md |
 | `sentry-host-io-under-locks` | Host writes that block for seconds | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/3e-signal-latency.md; docs/results/1t-pie-cache.md; docs/results/1u-veneer-reclaim.md |
 | `sentry-sh-wait-status-flake` | Flaky shell wait status test | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/3e-signal-latency.md; docs/results/1t-pie-cache.md |
+| `sentry-foreign-arch-containers` | Foreign-architecture containers | feature | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | pkg/sentry/syscalls/linux/sys_thread.go |
 
 ### Details per node
 
@@ -117,6 +123,7 @@ flowchart TB
 | `sentry-epoll-timeout-overshoot` | Rare long epoll timeout overshoot |  |  | A 30 ms timer signal meant to interrupt epoll_wait took 212 ms once in about 12 leg runs (rewrite-fxsave); the clocks test now retries, so CI would hide a repeat. | Fixed: the timer goroutine sent signals under a Sentry lock while blocked on a synchronous runsc debug-log write; runsc now writes its debug log asynchronously. A logstall test reproduced it; signal latency p99 is about 1 ms in all modes, and the retry is gone. |  |  |  |  |
 | `sentry-host-io-under-locks` | Host writes that block for seconds |  |  | A WriteFile to the debug log blocked for seconds on CI runners, mostly at the first boot; any other host I/O done while holding a Sentry lock would stall the guest the same way. | Fixed the three named cases: dropAllCaches stats after releasing renameMu, Pin/pinByName open outside pinMu, MapFile reads text before as.mu. Lower-risk items in 1t stay as they are. |  |  |  |  |
 | `sentry-sh-wait-status-flake` | Flaky shell wait status test |  |  | The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave). | The test was racy: the guest root had no /dev, so the background job failed to open /dev/null before the kill; 30 of 30 in every mode after the fix. |  |  |  |  |
+| `sentry-foreign-arch-containers` | Foreign-architecture containers |  |  | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). | First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x. |  |  |  |  |
 
 ### Folded items per node
 

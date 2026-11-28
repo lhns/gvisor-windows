@@ -3162,4 +3162,23 @@
   evidence:
   - https://github.com/lhns/podman-portable/actions/runs/46190726236
   plain: 'The podman-portable binary unpacks about 830 MB on the first start of each version (12 s in CI on Windows, 8 s on Linux), and old version folders are never removed.'
-  notes: 'Plan: remove old version folders, measure the first start on a real machine (Defender), slim the engine image (owner call). Mapping the image from the exe (bigger download) or a compressed image read by the Sentry (loses the shared mapping) only as an owner decision with numbers.'
+  notes: 'Approved by the owner: remove old version folders after an unpack (never instances or the running version); the unpack notice says once per version and prints its time; the engine root becomes an allowlist from the same pinned image (the RPM closure of podman, CA certificates, git, five qemu emulators: arm64, arm, riscv64, ppc64le, s390x), down from 656 MB. The folder cleanup ships in v0.5.0, the slim image only if green by then. Not chosen: mapping the image from the exe, a compressed image read by the Sentry.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  start: '2026-11-28'
+  end: ''
+  folded: []
+  overview: false
+  id: sentry-foreign-arch-containers
+  title: Foreign-architecture containers
+  track: sentry
+  kind: feature
+  state: next
+  lane: windows-ci
+  evidence:
+  - pkg/sentry/syscalls/linux/sys_thread.go
+  plain: 'podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI).'
+  notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x.'
