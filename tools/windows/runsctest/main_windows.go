@@ -943,8 +943,7 @@ func testAvx512() error {
 	// its feature set (pkg/cpuid), but the guest's own CPUID still shows an AVX-512 host, so state loss over a signal is
 	// expected there. No real CPU has AVX-512 without XSAVE.
 	if *fpMode == "fxsave" && s.code != 0 {
-		fmt.Printf("avx512: zmm state lost over signals in forced fxsave mode (expected: %s)
-", failedLines(s.stdout))
+		fmt.Printf("avx512: zmm state lost over signals in forced fxsave mode (expected: %s)\n", failedLines(s.stdout))
 		s.code = 0
 		s.stdout = strings.ReplaceAll(s.stdout, "FAIL", "expected loss")
 	}
