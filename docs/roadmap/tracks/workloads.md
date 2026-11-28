@@ -33,7 +33,7 @@ flowchart TB
     workloads_podman_without_fsgsbase["✔ Podman on CPUs<br/>without FSGSBASE"]
     workloads_podman_client_on_pipe>"✔ Podman client over<br/>the named pipe"]
     workloads_portable_bundle["✔ One download with<br/>Podman inside"]
-    workloads_slow_cold_pull>"⚠ Slow first image<br/>pull"]
+    workloads_slow_cold_pull>"✔ Slow first image<br/>pull"]
     workloads_acceptance_test ~~~ workloads_podman_on_gvisor_linux
     workloads_acceptance_test ~~~ workloads_acceptance_test_windows
     workloads_acceptance_test ~~~ workloads_gvisor_bridge_netlink
@@ -96,9 +96,8 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class workloads_acceptance_test,workloads_acceptance_test_windows,workloads_podman_api_named_pipe,workloads_podman_probe,workloads_podman_harness,workloads_portable_bundle unrated
     class workloads_podman_on_gvisor_linux,workloads_strict_bar_linux,workloads_end_to_end_speed mixed
-    class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe succ
+    class workloads_gvisor_bridge_netlink,workloads_gvisor_port_publishing,workloads_gvisor_cgroupfs_readonly,workloads_overlay_userxattr,workloads_conmon_sync_pipe,workloads_conmon_attach_second_cause,workloads_tty_through_windows_client,workloads_isolation_flake,workloads_volume_lost_on_restart,workloads_buildah_thinks_rootless,workloads_podman_on_windows,workloads_dev_null_eacces,workloads_podman_without_fsgsbase,workloads_podman_client_on_pipe,workloads_slow_cold_pull succ
     class workloads_bar_host_network decided
-    class workloads_slow_cold_pull finding
 ```
 <!-- END GENERATED: track-workloads -->
 
@@ -131,7 +130,7 @@ flowchart TB
 | `workloads-podman-without-fsgsbase` | Podman on CPUs without FSGSBASE | feature | windows-ci | done | successful | 2026-11-27 | 2026-11-27 | workloads-podman-on-windows, platform-unrewritten-fs-in-library, platform-rewrite-heap-corruption, platform-resume-inside-fs-window |  |  | Podman passes without FSGSBASE too | docs/results/5-podman-windows.md; docs/results/1q-window-resume.md; docs/results/1p-rewrite-heap.md |
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | tools/windows/ci/README-release.md |
 | `workloads-portable-bundle` | One download with Podman inside | feature | none | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/adr/0023-podman-bundle-in-its-own-repo.md; https://github.com/lhns/podman-portable/blob/main/docs/roadmap.md |
-| `workloads-slow-cold-pull` | Slow first image pull | defect | windows-local | in-progress | unrated | 2026-11-28 |  |  |  |  |  | docs/results/5-podman-windows.md; docs/results/2t-cold-pull.md |
+| `workloads-slow-cold-pull` | Slow first image pull | defect | windows-local | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/5-podman-windows.md; docs/results/2t-cold-pull.md; https://github.com/lhns/podman-portable/actions/runs/46201908654 |
 
 ### Details per node
 
@@ -161,7 +160,7 @@ flowchart TB
 | `workloads-podman-without-fsgsbase` | Podman on CPUs without FSGSBASE | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on gVisor on Windows as a standard user in all three CPU modes, 24 of 24 runs on the merged head, under the conditions listed in ADR 0002. | Podman passes without FSGSBASE too | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. | Run 46041026851 on the merged head: native, rewrite and rewrite-fxsave each 8 of 8 with all 10 steps. |  |  |  |  |
 | `workloads-podman-client-on-pipe` | Podman client over the named pipe |  |  | The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe. | Fixed in lhns/podman-portable: podman 6.2.0 has no npipe:// support, so the client uses unix:////./C:/... which works from any drive; the docker-compatible API is on the per-user pipe. |  |  |  |  |
 | `workloads-portable-bundle` | One download with Podman inside |  |  | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. | Its own repo (ADR 0023). Since e844d7d: releases carry one file per platform without versions in the names (its ADR 0006); CI runs all three Windows modes, Ubuntu 22.04, 24.04 and 26.04, and Fedora with SELinux enforcing in a VM. Its work (releases, launcher, engine image, Linux distributions) is tracked in its own tree: https://github.com/lhns/podman-portable/blob/main/docs/roadmap.md. |  |  |  |  |
-| `workloads-slow-cold-pull` | Slow first image pull |  |  | A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s. | Cause and fix in results 2t (merged): store mounted cache=watched, no-op chmod/chown writes no metadata stream, revalidation after a lost watch drops leftover negative entries. CI: pull 2x, apt build 9x faster. A retried pull is slower because the abandoned unpack keeps running. Open: a Windows program holding a handle in the store can fail a layer rename; why the watch ended once in CI; 1-3 ms per host open left on the VM (Defender?). Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable. |  | podman-portable mounting its store with cache=watched on this runsc |  |  |
+| `workloads-slow-cold-pull` | Slow first image pull |  |  | A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s. | Cause and fix in results 2t (merged): store mounted cache=watched, no-op chmod/chown writes no metadata stream, revalidation after a lost watch drops leftover negative entries. CI: pull 2x, apt build 9x faster. A retried pull is slower because the abandoned unpack keeps running. Open: a Windows program holding a handle in the store can fail a layer rename; why the watch ended once in CI; 1-3 ms per host open left on the VM (Defender?). podman-portable mounts its store cache=watched on this runsc since 0b0d715; its CI pulls debian cold in 17 s with a 300 s guard. Fixed when: the cause is in a results doc and a cold docker run -ti --rm debian on a fresh store returns on the VM in a stated time, with a CI guard in podman-portable. |  |  |  |  |
 
 ### Folded items per node
 

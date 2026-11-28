@@ -139,7 +139,7 @@ gantt
     Podman on CPUs without FSGSBASE :workloads_podman_without_fsgsbase, 2026-11-27, 2026-11-27
     Podman client over the named pipe :workloads_podman_client_on_pipe, 2026-11-28, 2026-11-28
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
-    Slow first image pull :active, workloads_slow_cold_pull, 2026-11-28, 2026-11-29
+    Slow first image pull :workloads_slow_cold_pull, 2026-11-28, 2026-11-29
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26
