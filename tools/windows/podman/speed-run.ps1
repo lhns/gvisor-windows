@@ -14,7 +14,8 @@ if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
 $img = 'mirror.gcr.io/library/alpine:3.20'; $deb = 'mirror.gcr.io/library/debian:12-slim'
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
-$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$repo\tools\windows\bench\speed-inner.sh"))
+# (the checkout has CRLF line ends on Windows; sh needs LF)
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(([IO.File]::ReadAllText("$repo\tools\windows\bench\speed-inner.sh") -replace "`r`n", "`n")))
 $vals = [ordered]@{}
 function Add($n, $v) { if (-not $vals.Contains($n)) { $vals[$n] = @() }; $vals[$n] += $v }
 & $podman --url $url pull -q $img | Out-Null
