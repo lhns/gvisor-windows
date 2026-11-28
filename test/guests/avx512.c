@@ -70,10 +70,9 @@ __attribute__((target("avx512f"))) static void handler(int sig) {
 
 // mode 0: eight raw getpid syscalls; 1: a raw kill(getpid(), SIGUSR1); 2: spin until the timer signal.
 __attribute__((target("avx512f"))) static void run(int mode, uint8_t out[3][64], uint16_t outk[2]) {
-	uint16_t k1 = 0xA5C3, k7 = 0x0F81;
-	uint32_t ko1, ko7;
+	static const uint16_t kin[2] = {0xA5C3, 0x0F81};
 	__asm__ volatile(
-	    "vmovdqu64 (%[p0]), %%zmm0\n vmovdqu64 (%[p1]), %%zmm16\n vmovdqu64 (%[p2]), %%zmm31\n"
+	    "vmovdqu64 (%[p]), %%zmm0\n vmovdqu64 64(%[p]), %%zmm16\n vmovdqu64 128(%[p]), %%zmm31\n"
 	    "kmovw %[k1], %%k1\n kmovw %[k7], %%k7\n"
 	    "cmpl $0, %[mode]\n jne 2f\n"
 	    "movl $8, %%r8d\n1: movl $39, %%eax\n syscall\n decl %%r8d\n jnz 1b\n jmp 9f\n"
@@ -81,14 +80,11 @@ __attribute__((target("avx512f"))) static void run(int mode, uint8_t out[3][64],
 	    "movl $39, %%eax\n syscall\n movq %%rax, %%rdi\n movl $10, %%esi\n movl $62, %%eax\n syscall\n jmp 9f\n"
 	    "3: cmpl $0, %[flag]\n je 3b\n"
 	    "9:\n"
-	    "vmovdqu64 %%zmm0, (%[o0])\n vmovdqu64 %%zmm16, (%[o1])\n vmovdqu64 %%zmm31, (%[o2])\n"
+	    "vmovdqu64 %%zmm0, (%[o])\n vmovdqu64 %%zmm16, 64(%[o])\n vmovdqu64 %%zmm31, 128(%[o])\n"
 	    "kmovw %%k1, %[ko1]\n kmovw %%k7, %[ko7]\n"
-	    : [ko1] "=&r"(ko1), [ko7] "=&r"(ko7)
-	    : [p0] "r"(pat[0]), [p1] "r"(pat[1]), [p2] "r"(pat[2]), [k1] "r"((uint32_t)k1), [k7] "r"((uint32_t)k7), [mode] "m"(mode),
-	      [flag] "m"(sigflag), [o0] "r"(out[0]), [o1] "r"(out[1]), [o2] "r"(out[2])
+	    : [ko1] "=m"(outk[0]), [ko7] "=m"(outk[1])
+	    : [p] "r"(pat), [o] "r"(out), [k1] "m"(kin[0]), [k7] "m"(kin[1]), [mode] "m"(mode), [flag] "m"(sigflag)
 	    : "rax", "rcx", "rdx", "rdi", "rsi", "r8", "r11", "zmm0", "zmm16", "zmm31", "k1", "k7", "memory", "cc");
-	outk[0] = (uint16_t)ko1;
-	outk[1] = (uint16_t)ko7;
 }
 
 static int state(void) {
