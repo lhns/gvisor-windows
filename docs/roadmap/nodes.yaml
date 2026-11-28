@@ -3050,22 +3050,41 @@
 - outcome: unrated
   verdict_quote: ''
   headline: ''
-  depends_on: *id030
-  replaced_by: *id031
+  depends_on: []
+  replaced_by: []
   start: '2026-11-28'
-  end: ''
-  folded: *id032
+  end: '2026-11-28'
+  folded: []
   overview: false
   lane: windows-ci
   id: platform-windows-engine-memory
   title: Engine memory on Windows
   track: platform
   kind: defect
-  state: next
+  state: done
   evidence:
   - docs/results/1r-platform-speed.md
-  plain: The Podman engine sandbox takes about 1.4 GB at start on Windows against about 0.4 to 0.5 GB on Linux; nobody has broken down where it goes.
-  notes: 'Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained.'
+  - docs/results/1v-engine-memory.md
+  plain: The 1.4 GB the Podman engine took at start on Windows was free Go heap left by decoding program text for patching; the engine now takes 0.2 to 0.5 GB at start and about 0.45 GB idle.
+  notes: 'Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. Measured with runsc memdump (RUNSC_MEM_DUMP=1) in windows-profile jobs=engine-memory, runs 46194970188 (before) and 46196107944 (after): started 1431 -> 204 MB, idle 865 -> 429 MB, peak 1456 -> 772 MB working set. Open: the decode peak (streaming decoder drafted in 1v), heap kept after pulls until the Go scavenger returns it, memdump -free hangs with a folder root and the memory overlay.'
+- id: platform-windows-streaming-text-decode
+  title: Decode text without a full list
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  evidence: []
+  plain: Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB.
+  notes: 'Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''

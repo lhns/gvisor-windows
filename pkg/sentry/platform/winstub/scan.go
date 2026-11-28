@@ -192,11 +192,19 @@ func decodeAll(code []byte) []ins {
 		go func(w int) {
 			defer wg.Done()
 			lo, hi := w*cs, min((w+1)*cs, len(code))
-			parts[w] = decodeRange(code, lo, hi, make([]ins, 0, cs/4))
+			parts[w] = decodeRange(code, lo, hi, make([]ins, 0, cs/3))
 		}(w)
 	}
 	wg.Wait()
-	list := parts[0]
+	// The joined list is allocated once: growing it by append copied it several
+	// times, most of the Sentry's heap peak at the engine's first execs
+	// (docs/results/1v-engine-memory.md).
+	total := 0
+	for _, p := range parts {
+		total += len(p)
+	}
+	list := append(make([]ins, 0, total+64), parts[0]...)
+	parts[0] = nil
 	pos := 0
 	if n := len(list); n > 0 {
 		pos = list[n-1].off + list[n-1].n
@@ -210,6 +218,7 @@ func decodeAll(code []byte) []ins {
 				list = append(list, part[i:]...)
 				last := part[len(part)-1]
 				pos = last.off + last.n
+				parts[w] = nil
 				break
 			}
 			one := decodeRange(code, pos, pos+1, nil)

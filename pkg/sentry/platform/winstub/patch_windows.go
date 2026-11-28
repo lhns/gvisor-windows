@@ -20,7 +20,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/maphash"
+	"runtime/debug"
 	"sync"
+	"time"
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -114,6 +116,9 @@ func (c *scanCache) scan(code []byte, from int, wantFS bool) *scanResult {
 	}
 	c.mu.Unlock()
 	r := scanText(code, from, wantFS)
+	if len(code) >= releaseAfterScan {
+		releaseHeapSoon()
+	}
 	e := &scanEntry{code: append([]byte(nil), code...), from: from, wantFS: wantFS, r: r}
 	c.mu.Lock()
 	if c.bytes+len(code) > scanCacheBytes {
@@ -123,6 +128,33 @@ func (c *scanCache) scan(code []byte, from int, wantFS bool) *scanResult {
 	c.bytes += len(code)
 	c.mu.Unlock()
 	return r
+}
+
+// Decoding text allocates about 40 bytes per byte of code, all garbage once the
+// scan is done; the Go runtime keeps the freed heap for minutes (the engine's
+// first execs left about 1.2 GB of it, docs/results/1v-engine-memory.md). A scan
+// of at least releaseAfterScan bytes returns the free heap to Windows a second
+// later, at most once per second.
+const releaseAfterScan = 1 << 20
+
+var heapRelease struct {
+	mu      sync.Mutex
+	pending bool
+}
+
+func releaseHeapSoon() {
+	heapRelease.mu.Lock()
+	defer heapRelease.mu.Unlock()
+	if heapRelease.pending {
+		return
+	}
+	heapRelease.pending = true
+	time.AfterFunc(time.Second, func() {
+		heapRelease.mu.Lock()
+		heapRelease.pending = false
+		heapRelease.mu.Unlock()
+		debug.FreeOSMemory()
+	})
 }
 
 // siteInfo remembers a patched `mov $imm,%eax; syscall` site so that scanning the

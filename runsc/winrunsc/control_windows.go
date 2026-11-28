@@ -34,6 +34,8 @@ type request struct {
 	Cwd    string   `json:"cwd,omitempty"`
 	UID    uint32   `json:"uid,omitempty"`
 	GID    uint32   `json:"gid,omitempty"`
+	Path   string   `json:"path,omitempty"` // memdump: output prefix
+	Free   bool     `json:"free,omitempty"` // memdump: FreeOSMemory after the dump
 }
 
 type response struct {
@@ -411,7 +413,7 @@ var _ = config.NetworkNone
 
 // serveRunControl serves the control pipe for a container started with `run`,
 // so `runsc kill <id> TERM` can reach its init process (a graceful stop of an
-// engine started by a script). Only state and kill are answered.
+// engine started by a script). Only state, kill and memdump are answered.
 func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	sd, err := securityDescriptor()
 	if err != nil {
@@ -443,8 +445,14 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 						return
 					}
 					_ = enc.Encode(&response{OK: true})
+				case "memdump":
+					if err := writeMemDump(l, req.Path, req.Free); err != nil {
+						_ = enc.Encode(&response{Err: err.Error()})
+						return
+					}
+					_ = enc.Encode(&response{OK: true})
 				default:
-					_ = enc.Encode(&response{Err: "run supports only state and kill"})
+					_ = enc.Encode(&response{Err: "run supports only state, kill and memdump"})
 				}
 			}()
 		}
