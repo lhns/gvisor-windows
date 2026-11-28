@@ -2242,7 +2242,7 @@
   folded:
   - 'Background spare stubs gave no gain: process creation is not the dominant fork+exec cost (2026-11-27, commit 1dab61a25)'
   - 'Profile: 100 fork+exec take 2.49 s, 1.33 s with two spare address spaces; 87% of CPU time waits in the debug loop, about 30 access-violation events per exec (2026-11-27, commit a147990f1)'
-  overview: false
+  overview: true
   plain: Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further.
   notes: 'Done: 100 fork+exec take 0.36-0.57 s in all three modes (was 2.07/3.34/3.56 s): eager mapping at fork, exec and brk, a patched-text cache, recycled stub processes and reused stub threads (ADR
     0022).'
@@ -2965,24 +2965,24 @@
   - docs/results/1t-pie-cache.md
   plain: The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave).
   notes: 'The test was racy: the guest root had no /dev, so the background job failed to open /dev/null before the kill; 30 of 30 in every mode after the fix.'
-- verdict_quote: feasible with 1 known fix (host networking works today, 9 of 10 steps pass)
+- verdict_quote: feasible, with the strict bar met
   headline: ''
   depends_on: &id027 []
   replaced_by: &id028 []
   start: '2026-11-28'
   end: '2026-11-28'
   folded: &id029 []
-  overview: false
+  overview: true
   lane: linux-ci
   id: research-linux-rootless-podman
   title: Podman on Linux without root
   track: research
   kind: experiment
   state: done
-  outcome: mixed
+  outcome: successful
   evidence:
   - docs/results/0e-linux-rootless.md
-  plain: This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker; 9 of 10 steps pass with host networking.
+  plain: This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT.
   notes: Spike for a Linux bundle in lhns/podman-portable.
 - verdict_quote: ''
   headline: ''
@@ -3028,3 +3028,80 @@
     fall back to the slow debugger path.
   notes: 'Fixed: address spaces and cached states hold their veneers until release; idle veneers are reused when the area is full (ADR 0025). 1000 dynamic execs in one sandbox: 0 area-full fallbacks (was
     980).'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: &id030 []
+  replaced_by: &id031 []
+  start: '2026-11-28'
+  end: '2026-11-28'
+  folded: &id032 []
+  overview: true
+  lane: none
+  id: workloads-portable-bundle
+  title: One download with Podman inside
+  track: workloads
+  kind: feature
+  state: done
+  evidence:
+  - docs/adr/0023-podman-bundle-in-its-own-repo.md
+  plain: lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux.
+  notes: 'Its own repo (ADR 0023). Open there: one file per platform on the release page (the unversioned copies duplicate the versioned ones, and the latest link 404s while releases are pre-releases);
+    rewrite modes not run in its CI since the clients were embedded; Linux shown only on ubuntu-latest.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: *id030
+  replaced_by: *id031
+  start: '2026-11-28'
+  end: ''
+  folded: *id032
+  overview: false
+  lane: windows-ci
+  id: platform-windows-engine-memory
+  title: Engine memory on Windows
+  track: platform
+  kind: defect
+  state: next
+  evidence:
+  - docs/results/1r-platform-speed.md
+  plain: The Podman engine sandbox takes about 1.4 GB at start on Windows against about 0.4 to 0.5 GB on Linux; nobody has broken down where it goes.
+  notes: 'Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: *id030
+  replaced_by: *id031
+  start: '2026-11-28'
+  end: ''
+  folded: *id032
+  overview: false
+  lane: windows-ci
+  id: ops-perf-baseline-table
+  title: Speed table against Linux and native
+  track: ops
+  kind: tooling
+  state: next
+  evidence:
+  - docs/results/6-ci.md
+  plain: There is no current table comparing fork+exec, file and network speed on Windows with gVisor on Linux and with native Linux.
+  notes: 'Done when: one results page has the table from a current CI run.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: *id030
+  replaced_by: *id031
+  start: '2026-11-28'
+  end: ''
+  folded: *id032
+  overview: false
+  lane: windows-ci
+  id: platform-avx512-default-check
+  title: Is AVX-512 still hidden
+  track: platform
+  kind: defect
+  state: next
+  evidence:
+  - docs/results/1m-platform-repair.md
+  plain: AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more.
+  notes: 'Fixed when: the default is checked, guests get AVX-512 where the CPU has it, and the stale variable is gone from the scripts.'

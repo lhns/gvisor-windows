@@ -116,8 +116,11 @@ flowchart TB
         runsc_container_on_windows["runsc · ✔ Run a<br/>container with runsc"]
         platform_busybox_on_windows["platform · ✔ Run<br/>busybox under the<br/>Sentry"]
         sentry_profile_small_file_path[/"sentry · ✔ Profile the<br/>slow file and exec<br/>path"/]
+        platform_recycle_stubs["platform · ✔ Reuse<br/>stub processes across<br/>exec"]
         workloads_podman_on_windows[/"workloads · ✔ Podman<br/>passes on Windows"/]
         workloads_podman_without_fsgsbase["workloads · ✔ Podman<br/>on CPUs without<br/>FSGSBASE"]
+        research_linux_rootless_podman[/"research · ✔ Podman on<br/>Linux without root"/]
+        workloads_portable_bundle["workloads · ✔ One<br/>download with Podman<br/>inside"]
     end
     research_gvisor_base ~~~ workloads_podman_on_gvisor_linux
     ops_name_and_fork ~~~ platform_tls_register
@@ -135,10 +138,11 @@ flowchart TB
     platform_static_guest_from_memory ~~~ runsc_container_on_windows
     platform_static_guest_from_memory ~~~ platform_busybox_on_windows
     platform_fast_process_start ~~~ sentry_profile_small_file_path
-    runsc_container_on_windows ~~~ workloads_podman_on_windows
+    runsc_container_on_windows ~~~ platform_recycle_stubs
     platform_busybox_on_windows ~~~ workloads_podman_on_windows
     sentry_profile_small_file_path ~~~ workloads_podman_without_fsgsbase
-    workloads_podman_on_windows ~~~ workloads_podman_without_fsgsbase
+    platform_recycle_stubs ~~~ research_linux_rootless_podman
+    workloads_podman_on_windows ~~~ workloads_portable_bundle
     research_gvisor_base --> platform_tls_register
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register --> ops_phase0_go_no_go
@@ -148,7 +152,7 @@ flowchart TB
     runsc_container_on_windows --> workloads_podman_on_windows
     net_bridge_networking --> workloads_podman_on_windows
     workloads_podman_on_windows --> workloads_podman_without_fsgsbase
-    linkStyle 21 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 22 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -163,11 +167,11 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class research_gvisor_base unrated
+    class research_gvisor_base,workloads_portable_bundle unrated
     class ops_name_and_fork,fs_compat_layer_not_boundary,ops_phase0_go_no_go decided
     class workloads_podman_on_gvisor_linux,platform_tls_register,sentry_profile_small_file_path mixed
-    class workloads_podman_on_windows,runsc_container_on_windows,platform_winstub,platform_busybox_on_windows,fs_windows_directfs,net_netstack_windows_link,platform_static_guest_from_memory,net_bridge_networking,platform_veh_on_guest_stack_unsafe,workloads_podman_without_fsgsbase succ
-    class platform_fast_process_start vsucc
+    class workloads_podman_on_windows,runsc_container_on_windows,platform_winstub,platform_busybox_on_windows,fs_windows_directfs,net_netstack_windows_link,platform_static_guest_from_memory,net_bridge_networking,platform_veh_on_guest_stack_unsafe,workloads_podman_without_fsgsbase,research_linux_rootless_podman succ
+    class platform_fast_process_start,platform_recycle_stubs vsucc
 ```
 <!-- END GENERATED: overview -->
 
@@ -186,6 +190,9 @@ flowchart TB
 | Exceptions overwrite guest stacks | ✔ fixed | Windows writes about 3 KB of exception data below the faulting thread stack pointer, so in-process handlers can corrupt Linux code; faults must go to the Sentry as debugger instead. |
 | Binary translation as a fallback | ⏸ parked | Translate guest code (as the owner's v3compat does with DynamoRIO on Linux) only if debugger faults or unpatchable syscalls prove too slow, or to support CPUs without FSGSBASE. |
 | Start guest processes fast | ✔ done · very-successful | A guest process takes 280-560 ms to start through the Sentry, against 18 ms for a bare stub; profile the gap and keep a pool of ready stubs. |
+| Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
+| Engine memory on Windows | ⚠ open | The Podman engine sandbox takes about 1.4 GB at start on Windows against about 0.4 to 0.5 GB on Linux; nobody has broken down where it goes. |
+| Is AVX-512 still hidden | ⚠ open | AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -196,16 +203,23 @@ flowchart TB
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
+| One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. |
 | Pick gVisor as the base | ✔ done · unrated | Of all ways to run Linux code on Windows without admin, gVisor's user-space Linux kernel is the only one that already runs containers. |
+| Podman on Linux without root | ✔ done · successful | This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT. |
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
+| Speed table against Linux and native | ○ next | There is no current table comparing fork+exec, file and network speed on Windows with gVisor on Linux and with native Linux. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
 
 <!-- BEGIN GENERATED: ready-now -->
-_None._
+**windows-ci**
+
+- `platform-windows-engine-memory`: Engine memory on Windows
+- `ops-perf-baseline-table`: Speed table against Linux and native
+- `platform-avx512-default-check`: Is AVX-512 still hidden
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -237,7 +251,7 @@ Generated on 2026-11-28.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Nov 2026</b>: 130 done, 7 abandoned</summary>
+<details><summary><b>Nov 2026</b>: 131 done, 7 abandoned</summary>
 
 - `fs-attribute-cache`: Faster stat walks on host folders (✔ done · mixed). A git-status-like walk of 20000 files takes 1.2-2.4 s through the host folder; an attribute cache fed by the change watcher would bring stat near native.
   - Cold stat walk on a fresh mount is still about 4x native, 99-105 us per file (2026-11-26)
@@ -423,11 +437,12 @@ Generated on 2026-11-28.
 - `ops-podman-on-the-dev-vm`: Podman on the development VM (✔ done · successful). Podman has passed in rewrite-fxsave mode only on CI runners that force it; on the development VM (no FSGSBASE, XSAVE or AVX) only runsc bundles ran, because the engine opens a network listener.
 - `platform-shared-veneers-fill`: Shared veneer area fills up (✔ fixed). Shared veneers (where a syscall returns into) are allocated per site address and never freed; after about 500 dynamic execs at new addresses in one sandbox the 224 KiB area is full and those sites fall back to the slow debugger path.
 - `platform-text-cache-pie`: Patched-text cache for PIE programs (✔ fixed). The patched-text cache is keyed by address, so PIE and dynamically linked programs loaded at random addresses miss it; the 4 to 6 times fork+exec gain was measured with static busybox.
-- `research-linux-rootless-podman`: Podman on Linux without root (✔ done · mixed). This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker; 9 of 10 steps pass with host networking.
+- `research-linux-rootless-podman`: Podman on Linux without root (✔ done · successful). This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT.
 - `sentry-epoll-timeout-overshoot`: Rare long epoll timeout overshoot (✔ fixed). A 30 ms timer signal meant to interrupt epoll_wait took 212 ms once in about 12 leg runs (rewrite-fxsave); the clocks test now retries, so CI would hide a repeat.
 - `sentry-host-io-under-locks`: Host writes that block for seconds (✔ fixed). A WriteFile to the debug log blocked for seconds on CI runners, mostly at the first boot; any other host I/O done while holding a Sentry lock would stall the guest the same way.
 - `sentry-sh-wait-status-flake`: Flaky shell wait status test (✔ fixed). The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave).
 - `workloads-podman-client-on-pipe`: Podman client over the named pipe (✔ fixed). The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe.
+- `workloads-portable-bundle`: One download with Podman inside (✔ done · unrated). lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux.
 
 </details>
 <!-- END GENERATED: done-by-month -->
@@ -438,11 +453,11 @@ Generated on 2026-11-28.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 46 nodes (42 done, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 48 nodes (42 done, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 18 nodes (16 done, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 23 nodes (23 done)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
-- [workloads - workloads](roadmap/tracks/workloads.md): 23 nodes (23 done)
+- [workloads - workloads](roadmap/tracks/workloads.md): 24 nodes (24 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 13 nodes (12 done, 1 next)
+- [ops - operations](roadmap/tracks/ops.md): 14 nodes (12 done, 2 next)
 <!-- END GENERATED: tracks -->

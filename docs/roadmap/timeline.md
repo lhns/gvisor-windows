@@ -62,6 +62,8 @@ gantt
     Fault reported under a patch jump :platform_fault_under_fs_jump, 2026-11-27, 2026-11-27
     Patched-text cache for PIE programs :platform_text_cache_pie, 2026-11-28, 2026-11-28
     Shared veneer area fills up :platform_shared_veneers_fill, 2026-11-28, 2026-11-28
+    Engine memory on Windows :platform_windows_engine_memory, 2026-11-28, 2026-11-28
+    Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-28
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -134,6 +136,7 @@ gantt
     Rare permission error opening the null… :workloads_dev_null_eacces, 2026-11-27, 2026-11-27
     Podman on CPUs without FSGSBASE :workloads_podman_without_fsgsbase, 2026-11-27, 2026-11-27
     Podman client over the named pipe :workloads_podman_client_on_pipe, 2026-11-28, 2026-11-28
+    One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26
@@ -157,6 +160,7 @@ gantt
     Portable zip, no installer :ops_portable_packaging, 2026-11-27, 2026-11-27
     Build once, run suites on demand :ops_ci_build_once, 2026-11-27, 2026-11-27
     Podman on the development VM :ops_podman_on_the_dev_vm, 2026-11-27, 2026-11-28
+    Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-28
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
