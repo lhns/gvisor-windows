@@ -28,7 +28,7 @@ function Point([string]$name, [switch]$Free) {
     $Variant, $name, [int]($r.WorkingSet64 / 1MB), [int]($r.PrivateMemorySize64 / 1MB), [int]($r.PeakWorkingSet64 / 1MB), $stubs.Count, [int]($sws / 1MB), [int]($spriv / 1MB), (SysCommitMB), $script:base, $others)
   $a = @('memdump'); if ($Free) { $a += '-free' }
   $d = Start-Process -FilePath $runsc -ArgumentList ($a + @('podman-ci', "$Out\$Variant-$name")) -NoNewWindow -PassThru
-  if (-not $d.WaitForExit(90000)) { Write-Host "memdump $name: no answer in 90 s"; $d.Kill() }
+  if (-not $d.WaitForExit(90000)) { Write-Host "memdump ${name}: no answer in 90 s"; $d.Kill() }
   Get-Content "$Out\$Variant-$name.txt" -ErrorAction SilentlyContinue | ForEach-Object { "  $_" } | Write-Host
 }
 
