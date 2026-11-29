@@ -15,3 +15,6 @@ fs=$(command -v pg_test_fsync || ls /usr/lib/postgresql/*/bin/pg_test_fsync 2>/d
 if [ -n "$fs" ]; then
   if pg "$fs" -s 2 -f /pgdata/fsync.tmp >/tmp/o.fsync 2>&1; then awk '/ops\/sec/ && ($1=="fdatasync"||$1=="fsync"||$1=="open_datasync"||$1=="open_sync") && !seen[$1]++ { print "RESULT fsync_" $1 " " $2 }' /tmp/o.fsync; else echo "RESULT fsync_fdatasync fail"; tail -n 5 /tmp/o.fsync >&2; fi
 else echo "DIAG pg_test_fsync not in the image"; fi
+# 200 writes of 8 KiB, each durable (O_DSYNC), on the volume: seconds for 200, so ms per op is 5 x the value
+timeit dd_dsync_200 dd if=/dev/zero of=/pgdata/dd.tmp bs=8k count=200 oflag=dsync
+rm -f /pgdata/dd.tmp

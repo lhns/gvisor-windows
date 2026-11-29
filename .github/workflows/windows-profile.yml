@@ -576,7 +576,7 @@ jobs:
     needs: speed-image
     if: contains(format(',{0},', inputs.jobs), ',appspeed,')
     runs-on: windows-latest
-    timeout-minutes: 340
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/podman-image
@@ -594,7 +594,7 @@ jobs:
           gh release download v0.3.0 -R lhns/gvisor-windows -p runsc-windows-amd64.exe -D C:\ci\v030
           Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
           icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
-          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-windows.txt
+          $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Apps, per mode (standard user)
         shell: pwsh
@@ -605,7 +605,7 @@ jobs:
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$r[0],'-Label',$r[1],'-Out','C:\ci\out' `
-              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 4500
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 5400
           }
       - uses: actions/upload-artifact@v4
         if: always()

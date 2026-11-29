@@ -3338,3 +3338,23 @@
   overview: false
   plain: 'Five real applications through the Podman engine: on Windows postgres is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync is the cost), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times; javac hangs in native mode and java dies in rewrite mode.'
   notes: 'Measured in run 46265850074 (windows-profile jobs=appspeed, median of 3, v0.3.0 runsc as the before column, which shows no measurable difference to this branch on these workloads). Windows runner AMD EPYC 7763, Linux runner Intel Xeon 6975P-C, so cross-OS ratios are rough. Java: javac killed after 180 s in native and v0.3.0, undefined symbol freastrcmp in libjli.so in both rewrite modes (platform defect, not fixed here).'
+- id: ops-stage2-first-measure
+  title: Stage 2 first speed measurement
+  track: ops
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/2y-stage2-first.md
+  verdict_quote: 'against Linux runsc, pgbench -S and synchronous_commit=off meet the provisional thresholds in all three modes (at least 200 % of runsc), the container fsync is about 2x a Windows flush, TPC-B with commit syncs is 22 %, and Java is 10 to 114 times slower.'
+  headline: ''
+  depends_on:
+  - ops-app-speed-table
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-11-29'
+  end: '2026-11-29'
+  folded: []
+  overview: false
+  plain: 'First Stage 2 numbers against Linux runsc: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.'
+  notes: 'Run 46282322727 (windows-profile jobs=appspeed, commit 8724907f6), Windows AMD EPYC 9V45 and Linux Xeon 8370C, both 4 CPUs; CPU-loop ratio beside every factor. The v0.3.0 column did not finish its Java step. Thresholds for Java and postgres start are for the owner to set.'

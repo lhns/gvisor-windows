@@ -4,3 +4,4 @@ java docker.io/library/eclipse-temurin:21-jdk
 node docker.io/library/node:22-alpine
 python docker.io/library/python:3.12-slim
 redis docker.io/library/redis:7
+cpu docker.io/library/python:3.12-slim
