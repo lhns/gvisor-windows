@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -92,147 +93,14 @@ type scanResult struct {
 	// range (nil if the range was not decoded): a point where the next range's
 	// decoding can begin on a real instruction boundary.
 	tailB []int
+	// end15: where the last instruction that ends at least 15 bytes before the
+	// end of the range ends (from if there is none): splitFSAt decodes from there.
+	end15 int
 }
 
 // ---- decoding ------------------------------------------------------------------
 
 var errTruncated = errors.New("truncated instruction")
-
-// decodeRange decodes code linearly from from to end (instructions that start
-// before end), skipping bytes that do not decode.
-func decodeRange(code []byte, from, end int, list []ins) []ins {
-	for from < end {
-		var done bool
-		list, from, done = decodeRangeSafe(code, from, end, list)
-		if !done {
-			from++ // the decoder panicked here (a truncated instruction at the end of the range)
-		}
-	}
-	return list
-}
-
-// decodeRangeSafe is decodeRange up to a panic of the decoder; it returns the
-// offset of the instruction being decoded and false in that case.
-func decodeRangeSafe(code []byte, from, end int, list []ins) (res []ins, at int, done bool) {
-	off := from
-	defer func() {
-		if r := recover(); r != nil {
-			res, at, done = list, off, false
-		}
-	}()
-	for off < end {
-		// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
-		// instructions of other lengths
-		if n := cetLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
-			list = append(list, ins{off: off, n: n, op: x86asm.NOP, cls: clsOK})
-			off += n
-			continue
-		}
-		inst, err := x86asm.Decode(code[off:], 64)
-		if err == nil && off+inst.Len > len(code) {
-			err = errTruncated // (a truncated instruction at the end of the range)
-		}
-		if err != nil || inst.Len == 0 {
-			// The decoder knows no BMI/VEX instruction of this kind, but an %fs
-			// access needs a patch whatever it is.
-			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
-				continue
-			}
-			// Instructions it does not know (BMI, mask registers, CET) have a length
-			// that follows from the encoding; skipping bytes instead would read the
-			// middle of them as other instructions and swallow the next ones.
-			if n, ripRel := unknownLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
-				x := ins{off: off, n: n, cls: clsOK}
-				if ripRel {
-					x.cls = clsNever
-				}
-				list = append(list, x)
-				off += n
-				continue
-			}
-			off++
-			continue
-		}
-		x := ins{off: off, n: inst.Len, op: inst.Op}
-		classify(inst, code[off:off+inst.Len], &x)
-		if x.cls != clsFS && x.cls != clsFSBad {
-			// (an %fs-prefixed VEX instruction the decoder reads as something else)
-			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
-				continue
-			}
-		}
-		if rel, ok := inst.Args[0].(x86asm.Rel); ok {
-			x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
-		}
-		list = append(list, x)
-		off += inst.Len
-	}
-	return list, off, true
-}
-
-// decodeAll is the linear sweep over the whole range, split over several
-// goroutines: every chunk after the first is decoded from its start, which is
-// usually not an instruction boundary; the results are joined where a later
-// chunk's decoding agrees with the true stream (it almost always does within a few
-// instructions), and the stream is decoded serially until then.
-func decodeAll(code []byte) []ins {
-	const minChunk = 128 << 10
-	workers := min(runtime.GOMAXPROCS(0), len(code)/minChunk)
-	if workers < 2 {
-		return decodeRange(code, 0, len(code), make([]ins, 0, len(code)/4))
-	}
-	cs := (len(code) + workers - 1) / workers
-	parts := make([][]ins, workers)
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			lo, hi := w*cs, min((w+1)*cs, len(code))
-			parts[w] = decodeRange(code, lo, hi, make([]ins, 0, cs/3))
-		}(w)
-	}
-	wg.Wait()
-	// The joined list is allocated once: growing it by append copied it several
-	// times, most of the Sentry's heap peak at the engine's first execs
-	// (docs/results/1v-engine-memory.md).
-	total := 0
-	for _, p := range parts {
-		total += len(p)
-	}
-	list := append(make([]ins, 0, total+64), parts[0]...)
-	parts[0] = nil
-	pos := 0
-	if n := len(list); n > 0 {
-		pos = list[n-1].off + list[n-1].n
-	}
-	for w := 1; w < workers; w++ {
-		end := min((w+1)*cs, len(code))
-		part := parts[w]
-		for pos < end {
-			i := sort.Search(len(part), func(i int) bool { return part[i].off >= pos })
-			if i < len(part) && part[i].off == pos {
-				list = append(list, part[i:]...)
-				last := part[len(part)-1]
-				pos = last.off + last.n
-				parts[w] = nil
-				break
-			}
-			one := decodeRange(code, pos, pos+1, nil)
-			if len(one) == 0 {
-				pos++
-				continue
-			}
-			list = append(list, one[0])
-			pos += one[0].n
-		}
-	}
-	return list
-}
 
 // classify sets the class of a decoded instruction (b holds its bytes).
 func classify(in x86asm.Inst, b []byte, x *ins) {
@@ -1128,8 +996,241 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 
 // ---- scanning -------------------------------------------------------------------
 
-// scanText finds every syscall instruction in code and its surroundings, and,
-// with wantFS, every %fs instruction.
+// The sweep (ADR 0027) decodes the text once, in chunks on several goroutines,
+// and keeps only what the patcher needs: the sites with their windows and a
+// bitmap of branch targets. A chunk after the first starts decoding at its first
+// byte, usually inside an instruction; its decoding meets the true stream within
+// a few instructions. So a chunk emits sites and targets only from its
+// scanHead-th instruction on and keeps the instructions before (head); the join
+// decodes serially from where the previous chunk ended until it meets the head,
+// and runs that stretch through a sink of its own. A chunk that does not meet
+// its head in time sends the whole text through the serial sweep.
+var (
+	scanMinChunk = 128 << 10
+	scanHead     = 64
+)
+
+// step decodes the instruction at off and returns it (ok) and where decoding
+// continues: after it, or one byte on where nothing decodes.
+func step(code []byte, off int) (x ins, next int, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			x, next, ok = ins{}, off+1, false // (the decoder panicked: a truncated instruction at the end)
+		}
+	}()
+	// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
+	// instructions of other lengths
+	if n := cetLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
+		return ins{off: off, n: n, op: x86asm.NOP, cls: clsOK}, off + n, true
+	}
+	inst, err := x86asm.Decode(code[off:], 64)
+	if err == nil && off+inst.Len > len(code) {
+		err = errTruncated // (a truncated instruction at the end of the range)
+	}
+	if err != nil || inst.Len == 0 {
+		// The decoder knows no BMI/VEX instruction of this kind, but an %fs
+		// access needs a patch whatever it is.
+		if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
+			return ins{off: off, n: n, cls: clsFS}, off + n, true
+		}
+		// Instructions it does not know (BMI, mask registers, CET) have a length
+		// that follows from the encoding; skipping bytes instead would read the
+		// middle of them as other instructions and swallow the next ones.
+		if n, ripRel := unknownLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
+			x := ins{off: off, n: n, cls: clsOK}
+			if ripRel {
+				x.cls = clsNever
+			}
+			return x, off + n, true
+		}
+		return ins{}, off + 1, false
+	}
+	x = ins{off: off, n: inst.Len, op: inst.Op}
+	classify(inst, code[off:off+inst.Len], &x)
+	if x.cls != clsFS && x.cls != clsFSBad {
+		// (an %fs-prefixed VEX instruction the decoder reads as something else)
+		if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
+			return ins{off: off, n: n, cls: clsFS}, off + n, true
+		}
+	}
+	if rel, ok := inst.Args[0].(x86asm.Rel); ok {
+		x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
+	}
+	return x, off + inst.Len, true
+}
+
+// decodeRange decodes code linearly from from to end (instructions that start
+// before end), skipping bytes that do not decode.
+func decodeRange(code []byte, from, end int, list []ins) []ins {
+	for off := from; off < end; {
+		x, next, ok := step(code, off)
+		if ok {
+			list = append(list, x)
+		}
+		off = next
+	}
+	return list
+}
+
+// sink takes the instructions of one stretch of the stream in order. Those fed
+// with emit set it owns: it sets their branch targets in the bitmap and makes
+// scan sites of them (their windows may reach into the instructions around).
+type sink struct {
+	code   []byte
+	wantFS bool
+	tgt    []uint64 // shared by the sinks of a sweep (atomic)
+	ring   [7]ins
+	emits  [7]bool
+	n      int
+	sites  []scanSite
+	// Of the emitted instructions: the last ones (context for the next stretch),
+	// the starts in the last 64 bytes, the last end at most 15 bytes before the end.
+	last  []ins
+	tailB []int
+	end15 int
+}
+
+func (k *sink) mark(a int) {
+	atomic.OrUint64(&k.tgt[a/64], 1<<(a%64))
+}
+
+func (k *sink) feed(x ins, emit bool) {
+	i := k.n
+	k.ring[i%7], k.emits[i%7] = x, emit
+	k.n++
+	if emit {
+		if x.hasTgt && x.tgt >= 0 && x.tgt < len(k.code) {
+			k.mark(x.tgt)
+		}
+		// The instruction after padding, a return or an unconditional jump is probably the
+		// entry of a function that other ranges call (Debian's __read_nocancel begins after
+		// 10 bytes of nop padding; a window across the padding made the call land in the
+		// jump's filler and skip the syscall). Only branches inside the range are seen
+		// above, so these count as targets too.
+		if i > 0 {
+			switch p := k.ring[(i-1)%7]; p.op {
+			case x86asm.NOP, x86asm.RET, x86asm.JMP, x86asm.LRET, x86asm.IRET:
+				if p.off+p.n == x.off && x.off < len(k.code) {
+					k.mark(x.off)
+				}
+			}
+		}
+		if len(k.last) == 3 {
+			copy(k.last, k.last[1:])
+			k.last = k.last[:2]
+		}
+		k.last = append(k.last, x)
+		if x.off >= len(k.code)-64 {
+			k.tailB = append(k.tailB, x.off)
+		}
+		if e := x.off + x.n; e <= len(k.code)-15 {
+			k.end15 = max(k.end15, e)
+		}
+	}
+	if c := i - 3; c >= 0 {
+		k.site(c, i)
+	}
+}
+
+// flush makes the sites of the last instructions fed, whose windows end early.
+func (k *sink) flush() {
+	for c := max(0, k.n-3); c < k.n; c++ {
+		k.site(c, k.n-1)
+	}
+}
+
+// site makes the scan site of instruction c if it is one and emitted; its window
+// reaches up to instruction hi.
+func (k *sink) site(c, hi int) {
+	x := &k.ring[c%7]
+	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS && (x.cls == clsFS || x.cls == clsFSBad)) {
+		return
+	}
+	lo := max(0, c-3)
+	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
+	for j := lo; j <= hi; j++ {
+		site.win[j-lo] = k.ring[j%7]
+	}
+	if site.fs {
+		siteEffects(k.code, site.win[:site.n])
+	}
+	k.sites = append(k.sites, site)
+}
+
+// chunkScan is what the sweep of one chunk [lo,hi) leaves.
+type chunkScan struct {
+	sink
+	head    []ins // the first scanHead+3 instructions (chunks after the first)
+	enough  bool  // it decoded that many before hi
+	lastEnd int   // where its last emitted instruction ends (-1: none)
+}
+
+// sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
+// the sites at its end), emitting from instruction emitFrom on.
+func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int) *chunkScan {
+	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
+	after := 0
+	for off := lo; off < len(code) && after < 3; {
+		x, next, ok := step(code, off)
+		off = next
+		if !ok {
+			continue
+		}
+		if x.off >= hi {
+			after++
+			c.feed(x, false)
+			continue
+		}
+		i := c.n
+		if emitFrom > 0 && i < emitFrom+3 {
+			c.head = append(c.head, x)
+		}
+		c.feed(x, i >= emitFrom)
+		if i >= emitFrom {
+			c.lastEnd = x.off + x.n
+		}
+	}
+	c.flush()
+	c.enough = emitFrom == 0 || len(c.head) == emitFrom+3 && c.head[emitFrom+2].off < hi
+	return c
+}
+
+// joinChunk decodes serially from where the stream before chunk c ended (prev)
+// until it meets c's head, and makes the sites and targets of that stretch and
+// of the head. false: they did not meet within the head.
+func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sink, bool) {
+	h := scanHead
+	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
+		return nil, false
+	}
+	k := &sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}
+	for _, x := range prev.last {
+		k.feed(x, false)
+	}
+	pos := prev.lastEnd
+	j := 0
+	for {
+		j = sort.Search(len(c.head), func(i int) bool { return c.head[i].off >= pos })
+		if j > h-3 {
+			return nil, false
+		}
+		if c.head[j].off == pos {
+			break
+		}
+		x, next, ok := step(code, pos)
+		pos = next
+		if ok {
+			k.feed(x, true)
+		}
+	}
+	for i := j; i < len(c.head); i++ {
+		k.feed(c.head[i], i < h)
+	}
+	return k, true
+}
+
+// scanText finds every syscall instruction in code (decoded from from on) and
+// its surroundings, and, with wantFS, every %fs instruction.
 func scanText(code []byte, from int, wantFS bool) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
@@ -1138,56 +1239,67 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 		}
 	}
 	if !wantFS && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
+		r.end15 = from
 		return r
 	}
-	list := decodeAll(code[from:])
-	for i := range list {
-		list[i].off += from
-		list[i].tgt += from
+	n := len(code) - from
+	workers := min(runtime.GOMAXPROCS(0), n/scanMinChunk)
+	var sinks []*sink
+	tgt := make([]uint64, (len(code)+63)/64)
+	if workers >= 2 && scanHead >= 3 {
+		cs := (n + workers - 1) / workers
+		chunks := make([]*chunkScan, workers)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(w int) {
+				defer wg.Done()
+				lo, hi := from+w*cs, from+min((w+1)*cs, n)
+				emitFrom := 0
+				if w > 0 {
+					emitFrom = scanHead
+				}
+				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom)
+			}(w)
+		}
+		wg.Wait()
+		sinks = append(sinks, &chunks[0].sink)
+		for w := 1; w < workers && sinks != nil; w++ {
+			k, ok := joinChunk(code, tgt, wantFS, chunks[w-1], chunks[w])
+			if !ok {
+				sinks = nil
+				break
+			}
+			sinks = append(sinks, k, &chunks[w].sink)
+		}
+		if sinks == nil {
+			clear(tgt) // (a chunk that never met the stream marked targets of its own)
+		}
 	}
-	end, lastStart := from, -1
-	if n := len(list); n > 0 {
-		end, lastStart = list[n-1].off+list[n-1].n, list[n-1].off
+	if sinks == nil {
+		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0).sink}
 	}
-	for i := len(list) - 1; i >= 0 && list[i].off >= len(code)-64; i-- {
-		r.tailB = append(r.tailB, list[i].off)
+	r.end15 = from
+	var lastStart, end = -1, from
+	for _, k := range sinks {
+		r.sites = append(r.sites, k.sites...)
+		r.end15 = max(r.end15, k.end15)
+		if m := len(k.last); m > 0 && k.last[m-1].off > lastStart {
+			lastStart, end = k.last[m-1].off, k.last[m-1].off+k.last[m-1].n
+		}
+		for i := len(k.tailB) - 1; i >= 0; i-- {
+			r.tailB = append(r.tailB, k.tailB[i])
+		}
 	}
+	sort.Sort(sort.Reverse(sort.IntSlice(r.tailB)))
 	// (the decoder may or may not report a lone 0x0f as an instruction)
 	r.tail0f = len(code) > 0 && (end == len(code)-1 || lastStart == len(code)-1) && code[len(code)-1] == 0x0F
-	isTgt := make([]uint64, (len(code)+63)/64)
-	for _, x := range list {
-		if x.hasTgt && x.tgt >= 0 && x.tgt < len(code) {
-			isTgt[x.tgt/64] |= 1 << (x.tgt % 64)
+	for i := range r.sites {
+		s := &r.sites[i]
+		for k := 0; k < s.n; k++ {
+			a := s.win[k].off
+			s.tgt[k] = a < len(code) && tgt[a/64]&(1<<(a%64)) != 0
 		}
-	}
-	// The instruction after padding, a return or an unconditional jump is probably the
-	// entry of a function that other ranges call (Debian's __read_nocancel begins after
-	// 10 bytes of nop padding; a window across the padding made the call land in the
-	// jump's filler and skip the syscall). Only branches inside the range are seen
-	// above, so these count as targets too.
-	for i := 1; i < len(list); i++ {
-		switch list[i-1].op {
-		case x86asm.NOP, x86asm.RET, x86asm.JMP, x86asm.LRET, x86asm.IRET:
-			if list[i-1].off+list[i-1].n == list[i].off && list[i].off < len(code) {
-				isTgt[list[i].off/64] |= 1 << (list[i].off % 64)
-			}
-		}
-	}
-	for s, x := range list {
-		isFS := x.cls == clsFS || x.cls == clsFSBad
-		if x.op != x86asm.SYSCALL && !(wantFS && isFS) {
-			continue
-		}
-		lo, hi := max(0, s-3), min(len(list)-1, s+3)
-		site := scanSite{off: x.off, n: hi - lo + 1, s: s - lo, fs: x.op != x86asm.SYSCALL}
-		for k := lo; k <= hi; k++ {
-			site.win[k-lo] = list[k]
-			site.tgt[k-lo] = list[k].off < len(code) && isTgt[list[k].off/64]&(1<<(list[k].off%64)) != 0
-		}
-		if site.fs {
-			siteEffects(code, site.win[:site.n])
-		}
-		r.sites = append(r.sites, site)
 	}
 	return r
 }
@@ -1293,7 +1405,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 		}
 		wins = append(wins, w)
 	}
-	for _, x := range decodeAll(code) {
+	for _, x := range decodeRange(code, 0, len(code), nil) {
 		starts = append(starts, x.off)
 	}
 	return
@@ -1303,7 +1415,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 // those of them that are %fs instructions (the decoder's view, for audits against
 // another disassembler).
 func Decoded(code []byte) (starts, fs []int) {
-	for _, x := range decodeAll(code) {
+	for _, x := range decodeRange(code, 0, len(code), nil) {
 		starts = append(starts, x.off)
 		if x.cls == clsFS || x.cls == clsFSBad {
 			fs = append(fs, x.off)
@@ -1315,17 +1427,10 @@ func Decoded(code []byte) (starts, fs []int) {
 // splitFSAt reports whether the last bytes of code are the start of a
 // %fs-prefixed instruction that continues in the next piece of text, and where it
 // starts (-1 if not). The decoder cannot see such an instruction in either piece.
-// The bytes are decoded again from an instruction boundary, padded with zeros so
-// that the decoder can tell how long the last instruction is.
-func splitFSAt(code []byte, list []ins, from int) int {
-	pos := from
-	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].off+list[i].n <= len(code)-15 {
-			pos = list[i].off + list[i].n
-			break
-		}
-	}
-	pos = max(pos, from)
+// The bytes are decoded again from pos, an instruction boundary at least 15
+// bytes before the end (scanResult.end15), padded with zeros so that the
+// decoder can tell how long the last instruction is.
+func splitFSAt(code []byte, pos int) int {
 	for pos < len(code) {
 		padded := append(append(make([]byte, 0, len(code)-pos+15), code[pos:]...), make([]byte, 15)...)
 		n := 0

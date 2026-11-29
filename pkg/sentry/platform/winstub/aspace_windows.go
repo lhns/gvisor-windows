@@ -954,7 +954,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64) siteStats {
 	// runs it (fsSplit) once the rest is there.
 	stop := len(buf)
 	if as.p.fsRewrite && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
-		if p := splitFSAt(buf, decodeAll(buf[from:]), from); p >= 0 {
+		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
 	}

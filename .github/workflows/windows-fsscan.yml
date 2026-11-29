@@ -64,5 +64,12 @@ jobs:
             echo "=== Fedora (quay.io/podman/stable:v6.2.0)"; ./fsscan fed/*
             for m in 7 5; do ./fsscan -none $m fed/*; done
           } 2>&1 | tee fedora.txt | grep -v '^fed/.* 0x' | head -400
+      - name: Scan tests, the one-pass sweep against the old one on real binaries (ADR 0027)
+        run: |
+          pick() { for f in "$@"; do [ -e "$f" ] && echo "$f"; done; }
+          export WINSTUB_SCAN_BINARIES="$(echo fed/* $(pick /lib/x86_64-linux-gnu/libc.so.6 /usr/bin/busybox /usr/lib/podman/netavark "$(readlink -f /usr/bin/python3)"))"
+          echo "$WINSTUB_SCAN_BINARIES"
+          go test -count=1 -timeout 30m -run 'TestScan|TestSplitFSAt|TestFSVeneer|TestDecode' -v ./pkg/sentry/platform/winstub/ > scantest.txt 2>&1; rc=$?
+          grep -E '^(--- |PASS|FAIL|ok)|SCAN|scandiff' scantest.txt | head -100; exit $rc
       - uses: actions/upload-artifact@v4
-        with: {name: fsscan, path: "fsscan.txt\ntargets.txt\naudit.txt\nfswindows.txt\nfedora.txt"}
+        with: {name: fsscan, path: "fsscan.txt\ntargets.txt\naudit.txt\nfswindows.txt\nfedora.txt\nscantest.txt"}
