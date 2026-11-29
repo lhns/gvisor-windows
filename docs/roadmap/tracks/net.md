@@ -14,13 +14,16 @@ flowchart TB
     net_bridge_networking["✔ Bridge networking<br/>inside gVisor"]
     net_nftables_thread_safety>"✔ Make nftables safe<br/>for concurrent use"]
     net_linux_nat_seccomp>"✔ User-space NAT on<br/>rootless Linux"]
+    net_stale_dnat_after_restart>"✔ Published port dies<br/>after restart"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
     net_netstack_windows_link ~~~ net_nftables_thread_safety
     net_port_forwarding ~~~ net_linux_nat_seccomp
-    net_bridge_networking ~~~ net_linux_nat_seccomp
-    net_nftables_thread_safety ~~~ net_linux_nat_seccomp
+    net_bridge_networking ~~~ net_stale_dnat_after_restart
+    net_nftables_thread_safety ~~~ net_stale_dnat_after_restart
     net_netstack_windows_link --> net_port_forwarding
+    net_port_forwarding --> net_stale_dnat_after_restart
+    net_nftables_thread_safety --> net_stale_dnat_after_restart
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -35,7 +38,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp succ
+    class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart succ
 ```
 <!-- END GENERATED: track-net -->
 
@@ -49,6 +52,7 @@ flowchart TB
 | `net-bridge-networking` | Bridge networking inside gVisor | feature | linux-ci | done | successful | 2026-11-26 | 2026-11-26 | workloads-strict-bar-linux |  |  | all 10 steps on Podman 6.2.0 and 5.7.1 | docs/results/1n-bridge-networking.md |
 | `net-nftables-thread-safety` | Make nftables safe for concurrent use | defect | linux-ci | done | unrated | 2026-11-26 | 2026-11-26 |  |  |  |  | docs/results/1n-bridge-networking.md; docs/results/1n-nftables-safety.md |
 | `net-linux-nat-seccomp` | User-space NAT on rootless Linux | defect | linux-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/0e-linux-rootless.md |
+| `net-stale-dnat-after-restart` | Published port dies after restart | defect | windows-local | done | unrated | 2026-11-29 | 2026-11-29 | net-port-forwarding, net-nftables-thread-safety |  |  |  | docs/results/2v-port-after-restart.md |
 
 ### Details per node
 
@@ -59,6 +63,7 @@ flowchart TB
 | `net-bridge-networking` | Bridge networking inside gVisor | the strict acceptance test (default bridge network, `-p` from the host, compose service-name resolution, cgroupfs manager) passes all 10 steps on Podman 6.2.0 and 5.7.1 after eleven small gVisor fixes | all 10 steps on Podman 6.2.0 and 5.7.1 | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. | Done when: the strict acceptance test (-p and compose service names on the default bridge network) passes on runsc built from this repo in Linux CI. Known gaps in order: accept NETLINK_DUMP_STRICT_CHK and related netlink options, ignore NLM_F_CREATE on RTM_SETLINK, enable NETLINK_NETFILTER (nftables) by default and cover what netavark needs for DNAT and masquerade, then whatever follows. |  |  |  |  |
 | `net-nftables-thread-safety` | Make nftables safe for concurrent use |  |  | Podman 6's netavark only speaks nftables, and gVisor's nftables package says it is not thread-safe, so --nftables stays off by default. | Fixed: the package already used copy-on-write snapshots; a conntrack timer leak on discarded batches is fixed, a -race test runs in CI and --nftables is on by default. |  |  |  |  |
 | `net-linux-nat-seccomp` | User-space NAT on rootless Linux |  |  | With --network=windows-nat on Linux the engine starts and answers through the published port, but the sandbox dies from seccomp (SIGSYS) at the first podman pull; the syscall is not identified yet. | Fixed: three seccomp gaps under windows-nat on Linux (resolv.conf read by Go resolver, now a --nat-dns upstream; protocol-0 sockets; an MPTCP listener) plus nftables for this mode; the rootless spike passes all 10 strict steps as an ordinary user. |  |  |  |  |
+| `net-stale-dnat-after-restart` | Published port dies after restart |  |  | After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place. | Fixed: nat expressions are dumped, so netavark deletes the old rule; on the dev VM the port answers after two restarts in a row (results 2v). |  |  |  |  |
 
 ### Folded items per node
 
