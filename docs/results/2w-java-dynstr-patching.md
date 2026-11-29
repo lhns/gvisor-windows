@@ -2,7 +2,7 @@
 
 Branch `scan-elf-data`, off `windows` at 8585a2dd4, with `windows` at a01691738 (scan-speed) merged in.
 
-Verdict: winstub patched data in executable ELF segments as if it were code, in every mode, which broke every Java tool in eclipse-temurin:21-jdk in the rewrite modes; the Sentry now gives the platform the data ranges of the file (ADR 0029), data comes out unpatched in all three modes and Java gets past libjli.so, but the JVM then crashes walking thread stacks, a separate defect.
+Verdict: winstub patched data in executable ELF segments as code in every mode, which broke Java in the rewrite modes; the platform now gets the file's data ranges (ADR 0029), data stays unpatched in all three modes, and Java gets past libjli.so but the JVM still crashes walking stacks.
 
 ## Symptom
 
