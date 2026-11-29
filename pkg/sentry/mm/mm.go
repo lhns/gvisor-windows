@@ -360,6 +360,9 @@ type vma struct {
 	//
 	// +checkatomic
 	lastFault uintptr
+
+	// gvisor-windows: textData is memmap.MMapOpts.TextData (ADR 0029).
+	textData *memmap.TextData `state:"nosave"`
 }
 
 func (v *vma) copy() vma {
@@ -383,6 +386,7 @@ func (v *vma) copy() vma {
 		name:           v.name,
 		nameMut:        v.nameMut,
 		lastFault:      atomic.LoadUintptr(&v.lastFault),
+		textData:       v.textData,
 	}
 }
 
@@ -441,6 +445,11 @@ type pma struct {
 	// If internalMappings is not empty, it is the cached return value of
 	// file.MapInternal for the memmap.FileRange mapped by this pma.
 	internalMappings safemem.BlockSeq `state:"nosave"`
+
+	// gvisor-windows: textData is the vma's (ADR 0029) and textOff the Mappable
+	// offset at the start of the pma, both set for translated pmas only.
+	textData *memmap.TextData `state:"nosave"`
+	textOff  uint64           `state:"nosave"`
 }
 
 type invalidateArgs struct {

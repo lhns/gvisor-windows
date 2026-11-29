@@ -4776,6 +4776,53 @@ func TestDumpOperations(t *testing.T) {
 			},
 		},
 		{
+			// As nft encodes `dnat ip to 10.88.0.2:5432`: address and port in 32-bit registers.
+			name: "nat",
+			op: func() operation {
+				op, err := newNATOp(uint8(stack.DNAT), linux.NFPROTO_IPV4, linux.NFT_REG32_00, -1, linux.NFT_REG32_01, -1, 0)
+				if err != nil {
+					t.Fatalf("newNATOp: %v", err)
+				}
+				return op
+			}(),
+			validate: func(dump []byte) error {
+				attrs, ok := NfParse(dump)
+				if !ok {
+					return fmt.Errorf("failed to parse dumped attributes")
+				}
+				want := map[uint16]uint32{
+					linux.NFTA_NAT_TYPE:          uint32(stack.DNAT),
+					linux.NFTA_NAT_FAMILY:        linux.NFPROTO_IPV4,
+					linux.NFTA_NAT_REG_ADDR_MIN:  linux.NFT_REG_1, // NFT_REG32_00 starts NFT_REG_1; dumps use the 16-byte name, as Linux does.
+					linux.NFTA_NAT_REG_ADDR_MAX:  linux.NFT_REG_1,
+					linux.NFTA_NAT_REG_PROTO_MIN: linux.NFT_REG32_01,
+					linux.NFTA_NAT_REG_PROTO_MAX: linux.NFT_REG32_01,
+				}
+				for attr, w := range want {
+					got, ok := AttrNetToHost[uint32](attr, attrs)
+					if !ok {
+						return fmt.Errorf("attribute %d missing", attr)
+					}
+					if got != w {
+						return fmt.Errorf("attribute %d = %d, want %d", attr, got, w)
+					}
+				}
+				if _, ok := attrs[linux.NFTA_NAT_FLAGS]; ok {
+					return fmt.Errorf("flags dumped although none were set")
+				}
+				// The dump must parse back into the same operation, which nft and netavark rely on.
+				tab := &Table{afFilter: &addressFamilyFilter{family: stack.IP}}
+				back, err := initNATOp(tab, ExprInfo{ExprName: "nat", ExprData: nlmsg.AttrsView(dump)})
+				if err != nil {
+					return fmt.Errorf("dump does not parse back: %v", err)
+				}
+				if back.manipType != stack.DNAT || back.sregAddrMinIdx < 0 || back.sregProtoMinIdx < 0 {
+					return fmt.Errorf("parsed back as %+v", back)
+				}
+				return nil
+			},
+		},
+		{
 			name: "last",
 			op:   &last{},
 			validate: func(dump []byte) error {

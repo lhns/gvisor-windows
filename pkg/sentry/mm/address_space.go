@@ -127,7 +127,7 @@ func (mm *MemoryManager) mapASLocked(ctx context.Context, pseg pmaIterator, ar h
 			// we can check ctx.Killed() reasonably frequently.
 			const singleMapThreshold = 1 << 30
 			if pmaMapAR.Length() <= singleMapThreshold {
-				if err := mm.as.MapFile(pmaMapAR.Start, pma.file, pseg.fileRangeOf(pmaMapAR), perms, platformEffect == memmap.PlatformEffectCommit); err != nil {
+				if err := mm.mapFileLocked(pseg, pmaMapAR, perms, platformEffect == memmap.PlatformEffectCommit); err != nil {
 					return err
 				}
 				if ctx.Killed() {
@@ -137,7 +137,7 @@ func (mm *MemoryManager) mapASLocked(ctx context.Context, pseg pmaIterator, ar h
 				for windowStart := pmaMapAR.Start &^ (singleMapThreshold - 1); windowStart < pmaMapAR.End; windowStart += singleMapThreshold {
 					windowAR := hostarch.AddrRange{windowStart, windowStart + singleMapThreshold}
 					thisMapAR := pmaMapAR.Intersect(windowAR)
-					if err := mm.as.MapFile(thisMapAR.Start, pma.file, pseg.fileRangeOf(thisMapAR), perms, platformEffect == memmap.PlatformEffectCommit); err != nil {
+					if err := mm.mapFileLocked(pseg, thisMapAR, perms, platformEffect == memmap.PlatformEffectCommit); err != nil {
 						return err
 					}
 					if ctx.Killed() {

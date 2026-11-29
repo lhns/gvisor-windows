@@ -306,6 +306,13 @@ const (
 	MLockLazy
 )
 
+// TextData lists, as sorted and disjoint Mappable offset ranges, the bytes of an
+// executable file mapping that are data, not code (gvisor-windows, ADR 0029).
+// It is not changed once made.
+type TextData struct {
+	Ranges []MappableRange
+}
+
 // MMapOpts specifies a request to create a memory mapping.
 type MMapOpts struct {
 	// Length is the length of the mapping.
@@ -422,6 +429,11 @@ type MMapOpts struct {
 	// space (i.e. usertrap table). Seals are inherited across
 	// fork.
 	Sealed bool
+
+	// TextData, if not nil, lists the parts of Mappable (Mappable offsets) that
+	// hold data in an executable ELF segment (gvisor-windows, ADR 0029). The
+	// MemoryManager sets it.
+	TextData *TextData
 }
 
 // NameMut is the type of MMapOpts.NameMut.

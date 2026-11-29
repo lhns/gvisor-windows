@@ -3234,6 +3234,68 @@
   - docs/adr/0028-stub-executable-at-a-stable-path.md
   plain: 'Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".'
   notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup.'
+- id: net-stale-dnat-after-restart
+  title: Published port dies after restart
+  track: net
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/2v-port-after-restart.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-port-forwarding
+  - net-nftables-thread-safety
+  replaced_by: []
+  lane: windows-local
+  start: '2026-11-29'
+  end: '2026-11-29'
+  folded: []
+  overview: false
+  plain: After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place.
+  notes: 'Fixed: nat expressions are dumped, so netavark deletes the old rule; on the dev VM the port answers after two restarts in a row (results 2v).'
+- outcome: unrated
+  verdict_quote: 'winstub patched data in executable ELF segments as code in every mode, which broke Java in the rewrite modes; the platform now gets the file''s data ranges (ADR 0029), data stays unpatched in all three modes, and Java gets past libjli.so but the JVM still crashes walking stacks.'
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  start: '2026-11-29'
+  end: '2026-11-29'
+  folded: []
+  overview: false
+  id: platform-scan-patches-elf-data
+  title: The text scan patches data in ELF code segments
+  track: platform
+  kind: defect
+  state: done
+  lane: windows-ci
+  evidence:
+  - docs/results/2w-java-dynstr-patching.md
+  - docs/adr/0029-elf-data-in-text-is-not-patched.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46252280769
+  plain: 'Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode.'
+  notes: 'Fixed on branch scan-elf-data: mm reads the data ranges from the ELF headers at mmap (section headers, else the dynamic table) and winstub leaves them unpatched (ADR 0029). Guest nosep_data failed in all three legs before the fix and passes after; Java''s libjli.so error was in rewrite modes only. Java still crashes in the JVM (platform-jvm-stack-walk-crash). Open: without section headers .rodata and .eh_frame are still scanned; mprotect to exec gets no ranges.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: [platform-scan-patches-elf-data]
+  replaced_by: []
+  start: '2026-11-29'
+  end: ''
+  folded: []
+  overview: false
+  id: platform-jvm-stack-walk-crash
+  title: The JVM crashes walking thread stacks
+  track: platform
+  kind: defect
+  state: next
+  lane: windows-ci
+  evidence:
+  - docs/results/2w-java-dynstr-patching.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46255517944
+  plain: 'With the string tables left alone, javac and jshell in eclipse-temurin:21-jdk get past the dynamic linker but the JVM dies with SIGSEGV while walking thread stacks (frame::sender, vframeStream), jshell in every mode and javac in rewrite mode.'
+  notes: 'Not diagnosed. Next: keep the hs_err file (run without --rm, or with -XX:ErrorFile on a bind mount) and see whether the faulting frame or return address lies in a veneer or patched window. Fixed when: javac -version and jshell pass the podman-windows java check in native, rewrite and rewrite-fxsave.'
 - id: ops-app-speed-table
   title: Speed table for five applications
   track: ops

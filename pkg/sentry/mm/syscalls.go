@@ -123,6 +123,13 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		return 0, linuxerr.EINVAL
 	}
 
+	// gvisor-windows: the data in an executable ELF segment (ADR 0029), read
+	// before mm.mappingMu (a read may take file locks that are held while
+	// mm.mappingMu is taken).
+	if TextDataHints && opts.Perms.Execute && opts.Mappable != nil && opts.TextData == nil {
+		opts.TextData = textDataOf(ctx, opts.MappingIdentity)
+	}
+
 	// Get the new vma.
 	mm.mappingMu.Lock()
 	if opts.MLockMode < mm.defMLockMode {

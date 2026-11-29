@@ -1,6 +1,8 @@
 # Runs as the standard CI user: starts the engine in runsc and the acceptance test against it.
-param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [string]$Only = 'all', [string]$FsMode = 'default')
+param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [string]$Only = 'all', [string]$FsMode = 'default', [string]$Java = '0')
 $ErrorActionPreference = 'Continue'
+# A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
+if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
 # The storage driver is overlay (ADR 0021); a "-vfs" suffix on a mode (native-vfs, rewrite-vfs) selects vfs. A "-overlay" suffix (native-overlay)
 # is still accepted.
 if ($FsMode -like '*-vfs') { $FsMode = $FsMode -replace '-vfs$', ''; $StorageDriver = 'vfs' }
@@ -51,5 +53,13 @@ if ($nativeDiffFail) { Write-Host 'native overlay diff is not true' }
 $rc = $LASTEXITCODE
 if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
+# Java (results 2w: libjli.so's string table was patched as code): javac and jshell in the JDK image, not gating.
+if ($Java -eq '1') {
+  $jt = Get-Date
+  $o = & $podman --url $purl run --rm docker.io/library/eclipse-temurin:21-jdk sh -c 'javac -version 2>&1; echo ''System.out.println(12345*7);'' | jshell -q 2>&1' 2>&1 | Out-String
+  $ok = $o -match 'javac 21' -and $o -match '\b86415\b' -and $o -notmatch 'symbol lookup error'
+  "JAVA $(if ($ok) { 'PASS' } else { 'FAIL' }) mode $FsMode, $([int]((Get-Date) - $jt).TotalSeconds) s" | Tee-Object -Append "$work\results\steps.txt"
+  $o | Tee-Object -Append "$work\results\java.txt"
+}
 try { & $ctl -Action stop } catch { }
 exit $rc

@@ -394,6 +394,8 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 							translatePerms: t.Perms,
 							effectivePerms: vma.effectivePerms.Intersect(t.Perms),
 							maxPerms:       vma.maxPerms.Intersect(t.Perms),
+							textData:       vma.textData,
+							textOff:        t.Source.Start,
 						}
 						if vma.private {
 							newpma.effectivePerms.Write = false
@@ -571,6 +573,8 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 							translatePerms: t.Perms,
 							effectivePerms: vma.effectivePerms.Intersect(t.Perms),
 							maxPerms:       vma.maxPerms.Intersect(t.Perms),
+							textData:       vma.textData,
+							textOff:        t.Source.Start,
 						}
 						if vma.private {
 							newpma.effectivePerms.Write = false
@@ -1001,7 +1005,9 @@ func (pmaSetFunctions) Merge(ar1 hostarch.AddrRange, pma1 pma, ar2 hostarch.Addr
 		pma1.maxPerms != pma2.maxPerms ||
 		pma1.needCOW != pma2.needCOW ||
 		pma1.private != pma2.private ||
-		pma1.huge != pma2.huge {
+		pma1.huge != pma2.huge ||
+		pma1.textData != pma2.textData ||
+		(pma1.textData != nil && pma1.textOff+uint64(ar1.Length()) != pma2.textOff) {
 		return pma{}, false
 	}
 
@@ -1016,6 +1022,7 @@ func (pmaSetFunctions) Split(ar hostarch.AddrRange, p pma, split hostarch.Addr) 
 	newlen1 := uint64(split - ar.Start)
 	p2 := p
 	p2.off += newlen1
+	p2.textOff += newlen1
 	if !p.internalMappings.IsEmpty() {
 		p.internalMappings = p.internalMappings.TakeFirst64(newlen1)
 		p2.internalMappings = p2.internalMappings.DropFirst64(newlen1)
