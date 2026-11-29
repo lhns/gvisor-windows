@@ -1,0 +1,19 @@
+# eclipse-temurin:21-jdk: JVM start, javac of a small program, and its run (8 threads of LongStream sums + 2M HashMap ops)
+mkdir -p /tmp/j && cat >/tmp/j/B.java <<'JAVA'
+import java.util.*;
+import java.util.stream.*;
+public class B {
+  public static void main(String[] a) throws Exception {
+    long[] r = new long[8];
+    Thread[] t = new Thread[8];
+    for (int i = 0; i < 8; i++) { final int k = i; t[i] = new Thread(() -> r[k] = LongStream.range(k * 20_000_000L, (k + 1) * 20_000_000L).sum()); t[i].start(); }
+    long s = 0; for (int i = 0; i < 8; i++) { t[i].join(); s += r[i]; }
+    HashMap<Integer, Integer> m = new HashMap<>();
+    for (int i = 0; i < 2_000_000; i++) m.merge(i & 0xFFFF, i, Integer::sum);
+    System.out.println(s + " " + m.size());
+  }
+}
+JAVA
+timeit java_version java -version
+timeit javac javac -d /tmp/j /tmp/j/B.java
+timeit java_run java -cp /tmp/j B

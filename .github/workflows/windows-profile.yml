@@ -3,7 +3,7 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, startup and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, startup and release-runsc only when named', default: ''}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -446,7 +446,7 @@ jobs:
   # Speed table (docs/results/1w-speed-table.md): the same workloads through a Podman engine on Windows (three modes),
   # on Linux in this branch's runsc (systrap) and natively; also the start-up split of the Windows engine.
   speed-image:
-    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',startup,')
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -570,6 +570,93 @@ jobs:
       - run: python3 tools/windows/bench/speed-table.py dl | tee table.md
       - uses: actions/upload-artifact@v4
         with: {name: results-speed-table, path: table.md}
+  # App speed table (docs/results/1z-app-speed.md): postgres, java, node, python and redis through the same engines, plus the
+  # v0.3.0 release's runsc.exe as the "before" column.
+  appspeed-windows:
+    needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',appspeed,')
+    runs-on: windows-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - name: Client, root and the v0.3.0 runsc
+        shell: pwsh
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out, C:\ci\v030 | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          gh release download v0.3.0 -R lhns/gvisor-windows -p runsc-windows-amd64.exe -D C:\ci\v030
+          Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-windows.txt
+          Get-Content C:\ci\out\cpu-windows.txt
+      - name: Apps, per mode (standard user)
+        shell: pwsh
+        run: |
+          $runs = @(
+            @('default', 'C:\ci\v030\runsc.exe', 'v030'), @('native', '', 'native'),
+            @('rewrite', '', 'rewrite'), @('rewrite-fxsave', '', 'rewrite-fxsave'))
+          foreach ($r in $runs) {
+            & tools/windows/ci/run-as-standard-user.ps1 `
+              -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$r[0],'-Label',$r[1],'-Out','C:\ci\out' `
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 4500
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-speed-windows
+          path: |
+            C:\ci\out
+            C:\ci\std\su-*\logs\engine-*.err
+  appspeed-linux:
+    if: contains(format(',{0},', inputs.jobs), ',appspeed,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Engine and runsc of this branch
+        run: |
+          mkdir -p out
+          lscpu | grep -E 'Model name|^CPU\(s\)' | sed 's/  */ /g' > out/cpu-linux.txt; cat out/cpu-linux.txt
+          for i in 1 2 3; do BUILD_RUNSC=1 PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=out test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
+      - name: Native engine
+        run: |
+          SOCK=/tmp/podman-native.sock test/e2e/podman-acceptance/harness/engine-native.sh start
+          SOCK=/tmp/podman-native.sock bash tools/windows/bench/apps-driver.sh linux-native out/speed-linux-native.txt
+          SOCK=/tmp/podman-native.sock test/e2e/podman-acceptance/harness/engine-native.sh stop
+      - name: Engine in runsc (systrap)
+        run: |
+          h=test/e2e/podman-acceptance/harness
+          sudo jq '.runtimes["runsc-speed"] = {path: "/usr/local/bin/runsc", runtimeArgs: ["--platform=systrap","--net-raw","--in-sandbox-cgroup=v2","--allow-packet-socket-write","--overlay2=root:memory"]}' /etc/docker/daemon.json > /tmp/daemon.json
+          sudo cp /tmp/daemon.json /etc/docker/daemon.json && sudo systemctl restart docker
+          RUNTIME=runsc-speed STORAGE=hostdir SOCK=/tmp/podman-runsc.sock PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 $h/engine-runsc.sh start
+          SOCK=/tmp/podman-runsc.sock bash tools/windows/bench/apps-driver.sh linux-runsc out/speed-linux-runsc.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-speed-linux
+          path: out
+  appspeed-table:
+    needs: [appspeed-windows, appspeed-linux]
+    if: always() && contains(format(',{0},', inputs.jobs), ',appspeed,')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: tools/windows/bench}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'results-speed-*', path: dl}
+      - run: python3 tools/windows/bench/apps-table.py dl | tee table.md
+      - uses: actions/upload-artifact@v4
+        with: {name: results-apps-table, path: table.md}
   # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
   release-runsc:
     if: contains(format(',{0},', inputs.jobs), ',release-runsc,')
