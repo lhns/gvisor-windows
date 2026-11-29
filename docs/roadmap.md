@@ -192,6 +192,7 @@ flowchart TB
 | Start guest processes fast | ✔ done · very-successful | A guest process takes 280-560 ms to start through the Sentry, against 18 ms for a bare stub; profile the gap and keep a pool of ready stubs. |
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Decode text without a full list | ○ next | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. |
+| Defender quarantines the stub | ⚠ open | Since 2026-11-29 01:00 Defender on the development VM quarantines the stub exe that runsc writes to %TEMP% (Behavior:Win32/DefenseEvasion.A!ml), so every engine start there fails, v0.4.0 included; runsc reported it as "out of memory". |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -223,6 +224,7 @@ flowchart TB
 **windows-local**
 
 - `fs-host-open-cost`: Fewer host opens per file
+- `platform-defender-blocks-stub`: Defender quarantines the stub
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -460,7 +462,7 @@ Generated on 2026-11-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 49 nodes (44 done, 1 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 50 nodes (44 done, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 next)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
