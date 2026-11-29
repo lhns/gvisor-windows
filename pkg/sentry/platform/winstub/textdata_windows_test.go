@@ -19,11 +19,15 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"math/rand"
 	"reflect"
 	"testing"
+	"time"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 )
 
@@ -149,5 +153,100 @@ func TestTextData(t *testing.T) {
 	}
 	if b := mapData(h.newMM(), false); bytes.Equal(b, data) {
 		t.Fatalf("the same bytes mapped as all code came out unpatched: the syscall patterns should be patched")
+	}
+}
+
+// TestTextDataSeams: data at the start of each page of a two-page piece mapped
+// before the page below it, whose last byte begins an instruction that runs into
+// the data (reseam decodes the seam again and repatches it), in three address
+// spaces (the second keeps the state, the third takes it from the cache); then the
+// lower page of the piece is unmapped and mapped again. The data stays as it is
+// throughout and the code runs. Also logs the cost of a 4 MiB piece mapped as
+// code and as data, in the same address space history.
+func TestTextDataSeams(t *testing.T) {
+	blob := func() []byte {
+		b := bytes.Repeat([]byte{0x90}, 0x100)
+		o := 8
+		for i := 0; i < 6; i++ {
+			o += copy(b[o:], []byte{0xb8, 0x27, 0, 0, 0, 0x0f, 0x05})
+			o += copy(b[o:], []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0})
+		}
+		copy(b[o:], "fread\x00strcmp\x00d\x00")
+		return b
+	}()
+	jmp := func(b []byte, at int, from, to uint64) {
+		b[at] = 0xe9
+		binary.LittleEndian.PutUint32(b[at+1:], uint32(to-(from+uint64(at)+5)))
+	}
+	lowerBase, upperBase := uint64(textBase), uint64(textBase+pageSz)
+	lower := make([]byte, pageSz)
+	copy(lower, []byte{0xb8, 40, 0, 0, 0, 0x0f, 0x05})
+	jmp(lower, 7, lowerBase, upperBase+0x100)
+	lower[pageSz-1] = 0xb8 // mov $imm32,%eax: its operand is the data above
+	upper := make([]byte, 2*pageSz)
+	copy(upper, blob)
+	copy(upper[0x100:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})
+	jmp(upper, 0x107, upperBase, upperBase+pageSz+0x100)
+	copy(upper[pageSz:], blob)
+	copy(upper[pageSz+0x100:], []byte{0xb8, 60, 0, 0, 0, 0x0f, 0x05, 0xeb, 0xfe})
+	data := []hostarch.AddrRange{{Start: hostarch.Addr(upperBase), End: hostarch.Addr(upperBase + 0x100)}, {Start: hostarch.Addr(upperBase + pageSz), End: hostarch.Addr(upperBase + pageSz + 0x100)}}
+
+	h := newHarness(t)
+	lfr, ufr := h.pages(lower, 1), h.pages(upper, 2)
+	check := func(mm *testMM, what string) {
+		t.Helper()
+		for _, a := range []uint64{upperBase, upperBase + pageSz} {
+			if b, ok := mm.as.(*addressSpace).readStub(a, 0x100); !ok || !bytes.Equal(b, blob) {
+				t.Fatalf("%s: the data at %#x was patched:\n% x\nwant\n% x", what, a, b, blob)
+			}
+		}
+		cx := h.p.NewContext(pkgcontext.Background())
+		defer cx.Release()
+		ac := newAC(lowerBase, 0)
+		for _, want := range []uint64{40, 500, 60} {
+			if nr := h.syscall(cx, mm, ac); nr != want {
+				t.Fatalf("%s: syscall %d, want %d", what, nr, want)
+			}
+		}
+	}
+	mapUpper := func(mm *testMM, fr memmap.FileRange, at uint64, d []hostarch.AddrRange) {
+		t.Helper()
+		if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(at), h.mf, fr, rx, false, d); err != nil {
+			t.Fatalf("MapFileText: %v", err)
+		}
+	}
+	hits := h.p.texts.hits.Load()
+	var mm *testMM
+	for i := 0; i < 3; i++ {
+		mm = h.newMM()
+		mapUpper(mm, ufr, upperBase, data)
+		h.mapAt(mm, lowerBase, lfr, rx)
+		check(mm, fmt.Sprintf("space %d", i))
+	}
+	if n := h.p.texts.hits.Load() - hits; n < 2 {
+		t.Errorf("%d patches taken from the cache, want at least 2 (both pieces in the third space)", n)
+	}
+	mm.as.Unmap(hostarch.Addr(upperBase), pageSz)
+	mapUpper(mm, memmap.FileRange{Start: ufr.Start, End: ufr.Start + pageSz}, upperBase, data[:1])
+	check(mm, "after the unmap and map of the upper piece's first page")
+
+	// Cost: 4 MiB of bytes without syscall or %fs patterns, as code and as data.
+	rnd := make([]byte, 4<<20)
+	rand.New(rand.NewSource(1)).Read(rnd)
+	for i, c := range rnd {
+		if c == 0x0f || c == 0x64 {
+			rnd[i] = c - 1
+		}
+	}
+	big := h.pages(rnd, len(rnd)/pageSz)
+	for _, asData := range []bool{false, true, false, true} {
+		m := h.newMM()
+		t0 := time.Now()
+		if asData {
+			mapUpper(m, big, textBase, []hostarch.AddrRange{{Start: textBase, End: hostarch.Addr(textBase + len(rnd))}})
+		} else {
+			h.mapAt(m, textBase, big, rx)
+		}
+		t.Logf("TEXTDATA 4 MiB mapped as data %v: %v", asData, time.Since(t0))
 	}
 }

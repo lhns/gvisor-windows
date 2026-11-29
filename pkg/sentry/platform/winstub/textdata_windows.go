@@ -26,14 +26,15 @@ import (
 // Data in text (ADR 0029). An ELF file built with old toolchains has its headers,
 // symbol and string tables, relocations and read-only data in the executable
 // segment; the Sentry finds them (mm.TextDataHints) and maps the text with
-// MapFileText. A piece's data ranges (offsets in the piece) are decoded as nops,
+// MapFileText. A piece's data ranges (offsets in the piece) are decoded as nops
+// (9-byte ones, for few instructions to decode, then 1-byte ones up to the end),
 // so that the decoder is in step where the code resumes and finds no site there,
 // and kept from every patch window (patchCode's keep); the bytes go back after.
 // as.textData keeps them by the piece's start for the repatches that come later
 // (reseam, fixHead).
 
-// dataNop is what the decoder sees in place of data.
-const dataNop = 0x90
+// longNop is what the decoder sees in place of data, then 0x90 for the rest.
+var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
 
 // MapFileText implements platform.TextDataMapper.MapFileText.
 func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data []hostarch.AddrRange) error {
@@ -74,8 +75,12 @@ func maskData(b []byte, off int, d []rng) []byte {
 			continue
 		}
 		saved = append(saved, b[lo:hi]...)
-		for i := lo; i < hi; i++ {
-			b[i] = dataNop
+		i := lo
+		for ; i+len(longNop) <= hi; i += len(longNop) {
+			copy(b[i:], longNop[:])
+		}
+		for ; i < hi; i++ {
+			b[i] = 0x90
 		}
 	}
 	return saved

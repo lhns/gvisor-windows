@@ -311,15 +311,24 @@ func (f *file) gnuHash(va uint64) (size, nsyms uint64, ok bool) {
 	}
 	nsyms = symoff
 	if last >= symoff {
+		// The chain of the last bucket ends at the last symbol (low bit set).
 		co := bo + nb*4
-		for i := last; ; i++ {
-			c := f.read(co+(i-symoff)*4, 4)
-			if c == nil || i-symoff > maxHashSyms {
+		const chunk = 256
+	walk:
+		for i := last; ; i += chunk {
+			if i-symoff > maxHashSyms {
 				return 0, 0, false
 			}
-			if le.Uint32(c)&1 != 0 {
-				nsyms = i + 1
-				break
+			n := min(chunk, (f.size-min(f.size, co+(i-symoff)*4))/4)
+			c := f.read(co+(i-symoff)*4, n*4)
+			if c == nil {
+				return 0, 0, false
+			}
+			for j := uint64(0); j < n; j++ {
+				if le.Uint32(c[j*4:])&1 != 0 {
+					nsyms = i + j + 1
+					break walk
+				}
 			}
 		}
 	}

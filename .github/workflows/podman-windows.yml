@@ -100,6 +100,7 @@ jobs:
         shell: pwsh
         run: |
           Get-Content C:\ci\std\results\steps.txt -ErrorAction SilentlyContinue
+          Get-Content C:\ci\std\results\java.txt -ErrorAction SilentlyContinue
           ./tools/windows/ci/summary.ps1 -Title 'podman-windows ${{ matrix.mode }} run ${{ matrix.run }}' -Code C:\ci\std\results\steps.txt -Tail 40
           Get-ChildItem C:\ci\std\engine\logs -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
       - name: Defender state (behaviour monitoring blocked the stub on the dev VM, ADR 0026)
