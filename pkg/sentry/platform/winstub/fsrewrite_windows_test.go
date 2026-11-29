@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"encoding/binary"
 	"math/rand"
@@ -306,8 +307,9 @@ func TestFSReturnIntoWindow(t *testing.T) {
 // platform must report an address a signal handler can return to: with a
 // plain ret, and through sigreturn after repairing the fault in the context.
 // That is the window start when the instructions before it can run again and
-// write nothing it reads; otherwise the planner must not put a faulting
-// instruction there (docs/results/1s-veneers.md).
+// write nothing it reads (docs/results/1s-veneers.md); otherwise, in rewrite
+// mode, the load starts at offset 4 of a 7-byte jump through a pinned slot,
+// whose int3 there sends a ret into the veneer (ADR 0026).
 func TestFSFaultUnderJump(t *testing.T) {
 	const base, stackAt, dataAt = 0xC00000, 0x700000, 0x3000000
 	cases := []struct {
@@ -350,6 +352,15 @@ func TestFSFaultUnderJump(t *testing.T) {
 				}
 			}
 			h.mapAt(mm, base, h.pages(a.b, 1), rx)
+			if as := mm.as.(*addressSpace); h.p.fsRewrite && !tc.rollBack {
+				// The load under the jump: a window through a pinned slot, not the debugger.
+				as.mu.Lock()
+				pinned := as.pins.n4 > 0 && as.fsUD2[fsInsn] == nil && as.restartAt[load] != 0
+				as.mu.Unlock()
+				if b, ok := as.readStub(load, 1); !pinned || !ok || b[0] != 0xCC {
+					t.Fatalf("the load at %#x is not reached through a pinned slot (pins %+v, byte % x)", load, as.pins, b)
+				}
+			}
 			h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 			sfr := h.pages(nil, 1)
 			h.mapAt(mm, stackAt, sfr, rw)
@@ -550,5 +561,259 @@ func TestFSInstructionAfterSplit(t *testing.T) {
 	ac.StateData().Regs.Fs_base = tlsBase + 0x100
 	if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != 0x5eed {
 		t.Fatalf("syscall %d, rdi %#x, want 500 and 0x5eed", nr, ac.StateData().Regs.Rdi)
+	}
+}
+
+// TestPinAddr checks the pinned slots (ADR 0026): every one lies in the pinned
+// part of the big area, apart from the others, and puts int3 at its offsets.
+func TestPinAddr(t *testing.T) {
+	seen := map[uint64]bool{}
+	for _, k := range []struct {
+		pins uint8
+		n    int
+	}{{pinAt4 | pinAt5, pinRowSize}, {pinAt5, pinBlock/8 - pinRowSize}, {pinAt4, (0x100 - 0xCD) * pinRowSize}} {
+		for i := 0; ; i++ {
+			a, ok := pinAddr(k.pins, i)
+			if !ok {
+				if i != k.n {
+					t.Errorf("pins %d: %d slots, want %d", k.pins, i, k.n)
+				}
+				break
+			}
+			j := binary.LittleEndian.AppendUint32([]byte{0xFF, 0x24, 0x25}, uint32(a))
+			if a < stubasm.FSPin || a+8 > stubasm.FSBig+stubasm.FSBigSize || seen[a] || !pinFits(a, k.pins) ||
+				(k.pins&pinAt4 != 0 && j[4] != 0xCC) || (k.pins&pinAt5 != 0 && j[5] != 0xCC) {
+				t.Fatalf("pins %d slot %d at %#x: outside, taken or no int3 (jump % x)", k.pins, i, a, j)
+			}
+			seen[a] = true
+		}
+	}
+	var p fsPins
+	p.n4, p.n5, p.n45 = 40, 6600, 3
+	n := 0
+	for _, r := range p.used() {
+		n += int(r.hi-r.lo) / 8
+	}
+	if n != 40+6600+3 {
+		t.Errorf("used ranges cover %d slots, want %d", n, 40+6600+3)
+	}
+}
+
+// TestFSBranchWindow runs windows that end in a branch (the %fs load cannot take
+// its predecessor along: a nop, after which the load is a branch target), near
+// the veneers and far above them, with the branch taken and not taken.
+func TestFSBranchWindow(t *testing.T) {
+	const stackAt = 0x700000
+	for _, base := range []uint64{0xC00000, 0x3_0000_0000} {
+		for _, tc := range []struct {
+			name string
+			br   []byte
+			rcx  uint64
+			nr   uint64
+		}{
+			{"jne not taken", []byte{0x0f, 0x85}, 1, 501},
+			{"jne taken", []byte{0x0f, 0x85}, 0, 502},
+			{"jmp", []byte{0xe9}, 1, 502},
+		} {
+			t.Run(fmt.Sprintf("%#x %s", base, tc.name), func(t *testing.T) {
+				h := newHarness(t)
+				mm := h.newMM()
+				a := &asm{base: base}
+				a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+				start := a.emit(0x83, 0xf9, 0x01)          // cmp $1,%ecx
+				a.emit(0x90)                               // nop
+				fsInsn := a.emit(0x64, 0x4c, 0x8b, 0x02)   // mov %fs:(%rdx),%r8
+				a.emit(tc.br...)                           // jne/jmp rel32 to taken
+				rel := a.emit(0, 0, 0, 0)
+				a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05) // mov $501,%eax; syscall
+				a.emit(0xeb, 0xfe)
+				taken := a.emit(0xb8, 0xf6, 1, 0, 0, 0x0f, 0x05) // mov $502,%eax; syscall
+				a.emit(0xeb, 0xfe)
+				copy(a.b[rel-base:], le32(uint32(taken-(rel+4))))
+				h.mapAt(mm, base, h.pages(a.b, 1), rx)
+				if as := mm.as.(*addressSpace); h.p.fsRewrite {
+					as.mu.Lock()
+					ud := as.fsUD2[fsInsn] != nil
+					as.mu.Unlock()
+					if ud {
+						t.Fatalf("the load at %#x went to the debugger, want a window that ends in the branch", fsInsn)
+					}
+				}
+				h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+				h.mapAt(mm, stackAt, h.pages(nil, 1), rw)
+				c := h.p.NewContext(pkgcontext.Background())
+				defer c.Release()
+				ac := newAC(start, stackAt+pageSz-64)
+				r := &ac.StateData().Regs
+				r.Fs_base, r.Rdx, r.Rcx = tlsBase, 8, tc.rcx
+				if nr := h.syscall(c, mm, ac); nr != tc.nr || r.R8 != 0x2222 {
+					t.Fatalf("syscall %d, r8 %#x; want %d, 0x2222", nr, r.R8, tc.nr)
+				}
+			})
+		}
+	}
+}
+
+// pinnedGuest is [mov %fs:(%rdx),%rax; mov (%rax),%rsi] after a nop (so the load
+// starts the window) and a report with syscall 503: the dereference lies at
+// offset 4 under the far jump, a pinned slot's window (ADR 0026).
+func pinnedGuest(base uint64) (code []byte, start, fsInsn, load uint64) {
+	a := &asm{base: base}
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	start = a.pc()
+	fsInsn = a.emit(0x64, 0x48, 0x8b, 0x02) // mov %fs:(%rdx),%rax
+	load = a.emit(0x48, 0x8b, 0x30)         // mov (%rax),%rsi
+	a.emit(0xb8, 0xf7, 1, 0, 0, 0x0f, 0x05) // mov $503,%eax; syscall
+	a.emit(0xeb, 0xfe)
+	return a.b, start, fsInsn, load
+}
+
+// pinnedTLS holds at 0x60 a pointer to its own word at 0 (0x6666).
+func pinnedTLS() []byte {
+	d := tlsData()
+	copy(d[0:], le64(0x6666))
+	copy(d[0x60:], le64(tlsBase))
+	return d
+}
+
+func runPinnedGuest(t *testing.T, h *harness, mm *testMM, start uint64) {
+	t.Helper()
+	const stackAt = 0x700000
+	h.mapAt(mm, tlsBase, h.pages(pinnedTLS(), 1), rw)
+	h.mapAt(mm, stackAt, h.pages(nil, 1), rw)
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	ac := newAC(start, stackAt+pageSz-64)
+	r := &ac.StateData().Regs
+	r.Fs_base, r.Rdx = tlsBase, 0x60
+	if nr := h.syscall(c, mm, ac); nr != 503 || r.Rsi != 0x6666 || r.Rax != 503 {
+		t.Fatalf("syscall %d, rsi %#x; want 503, 0x6666", nr, r.Rsi)
+	}
+}
+
+// TestFSPinnedExhausted: with the slots of the kind a site needs used up, the
+// site goes to the debugger (why: pinned slots used up) and still runs right;
+// the slots in use stay in the patch state.
+func TestFSPinnedExhausted(t *testing.T) {
+	const base = 0x3_0000_0000
+	h := newHarness(t)
+	if !h.p.fsRewrite {
+		t.Skip("rewrite mode only")
+	}
+	mm := h.newMM()
+	as := mm.as.(*addressSpace)
+	_, okCap := pinAddr(pinAt4, (0x100-0xCD)*pinRowSize-1)
+	as.mu.Lock()
+	as.pins.n4 = (0x100 - 0xCD) * pinRowSize // all offset-4 slots taken
+	as.mu.Unlock()
+	code, start, fsInsn, _ := pinnedGuest(base)
+	h.mapAt(mm, base, h.pages(code, 1), rx)
+	as.mu.Lock()
+	why, n4, used := as.fsWhy[fsInsn], as.pins.n4, as.pins.used()
+	as.mu.Unlock()
+	if !okCap || why != "pinned slots used up" || n4 != (0x100-0xCD)*pinRowSize {
+		t.Fatalf("site %#x: why %q, offset-4 slots %d; want the debugger for pinned slots used up", fsInsn, why, n4)
+	}
+	if len(used) != 0x100-0xCD {
+		t.Errorf("the slots in use cover %d ranges, want one per row (%d)", len(used), 0x100-0xCD)
+	}
+	runPinnedGuest(t, h, mm, start)
+}
+
+// TestFSPinnedReplacesCached: a cached veneer of the same window whose slot is
+// not pinned (made when the window did not need it) is not reused for a window
+// that needs a pinned slot.
+func TestFSPinnedReplacesCached(t *testing.T) {
+	const base = 0x3_0000_0000
+	h := newHarness(t)
+	if !h.p.fsRewrite {
+		t.Skip("rewrite mode only")
+	}
+	mm := h.newMM()
+	as := mm.as.(*addressSpace)
+	code, start, fsInsn, load := pinnedGuest(base)
+	key := fsKey{addr: fsInsn, h: sha256.Sum256(code[fsInsn-base : load+3-base])}
+	as.mu.Lock()
+	stale := as.fsAlloc(16)
+	as.fsPut(stale, le64(stale+8))
+	as.fsCache[key] = stale
+	as.mu.Unlock()
+	h.mapAt(mm, base, h.pages(code, 1), rx)
+	as.mu.Lock()
+	slot, n4 := as.fsCache[key], as.pins.n4
+	as.mu.Unlock()
+	if slot == stale || !pinFits(slot, pinAt4) || n4 != 1 {
+		t.Fatalf("cached slot %#x (stale %#x), offset-4 slots %d: want a new pinned slot", slot, stale, n4)
+	}
+	runPinnedGuest(t, h, mm, start)
+}
+
+// TestFSInterruptPinnedAndBranch interrupts a loop of a pinned window and a
+// window that ends in a jcc, far above the veneers: a stopped thread is never
+// reported under either jump; at the jcc's stub it is reported at its target.
+func TestFSInterruptPinnedAndBranch(t *testing.T) {
+	const base = 0x3_0000_0000
+	h := newHarness(t)
+	mm := h.newMM()
+	a := &asm{base: base}
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	loop := a.emit(0x48, 0xff, 0xc1)          // inc %rcx (nonzero: the jne is taken)
+	a.emit(0x90)                              // nop
+	w1 := a.emit(0x64, 0x48, 0x8b, 0x02)      // mov %fs:(%rdx),%rax
+	a.emit(0x48, 0x8b, 0x30)                  // mov (%rax),%rsi: pinned, offset 4
+	a.emit(0x90)                              // nop
+	w2 := a.emit(0x64, 0x4c, 0x8b, 0x02)      // mov %fs:(%rdx),%r8
+	a.emit(0x0f, 0x85)                        // jne loop
+	a.emit(le32(uint32(loop - (a.pc() + 4)))...)
+	end := a.pc()
+	a.emit(0xeb, 0xfe)
+	h.mapAt(mm, base, h.pages(a.b, 1), rx)
+	if as := mm.as.(*addressSpace); h.p.fsRewrite {
+		as.mu.Lock()
+		var taken uint32
+		for _, v := range as.fsVen {
+			if v.w0 == w2 {
+				taken = v.v.takenV
+			}
+		}
+		pinned := as.pins.n4
+		as.mu.Unlock()
+		if pinned != 1 || taken == 0 {
+			t.Fatalf("offset-4 slots %d, jcc stub at %d: want a pinned window and a jcc window", pinned, taken)
+		}
+	}
+	h.mapAt(mm, tlsBase, h.pages(pinnedTLS(), 1), rw)
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	ac := newAC(loop, 0)
+	r := &ac.StateData().Regs
+	r.Fs_base, r.Rdx, r.Rcx = tlsBase, 0x60, 1
+	r.Rbx, r.Rdi = 0xb1b1b1b1b1b1b1b1, 0xd1d1d1d1d1d1d1d1
+	var last uint64
+	for i := 0; i < 300; i++ {
+		go func() {
+			time.Sleep(time.Duration(20+rand.Intn(300)) * time.Microsecond)
+			c.Interrupt()
+		}()
+		res := h.sw(c, mm, ac)
+		if res.err != platform.ErrContextInterrupt {
+			t.Fatalf("interrupt %d: got %v (si %+v)", i, res.err, res.si)
+		}
+		if r.Rbx != 0xb1b1b1b1b1b1b1b1 || r.Rdi != 0xd1d1d1d1d1d1d1d1 {
+			t.Fatalf("interrupt %d: registers clobbered: rbx %#x rdi %#x (rip %#x)", i, r.Rbx, r.Rdi, r.Rip)
+		}
+		if r.Rip < loop || r.Rip >= end {
+			t.Fatalf("interrupt %d: rip %#x outside the loop [%#x,%#x)", i, r.Rip, loop, end)
+		}
+		if h.p.fsRewrite && (r.Rip > w1 && r.Rip < w1+7 || r.Rip > w2 && r.Rip < w2+7) {
+			t.Fatalf("interrupt %d: rip %#x is under the jump of a window (%#x, %#x)", i, r.Rip, w1, w2)
+		}
+		if r.Rcx < last || r.Rip > w1+4 && r.Rsi != 0x6666 && r.Rcx > 1 {
+			t.Fatalf("interrupt %d: rcx %d (was %d), rsi %#x at rip %#x", i, r.Rcx, last, r.Rsi, r.Rip)
+		}
+		last = r.Rcx
+	}
+	if last < 2 {
+		t.Fatalf("no progress: rcx %d", last)
 	}
 }

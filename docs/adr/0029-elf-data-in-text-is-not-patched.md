@@ -12,7 +12,7 @@ winstub decodes every byte of an executable mapping and patches the syscall and 
 - The file decides what is code: the scan trusts section headers that agree with the program headers. A wrong range can only remove code from the scan, so Ranges returns nil (scan everything, as before) when the headers are inconsistent, when a range overlaps an SHF_EXECINSTR section or the entry point, or when the file is not an x86-64 ELF.
 
 ## Consequences
-- Data in old-layout binaries stays as the file has it in every mode, and Java runs. Modern binaries (separate code segment) have no data in R E segments: no ranges, nothing changes for them.
+- Data in old-layout binaries stays as the file has it in every mode, and Java runs. Binaries from current GNU toolchains (separate code segment) have no data in their R E segments and get no ranges. Go binaries have their headers and notes there (the first page before `.text`), so the engine and every Go program take the new path for those few bytes.
 - A guest that lies in its section headers, marking real code as data, gets that code unpatched. A syscall there runs as a Windows system call in the stub process; with `WINSTUB_TRIPWIRE` on (CI), the instrumentation callback ends the address space (TestTripwire). Only that guest's own process is affected, and a guest that runs code outside its text can already reach the NT API (ADR 0022).
 - Code outside every SHF_EXECINSTR section in a file with section headers is still scanned, as are executable mappings without a file, and a file mapping made executable later by mprotect.
 - Each executable file mmap costs three or four small reads of the file's headers.

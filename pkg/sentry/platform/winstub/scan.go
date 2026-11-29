@@ -19,10 +19,12 @@ package winstub
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -41,6 +43,7 @@ const (
 	clsFS              // %fs memory access the veneer builder can rewrite
 	clsFSBad           // %fs memory access in an encoding it cannot rewrite
 	clsRip             // mov/lea of a rip-relative address into a register: relocatable
+	clsBranch          // jmp or jcc rel8/rel32: only as the last displaced instruction, as an absolute jump
 )
 
 // Kinds of relocatable rip-relative instructions (ins.rkind).
@@ -91,147 +94,14 @@ type scanResult struct {
 	// range (nil if the range was not decoded): a point where the next range's
 	// decoding can begin on a real instruction boundary.
 	tailB []int
+	// end15: where the last instruction that ends at least 15 bytes before the
+	// end of the range ends (from if there is none): splitFSAt decodes from there.
+	end15 int
 }
 
 // ---- decoding ------------------------------------------------------------------
 
 var errTruncated = errors.New("truncated instruction")
-
-// decodeRange decodes code linearly from from to end (instructions that start
-// before end), skipping bytes that do not decode.
-func decodeRange(code []byte, from, end int, list []ins) []ins {
-	for from < end {
-		var done bool
-		list, from, done = decodeRangeSafe(code, from, end, list)
-		if !done {
-			from++ // the decoder panicked here (a truncated instruction at the end of the range)
-		}
-	}
-	return list
-}
-
-// decodeRangeSafe is decodeRange up to a panic of the decoder; it returns the
-// offset of the instruction being decoded and false in that case.
-func decodeRangeSafe(code []byte, from, end int, list []ins) (res []ins, at int, done bool) {
-	off := from
-	defer func() {
-		if r := recover(); r != nil {
-			res, at, done = list, off, false
-		}
-	}()
-	for off < end {
-		// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
-		// instructions of other lengths
-		if n := cetLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
-			list = append(list, ins{off: off, n: n, op: x86asm.NOP, cls: clsOK})
-			off += n
-			continue
-		}
-		inst, err := x86asm.Decode(code[off:], 64)
-		if err == nil && off+inst.Len > len(code) {
-			err = errTruncated // (a truncated instruction at the end of the range)
-		}
-		if err != nil || inst.Len == 0 {
-			// The decoder knows no BMI/VEX instruction of this kind, but an %fs
-			// access needs a patch whatever it is.
-			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
-				continue
-			}
-			// Instructions it does not know (BMI, mask registers, CET) have a length
-			// that follows from the encoding; skipping bytes instead would read the
-			// middle of them as other instructions and swallow the next ones.
-			if n, ripRel := unknownLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
-				x := ins{off: off, n: n, cls: clsOK}
-				if ripRel {
-					x.cls = clsNever
-				}
-				list = append(list, x)
-				off += n
-				continue
-			}
-			off++
-			continue
-		}
-		x := ins{off: off, n: inst.Len, op: inst.Op}
-		classify(inst, code[off:off+inst.Len], &x)
-		if x.cls != clsFS && x.cls != clsFSBad {
-			// (an %fs-prefixed VEX instruction the decoder reads as something else)
-			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
-				continue
-			}
-		}
-		if rel, ok := inst.Args[0].(x86asm.Rel); ok {
-			x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
-		}
-		list = append(list, x)
-		off += inst.Len
-	}
-	return list, off, true
-}
-
-// decodeAll is the linear sweep over the whole range, split over several
-// goroutines: every chunk after the first is decoded from its start, which is
-// usually not an instruction boundary; the results are joined where a later
-// chunk's decoding agrees with the true stream (it almost always does within a few
-// instructions), and the stream is decoded serially until then.
-func decodeAll(code []byte) []ins {
-	const minChunk = 128 << 10
-	workers := min(runtime.GOMAXPROCS(0), len(code)/minChunk)
-	if workers < 2 {
-		return decodeRange(code, 0, len(code), make([]ins, 0, len(code)/4))
-	}
-	cs := (len(code) + workers - 1) / workers
-	parts := make([][]ins, workers)
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			lo, hi := w*cs, min((w+1)*cs, len(code))
-			parts[w] = decodeRange(code, lo, hi, make([]ins, 0, cs/3))
-		}(w)
-	}
-	wg.Wait()
-	// The joined list is allocated once: growing it by append copied it several
-	// times, most of the Sentry's heap peak at the engine's first execs
-	// (docs/results/1v-engine-memory.md).
-	total := 0
-	for _, p := range parts {
-		total += len(p)
-	}
-	list := append(make([]ins, 0, total+64), parts[0]...)
-	parts[0] = nil
-	pos := 0
-	if n := len(list); n > 0 {
-		pos = list[n-1].off + list[n-1].n
-	}
-	for w := 1; w < workers; w++ {
-		end := min((w+1)*cs, len(code))
-		part := parts[w]
-		for pos < end {
-			i := sort.Search(len(part), func(i int) bool { return part[i].off >= pos })
-			if i < len(part) && part[i].off == pos {
-				list = append(list, part[i:]...)
-				last := part[len(part)-1]
-				pos = last.off + last.n
-				parts[w] = nil
-				break
-			}
-			one := decodeRange(code, pos, pos+1, nil)
-			if len(one) == 0 {
-				pos++
-				continue
-			}
-			list = append(list, one[0])
-			pos += one[0].n
-		}
-	}
-	return list
-}
 
 // classify sets the class of a decoded instruction (b holds its bytes).
 func classify(in x86asm.Inst, b []byte, x *ins) {
@@ -247,6 +117,8 @@ func classify(in x86asm.Inst, b []byte, x *ins) {
 		x.cls = clsNever
 		if _, isRel := in.Args[0].(x86asm.Rel); !isRel {
 			ripClass(in, x)
+		} else if _, ok := branchCC(b); ok {
+			x.cls = clsBranch
 		}
 		return
 	}
@@ -256,6 +128,25 @@ func classify(in x86asm.Inst, b []byte, x *ins) {
 	case x86asm.RET, x86asm.LRET, x86asm.JMP, x86asm.LJMP:
 		x.cls = clsLastOnly
 	}
+}
+
+// branchCC returns, for a jmp (cc -1) or jcc (its condition) with a rel8 or
+// rel32 operand, the condition, and whether b is one. Prefixes other than the
+// branch hints and bnd are refused (66 truncates rip on some CPUs).
+func branchCC(b []byte) (cc int, ok bool) {
+	i := 0
+	for i < len(b) && (b[i] == 0x2E || b[i] == 0x3E || b[i] == 0xF2) {
+		i++
+	}
+	switch {
+	case i < len(b) && (b[i] == 0xEB || b[i] == 0xE9):
+		return -1, true
+	case i < len(b) && b[i] >= 0x70 && b[i] <= 0x7F:
+		return int(b[i] & 0xF), true
+	case i+1 < len(b) && b[i] == 0x0F && b[i+1] >= 0x80 && b[i+1] <= 0x8F:
+		return int(b[i+1] & 0xF), true
+	}
+	return 0, false
 }
 
 // gpr returns the number of the general register r (0 for rax..al..ah) and
@@ -344,6 +235,9 @@ func effects(in x86asm.Inst, x *ins) {
 		if strings.HasPrefix(name, "SET") || strings.HasPrefix(name, "CMOV") {
 			x.noFault = !hasMem && !other
 		}
+	}
+	if x.cls == clsBranch {
+		x.noFault = true // (a fault at its target is reported there)
 	}
 	x.precise = x.cls != clsRip && !strings.Contains(name, "GATHER") && !strings.Contains(name, "SCATTER")
 	switch in.Op {
@@ -942,6 +836,37 @@ func gsMov(load bool, r int, off uint32) []byte {
 // it, see interrupt). The %fs instruction always faults. The shortest such
 // window wins.
 func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
+	a, b, _, ok = planWindow(list, tgt, s, minLen, nil, free)
+	return
+}
+
+// Pinned slots (ADR 0026): the far jump `jmp *abs32` is ff 24 25 and the slot's
+// address; at window offsets 4 and 5 it has the address's bytes 1 and 2. A slot
+// whose address has 0xcc there puts an int3 under the jump where an instruction
+// of the window starts, so that instruction may fault and be reported there
+// like one in the filler (windowResume). pinAt4 and pinAt5 are the bits of the
+// pin mask.
+const (
+	pinAt4 = 1 << iota
+	pinAt5
+)
+
+// planFSPinned is planFSWindow for the 7-byte jump through a pinned slot, for
+// sites that have no window otherwise: an instruction under the jump that can
+// neither roll back nor is free of faults may start at offset 4 or 5. It
+// returns the offsets to pin. avail reports whether a slot of a kind (pin mask)
+// is left; nil: all are. The shortest window whose kind is left wins, so a site
+// whose shortest window needs a kind that is used up takes a longer one.
+func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	if avail == nil {
+		avail = func(uint8) bool { return true }
+	}
+	return planWindow(list, tgt, s, 7, avail, free)
+}
+
+// planWindow is planFSWindow, and planFSPinned when avail is set.
+func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	pin := avail != nil
 	contig := func(i int) bool { return i > 0 && list[i-1].off+list[i-1].n == list[i].off }
 	best := 1 << 30
 	for ia := s; ia >= 0 && ia >= s-3; ia-- {
@@ -957,20 +882,28 @@ func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) b
 				continue
 			}
 			good := true
+			var need uint8
 			for k := ia; k <= ib && good; k++ {
 				c := list[k].cls
-				if k != s && c != clsOK && c != clsRip && !(c == clsLastOnly && k == ib) {
+				if k != s && c != clsOK && c != clsRip && !((c == clsLastOnly || c == clsBranch) && k == ib) {
 					good = false
 				}
 				if k > ia && tgt[k] {
 					good = false
 				}
 				if o := list[k].off - list[ia].off; o > 0 && o < minLen && !rollsBack(list, ia, k) && (k == s || !list[k].noFault) {
-					good = false
+					switch {
+					case pin && o == 4:
+						need |= pinAt4
+					case pin && o == 5:
+						need |= pinAt5
+					default:
+						good = false
+					}
 				}
 			}
-			if good && free(list[ia].off, list[ib].off+list[ib].n) {
-				a, b, best, ok = ia, ib, l, true
+			if good && (need == 0 || avail(need)) && free(list[ia].off, list[ib].off+list[ib].n) {
+				a, b, pins, best, ok = ia, ib, need, l, true
 			}
 		}
 	}
@@ -1011,6 +944,10 @@ type fsVeneer struct {
 	afterO  uint32 // window offset of what follows it
 	winLen  uint32
 	abs     []uint32 // code offsets of the 8-byte guest addresses in it (relocation)
+	// A jcc that ends the window jumps to a stub at takenV (0: none) that jumps to
+	// its target, w0+takenO; a thread stopped there is reported at the target.
+	takenV uint32
+	takenO int64
 }
 
 // buildFSVeneer builds the veneer for the window list[a..b] of code, which is
@@ -1033,9 +970,24 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	v := &fsVeneer{r1: r1, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
 	v.afterO = uint32(list[s].off + list[s].n - w0)
 	var c []byte
+	taken, hasTaken := 0, false // the target of a jcc at the end, as an offset in code
 	displace := func(k int) bool {
 		x := list[k]
 		v.bnd = append(v.bnd, fsBound{uint32(len(c)), uint32(x.off - w0), k > a && rollsBack(list, a, k)})
+		if x.cls == clsBranch {
+			// The last instruction (planWindow): jmp *0(%rip) to the target, or a
+			// jcc over the window's own end jump (14 bytes) to a stub that does.
+			cc, _ := branchCC(code[x.off : x.off+x.n])
+			if cc >= 0 {
+				c = append(c, 0x70|byte(cc), 14)
+				taken, hasTaken = x.tgt, true
+				return true
+			}
+			c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+			v.abs = append(v.abs, uint32(len(c)))
+			c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(x.tgt)))
+			return true
+		}
 		if x.cls != clsRip {
 			c = append(c, code[x.off:x.off+x.n]...)
 			return true
@@ -1089,14 +1041,253 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
 	v.abs = append(v.abs, uint32(len(c)))
 	c = binary.LittleEndian.AppendUint64(c, base+uint64(w0)+uint64(v.winLen))
+	if hasTaken {
+		v.takenV, v.takenO = uint32(len(c)), int64(taken-w0)
+		c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+		v.abs = append(v.abs, uint32(len(c)))
+		c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(taken)))
+	}
 	v.code = c
 	return v, true
 }
 
 // ---- scanning -------------------------------------------------------------------
 
-// scanText finds every syscall instruction in code and its surroundings, and,
-// with wantFS, every %fs instruction.
+// The sweep (ADR 0027) decodes the text once, in chunks on several goroutines,
+// and keeps only what the patcher needs: the sites with their windows and a
+// bitmap of branch targets. A chunk after the first starts decoding at its first
+// byte, usually inside an instruction; its decoding meets the true stream within
+// a few instructions. So a chunk emits sites and targets only from its
+// scanHead-th instruction on and keeps the instructions before (head); the join
+// decodes serially from where the previous chunk ended until it meets the head,
+// and runs that stretch through a sink of its own. A chunk that does not meet
+// its head in time sends the whole text through the serial sweep.
+var (
+	scanMinChunk = 128 << 10
+	scanHead     = 64
+)
+
+// step decodes the instruction at off and returns it (ok) and where decoding
+// continues: after it, or one byte on where nothing decodes.
+func step(code []byte, off int) (x ins, next int, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			x, next, ok = ins{}, off+1, false // (the decoder panicked: a truncated instruction at the end)
+		}
+	}()
+	// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
+	// instructions of other lengths
+	if n := cetLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
+		return ins{off: off, n: n, op: x86asm.NOP, cls: clsOK}, off + n, true
+	}
+	inst, err := x86asm.Decode(code[off:], 64)
+	if err == nil && off+inst.Len > len(code) {
+		err = errTruncated // (a truncated instruction at the end of the range)
+	}
+	if err != nil || inst.Len == 0 {
+		// The decoder knows no BMI/VEX instruction of this kind, but an %fs
+		// access needs a patch whatever it is.
+		if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
+			return ins{off: off, n: n, cls: clsFS}, off + n, true
+		}
+		// Instructions it does not know (BMI, mask registers, CET) have a length
+		// that follows from the encoding; skipping bytes instead would read the
+		// middle of them as other instructions and swallow the next ones.
+		if n, ripRel := unknownLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
+			x := ins{off: off, n: n, cls: clsOK}
+			if ripRel {
+				x.cls = clsNever
+			}
+			return x, off + n, true
+		}
+		return ins{}, off + 1, false
+	}
+	x = ins{off: off, n: inst.Len, op: inst.Op}
+	classify(inst, code[off:off+inst.Len], &x)
+	if x.cls != clsFS && x.cls != clsFSBad {
+		// (an %fs-prefixed VEX instruction the decoder reads as something else)
+		if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
+			return ins{off: off, n: n, cls: clsFS}, off + n, true
+		}
+	}
+	if rel, ok := inst.Args[0].(x86asm.Rel); ok {
+		x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
+	}
+	return x, off + inst.Len, true
+}
+
+// decodeRange decodes code linearly from from to end (instructions that start
+// before end), skipping bytes that do not decode.
+func decodeRange(code []byte, from, end int, list []ins) []ins {
+	for off := from; off < end; {
+		x, next, ok := step(code, off)
+		if ok {
+			list = append(list, x)
+		}
+		off = next
+	}
+	return list
+}
+
+// sink takes the instructions of one stretch of the stream in order. Those fed
+// with emit set it owns: it sets their branch targets in the bitmap and makes
+// scan sites of them (their windows may reach into the instructions around).
+type sink struct {
+	code   []byte
+	wantFS bool
+	tgt    []uint64 // shared by the sinks of a sweep (atomic)
+	ring   [7]ins
+	emits  [7]bool
+	n      int
+	sites  []scanSite
+	// Of the emitted instructions: the last ones (context for the next stretch),
+	// the starts in the last 64 bytes, the last end at most 15 bytes before the end.
+	last  []ins
+	tailB []int
+	end15 int
+}
+
+func (k *sink) mark(a int) {
+	atomic.OrUint64(&k.tgt[a/64], 1<<(a%64))
+}
+
+func (k *sink) feed(x ins, emit bool) {
+	i := k.n
+	k.ring[i%7], k.emits[i%7] = x, emit
+	k.n++
+	if emit {
+		if x.hasTgt && x.tgt >= 0 && x.tgt < len(k.code) {
+			k.mark(x.tgt)
+		}
+		// The instruction after padding, a return or an unconditional jump is probably the
+		// entry of a function that other ranges call (Debian's __read_nocancel begins after
+		// 10 bytes of nop padding; a window across the padding made the call land in the
+		// jump's filler and skip the syscall). Only branches inside the range are seen
+		// above, so these count as targets too.
+		if i > 0 {
+			switch p := k.ring[(i-1)%7]; p.op {
+			case x86asm.NOP, x86asm.RET, x86asm.JMP, x86asm.LRET, x86asm.IRET:
+				if p.off+p.n == x.off && x.off < len(k.code) {
+					k.mark(x.off)
+				}
+			}
+		}
+		if len(k.last) == 3 {
+			copy(k.last, k.last[1:])
+			k.last = k.last[:2]
+		}
+		k.last = append(k.last, x)
+		if x.off >= len(k.code)-64 {
+			k.tailB = append(k.tailB, x.off)
+		}
+		if e := x.off + x.n; e <= len(k.code)-15 {
+			k.end15 = max(k.end15, e)
+		}
+	}
+	if c := i - 3; c >= 0 {
+		k.site(c, i)
+	}
+}
+
+// flush makes the sites of the last instructions fed, whose windows end early.
+func (k *sink) flush() {
+	for c := max(0, k.n-3); c < k.n; c++ {
+		k.site(c, k.n-1)
+	}
+}
+
+// site makes the scan site of instruction c if it is one and emitted; its window
+// reaches up to instruction hi.
+func (k *sink) site(c, hi int) {
+	x := &k.ring[c%7]
+	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS && (x.cls == clsFS || x.cls == clsFSBad)) {
+		return
+	}
+	lo := max(0, c-3)
+	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
+	for j := lo; j <= hi; j++ {
+		site.win[j-lo] = k.ring[j%7]
+	}
+	if site.fs {
+		siteEffects(k.code, site.win[:site.n])
+	}
+	k.sites = append(k.sites, site)
+}
+
+// chunkScan is what the sweep of one chunk [lo,hi) leaves.
+type chunkScan struct {
+	sink
+	head    []ins // the first scanHead+3 instructions (chunks after the first)
+	enough  bool  // it decoded that many before hi
+	lastEnd int   // where its last emitted instruction ends (-1: none)
+}
+
+// sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
+// the sites at its end), emitting from instruction emitFrom on.
+func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int) *chunkScan {
+	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
+	after := 0
+	for off := lo; off < len(code) && after < 3; {
+		x, next, ok := step(code, off)
+		off = next
+		if !ok {
+			continue
+		}
+		if x.off >= hi {
+			after++
+			c.feed(x, false)
+			continue
+		}
+		i := c.n
+		if emitFrom > 0 && i < emitFrom+3 {
+			c.head = append(c.head, x)
+		}
+		c.feed(x, i >= emitFrom)
+		if i >= emitFrom {
+			c.lastEnd = x.off + x.n
+		}
+	}
+	c.flush()
+	c.enough = emitFrom == 0 || len(c.head) == emitFrom+3 && c.head[emitFrom+2].off < hi
+	return c
+}
+
+// joinChunk decodes serially from where the stream before chunk c ended (prev)
+// until it meets c's head, and makes the sites and targets of that stretch and
+// of the head. false: they did not meet within the head.
+func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sink, bool) {
+	h := scanHead
+	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
+		return nil, false
+	}
+	k := &sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}
+	for _, x := range prev.last {
+		k.feed(x, false)
+	}
+	pos := prev.lastEnd
+	j := 0
+	for {
+		j = sort.Search(len(c.head), func(i int) bool { return c.head[i].off >= pos })
+		if j > h-3 {
+			return nil, false
+		}
+		if c.head[j].off == pos {
+			break
+		}
+		x, next, ok := step(code, pos)
+		pos = next
+		if ok {
+			k.feed(x, true)
+		}
+	}
+	for i := j; i < len(c.head); i++ {
+		k.feed(c.head[i], i < h)
+	}
+	return k, true
+}
+
+// scanText finds every syscall instruction in code (decoded from from on) and
+// its surroundings, and, with wantFS, every %fs instruction.
 func scanText(code []byte, from int, wantFS bool) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
@@ -1105,56 +1296,67 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 		}
 	}
 	if !wantFS && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
+		r.end15 = from
 		return r
 	}
-	list := decodeAll(code[from:])
-	for i := range list {
-		list[i].off += from
-		list[i].tgt += from
+	n := len(code) - from
+	workers := min(runtime.GOMAXPROCS(0), n/scanMinChunk)
+	var sinks []*sink
+	tgt := make([]uint64, (len(code)+63)/64)
+	if workers >= 2 && scanHead >= 3 {
+		cs := (n + workers - 1) / workers
+		chunks := make([]*chunkScan, workers)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(w int) {
+				defer wg.Done()
+				lo, hi := from+w*cs, from+min((w+1)*cs, n)
+				emitFrom := 0
+				if w > 0 {
+					emitFrom = scanHead
+				}
+				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom)
+			}(w)
+		}
+		wg.Wait()
+		sinks = append(sinks, &chunks[0].sink)
+		for w := 1; w < workers && sinks != nil; w++ {
+			k, ok := joinChunk(code, tgt, wantFS, chunks[w-1], chunks[w])
+			if !ok {
+				sinks = nil
+				break
+			}
+			sinks = append(sinks, k, &chunks[w].sink)
+		}
+		if sinks == nil {
+			clear(tgt) // (a chunk that never met the stream marked targets of its own)
+		}
 	}
-	end, lastStart := from, -1
-	if n := len(list); n > 0 {
-		end, lastStart = list[n-1].off+list[n-1].n, list[n-1].off
+	if sinks == nil {
+		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0).sink}
 	}
-	for i := len(list) - 1; i >= 0 && list[i].off >= len(code)-64; i-- {
-		r.tailB = append(r.tailB, list[i].off)
+	r.end15 = from
+	var lastStart, end = -1, from
+	for _, k := range sinks {
+		r.sites = append(r.sites, k.sites...)
+		r.end15 = max(r.end15, k.end15)
+		if m := len(k.last); m > 0 && k.last[m-1].off > lastStart {
+			lastStart, end = k.last[m-1].off, k.last[m-1].off+k.last[m-1].n
+		}
+		for i := len(k.tailB) - 1; i >= 0; i-- {
+			r.tailB = append(r.tailB, k.tailB[i])
+		}
 	}
+	sort.Sort(sort.Reverse(sort.IntSlice(r.tailB)))
 	// (the decoder may or may not report a lone 0x0f as an instruction)
 	r.tail0f = len(code) > 0 && (end == len(code)-1 || lastStart == len(code)-1) && code[len(code)-1] == 0x0F
-	isTgt := make([]uint64, (len(code)+63)/64)
-	for _, x := range list {
-		if x.hasTgt && x.tgt >= 0 && x.tgt < len(code) {
-			isTgt[x.tgt/64] |= 1 << (x.tgt % 64)
+	for i := range r.sites {
+		s := &r.sites[i]
+		for k := 0; k < s.n; k++ {
+			a := s.win[k].off
+			s.tgt[k] = a < len(code) && tgt[a/64]&(1<<(a%64)) != 0
 		}
-	}
-	// The instruction after padding, a return or an unconditional jump is probably the
-	// entry of a function that other ranges call (Debian's __read_nocancel begins after
-	// 10 bytes of nop padding; a window across the padding made the call land in the
-	// jump's filler and skip the syscall). Only branches inside the range are seen
-	// above, so these count as targets too.
-	for i := 1; i < len(list); i++ {
-		switch list[i-1].op {
-		case x86asm.NOP, x86asm.RET, x86asm.JMP, x86asm.LRET, x86asm.IRET:
-			if list[i-1].off+list[i-1].n == list[i].off && list[i].off < len(code) {
-				isTgt[list[i].off/64] |= 1 << (list[i].off % 64)
-			}
-		}
-	}
-	for s, x := range list {
-		isFS := x.cls == clsFS || x.cls == clsFSBad
-		if x.op != x86asm.SYSCALL && !(wantFS && isFS) {
-			continue
-		}
-		lo, hi := max(0, s-3), min(len(list)-1, s+3)
-		site := scanSite{off: x.off, n: hi - lo + 1, s: s - lo, fs: x.op != x86asm.SYSCALL}
-		for k := lo; k <= hi; k++ {
-			site.win[k-lo] = list[k]
-			site.tgt[k-lo] = list[k].off < len(code) && isTgt[list[k].off/64]&(1<<(list[k].off%64)) != 0
-		}
-		if site.fs {
-			siteEffects(code, site.win[:site.n])
-		}
-		r.sites = append(r.sites, site)
 	}
 	return r
 }
@@ -1163,7 +1365,8 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 type FSClassCount struct {
 	Direct int // the instruction itself is long enough for the jump
 	Window int // shorter, but a window of neighbouring instructions fits
-	None   int // neither
+	Pin    int // only a 7-byte window through a pinned slot fits (ADR 0026)
+	None   int // none
 }
 
 // FSReport is the result of ScanFS.
@@ -1202,7 +1405,11 @@ func ScanFS(code []byte) FSReport {
 			}
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true })
 			if !ok {
-				cc.None++
+				if _, _, _, pinned := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); pinned {
+					cc.Pin++
+				} else {
+					cc.None++
+				}
 				continue
 			}
 			cc.Window++
@@ -1255,7 +1462,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 		}
 		wins = append(wins, w)
 	}
-	for _, x := range decodeAll(code) {
+	for _, x := range decodeRange(code, 0, len(code), nil) {
 		starts = append(starts, x.off)
 	}
 	return
@@ -1265,7 +1472,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 // those of them that are %fs instructions (the decoder's view, for audits against
 // another disassembler).
 func Decoded(code []byte) (starts, fs []int) {
-	for _, x := range decodeAll(code) {
+	for _, x := range decodeRange(code, 0, len(code), nil) {
 		starts = append(starts, x.off)
 		if x.cls == clsFS || x.cls == clsFSBad {
 			fs = append(fs, x.off)
@@ -1277,17 +1484,10 @@ func Decoded(code []byte) (starts, fs []int) {
 // splitFSAt reports whether the last bytes of code are the start of a
 // %fs-prefixed instruction that continues in the next piece of text, and where it
 // starts (-1 if not). The decoder cannot see such an instruction in either piece.
-// The bytes are decoded again from an instruction boundary, padded with zeros so
-// that the decoder can tell how long the last instruction is.
-func splitFSAt(code []byte, list []ins, from int) int {
-	pos := from
-	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].off+list[i].n <= len(code)-15 {
-			pos = list[i].off + list[i].n
-			break
-		}
-	}
-	pos = max(pos, from)
+// The bytes are decoded again from pos, an instruction boundary at least 15
+// bytes before the end (scanResult.end15), padded with zeros so that the
+// decoder can tell how long the last instruction is.
+func splitFSAt(code []byte, pos int) int {
 	for pos < len(code) {
 		padded := append(append(make([]byte, 0, len(code)-pos+15), code[pos:]...), make([]byte, 15)...)
 		n := 0
@@ -1328,4 +1528,58 @@ func hasFSPrefix(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// FSUnpatchable describes the %fs instructions of code for which no window of
+// minLen bytes exists, nor a 7-byte one through a pinned slot (they run through the debugger), one line each: the site's
+// offset and, for each instruction around it, offset, length, mnemonic, class and
+// flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
+// to the instruction before the site as window start).
+func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
+	scan := scanText(code, 0, true)
+	for i := range scan.sites {
+		site := &scan.sites[i]
+		if !site.fs {
+			continue
+		}
+		x := site.win[site.s]
+		if x.cls == clsFSBad || x.n >= minLen {
+			continue
+		}
+		win, tgt := site.win[:site.n], site.tgt[:site.n]
+		if _, _, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true }); ok {
+			continue
+		}
+		if _, _, _, ok := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); ok {
+			continue
+		}
+		var sb strings.Builder
+		for k := range win {
+			w := win[k]
+			mark := " "
+			if k == site.s {
+				mark = "*"
+			}
+			f := ""
+			if tgt[k] {
+				f += "T"
+			}
+			if w.noFault {
+				f += "F"
+			}
+			if w.reexec {
+				f += "R"
+			}
+			if w.precise {
+				f += "P"
+			}
+			if k > site.s && rollsBack(win, site.s, k) {
+				f += "B"
+			}
+			sb.WriteString(fmt.Sprintf(" |%s%+d/%d %v c%d %s", mark, w.off-x.off, w.n, w.op, w.cls, f))
+		}
+		offs = append(offs, x.off)
+		desc = append(desc, sb.String())
+	}
+	return
 }

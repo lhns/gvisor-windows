@@ -149,7 +149,7 @@ func (as *addressSpace) reset() string {
 	}
 	as.privs = nil
 	n := newAddressSpace(as.p)
-	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur = 0, n.vcur, n.fcur, n.ftop, stubasm.FSBig
+	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = 0, n.vcur, n.fcur, n.ftop, stubasm.FSBig, fsPins{}
 	as.siteCache, as.restartAt, as.ud2Sites, as.fsCache, as.fsVen = n.siteCache, n.restartAt, n.ud2Sites, n.fsCache, nil
 	as.fsUD2, as.fsSplit, as.fsWhy, as.fsHits = n.fsUD2, n.fsSplit, n.fsWhy, n.fsHits
 	as.tails, as.tailExact, as.heads, as.edges, as.textData = n.tails, n.tailExact, n.heads, n.edges, n.textData

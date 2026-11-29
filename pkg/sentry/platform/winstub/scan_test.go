@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -158,7 +159,7 @@ func TestScanFS(t *testing.T) {
 	code := []byte{
 		0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0, // 9 bytes: direct
 		0xb9, 8, 0, 0, 0, 0x64, 0x48, 0x8b, 0x01, // mov $8,%ecx; 4 bytes with a neighbour: window
-		0x90, 0xeb, 0x00, 0x64, 0x8b, 0x01, 0xeb, 0x00, // 3 bytes between jumps: none
+		0x90, 0xeb, 0x00, 0x64, 0x8b, 0x01, 0xeb, 0x00, // 3 bytes between jumps
 		0x48, 0x8b, 0x0d, 0x10, 0, 0, 0, 0x64, 0x8b, 0x01, // mov x(%rip),%rcx; mov %fs:(%rcx),%eax: window with a rip load
 		0x64, 0x48, 0xa5, // movs: unsupported
 		0x64, 0xc4, 0xe2, 0xfb, 0xf7, 0x04, 0x25, 0x98, 0x06, 0, 0, // a BMI2 op the decoder does not know
@@ -167,12 +168,14 @@ func TestScanFS(t *testing.T) {
 	if rep.Total != 6 || rep.Unsupp != 1 {
 		t.Fatalf("report %+v: want 6 instructions, 1 unsupported", rep)
 	}
-	// the lone 3-byte one has neighbours that are not copyable: none. The 4-byte
+	// the lone 3-byte one between jumps: near, the jump after it ends a window
+	// (relocated as an absolute jump); far, 5 bytes are too short. The 4-byte
 	// one after mov $8,%ecx has a window only with the near jump: under the far
 	// jump's 7 bytes a fault of it would be reported at the window start, and the
-	// mov writes its base (rollsBack).
-	wantNear := FSClassCount{Direct: 2, Window: 2, None: 1}
-	wantFar := FSClassCount{Direct: 2, Window: 1, None: 2}
+	// mov writes its base (rollsBack); it starts at offset 5, so a pinned slot
+	// reaches it (ADR 0026).
+	wantNear := FSClassCount{Direct: 2, Window: 3}
+	wantFar := FSClassCount{Direct: 2, Window: 1, Pin: 1, None: 1}
 	if rep.Near != wantNear || rep.Far != wantFar {
 		t.Errorf("near %+v, far %+v, want %+v, %+v", rep.Near, rep.Far, wantNear, wantFar)
 	}
@@ -215,18 +218,18 @@ func TestSplitFSAt(t *testing.T) {
 	body := []byte{0x48, 0x89, 0xe5, 0x0f, 0xb6, 0x05, 0xbd, 0x40, 0x0c, 0x00} // mov %rsp,%rbp; movzbl rip-relative
 	for _, tail := range [][]byte{{0x64}, {0x64, 0x88}, {0x64, 0x88, 0x04}, {0x64, 0x48, 0x8b, 0x04, 0x25, 1}, {0x66, 0x64, 0x89}} {
 		code := append(append(make([]byte, 0, 40), body...), tail...)
-		if p := splitFSAt(code, decodeAll(code), 0); p != len(body) {
+		if p := splitFSAt(code, scanText(code, 0, true).end15); p != len(body) {
 			t.Errorf("tail % x: split at %d, want %d", tail, p, len(body))
 		}
 	}
 	for _, tail := range [][]byte{{0x48}, {0x48, 0x89}, {0x0f}, {0x65, 0x88}, nil} {
 		code := append(append(make([]byte, 0, 40), body...), tail...)
-		if p := splitFSAt(code, decodeAll(code), 0); p != -1 {
+		if p := splitFSAt(code, scanText(code, 0, true).end15); p != -1 {
 			t.Errorf("tail % x: split at %d, want none", tail, p)
 		}
 	}
 	whole := append(append([]byte(nil), body...), 0x64, 0x88, 0x04, 0x25, 0x11, 0x06, 0, 0)
-	if p := splitFSAt(whole, decodeAll(whole), 0); p != -1 {
+	if p := splitFSAt(whole, scanText(whole, 0, true).end15); p != -1 {
 		t.Errorf("a whole instruction is reported split at %d", p)
 	}
 }
@@ -276,6 +279,89 @@ func TestDecodeBoundaries(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: the %%fs instruction after it is not found in % x: %v", c.name, code, list)
+		}
+	}
+}
+
+// TestFSVeneerBranch: a jmp or jcc that ends a window becomes an absolute jump
+// to its target in the veneer (a jcc over the window's end jump to a stub).
+func TestFSVeneerBranch(t *testing.T) {
+	const base = 0x7f00_0000_0000
+	for _, tc := range []struct {
+		name string
+		br   []byte
+		jcc  bool
+	}{{"jne rel8", []byte{0x75, 0x10}, true}, {"je rel32", []byte{0x0f, 0x84, 0x00, 0x01, 0, 0}, true}, {"jmp rel32", []byte{0xe9, 0x00, 0x02, 0, 0}, false}} {
+		code := append([]byte{0x64, 0x48, 0x8b, 0x01}, tc.br...) // mov %fs:(%rcx),%rax; branch
+		l := decodeRange(code, 0, len(code), nil)
+		if len(l) != 2 || l[1].cls != clsBranch {
+			t.Fatalf("%s: %d instructions, branch class %d", tc.name, len(l), l[len(l)-1].cls)
+		}
+		siteEffects(code, l)
+		a, b, ok := planFSWindow(l, []bool{false, false}, 0, 5, func(int, int) bool { return true })
+		if !ok || a != 0 || b != 1 {
+			t.Fatalf("%s: window %d..%d %v, want the branch in it", tc.name, a, b, ok)
+		}
+		v, ok := buildFSVeneer(code, base, l, 0, 1, 0)
+		if !ok {
+			t.Fatalf("%s: no veneer", tc.name)
+		}
+		target := binary.LittleEndian.AppendUint64(nil, base+uint64(l[1].tgt))
+		end := binary.LittleEndian.AppendUint64(nil, base+uint64(len(code)))
+		if tc.jcc {
+			cc := tc.br[0] // (the rel8 form's opcode, or the second byte of 0f 8x)
+			if cc == 0x0f {
+				cc = tc.br[1]
+			}
+			want := []byte{0x70 | cc&0xF, 14, 0xff, 0x25, 0, 0, 0, 0}
+			want = append(append(want, end...), 0xff, 0x25, 0, 0, 0, 0)
+			want = append(want, target...)
+			if !bytes.HasSuffix(v.code, want) || v.takenV != uint32(len(v.code)-14) || v.takenO != int64(l[1].tgt) {
+				t.Errorf("%s: veneer % x (taken %d, %d), want it to end in % x", tc.name, v.code, v.takenV, v.takenO, want)
+			}
+		} else {
+			want := append(append([]byte{0xff, 0x25, 0, 0, 0, 0}, target...), 0xff, 0x25, 0, 0, 0, 0)
+			if !bytes.HasSuffix(v.code, append(want, end...)) || v.takenV != 0 {
+				t.Errorf("%s: veneer % x, want it to end in % x", tc.name, v.code, append(want, end...))
+			}
+		}
+	}
+}
+
+// TestPlanPinnedAvail: a site whose shortest pinned window needs a kind of slot
+// that is used up takes a longer window of a kind that is left (ADR 0026).
+func TestPlanPinnedAvail(t *testing.T) {
+	// P (1 byte, can run again) ; mov %fs:(%rdx),%rax (4) ; mov (%rax),%rsi (3, faults, reads rax)
+	list := []ins{
+		{off: 0, n: 1, cls: clsOK, reexec: true, precise: true, wr: 1 << 3},
+		{off: 1, n: 4, cls: clsFS, reexec: true, precise: true, rd: 1 << 2, wr: 1 << 0},
+		{off: 5, n: 3, cls: clsOK, precise: true, rd: 1 << 0, wr: 1 << 6},
+	}
+	tgt := make([]bool, 3)
+	free := func(int, int) bool { return true }
+	for _, tc := range []struct {
+		name    string
+		left    uint8 // kinds left (bits: pinAt4 alone 1, pinAt5 alone 2)
+		a, b    int
+		pins    uint8
+		planned bool
+	}{
+		{"all left", 3, 1, 2, pinAt4, true},
+		{"offset 4 used up", 2, 0, 2, pinAt5, true},
+		{"none left", 0, 0, 0, 0, false},
+	} {
+		avail := func(p uint8) bool {
+			switch p {
+			case pinAt4:
+				return tc.left&1 != 0
+			case pinAt5:
+				return tc.left&2 != 0
+			}
+			return false
+		}
+		a, b, pins, ok := planFSPinned(list, tgt, 1, avail, free)
+		if ok != tc.planned || ok && (a != tc.a || b != tc.b || pins != tc.pins) {
+			t.Errorf("%s: window %d..%d pins %d planned %v, want %d..%d pins %d %v", tc.name, a, b, pins, ok, tc.a, tc.b, tc.pins, tc.planned)
 		}
 	}
 }
