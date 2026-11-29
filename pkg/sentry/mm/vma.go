@@ -136,6 +136,7 @@ func (mm *MemoryManager) createVMALocked(ctx context.Context, opts memmap.MMapOp
 		id:             opts.MappingIdentity,
 		name:           opts.Name,
 		nameMut:        opts.NameMut,
+		textData:       opts.TextData,
 	}
 
 	vseg := mm.vmas.Insert(vgap, ar, v)
@@ -556,7 +557,8 @@ func (vmaSetFunctions) Merge(ar1 hostarch.AddrRange, vma1 vma, ar2 hostarch.Addr
 		vma1.sealed != vma2.sealed ||
 		vma1.id != vma2.id ||
 		vma1.name != vma2.name ||
-		vma1.nameMut != vma2.nameMut {
+		vma1.nameMut != vma2.nameMut ||
+		vma1.textData != vma2.textData {
 		return vma{}, false
 	}
 

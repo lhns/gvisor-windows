@@ -154,7 +154,7 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		siteCache: make(map[uint64]siteInfo, len(s.siteCache)), restartAt: make(map[uint64]uint64, len(s.restartAt)),
 		ud2Sites: rekey(s.ud2Sites, ra), tailExact: rekey(s.tailExact, ra), fsCache: make(map[fsKey]uint64, len(s.fsCache)),
 		fsUD2: rekey(s.fsUD2, ra), fsSplit: rekey(s.fsSplit, ra), tails: rekey(s.tails, ra), heads: rekey(s.heads, ra),
-		fsWhy: rekey(s.fsWhy, ra), edges: rekey(s.edges, ra), shared: shared, inPlace: s.inPlace,
+		fsWhy: rekey(s.fsWhy, ra), edges: rekey(s.edges, ra), textData: rekey(s.textData, ra), shared: shared, inPlace: s.inPlace,
 	}
 	for k, v := range s.siteCache {
 		n.siteCache[ra(k)] = v

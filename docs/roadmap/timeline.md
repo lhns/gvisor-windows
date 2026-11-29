@@ -67,6 +67,8 @@ gantt
     %fs sites without a patch window :platform_windows_fs_no_window_sites, 2026-11-29, 2026-11-29
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
     Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-29
+    The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
+    The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
