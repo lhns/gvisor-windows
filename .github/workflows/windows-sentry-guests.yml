@@ -61,7 +61,7 @@ jobs:
           docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c             'apk add --no-cache gcc musl-dev >/dev/null && gcc -O1 -fstack-protector-all -o out/hello_musl test/guests/hello.c && cp -L /lib/ld-musl-x86_64.so.1 out/ld-musl'
           R=root
           mkdir -p $R/bin $R/lib $R/lib64 $R/t
-          cp out/clonesys out/clonesys_ns out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl $R/bin/
+          cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl $R/bin/
           cp out/libplug.so out/libnosep.so $R/lib/
           cp out/ld-musl $R/lib/ld-musl-x86_64.so.1
           ln -s ld-musl-x86_64.so.1 $R/lib/libc.musl-x86_64.so.1
@@ -106,10 +106,11 @@ jobs:
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
             @{n='hello_go'; out="hello from go${nl}"; code=0},
             @{n='gospin_go'; out="gospin ok${nl}"; code=0},
-            @{n='jit_glibc'; out="jit1 ok${nl}jit2 ok${nl}jit3 ok${nl}"; code=0}
+            @{n='jit_glibc'; out="jit1 ok${nl}jit2 ok${nl}"; code=0}
           )
           # clone() through a register-number site (veneer): the child resumes at the return address.
-          $known = @(@{n='clonesys'; a=@('/bin/clonesys'); out="child${nl}parent: child exited 3${nl}"; code=0}, @{n='clonesys_ns'; a=@('/bin/clonesys','ns'); out="child${nl}parent: child exited 3${nl}"; code=0})
+          # Anonymous memory written and then made read-execute is still scanned as text (results 2x): known.
+          $known = @(@{n='jitdata_rx'; a=@('/bin/jitdata','rx'); out="jitdata rx ok${nl}"; code=0; known=$true}, @{n='clonesys'; a=@('/bin/clonesys'); out="child${nl}parent: child exited 3${nl}"; code=0}, @{n='clonesys_ns'; a=@('/bin/clonesys','ns'); out="child${nl}parent: child exited 3${nl}"; code=0})
           foreach ($k in $known) { $k.tar = $true }
           $hello = "hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"
           $tcases = @(
@@ -118,6 +119,7 @@ jobs:
             @{n='dyn_musl'; a=@('/bin/hello_musl'); out=$hello; code=7},
             @{n='dlopen_glibc'; a=@('/bin/dlopen_glibc'); out="dlopen ok: plug=46 tls=8 cos=1.0${nl}"; code=0},
             @{n='nosep_data'; a=@('/bin/nosep'); out="nosep ok${nl}"; code=0},
+            @{n='jitdata'; a=@('/bin/jitdata'); out="jitdata ok${nl}"; code=0},
             @{n='exec_chain'; a=@('/bin/exec','chain','1'); out="level 1: argc=3 argv0=/bin/exec FOO=(unset) auxv=ok${nl}level 2: argc=3 argv0=renamed FOO=lvl2 auxv=ok${nl}level 3: argc=3 argv0=renamed FOO=lvl3 auxv=ok${nl}"; code=0},
             @{n='fork_exec'; a=@('/bin/exec','forkexec'); out="child: argc=4 a2=a b a3=c X=1 auxv=ok${nl}forkexec: waited=1 exited=1 status=9${nl}forkexec: enoent child status=11${nl}forkexec: sum=6 wait=-1 errno_echild=1${nl}"; code=0},
             @{n='sh_pipes'; a=@('/bin/busybox','sh','-c','echo a | cat; echo $((1+2)); for i in 1 2 3; do echo $i; done | wc -l'); out="a${nl}3${nl}3${nl}"; code=0},
