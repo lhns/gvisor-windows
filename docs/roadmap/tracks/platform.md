@@ -57,6 +57,7 @@ flowchart TB
     platform_windows_streaming_text_decode["✔ Decode text without<br/>a full list"]
     platform_windows_fs_no_window_sites>"✔ %fs sites without a<br/>patch window"]
     platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
+    platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -112,9 +113,12 @@ flowchart TB
     platform_shared_veneers_fill ~~~ platform_windows_streaming_text_decode
     platform_windows_engine_memory ~~~ platform_windows_fs_no_window_sites
     platform_avx512_default_check ~~~ platform_stub_blocked_by_defender
-    platform_windows_streaming_text_decode ~~~ platform_64k_mapping_conflicts
-    platform_windows_fs_no_window_sites ~~~ platform_hardware_acceleration
-    platform_stub_blocked_by_defender ~~~ platform_binary_translation_fallback
+    platform_windows_streaming_text_decode ~~~ platform_scan_patches_elf_data
+    platform_windows_fs_no_window_sites ~~~ platform_64k_mapping_conflicts
+    platform_stub_blocked_by_defender ~~~ platform_hardware_acceleration
+    platform_scan_patches_elf_data ~~~ platform_binary_translation_fallback
+    platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
+    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -140,7 +144,7 @@ flowchart TB
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
-    linkStyle 55,56 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 58,59 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -155,7 +159,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
@@ -221,6 +225,7 @@ flowchart TB
 | `platform-windows-fs-no-window-sites` | %fs sites without a patch window | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/1w-speed-table.md; docs/results/1x-fs-window-sites.md; docs/adr/0026-pinned-slots-for-far-fs-windows.md |
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process | defect | owner | in-progress | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2u-host-opens.md; docs/adr/0028-stub-executable-at-a-stable-path.md |
+| `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/2v-java-dynstr-patching.md; docs/adr/0029-elf-data-in-text-is-not-patched.md; https://github.com/lhns/gvisor-windows/actions/runs/46252280769 |
 
 ### Details per node
 
@@ -277,6 +282,7 @@ flowchart TB
 | `platform-windows-fs-no-window-sites` | %fs sites without a patch window |  |  | In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively. | Fixed when: the start-up job shows the first python3 exec in the engine near the native cost in rewrite modes. Met: run 46210123416, +0.32 s rewrite, +0.46 s rewrite-fxsave, +0.23 s native (was +8.9 s, run 46206017462); 530 debugger runs. Open: 440 cold sites with a call right after the load; offsets 3 and 6 cannot be pinned. |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process |  |  | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". | runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. |  | the owner (a Defender exclusion, or a false-positive report to Microsoft) |  |  |
+| `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | winstub patched data in executable ELF segments as if it were code, in every mode, which broke every Java tool in eclipse-temurin:21-jdk; the Sentry now gives the platform the data ranges of the file (ADR 0029), and data comes out unpatched in native, rewrite and rewrite-fxsave modes. |  | Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode. | Fixed on branch scan-elf-data: mm reads the data ranges from the ELF headers at mmap (section headers, else the dynamic table) and winstub leaves them unpatched (ADR 0029). Guest nosep_data failed in all three legs before the fix and passes after. Open: without section headers .rodata and .eh_frame are still scanned; mprotect to exec gets no ranges. |  |  |  |  |
 
 ### Folded items per node
 

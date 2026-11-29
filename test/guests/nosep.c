@@ -1,5 +1,5 @@
 /*
- * Data in an executable segment must not be patched (docs/results/2v): built with
+ * Data in an executable segment must not be patched (docs/results/2w): built with
  * -Wl,-z,noseparate-code, the executable and libnosep.so (-DNOSEP_LIB) keep
  * .dynstr, .rodata and the rest in their R E segment. Each holds a read-only blob
  * of byte patterns the text scan patches when it takes them for code (a syscall

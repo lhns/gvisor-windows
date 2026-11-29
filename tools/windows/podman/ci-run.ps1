@@ -53,7 +53,7 @@ if ($nativeDiffFail) { Write-Host 'native overlay diff is not true' }
 $rc = $LASTEXITCODE
 if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
-# Java (results 2v: libjli.so's string table was patched as code): javac and jshell in the JDK image, not gating.
+# Java (results 2w: libjli.so's string table was patched as code): javac and jshell in the JDK image, not gating.
 if ($Java -eq '1') {
   $jt = Get-Date
   $o = & $podman --url $purl run --rm docker.io/library/eclipse-temurin:21-jdk sh -c 'javac -version 2>&1; echo ''System.out.println(12345*7);'' | jshell -q 2>&1' 2>&1 | Out-String

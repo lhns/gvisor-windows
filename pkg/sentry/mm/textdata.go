@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // gvisor-windows: the data in executable file mappings, for platforms that patch
-// the code they map (ADR 0029, docs/results/2v-java-dynstr-patching.md).
+// the code they map (ADR 0029, docs/results/2w-java-dynstr-patching.md).
 
 package mm
 
