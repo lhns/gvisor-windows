@@ -18,7 +18,7 @@ import (
 	"encoding/binary"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
-	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/socket/netlink/nlmsg"
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -234,10 +234,27 @@ func (n *natOp) GetExprName() string {
 	return OpTypeNAT.String()
 }
 
-// Dump dumps the operation info.
+// Dump dumps the operation info, as `nft_nat_dump` in the kernel does. Without
+// it `nft list` shows nat rules without their nat statement, and tools that
+// find their own rules by content before deleting them (netavark tearing down a
+// container's port mappings) never match them, so stale dnat rules pile up.
 func (n *natOp) Dump() ([]byte, *syserr.AnnotatedError) {
-	log.Warningf("Nftables: natOp.Dump() is not implemented")
-	return nil, nil
+	m := &nlmsg.Message{}
+	// stack.SNAT and stack.DNAT have the values of NFT_NAT_SNAT and NFT_NAT_DNAT.
+	m.PutAttr(linux.NFTA_NAT_TYPE, nlmsg.PutU32(uint32(n.manipType)))
+	m.PutAttr(linux.NFTA_NAT_FAMILY, nlmsg.PutU32(uint32(n.family)))
+	if n.sregAddrMinIdx >= 0 {
+		m.PutAttr(linux.NFTA_NAT_REG_ADDR_MIN, formatRegIdxForDump(int(n.sregAddrMinIdx)))
+		m.PutAttr(linux.NFTA_NAT_REG_ADDR_MAX, formatRegIdxForDump(int(n.sregAddrMaxIdx)))
+	}
+	if n.sregProtoMinIdx >= 0 {
+		m.PutAttr(linux.NFTA_NAT_REG_PROTO_MIN, formatRegIdxForDump(int(n.sregProtoMinIdx)))
+		m.PutAttr(linux.NFTA_NAT_REG_PROTO_MAX, formatRegIdxForDump(int(n.sregProtoMaxIdx)))
+	}
+	if n.flags != 0 {
+		m.PutAttr(linux.NFTA_NAT_FLAGS, nlmsg.PutU32(uint32(n.flags)))
+	}
+	return m.Buffer(), nil
 }
 
 // checkCompatibility implements operation.checkCompatibility.
