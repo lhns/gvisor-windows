@@ -594,7 +594,7 @@ jobs:
           gh release download v0.3.0 -R lhns/gvisor-windows -p runsc-windows-amd64.exe -D C:\ci\v030
           Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
           icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
-          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-windows.txt
+          $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Apps, per mode (standard user)
         shell: pwsh

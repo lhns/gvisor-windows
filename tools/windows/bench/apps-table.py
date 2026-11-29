@@ -30,7 +30,10 @@ work = [("pgready_wall", "postgres: container start to pg_isready, host wall (s)
         ("javac", "javac of the test program (s)", 0), ("java_run", "java: 8 threads LongStream + 2M HashMap ops (s)", 0),
         ("node_start", "node -e 0 (s)", 0), ("node_loop", "node: 1e8-iteration loop (s)", 0),
         ("python_start", "python -c pass (s)", 0), ("python_work", "python: sqlite 200k rows + sha256 10 MB (s)", 0),
-        ("redis_set", "redis-benchmark SET (req/s)", 1), ("redis_get", "redis-benchmark GET (req/s)", 1)]
+        ("redis_set", "redis-benchmark SET (req/s)", 1), ("redis_get", "redis-benchmark GET (req/s)", 1),
+        ("javac_check", "javac of Check.java (s)", 0), ("java_threads", "java: Check threads, 8 threads (s)", 0),
+        ("java_gc30", "java: Check gc 30 (30 s of GC pressure, wall s)", 0), ("jshell", "jshell -q, one println (s)", 0),
+        ("cpu_loop", "CPU loop: python, 80M iterations (s)", 0)]
 
 
 def med(l, k):
@@ -38,20 +41,88 @@ def med(l, k):
     return statistics.median(v) if v and len(v) >= 3 and None not in v else None
 
 
-ref = "linux-native"
-print("| workload (median of 3) | " + " | ".join("%s (%s)" % (head[l], cpu_of(l)) for l in order) + " |")
-print("|---|" + "---|" * len(order))
-for k, title, hib in work:
-    base = med(ref, k) if ref in rows else None
-    cells = []
+
+def fmt(v, hib):
+    return "fail" if v is None else ("%.0f" if hib else "%.2f") % v
+
+
+def vs_native():
+    """every column against Linux native: factor, with the column's CPU-loop ratio next to it"""
+    ref = "linux-native"
+    if ref not in rows:
+        return
+    cols = [l for l in order if l != ref]
+    cpu0 = med(ref, "cpu_loop")
+    print("### Against Linux native\n")
+    print("| workload (median of 3) | " + " | ".join("%s (%s)" % (head[l], cpu_of(l)) for l in order) + " |")
+    print("|---|" + "---|" * len(order))
+    for k, title, hib in work:
+        base = med(ref, k)
+        cells = []
+        for l in order:
+            v = med(l, k)
+            if v is None or not base or l == ref:
+                cells.append(fmt(v, hib))
+                continue
+            c = med(l, "cpu_loop")
+            f = " (%.1fx" % ((base / v) if hib else (v / base))
+            f += ", cpu %.1fx)" % (c / cpu0) if c and cpu0 and k != "cpu_loop" else ")"
+            cells.append(fmt(v, hib) + f)
+        print("| %s | %s |" % (title, " | ".join(cells)))
+    print("\nThe factor in brackets is how many times slower than Linux native (rates: native over the value); `cpu` is the CPU-loop time of the column over Linux native's, so the part of the factor that is just the CPU.")
+
+
+def jshell_timeouts(l):
+    v = rows[l].get("jshell_remote_timeout")
+    return "%d of %d runs" % (sum(v), len(v)) if v and None not in v else "n/a"
+
+
+def stage2():
+    """Stage 2: the Windows modes against Linux runsc. Rate rows: % of runsc; time rows: factor (1.0x = same).
+    cpu = CPU-loop time of the column over runsc's, norm = the value after dividing that out."""
+    ref = "linux-runsc"
+    if ref not in rows:
+        return
+    cols = [l for l in order if not l.startswith("linux")]
+    cpu0 = med(ref, "cpu_loop")
+    print("\n### Windows against Linux runsc (the Stage 2 reference)\n")
+    print("| workload (median of 3) | Linux runsc | " + " | ".join(head[l] for l in cols) + " |")
+    print("|---|---|" + "---|" * len(cols))
+    for k, title, hib in work:
+        b = med(ref, k)
+        cells = [fmt(b, hib)]
+        for l in cols:
+            v, c = med(l, k), med(l, "cpu_loop")
+            cr = (c / cpu0) if c and cpu0 else None
+            if v is None or not b:
+                cells.append("fail" if v is None else "n/a")
+            elif k == "cpu_loop":
+                cells.append("%.1f s = %.2fx" % (v, v / b))
+            elif hib:
+                cells.append("%.0f%%" % (100 * v / b) + (" (cpu %.2fx, norm %.0f%%)" % (cr, 100 * v / b * cr) if cr else ""))
+            else:
+                cells.append("%.1fx" % (v / b) + (" (cpu %.2fx, norm %.1fx)" % (cr, v / b / cr) if cr else ""))
+        print("| %s | %s |" % (title, " | ".join(cells)))
+    print("| jshell runs with 'Failed remote launch' | %s | %s |" % (jshell_timeouts(ref), " | ".join(jshell_timeouts(l) for l in cols)))
+    print("\nRate rows are the column's value as % of Linux runsc (`norm` multiplies by the CPU ratio); time rows are the factor over runsc (`norm` divides by it). `cpu` is the CPU-loop time ratio: above 1 the Windows CPU is slower.")
+
+
+def durable():
+    """a plain Windows flush on the engine's disk against the container's durable writes (ms per op)"""
+    print("\n### Durable writes: container against a plain Windows flush (same disk)\n")
+    print("| column | Windows flush 8 KiB (ms) | container fdatasync (ms) | container fsync (ms) | dd 8k oflag=dsync (ms/op) | fdatasync / flush | fsync / flush | dd / flush |")
+    print("|---|---|---|---|---|---|---|---|")
+    ms = lambda ops: 1000.0 / ops if ops else None
     for l in order:
-        v = med(l, k)
-        if v is None:
-            cells.append("fail")
-            continue
-        f = ""
-        if base and l != ref and v:
-            f = " (%.1fx)" % ((base / v) if hib else (v / base))
-        cells.append(("%.0f" if hib else "%.2f") % v + f)
-    print("| %s | %s |" % (title, " | ".join(cells)))
-print("\nThe factor in brackets is how many times slower than Linux native (for rates: native over the value). Windows and Linux ran on different runners (CPU model in each header), so it is rough.")
+        fl, dd = med(l, "win_flush_ms"), med(l, "dd_dsync_200")
+        vals = [fl, ms(med(l, "fsync_fdatasync")), ms(med(l, "fsync_fsync")), dd * 5 if dd else None]
+        f = lambda x: "%.3f" % x if x is not None else "n/a"
+        ratio = lambda x: "%.1fx" % (x / fl) if x is not None and fl else "n/a"
+        print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (head[l], *[f(x) for x in vals], ratio(vals[1]), ratio(vals[2]), ratio(vals[3])))
+
+
+vs_native()
+print("\nRunner CPUs: " + "; ".join("%s: %s" % (k, v) for k, v in sorted(cpus.items())))
+stage2()
+durable()
+print("\nWindows and Linux ran on different runners (CPU model in each header), so factors are rough.")

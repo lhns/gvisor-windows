@@ -35,6 +35,15 @@ foreach ($a in $apps) {
   & $podman --url $url volume rm -f pgvol 2>&1 | Out-Null
   foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Add-Content "$Out\speed-$Label.partial" }
 }
+# A plain Windows durable write on the disk that holds the engine's volumes ($work\storage is /var/lib/containers):
+# 200 x (write 8 KiB at offset 0, FileStream.Flush($true)), ms per op, three times.
+for ($i = 1; $i -le 3; $i++) {
+  $p = "$work\storagelush-test.tmp"; $buf = New-Object byte[] 8192
+  $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'None', 8192); $sw = [Diagnostics.Stopwatch]::StartNew()
+  for ($n = 0; $n -lt 200; $n++) { $fs.Position = 0; $fs.Write($buf, 0, 8192); $fs.Flush($true) }
+  $sw.Stop(); $fs.Dispose(); Remove-Item $p -Force
+  Add 'win_flush_ms' ('{0:N3}' -f ($sw.Elapsed.TotalMilliseconds / 200))
+}
 foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Label.txt" }
 & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $Runsc -Work $work -Name ci | Out-Null
 exit 0
