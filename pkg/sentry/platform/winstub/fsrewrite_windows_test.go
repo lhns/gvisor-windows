@@ -351,6 +351,15 @@ func TestFSFaultUnderJump(t *testing.T) {
 				}
 			}
 			h.mapAt(mm, base, h.pages(a.b, 1), rx)
+			if as := mm.as.(*addressSpace); h.p.fsRewrite && !tc.rollBack {
+				// The load under the jump: a window through a pinned slot, not the debugger.
+				as.mu.Lock()
+				pinned := as.pins.n4 > 0 && as.fsUD2[fsInsn] == nil && as.restartAt[load] != 0
+				as.mu.Unlock()
+				if b, ok := as.readStub(load, 1); !pinned || !ok || b[0] != 0xCC {
+					t.Fatalf("the load at %#x is not reached through a pinned slot (pins %+v, byte % x)", load, as.pins, b)
+				}
+			}
 			h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 			sfr := h.pages(nil, 1)
 			h.mapAt(mm, stackAt, sfr, rw)
@@ -586,5 +595,60 @@ func TestPinAddr(t *testing.T) {
 	}
 	if n != 40+6600+3 {
 		t.Errorf("used ranges cover %d slots, want %d", n, 40+6600+3)
+	}
+}
+
+// TestFSBranchWindow runs windows that end in a branch (the %fs load cannot take
+// its predecessor along: a nop, after which the load is a branch target), near
+// the veneers and far above them, with the branch taken and not taken.
+func TestFSBranchWindow(t *testing.T) {
+	const stackAt = 0x700000
+	for _, base := range []uint64{0xC00000, 0x3_0000_0000} {
+		for _, tc := range []struct {
+			name string
+			br   []byte
+			rcx  uint64
+			nr   uint64
+		}{
+			{"jne not taken", []byte{0x0f, 0x85}, 1, 501},
+			{"jne taken", []byte{0x0f, 0x85}, 0, 502},
+			{"jmp", []byte{0xe9}, 1, 502},
+		} {
+			t.Run(fmt.Sprintf("%#x %s", base, tc.name), func(t *testing.T) {
+				h := newHarness(t)
+				mm := h.newMM()
+				a := &asm{base: base}
+				a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+				start := a.emit(0x83, 0xf9, 0x01)          // cmp $1,%ecx
+				a.emit(0x90)                               // nop
+				fsInsn := a.emit(0x64, 0x4c, 0x8b, 0x02)   // mov %fs:(%rdx),%r8
+				a.emit(tc.br...)                           // jne/jmp rel32 to taken
+				rel := a.emit(0, 0, 0, 0)
+				a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05) // mov $501,%eax; syscall
+				a.emit(0xeb, 0xfe)
+				taken := a.emit(0xb8, 0xf6, 1, 0, 0, 0x0f, 0x05) // mov $502,%eax; syscall
+				a.emit(0xeb, 0xfe)
+				copy(a.b[rel-base:], le32(uint32(taken-(rel+4))))
+				h.mapAt(mm, base, h.pages(a.b, 1), rx)
+				if as := mm.as.(*addressSpace); h.p.fsRewrite {
+					as.mu.Lock()
+					ud := as.fsUD2[fsInsn] != nil
+					as.mu.Unlock()
+					if ud {
+						t.Fatalf("the load at %#x went to the debugger, want a window that ends in the branch", fsInsn)
+					}
+				}
+				h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+				h.mapAt(mm, stackAt, h.pages(nil, 1), rw)
+				c := h.p.NewContext(pkgcontext.Background())
+				defer c.Release()
+				ac := newAC(start, stackAt+pageSz-64)
+				r := &ac.StateData().Regs
+				r.Fs_base, r.Rdx, r.Rcx = tlsBase, 8, tc.rcx
+				if nr := h.syscall(c, mm, ac); nr != tc.nr || r.R8 != 0x2222 {
+					t.Fatalf("syscall %d, r8 %#x; want %d, 0x2222", nr, r.R8, tc.nr)
+				}
+			})
+		}
 	}
 }

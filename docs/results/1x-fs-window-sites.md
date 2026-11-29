@@ -39,7 +39,7 @@ Start-up split (`windows-profile jobs=startup`, medians of 3, one runner per run
 | 46209424058, pinned slots only, EPYC 7763 | +0.48 s | +1.86 s | +1.29 s | 3,907 at 570 sites (723 pinned) | 561 / 26 ms |
 | 46210123416, pinned slots and branches, EPYC 9V74 | +0.23 s | +0.32 s | +0.46 s | 530 at 440 sites (717 pinned) | 71 / 18 ms |
 
-The last row's counters come from the life with two `python3` runs. No site reached 500 debugger runs, against 29 before. Engine start until the API answers (rewrite): 4.12 s before, 3.94 s after. The engine's own programs had no hot debugger sites before either.
+The counters are those of the last one-shot life with one `python3 -c pass` (as in 1w). No site reached 500 debugger runs, against 29 before. Engine start until the API answers (rewrite): 4.12 s before, 3.94 s after. The engine's own programs had no hot debugger sites before either.
 
 ## Checks
 
