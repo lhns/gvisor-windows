@@ -60,7 +60,7 @@ if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
 # The script goes in base64 on the command line; the lines it prints with OK must match the Linux output.
 if ($Java -eq '1') {
   $jt = Get-Date
-  $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PSScriptRoot\java-check.sh"))
+  $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(((Get-Content -Raw "$PSScriptRoot\java-check.sh") -replace "`r", '')))  # (the checkout may have CRLF)
   $o = & $podman --url $purl run --rm -e "JVM_DIAG=$env:JVM_DIAG" docker.io/library/eclipse-temurin:21-jdk sh -c "echo $b64 | base64 -d >/tmp/c.sh && sh /tmp/c.sh" 2>&1 | Out-String
   $want = 'openjdk version "21', 'OK hello 86415', 'OK threads counter=1600000 keys=1000 sum=1600000 hash=-7694231326088809044',
     'OK gc checksum=1485053357520624832 distinct=1', 'OK jshell 2'
