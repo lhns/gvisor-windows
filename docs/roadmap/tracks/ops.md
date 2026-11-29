@@ -22,6 +22,7 @@ flowchart TB
     ops_ci_build_once["✔ Build once, run<br/>suites on demand"]
     ops_podman_on_the_dev_vm{{"✔ Podman on the<br/>development VM"}}
     ops_perf_baseline_table["✔ Speed table against<br/>Linux and native"]
+    ops_app_speed_table["✔ Speed table for five<br/>applications"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -33,7 +34,11 @@ flowchart TB
     ops_syscall_tests_on_windows ~~~ ops_ci_build_once
     ops_upstream_merges ~~~ ops_podman_on_the_dev_vm
     ops_portable_packaging ~~~ ops_perf_baseline_table
+    ops_ci_build_once ~~~ ops_app_speed_table
+    ops_podman_on_the_dev_vm ~~~ ops_app_speed_table
+    ops_perf_baseline_table ~~~ ops_app_speed_table
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
+    ops_perf_baseline_table --> ops_app_speed_table
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -49,7 +54,7 @@ flowchart TB
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm decided
-    class ops_windows_ci_standard_user,ops_upstream_merges succ
+    class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table succ
     class ops_syscall_tests_on_windows mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table unrated
 ```
@@ -74,6 +79,7 @@ flowchart TB
 | `ops-ci-build-once` | Build once, run suites on demand | tooling | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/6-ci.md |
 | `ops-podman-on-the-dev-vm` | Podman on the development VM | owner-decision | owner | done | successful | 2026-11-27 | 2026-11-28 |  |  |  |  | docs/results/1p-rewrite-heap.md; docs/results/5-podman-windows.md |
 | `ops-perf-baseline-table` | Speed table against Linux and native | tooling | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/6-ci.md; docs/results/1w-speed-table.md |
+| `ops-app-speed-table` | Speed table for five applications | tooling | windows-ci | done | successful | 2026-11-29 | 2026-11-29 | ops-perf-baseline-table |  |  |  | docs/results/1z-app-speed.md |
 
 ### Details per node
 
@@ -93,6 +99,7 @@ flowchart TB
 | `ops-ci-build-once` | Build once, run suites on demand |  |  | One ci.yml builds runsc.exe and the test binaries once and calls every Windows suite; worker branches start no runs and dispatch only what they need. About 62 to 40 job-minutes per push. | Next lever: merge the 16 small Linux acceptance jobs. Also uploads a runsc-windows-amd64-<shortsha> package (runsc.exe, hello bundle, README) for trying it on a work machine. |  |  |  |  |
 | `ops-podman-on-the-dev-vm` | Podman on the development VM | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on the development VM without FSGSBASE, XSAVE or AVX, started from the podman-portable v0.4.0 release |  | Podman has passed in rewrite-fxsave mode only on CI runners that force it; on the development VM (no FSGSBASE, XSAVE or AVX) only runsc bundles ran, because the engine opens a network listener. | Owner allowed the run. All 10 steps passed with podman-portable v0.4.0 in rewrite-fxsave mode; run.ps1 now also works under Windows PowerShell 5.1. Microsoft Defender real-time protection, behaviour monitoring and tamper protection were on during the run. |  |  |  |  |
 | `ops-perf-baseline-table` | Speed table against Linux and native |  |  | Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough. | Measured in run 46203730083 (windows-profile jobs=speed, median of 3, CPU models in the table). Windows modes share one runner, Linux runsc and native another. The same page splits the engine start-up (patching about 2.0 to 2.6 s of 4.1 s in the rewrite modes) and finds python3 in the engine image 9 to 10 s in rewrite modes, 7.6 s of it in 85,624 %fs debugger runs. No network workload in the table. |  |  |  |  |
+| `ops-app-speed-table` | Speed table for five applications | through a Podman engine, postgres on Windows is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times, java does not run, and v0.3.0 is no different (cross-runner ratios are rough). |  | Five real applications through the Podman engine: on Windows postgres is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync is the cost), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times; javac hangs in native mode and java dies in rewrite mode. | Measured in run 46265850074 (windows-profile jobs=appspeed, median of 3, v0.3.0 runsc as the before column, which shows no measurable difference to this branch on these workloads). Windows runner AMD EPYC 7763, Linux runner Intel Xeon 6975P-C, so cross-OS ratios are rough. Java: javac killed after 180 s in native and v0.3.0, undefined symbol freastrcmp in libjli.so in both rewrite modes (platform defect, not fixed here). |  |  |  |  |
 
 ### Folded items per node
 

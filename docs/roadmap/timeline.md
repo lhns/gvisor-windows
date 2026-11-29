@@ -167,6 +167,7 @@ gantt
     Build once, run suites on demand :ops_ci_build_once, 2026-11-27, 2026-11-27
     Podman on the development VM :ops_podman_on_the_dev_vm, 2026-11-27, 2026-11-28
     Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-29
+    Speed table for five applications :ops_app_speed_table, 2026-11-29, 2026-11-29
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
