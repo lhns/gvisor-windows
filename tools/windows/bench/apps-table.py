@@ -22,7 +22,11 @@ head = {"v030": "Windows v0.3.0 (default mode)", "native": "Windows native", "re
         "rewrite-fxsave": "Windows rewrite-fxsave", "linux-runsc": "Linux runsc (systrap)", "linux-native": "Linux native"}
 # (key, title, higher is better)
 work = [("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
-        ("pgbench_tps", "postgres: pgbench -c 4 -T 20 (tps)", 1), ("java_version", "java -version (s)", 0),
+        ("pgbench_tps_ro", "postgres: pgbench -S -c 4 -T 20, read-only (tps)", 1),
+        ("pgbench_tps", "postgres: pgbench -c 4 -T 20, TPC-B (tps)", 1),
+        ("pgbench_tps_async", "postgres: TPC-B, synchronous_commit=off (tps)", 1),
+        ("fsync_fdatasync", "postgres: pg_test_fsync fdatasync (ops/s)", 1), ("fsync_fsync", "postgres: pg_test_fsync fsync (ops/s)", 1),
+        ("postgres_wall", "postgres: whole `run` on the host, start to exit (s)", 0), ("java_version", "java -version (s)", 0),
         ("javac", "javac of the test program (s)", 0), ("java_run", "java: 8 threads LongStream + 2M HashMap ops (s)", 0),
         ("node_start", "node -e 0 (s)", 0), ("node_loop", "node: 1e8-iteration loop (s)", 0),
         ("python_start", "python -c pass (s)", 0), ("python_work", "python: sqlite 200k rows + sha256 10 MB (s)", 0),

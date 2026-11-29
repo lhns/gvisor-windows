@@ -14,6 +14,9 @@ public class B {
   }
 }
 JAVA
+echo "DIAG libjli sha256 $(sha256sum /opt/java/openjdk/lib/libjli.so 2>&1)"
+echo "DIAG java -version: $(java -version 2>&1 | head -n 3 | tr '\n' '|')"
+echo "DIAG javac -version: $(javac -version 2>&1 | head -n 3 | tr '\n' '|')"
 timeit java_version java -version
 timeit javac javac -d /tmp/j /tmp/j/B.java
 timeit java_run java -cp /tmp/j B

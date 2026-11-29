@@ -17,7 +17,7 @@ if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }   # the checkout has CRLF line ends; sh needs LF
-$apps = (Lf "$repo\tools\windows\bench\apps\set.txt") -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ Sc = $a[0]; Img = $a[1] } }
+$apps = (Lf "$repo\tools\windows\bench\apps\set.txt") -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ Sc = $a[0]; Img = $a[1]; Extra = @($a | Select-Object -Skip 2) } }
 foreach ($a in $apps) {
   $t = Get-Date; & $podman --url $url pull -q $a.Img 2>&1 | Out-Null
   Write-Host ("pull {0}: exit {1}, {2:N0} s (not timed in the table)" -f $a.Img, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
@@ -27,9 +27,12 @@ function Add($n, $v) { if (-not $vals.Contains($n)) { $vals[$n] = @() }; $vals[$
 foreach ($a in $apps) {
   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Lf "$repo\tools\windows\bench\apps\lib.sh") + (Lf "$repo\tools\windows\bench\apps\$($a.Sc).sh")))
   for ($i = 1; $i -le 3; $i++) {
-    $o = & $podman --url $url run --rm -e "APP_SH=$b64" $a.Img sh -c 'printf %s $APP_SH | base64 -d | sh' 2>&1
+    $ex = $a.Extra; $t = Get-Date
+    $o = & $podman --url $url run --rm @ex -e "APP_SH=$b64" $a.Img sh -c 'printf %s $APP_SH | base64 -d | sh' 2>&1
+    Add "$($a.Sc)_wall" ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds)
     foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$($a.Sc)] $l" } }
   }
+  & $podman --url $url volume rm -f pgvol 2>&1 | Out-Null
   foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Add-Content "$Out\speed-$Label.partial" }
 }
 foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Label.txt" }
