@@ -18,7 +18,7 @@ on:
       only: {description: 'steps to run, e.g. 4 (default all)', default: ''}
       modes: {description: 'comma list of fs modes to compare: default, native, rewrite, rewrite-fxsave', default: 'default'}
       runs: {description: 'how many times to run the whole acceptance, in parallel (flakiness)', default: '1'}
-      java: {description: 'also run the Java check (tools/windows/podman/java-check.sh, results 2x) after the acceptance, not gating', type: boolean, default: false}
+      java: {description: 'also run the Java check (tools/windows/podman/java-check.sh, results 2x) after the acceptance; required when on', type: boolean, default: false}
 concurrency:
   group: podman-windows-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || github.event_name) }}
   cancel-in-progress: true
@@ -44,6 +44,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/podman-image
         with: {podman-version: "${{ env.PODMAN_VERSION }}"}
+  # The Java check on Linux: its output must hold the same expected lines (results 2x).
+  java-linux:
+    if: inputs.java
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          o=$(docker run --rm eclipse-temurin:21-jdk sh -c "$(cat tools/windows/podman/java-check.sh)" 2>&1)
+          echo "$o"
+          bad=0
+          while IFS= read -r l; do [ -z "$l" ] || printf '%s' "$o" | grep -qF -- "$l" || { echo "missing: $l"; bad=1; }; done < tools/windows/podman/java-check.expected
+          ! printf '%s' "$o" | grep -q hs_err_ || bad=1
+          exit $bad
   acceptance:
     needs: [image, plan]
     strategy:
@@ -93,7 +106,9 @@ jobs:
           $all = 1..10
           $must = $all | Where-Object { -not $only -or ($only -split '[, ]+') -contains "$_" }
           $t = Get-Content -Raw C:\ci\std\results\steps.txt
-          $bad = $must | Where-Object { $t -notmatch "(?m)^STEP $_ PASS" }
+          $bad = @($must | Where-Object { $t -notmatch "(?m)^STEP $_ PASS" })
+          # The Java check (results 2x) is required when it runs.
+          if ('${{ inputs.java }}' -eq 'true' -and $t -notmatch '(?m)^JAVA PASS') { $bad += 'java' }
           if ($bad) { "required steps failed: $bad"; exit 1 }
       - name: Summary
         if: always()
