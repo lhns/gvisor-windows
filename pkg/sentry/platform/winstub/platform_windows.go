@@ -266,19 +266,24 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 	return nil, err
 }
 
-// lastStartReport is when reportStartFailure last wrote (UnixNano).
-var lastStartReport atomic.Int64
+var (
+	startReportMu   sync.Mutex
+	lastStartReport time.Time // when reportStartFailure last wrote
+)
 
 // reportStartFailure writes why a stub process could not be started to stderr
 // (the engine's .err file), at most every 10 s. The kernel turns any
 // NewAddressSpace error into ENOMEM ("creating process: out of memory", or an
 // exec failing with ENOMEM in the guest) and logs the cause only to the debug
-// log.
+// log. A caller that skips the write waits for one in progress: its error
+// may end runsc before the line is out.
 func reportStartFailure(err error) {
-	now, last := time.Now().UnixNano(), lastStartReport.Load()
-	if last != 0 && now-last < int64(10*time.Second) || !lastStartReport.CompareAndSwap(last, now) {
+	startReportMu.Lock()
+	defer startReportMu.Unlock()
+	if !lastStartReport.IsZero() && time.Since(lastStartReport) < 10*time.Second {
 		return
 	}
+	lastStartReport = time.Now()
 	log.Print(startFailureMessage(err))
 }
 
