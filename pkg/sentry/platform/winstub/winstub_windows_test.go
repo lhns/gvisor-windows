@@ -578,34 +578,53 @@ func TestForkedAddressSpace(t *testing.T) {
 	}
 }
 
+// TestWriteExecute: read-write-execute memory runs unpatched (ADR 0030). The page
+// holds code and, after it, data that the text scan would patch (a JIT's code blob);
+// the data stays as written, the code's %fs load gives the guest's TLS (natively, or
+// through the debugger in rewrite mode), and the code is copied again after a write.
 func TestWriteExecute(t *testing.T) {
 	h := newHarness(t)
-	g := buildGuest()
 	mm := h.newMM()
-	h.setup(mm, g)
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	code := []byte{
+		0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0, // mov %fs:0x28,%rax
+		0x48, 0x89, 0xc7, // mov rdi,rax
+		0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00, // mov rax,[0x800000] (a fault)
+	}
+	blob := bytes.Repeat([]byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, 8)
+	page := make([]byte, 64+len(blob))
+	copy(page, code)
+	copy(page[64:], blob)
+	fr := h.pages(page, 1)
+	h.mapAt(mm, 0xA00000, fr, hostarch.AnyAccess)
 	c := h.p.NewContext(pkgcontext.Background())
 	defer c.Release()
-	// a read-write-execute page: mov eax,39; syscall; the guest runs it after the
-	// Sentry wrote it (a JIT)
-	code := []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0xeb, 0xfe}
-	fr := h.pages(code, 1)
+	run := func(what string) {
+		t.Helper()
+		ac := newAC(0xA00000, 0)
+		ac.StateData().Regs.Fs_base = tlsBase
+		res := h.sw(c, mm, ac)
+		if res.err != platform.ErrContextSignal || res.si.Addr() != 0x800000 {
+			t.Fatalf("%s: got %v at %#x (si %+v), want the fault at 0x800000", what, res.err, ac.StateData().Regs.Rip, res.si)
+		}
+		if got := ac.StateData().Regs.Rdi; got != 0x1111 {
+			t.Fatalf("%s: %%fs:0x28 = %#x, want 0x1111", what, got)
+		}
+		b, ok := mm.as.(*addressSpace).readStub(0xA00000+64, len(blob))
+		if !ok || !bytes.Equal(b, blob) {
+			t.Fatalf("%s: the data after the code changed: % x", what, b)
+		}
+	}
+	run("first run")
+	// The Sentry writes the page (in the shared memory) and the memory manager
+	// maps it again, as after a copy-on-write: the new code runs.
+	bs, _ := h.mf.MapInternal(fr, hostarch.ReadWrite)
+	copy(bs.Head().ToSlice()[5:], []byte{8}) // mov %fs:0x8,%rax
 	h.mapAt(mm, 0xA00000, fr, hostarch.AnyAccess)
 	ac := newAC(0xA00000, 0)
-	if nr := h.syscall(c, mm, ac); nr != 39 {
-		t.Fatalf("jit syscall %d", nr)
-	}
-	if got := ac.StateData().Regs.Rip; got != 0xA00007 {
-		t.Fatalf("jit resume at %#x", got)
-	}
-	// rewrite the code in the shared memory and run it again: it must be rescanned
-	bs, _ := h.mf.MapInternal(fr, hostarch.ReadWrite)
-	copy(bs.Head().ToSlice(), []byte{0xb8, 110, 0, 0, 0, 0x0f, 0x05, 0xeb, 0xfe})
-	ac = newAC(0xA00000, 0)
-	// the stub still has the old copy: the platform learns about the write only
-	// through a write fault, so remap as the memory manager does after a COW
-	h.mapAt(mm, 0xA00000, fr, hostarch.AnyAccess)
-	if nr := h.syscall(c, mm, ac); nr != 110 {
-		t.Fatalf("rewritten jit syscall %d", nr)
+	ac.StateData().Regs.Fs_base = tlsBase
+	if res := h.sw(c, mm, ac); res.err != platform.ErrContextSignal || ac.StateData().Regs.Rdi != 0x2222 {
+		t.Fatalf("rewritten code: got %v, rdi %#x, want the fault and 0x2222", res.err, ac.StateData().Regs.Rdi)
 	}
 }
 
@@ -1179,29 +1198,6 @@ func TestSplitSyscallAfterUnmap(t *testing.T) {
 			t.Fatalf("next syscall = %d, want 500", nr)
 		}
 	})
-}
-
-// TestSplitSyscallWX: a syscall split by the boundary of two W^X windows.
-func TestSplitSyscallWX(t *testing.T) {
-	h := newHarness(t)
-	mm := h.newMM()
-	data := bytes.Repeat([]byte{0x90}, 2<<20)
-	copy(data, []byte{0xb8, 40, 0, 0, 0})
-	data[wxWindow-1] = 0x0f
-	copy(data[wxWindow:], []byte{0x05, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})
-	h.mapAt(mm, 0xA00000, h.pages(data, 512), hostarch.AnyAccess)
-	c := h.p.NewContext(pkgcontext.Background())
-	defer c.Release()
-	ac := newAC(0xA00000, 0)
-	if nr := h.syscall(c, mm, ac); nr != 40 {
-		t.Fatalf("split syscall = %d, want 40", nr)
-	}
-	if got := ac.StateData().Regs.Rip; got != 0xA00000+wxWindow+1 {
-		t.Fatalf("resume at %#x", got)
-	}
-	if nr := h.syscall(c, mm, ac); nr != 500 {
-		t.Fatalf("next syscall = %d, want 500", nr)
-	}
 }
 
 // TestOversubscribed runs many more busy guest threads than there are vCPUs, all
