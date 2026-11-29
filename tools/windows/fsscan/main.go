@@ -17,11 +17,16 @@
 // instruction is long enough for a jump), Window (a window of neighbouring
 // instructions is), None (it falls back to the debugger, ~100 us per execution).
 // "near" assumes the veneers are within rel32 reach (5-byte jump), "far" needs a
-// 7-byte jump (code above 2 GiB, e.g. shared libraries).
+// 7-byte jump (code above 2 GiB, e.g. shared libraries). -P counts the None ones
+// a 7-byte window through a pinned slot reaches (ADR 0026); they are not in -N.
 //
 //	fsscan file...
 //	fsscan -targets file...
 //	fsscan -audit file objdump-output.txt
+//	fsscan -none minlen file...
+//
+// -none lists the %fs instructions without a window of minlen bytes, with the
+// instructions around them (see winstub.FSUnpatchable).
 //
 // -audit compares the decoder's instruction boundaries and %fs instructions with
 // those of objdump -d (its output is in the file).
@@ -61,6 +66,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 3 && os.Args[1] == "-none" {
+		minLen, _ := strconv.Atoi(os.Args[2])
+		for _, f := range os.Args[3:] {
+			if err := none(f, minLen); err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
+			}
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-targets" {
 		for _, f := range os.Args[2:] {
 			if err := targets(f); err != nil {
@@ -71,7 +85,7 @@ func main() {
 	}
 	var tot winstub.FSReport
 	var textBytes int
-	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip")
+	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P")
 	for _, f := range os.Args[1:] {
 		r, n, err := scanFile(f)
 		if err != nil {
@@ -88,6 +102,8 @@ func main() {
 		tot.Far.Direct += r.Far.Direct
 		tot.Far.Window += r.Far.Window
 		tot.Far.None += r.Far.None
+		tot.Near.Pin += r.Near.Pin
+		tot.Far.Pin += r.Far.Pin
 		textBytes += n
 	}
 	line("TOTAL", tot, textBytes)
@@ -97,8 +113,8 @@ func line(name string, r winstub.FSReport, text int) {
 	if len(name) > 44 {
 		name = "..." + name[len(name)-41:]
 	}
-	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d\n", name, text, r.Total,
-		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip)
+	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d\n", name, text, r.Total,
+		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin)
 }
 
 // scanFile scans the executable segments of an ELF file.
@@ -128,6 +144,8 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		rep.Far.Direct += r.Far.Direct
 		rep.Far.Window += r.Far.Window
 		rep.Far.None += r.Far.None
+		rep.Near.Pin += r.Near.Pin
+		rep.Far.Pin += r.Far.Pin
 		n += len(b)
 	}
 	return rep, n, nil
@@ -429,6 +447,57 @@ func dumpWindows(path string, seen map[string]bool) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// none lists the %fs sites of path that have no window of minLen bytes.
+func none(path string, minLen int) error {
+	f, err := elf.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	shapes := map[string]int{}
+	n := 0
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+			continue
+		}
+		b := make([]byte, p.Filesz)
+		if _, err := p.ReadAt(b, 0); err != nil {
+			return err
+		}
+		offs, desc := winstub.FSUnpatchable(b, minLen)
+		for i, o := range offs {
+			n++
+			fmt.Printf("%s %#x % x%s\n", path, p.Vaddr+uint64(o), b[o:min(len(b), o+24)], desc[i])
+			// the shape: mnemonics and flags without offsets
+			var sh []string
+			for _, part := range strings.Split(desc[i], " |")[1:] {
+				fs := strings.Fields(part)
+				if len(fs) >= 3 {
+					sh = append(sh, strings.Join(append([]string{fs[0][:1]}, fs[1:]...), " "))
+				}
+			}
+			shapes[strings.Join(sh, " ; ")]++
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var all []kv
+	for k, v := range shapes {
+		all = append(all, kv{k, v})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].v > all[j].v })
+	fmt.Printf("%s: %d sites without a window of %d bytes; shapes:\n", path, n, minLen)
+	for i, e := range all {
+		if i >= 40 {
+			break
+		}
+		fmt.Printf("  %5d  %s\n", e.v, e.k)
 	}
 	return nil
 }

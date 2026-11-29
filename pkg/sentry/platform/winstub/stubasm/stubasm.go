@@ -86,6 +86,8 @@ const (
 	FSBig      uint64 = 0x4000_0000
 	FSBigSize  uint64 = 32 << 20
 	FSBigChunk uint64 = 64 << 10
+	// The top of it holds pinned slots (ADR 0026), the rest is allocated upwards.
+	FSPin uint64 = 0x41CC_0000
 
 	AreaLo uint64 = TrapPtrs // the low stub area is one section of this range
 	AreaHi uint64 = FSVeneers + FSVeneersSize

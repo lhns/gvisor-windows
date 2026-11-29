@@ -54,11 +54,12 @@ flowchart TB
     platform_shared_veneers_fill>"✔ Shared veneer area<br/>fills up"]
     platform_windows_engine_memory>"✔ Engine memory on<br/>Windows"]
     platform_avx512_default_check>"✔ Is AVX-512 still<br/>hidden"]
+    platform_windows_streaming_text_decode["✔ Decode text without<br/>a full list"]
+    platform_windows_fs_no_window_sites>"✔ %fs sites without a<br/>patch window"]
     platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
-    platform_windows_streaming_text_decode["○ Decode text without<br/>a full list"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -108,12 +109,12 @@ flowchart TB
     platform_resume_inside_fs_window ~~~ platform_shared_veneers_fill
     platform_fault_under_fs_jump ~~~ platform_windows_engine_memory
     platform_text_cache_pie ~~~ platform_avx512_default_check
-    platform_shared_veneers_fill ~~~ platform_stub_blocked_by_defender
-    platform_windows_engine_memory ~~~ platform_64k_mapping_conflicts
-    platform_avx512_default_check ~~~ platform_hardware_acceleration
+    platform_shared_veneers_fill ~~~ platform_windows_streaming_text_decode
+    platform_windows_engine_memory ~~~ platform_windows_fs_no_window_sites
+    platform_avx512_default_check ~~~ platform_stub_blocked_by_defender
+    platform_windows_streaming_text_decode ~~~ platform_64k_mapping_conflicts
+    platform_windows_fs_no_window_sites ~~~ platform_hardware_acceleration
     platform_stub_blocked_by_defender ~~~ platform_binary_translation_fallback
-    platform_64k_mapping_conflicts ~~~ platform_windows_streaming_text_decode
-    platform_hardware_acceleration ~~~ platform_windows_streaming_text_decode
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -136,6 +137,7 @@ flowchart TB
     platform_stub_controller --> platform_own_vdso
     platform_veneer_address_in_child --> platform_no_fsgsbase_fallback
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
+    platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     linkStyle 55,56 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
@@ -153,14 +155,13 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
     class platform_stub_blocked_by_defender finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
-    class platform_windows_streaming_text_decode next
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -216,7 +217,8 @@ flowchart TB
 | `platform-text-cache-pie` | Patched-text cache for PIE programs | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1t-pie-cache.md; docs/adr/0024-text-cache-relative-to-region-bases.md |
 | `platform-shared-veneers-fill` | Shared veneer area fills up | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1t-pie-cache.md; docs/results/1u-veneer-reclaim.md; docs/adr/0025-shared-veneers-reclaimed.md |
 | `platform-windows-engine-memory` | Engine memory on Windows | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1v-engine-memory.md |
-| `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | done | successful | 2026-11-29 | 2026-11-29 | platform-windows-engine-memory |  |  | start peak 711-773 -> 312-441 MB | docs/results/1y-one-pass-sweep.md; docs/adr/0027-one-pass-text-sweep.md |
+| `platform-windows-fs-no-window-sites` | %fs sites without a patch window | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/1w-speed-table.md; docs/results/1x-fs-window-sites.md; docs/adr/0026-pinned-slots-for-far-fs-windows.md |
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process | defect | owner | in-progress | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2u-host-opens.md; docs/adr/0028-stub-executable-at-a-stable-path.md |
 
@@ -271,7 +273,8 @@ flowchart TB
 | `platform-text-cache-pie` | Patched-text cache for PIE programs |  |  | The patched-text cache is keyed by address, so PIE and dynamically linked programs loaded at random addresses miss it; the 4 to 6 times fork+exec gain was measured with static busybox. | Fixed: a fetch fault cleared the cache flag for every dynamic library, and keys were absolute; keys are now relative to region bases with relocation (ADR 0024). 100 dynamic PIE fork+exec: 0.53 vs 0.92 s in rewrite mode. |  |  |  |  |
 | `platform-shared-veneers-fill` | Shared veneer area fills up |  |  | Shared veneers (where a syscall returns into) are allocated per site address and never freed; after about 500 dynamic execs at new addresses in one sandbox the 224 KiB area is full and those sites fall back to the slow debugger path. | Fixed: address spaces and cached states hold their veneers until release; idle veneers are reused when the area is full (ADR 0025). 1000 dynamic execs in one sandbox: 0 area-full fallbacks (was 980). |  |  |  |  |
 | `platform-windows-engine-memory` | Engine memory on Windows |  |  | The 1.4 GB the Podman engine took at start on Windows was free Go heap left by decoding program text for patching; the engine now takes 0.2 to 0.5 GB at start and about 0.45 GB idle. | Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. Measured with runsc memdump (RUNSC_MEM_DUMP=1) in windows-profile jobs=engine-memory, runs 46194970188 (before) and 46196107944 (after): started 1431 -> 204 MB, idle 865 -> 429 MB, peak 1456 -> 772 MB working set. Open: the decode peak (streaming decoder drafted in 1v), heap kept after pulls until the Go scavenger returns it, memdump -free hangs with a folder root and the memory overlay. |  |  |  |  |
-| `platform-windows-streaming-text-decode` | Decode text without a full list |  |  | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. | Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md. |  |  |  |  |
+| `platform-windows-streaming-text-decode` | Decode text without a full list | the engine's working-set peak while its first programs are decoded falls from 711 to 773 MB to 312 to 441 MB | start peak 711-773 -> 312-441 MB | Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries. | Met: windows-profile engine-memory runs 46210147680 (before) and 46210123416 (after); TestScanDifferential (old sweep as oracle) green on the engine image's podman, python3, libpython, libc and Ubuntu busybox, netavark in windows-fsscan run 46210291839. The peak over the measured life (412-558 MB) is now set by the pull and first container. |  |  |  |  |
+| `platform-windows-fs-no-window-sites` | %fs sites without a patch window |  |  | In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively. | Fixed when: the start-up job shows the first python3 exec in the engine near the native cost in rewrite modes. Met: run 46210123416, +0.32 s rewrite, +0.46 s rewrite-fxsave, +0.23 s native (was +8.9 s, run 46206017462); 530 debugger runs. Open: 440 cold sites with a call right after the load; offsets 3 and 6 cannot be pinned. |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process |  |  | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". | runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. |  | the owner (a Defender exclusion, or a false-positive report to Microsoft) |  |  |
 

@@ -130,9 +130,9 @@ func (c *scanCache) scan(code []byte, from int, wantFS bool) *scanResult {
 	return r
 }
 
-// Decoding text allocates about 40 bytes per byte of code, all garbage once the
-// scan is done; the Go runtime keeps the freed heap for minutes (the engine's
-// first execs left about 1.2 GB of it, docs/results/1v-engine-memory.md). A scan
+// A scan leaves garbage (the target bitmap, the decoder's own; before the
+// one-pass sweep of ADR 0027 about 40 bytes per byte of code), and the Go runtime
+// keeps freed heap for minutes (docs/results/1v-engine-memory.md). A scan
 // of at least releaseAfterScan bytes returns the free heap to Windows a second
 // later, at most once per second.
 const releaseAfterScan = 1 << 20
