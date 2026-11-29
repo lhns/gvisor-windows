@@ -28,7 +28,7 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 	chunk := make([]byte, 32<<10)
 	type row struct {
 		op    string
-		max   float64 // opens per call allowed
+		max   float64 // opens per call allowed (on average)
 		calls int
 		sum   winhost.OpenCounts
 		took  time.Duration
@@ -67,30 +67,30 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 		do("mkdir", 2, func() error { return e.v.MkdirAt(e.ctx, e.creds, e.pop(dir), &vfs.MkdirOptions{Mode: 0o755}) })
 		for f := 0; f < perDir; f++ {
 			p := fmt.Sprintf("%s/f%02d", dir, f)
-			do("lstat (missing)", 1, func() error {
+			do("lstat (missing)", 1.2, func() error {
 				if _, err := e.stat(p); !linuxerr.Equals(linuxerr.ENOENT, err) {
 					return fmt.Errorf("want ENOENT, got %v", err)
 				}
 				return nil
 			})
 			var fd *vfs.FileDescription
-			do("create 0644", 3, func() error {
+			do("create 0644", 1.3, func() error {
 				var err error
 				fd, err = e.v.OpenAt(e.ctx, e.creds, e.pop(p), &vfs.OpenOptions{Flags: linux.O_CREAT | linux.O_EXCL | linux.O_WRONLY | linux.O_TRUNC, Mode: 0o644})
 				return err
 			})
-			do("write 32 KiB", 2, write(fd))
-			do("write 32 KiB", 2, write(fd))
-			do("close", 0, func() error { fd.DecRef(e.ctx); return nil })
-			do("lchown 0:0 (no change)", 2, setStat(p, linux.Statx{Mask: linux.STATX_UID | linux.STATX_GID}))
+			do("write 32 KiB", 0.2, write(fd))
+			do("write 32 KiB", 0.2, write(fd))
+			do("close", 0.2, func() error { fd.DecRef(e.ctx); return nil })
+			do("lchown 0:0 (no change)", 0.2, setStat(p, linux.Statx{Mask: linux.STATX_UID | linux.STATX_GID}))
 			mode := uint16(0o644)
 			if f%4 == 0 {
 				mode = 0o755 // some executables
 			}
-			do(fmt.Sprintf("chmod %#o", mode), 4, setStat(p, linux.Statx{Mask: linux.STATX_MODE, Mode: mode}))
-			do("utimensat", 2, setStat(p, linux.Statx{Mask: linux.STATX_ATIME | linux.STATX_MTIME,
+			do(fmt.Sprintf("chmod %#o", mode), map[uint16]float64{0o644: 0.2, 0o755: 1.2}[mode], setStat(p, linux.Statx{Mask: linux.STATX_MODE, Mode: mode}))
+			do("utimensat", 0.2, setStat(p, linux.Statx{Mask: linux.STATX_ATIME | linux.STATX_MTIME,
 				Atime: linux.StatxTimestamp{Sec: 1e9}, Mtime: linux.StatxTimestamp{Sec: 1e9}}))
-			do("stat", 0, func() error { _, err := e.stat(p); return err })
+			do("stat", 0.2, func() error { _, err := e.stat(p); return err })
 		}
 	}
 	do("rename layer dir", 6, func() error {
@@ -108,11 +108,22 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 	if got, err := e.read("/layers.json"); err != nil || got != "[{}]" {
 		t.Errorf("layers.json after the renames: %q, %v", got, err)
 	}
+	var perFile winhost.OpenCounts
+	for _, r := range rows {
+		if r.calls >= dirs*perDir/4 && r.op != "rename over a file" {
+			perFile = addCounts(perFile, r.sum)
+		}
+	}
+	files := float64(dirs * perDir)
+	t.Logf("per file: %.2f opens (watch: %.2f more, on its own goroutine)", float64(perFile.Total())/files, float64(perFile.Watch)/files)
+	if per := float64(perFile.Total()) / files; per > 3 {
+		t.Errorf("%.2f host opens per unpacked file, want at most 3", per)
+	}
 	for _, r := range rows {
 		c := r.sum
 		per := float64(c.Total()) / float64(r.calls)
-		t.Logf("%-24s %5.2f opens/call (by ID %d, child %d, stream %d, path %d; not found %d; %d calls) %v/call",
-			r.op, per, c.ByID, c.Child, c.Stream, c.Path, c.NotFound, r.calls, (r.took / time.Duration(r.calls)).Round(time.Microsecond))
+		t.Logf("%-24s %5.2f opens/call (by ID %d, child %d, stream %d, path %d; not found %d; watch %d; %d calls) %v/call",
+			r.op, per, c.ByID, c.Child, c.Stream, c.Path, c.NotFound, c.Watch, r.calls, (r.took / time.Duration(r.calls)).Round(time.Microsecond))
 		if per > r.max {
 			t.Errorf("%s: %.2f host opens per call, want at most %v", r.op, per, r.max)
 		}
@@ -120,5 +131,5 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 }
 
 func addCounts(a, b winhost.OpenCounts) winhost.OpenCounts {
-	return winhost.OpenCounts{ByID: a.ByID + b.ByID, Child: a.Child + b.Child, Stream: a.Stream + b.Stream, Path: a.Path + b.Path, NotFound: a.NotFound + b.NotFound}
+	return winhost.OpenCounts{ByID: a.ByID + b.ByID, Child: a.Child + b.Child, Stream: a.Stream + b.Stream, Path: a.Path + b.Path, NotFound: a.NotFound + b.NotFound, Watch: a.Watch + b.Watch}
 }

@@ -102,8 +102,23 @@ func (fs *FS) consume(kind tokKind, name string) bool {
 	return true
 }
 
-// noteSelf records the state our own change left the file in.
+// noteSelf records the state our own change left the file in. A file whose
+// handle is held (held_windows.go) is read through it (stampWrite keeps
+// NTFS from changing the time when it is closed).
 func (fs *FS) noteSelf(id ID) {
+	if h := fs.heldWritten(id); h != 0 {
+		if fs.watching.Load() {
+			fs.noteSelfHandle(id, h)
+		}
+		fs.releaseHeld(id, h)
+		return
+	}
+	fs.noteSelfByID(id)
+}
+
+// noteSelfByID is noteSelf through a handle of its own (opened after the
+// writer's is closed).
+func (fs *FS) noteSelfByID(id ID) {
 	if !fs.watching.Load() {
 		return
 	}
@@ -111,11 +126,15 @@ func (fs *FS) noteSelf(id ID) {
 	if err != nil {
 		return
 	}
+	fs.noteSelfHandle(id, h)
+	windows.CloseHandle(h)
+}
+
+func (fs *FS) noteSelfHandle(id ID, h windows.Handle) {
 	var bi fileBasicInfo
 	var si fileStandardInfo
 	ok := getInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))) == nil &&
 		getInfo(h, classStandard, unsafe.Pointer(&si), uint32(unsafe.Sizeof(si))) == nil
-	windows.CloseHandle(h)
 	if !ok {
 		return
 	}

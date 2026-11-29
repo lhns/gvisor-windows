@@ -101,7 +101,7 @@ func (fs *FS) defaultMeta(h windows.Handle) (*Metadata, error) {
 // result unless fn changed nothing; it says whether it wrote. fs.metaMu must
 // be held.
 func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) (bool, error) {
-	m := fs.readMeta(h)
+	m := fs.metaOf(id)(h)
 	if m == nil {
 		var err error
 		if m, err = fs.defaultMeta(h); err != nil {
@@ -120,8 +120,10 @@ func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) (boo
 		return false, nil
 	}
 	if err := fs.writeMeta(h, m); err != nil {
+		fs.flushHeld() // (what the stream holds now is unknown)
 		return false, err
 	}
+	fs.setHeldMeta(id, h, m)
 	fs.touchShadow(id, m)
 	return true, nil
 }
@@ -143,7 +145,7 @@ func (fs *FS) GetXattr(id ID, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer fs.closeID(id, h)
-	m := fs.readMeta(h)
+	m := fs.metaOf(id)(h)
 	if m == nil {
 		return nil, unix.ENODATA
 	}
@@ -194,7 +196,7 @@ func (fs *FS) ListXattr(id ID) ([]string, error) {
 		return nil, err
 	}
 	defer fs.closeID(id, h)
-	m := fs.readMeta(h)
+	m := fs.metaOf(id)(h)
 	if m == nil {
 		return nil, nil
 	}

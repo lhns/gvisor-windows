@@ -129,6 +129,9 @@ func (fs *FS) noteMeta(dir ID, name string, a Attr, m *Metadata) Attr {
 	defer fs.closeID(a.ID, h)
 	fs.metaMu.Lock()
 	err = fs.writeMeta(h, &m2)
+	if err == nil {
+		fs.setHeldMeta(a.ID, h, &m2)
+	}
 	fs.metaMu.Unlock()
 	if err != nil {
 		return a

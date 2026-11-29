@@ -49,6 +49,7 @@ type FS struct {
 	ntfs     bool // file IDs are NTFS index numbers
 	caseErr  error // why the root could not be made case sensitive, if asked
 	dirs     dirCache
+	held     heldFiles
 	cbMu     sync.Mutex
 	recheck  map[string]bool
 
@@ -122,6 +123,7 @@ func Open(path string, opts Options) (*FS, error) {
 // Close releases the root handle and pins.
 func (fs *FS) Close() {
 	fs.dirs.flush()
+	fs.flushHeld()
 	fs.stopWatch()
 	fs.stopIndexFlusher()
 	fs.pinMu.Lock()
@@ -148,6 +150,11 @@ func (fs *FS) openID(id ID, access uint32) (windows.Handle, error) {
 	if h, ok := fs.pinned(id); ok {
 		return h, nil
 	}
+	if access&^heldAccess == 0 {
+		if h := fs.heldHandle(id); h != 0 {
+			return h, nil
+		}
+	}
 	return ntOpenByID(fs.root, id, access, shareAll, 0)
 }
 
@@ -156,7 +163,21 @@ func (fs *FS) closeID(id ID, h windows.Handle) {
 	if ph, ok := fs.pinned(id); ok && ph == h {
 		return
 	}
+	if fs.releaseHeld(id, h) {
+		return
+	}
 	windows.CloseHandle(h)
+}
+
+// metaOf returns how to read the metadata stream of id through its open
+// handle h: from what the held handle knows, else from the file.
+func (fs *FS) metaOf(id ID) func(windows.Handle) *Metadata {
+	return func(h windows.Handle) *Metadata {
+		if m, ok := fs.heldMeta(id, h); ok {
+			return m
+		}
+		return fs.readMeta(h)
+	}
 }
 
 func (fs *FS) pinned(id ID) (windows.Handle, bool) {
@@ -387,7 +408,8 @@ func (fs *FS) Stat(id ID) (Attr, error) {
 		return Attr{}, err
 	}
 	defer fs.closeID(id, h)
-	return fs.attrOf(h)
+	a, _, err := fs.attrWith(h, fs.metaOf(id))
+	return a, err
 }
 
 func validName(name string) error {
@@ -443,27 +465,32 @@ type Spec struct {
 // Create creates name in dir. The file does not exist yet. The result is the
 // new file's attributes.
 func (fs *FS) Create(dir ID, name string, spec Spec) (Attr, error) {
-	h, a, err := fs.create(dir, name, spec)
+	h, a, meta, err := fs.create(dir, name, spec)
 	if err != nil {
 		return Attr{}, err
 	}
-	windows.CloseHandle(h)
+	if typ := spec.Mode & SIFMT; typ == 0 || typ == SIFREG {
+		fs.hold(a.ID, h, meta) // (opened with heldAccess)
+	} else {
+		windows.CloseHandle(h)
+	}
 	return a, nil
 }
 
-// create is Create but also returns the new file's handle (opened for
-// reading and writing for regular files); the caller closes it.
-func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, error) {
+// create is Create but also returns the new file's handle (opened with
+// heldAccess for regular files) and its metadata stream (nil: none); the
+// caller closes the handle.
+func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Metadata, error) {
 	fs.expect(tokAppeared, name)
 	if err := validName(name); err != nil {
-		return 0, Attr{}, err
+		return 0, Attr{}, nil, err
 	}
 	// The parent's handle from the lookup cache: a create relative to a
 	// handle needs no rights on that handle (the file system checks the
 	// directory's ACL), and an unpack creates many files in one directory.
 	dh, release, err := fs.dirHandle(dir)
 	if err != nil {
-		return 0, Attr{}, err
+		return 0, Attr{}, nil, err
 	}
 	defer release()
 
@@ -488,9 +515,9 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 				h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, 0)
 				native = true
 			} else if err != unix.EPERM && err != unix.EACCES && err != unix.EOPNOTSUPP && err != unix.EEXIST {
-				return 0, Attr{}, err
+				return 0, Attr{}, nil, err
 			} else if err == unix.EEXIST {
-				return 0, Attr{}, err
+				return 0, Attr{}, nil, err
 			}
 		}
 		if !native {
@@ -498,21 +525,21 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 			h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, attrs)
 		}
 	case SIFREG:
-		h, err = ntOpen(dh, esc, access|fileReadData|fileWriteData|fileAppendData, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, 0)
+		h, err = ntOpen(dh, esc, heldAccess, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, 0)
 	case SIFIFO, SIFSOCK, SIFCHR, SIFBLK:
 		h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, attrSystem)
 	default:
-		return 0, Attr{}, unix.EINVAL
+		return 0, Attr{}, nil, unix.EINVAL
 	}
 	if err != nil {
-		return 0, Attr{}, err
+		return 0, Attr{}, nil, err
 	}
 	var written *Metadata
-	fail := func(err error) (windows.Handle, Attr, error) {
+	fail := func(err error) (windows.Handle, Attr, *Metadata, error) {
 		// Best effort: remove the half-made file.
 		_ = setDisposition(h)
 		windows.CloseHandle(h)
-		return 0, Attr{}, err
+		return 0, Attr{}, nil, err
 	}
 	if !native {
 		def := Metadata{Mode: spec.Mode, UID: spec.UID, GID: spec.GID}
@@ -538,7 +565,7 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 	if written != nil {
 		fs.remember(dir, name, a.ID, written)
 	}
-	return h, a, nil
+	return h, a, written, nil
 }
 
 // canNativeSymlink says whether a symlink with this Linux target can be an
@@ -735,6 +762,7 @@ func setDisposition(h windows.Handle) error {
 // Unlink removes name from dir. rmdir selects rmdir(2) over unlink(2).
 func (fs *FS) Unlink(dir ID, name string, rmdir bool) error {
 	fs.dirs.flush()
+	fs.flushHeld()
 	fs.forget(dir, name)
 	fs.expect(tokGone, name)
 	// No FILE_DELETE_CHILD on the parent: a standard user usually has DELETE on
@@ -774,6 +802,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		return err
 	}
 	fs.dirs.flush()
+	fs.flushHeld()
 	fs.forget(oldDir, oldName)
 	fs.forget(newDir, newName)
 	fs.expect(tokGone, oldName)
@@ -857,6 +886,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 	for try := 0; srcDir && (err == unix.EACCES || err == unix.EBUSY) && try < len(dirRenameBackoff); try++ {
 		time.Sleep(dirRenameBackoff[try])
 		fs.dirs.flush()
+		fs.flushHeld()
 		err = renameHandle(sh, full, flags&RenameNoReplace == 0)
 		dirRenameRetries.Add(1)
 		log.Infof("winhost: rename of directory %q -> %q refused, try %d: %v", oldName, newName, try+2, err)
@@ -1093,6 +1123,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		if err := setInfo(h, classEndOfFile, unsafe.Pointer(&sz), 8); err != nil {
 			return err
 		}
+		fs.stampWrite(id, h)
 	}
 	if s.HasAtime || s.HasMtime {
 		bi := fileBasicInfo{} // zero fields stay unchanged
@@ -1139,7 +1170,10 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 		return err
 	}
 	if want := int64(off + length); want > si.EndOfFile {
-		return setInfo(h, classEndOfFile, unsafe.Pointer(&want), 8)
+		if err := setInfo(h, classEndOfFile, unsafe.Pointer(&want), 8); err != nil {
+			return err
+		}
+		fs.stampWrite(id, h)
 	}
 	return nil
 }
@@ -1193,12 +1227,16 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		var n uint32
 		ov := windows.Overlapped{Offset: uint32(off), OffsetHigh: uint32(off >> 32)}
 		if err := windows.WriteFile(h, chunk, &n, &ov); err != nil {
+			if total+int(n) > 0 {
+				fs.stampWrite(id, h)
+			}
 			return total, toErrno(err)
 		}
 		total += int(n)
 		p = p[n:]
 		off += int64(n)
 	}
+	fs.stampWrite(id, h)
 	return total, nil
 }
 
