@@ -1166,7 +1166,7 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 	if mode != 0 {
 		return unix.EOPNOTSUPP
 	}
-	h, err := fs.openID(id, fileReadAttributes|fileWriteAttributes|fileWriteData)
+	h, err := fs.openID(id, fileReadAttributes|fileWriteData|fs.ownNoteAccess())
 	if err != nil {
 		return err
 	}
@@ -1218,7 +1218,7 @@ func (fs *FS) ReadAt(id ID, p []byte, off int64) (int, error) {
 
 // WriteAt writes to a regular file through a short-lived handle.
 func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
-	h, err := fs.openID(id, fileReadAttributes|fileWriteAttributes|fileWriteData)
+	h, err := fs.openID(id, fileWriteData|fs.ownNoteAccess())
 	if err != nil {
 		return 0, err
 	}

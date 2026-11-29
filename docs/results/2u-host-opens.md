@@ -2,7 +2,7 @@
 
 Branch `host-opens`. Track E items 0 and 1, after results 2t (the store is mounted `cache=watched`).
 
-Verdict: the engine on the development VM failed to start because Microsoft Defender's behaviour monitoring blocked the stub executable, not because memory ran out; runsc now says so in the engine's `.err` file, and the stub is one file per build at a stable path (ADR 0026), which Defender still blocks on this VM. The host layer's opens per unpacked file went from about 13 to 5.6 (counted in CI with an unpack-shaped test); on the VM, at the 1.7 ms per open that results 2t implies, that would take the 4236-file unpack from 80 s to about 35 s. That figure is a projection: no engine starts on the VM until the owner acts on Defender.
+Verdict: the engine on the development VM failed to start because Microsoft Defender's behaviour monitoring blocked the stub executable, not because memory ran out; runsc now says so in the engine's `.err` file, and the stub is one file per build at a stable path (ADR 0026), which Defender still blocks on this VM. The host layer's opens per unpacked file went from about 13 to 5.6 (counted in CI with an unpack-shaped test). Since the opens are what an unpack costs on the VM, that should make it roughly twice as fast there. It is not measured: no engine starts on the VM until the owner acts on Defender.
 
 ## 0. "creating process: out of memory"
 
@@ -47,9 +47,9 @@ Counter: `winhost.CountOpens` / `winhost.Opens` (off by default) counts each `Nt
 
 Then it renames the layer into place and rewrites `layers.json` by rename 5 times. The test bounds every row.
 
-Opens per call (CI, windows-fs). "before" is the first counted run (46208866952, layout with one directory per file). Its create, lstat and rename rows include a directory reopen that the unpack layout does not have.
+Opens per call (CI, windows-fs). "before" is the first counted run (46208866952). That run used one directory per file with a rename in each, which flushed the directory cache every time. It measured lstat 2, create 5 (with the file's lookup in it) and mkdir 3; the column gives what those come to in the unpack layout (derived, not counted). The step A column counted the watch's opens with the guest's (about 0.9 per file); the final column counts them apart.
 
-| operation | before | step A (46209869993) | final (46211298615) |
+| operation | before (derived) | step A (46209869993) | final (46211298615) |
 |--|--|--|--|
 | lstat (missing) | 1 | 1.05 | 1.05 |
 | create 0644 | 3 (dir by ID, create, stream read) | 1 | 1 |
@@ -61,7 +61,7 @@ Opens per call (CI, windows-fs). "before" is the first counted run (46208866952,
 | stat | 0 | 0 | 0 |
 | mkdir 0755 | 3 | 1.2 | 1.2 |
 | rename of the layer | 7 | 5 | 5 |
-| per file (the rows above) | about 13 | 11.5 | 5.55 |
+| per file (the rows above) | about 13 | 11.5 (about 10.6 without the watch) | 5.55 |
 
 The watch adds about 1 open per file on its own goroutine: a Modified event opens the file by path to compare it with the state of our own write. That cost is not on the guest's path, and it was there before.
 
@@ -79,7 +79,7 @@ What was cut, and why it is safe:
 - **own-write records** (`noteOwnWrite`, `noteOwnAttrs`)
   - Writes and attribute changes record the file's state (write time, size) through their own handle before closing it. Before, `noteSelf` opened the file again after the close.
   - NTFS stamps the write time of a written handle when the handle is closed, so a write first sets the time to now through the handle. A time set that way is not stamped again (`TestOwnWriteTimeKept`).
-  - This happens only while the mount is watched. `TestWatchIgnoresOwnUnpack` checks that an unpack by the guest produces no change report.
+  - This happens only while the mount is watched (only then do writes ask for attribute rights). `TestWatchIgnoresOwnUnpack` checks that an unpack by the guest produces no change report.
 - **Tried and reverted: keeping the create handle for 200 ms** (9356203fd; 2.3 opens per file). With the handle open, Windows programs could not open the file without `FILE_SHARE_DELETE` ("being used by another process"), and could not replace it with `MoveFileEx` ("Access is denied"). windows-fs run 46210429195 failed 9 tests on this. Only the metadata is kept now (06dcf84b6).
 
 Directory rename retry (results 2t open item): `winhost.Rename` retries a directory rename refused with EACCES or EBUSY 5 times, waiting 10, 30, 60, 120 and 400 ms, and closes its cached directory handles before each try. In CI, with a file or a subdirectory below held open by another handle for 50 ms, the rename succeeded on the fourth try after about 104 ms. Held throughout, it fails after about 0.63 s (`TestRenameDirectoryRetriesWhileHeld`).
@@ -96,7 +96,7 @@ CI podman-windows, `modes=native,rewrite,rewrite-fxsave runs=2`, run 46211344760
 
 The difference is within noise, as expected: an open costs about 0.1 ms on the runners.
 
-Development VM: not measured. The engine does not start there, with any build, until the owner adds a Defender exclusion or the detection is withdrawn. The projection: results 2t's 80 s for 4236 files is 19 ms per file. At about 11 opens per file before (one write per file of 17 KiB average), that is 1.7 ms per open. At about 4.5 opens per file now, it would be about 8 ms per file, about 35 s. The real test is the 2t sequence with the hook in `scratchpad/t0/localtest-hook.patch` (or podman-portable's `cache=watched`).
+Development VM: not measured. The engine does not start there, with any build, until the owner adds a Defender exclusion or the detection is withdrawn. Results 2t's 80 s for the 4236-file unpack is no baseline: it was measured with the "test" runsc, before 2t's own no-op chmod fix. The VM run needs its own baseline: the original runsc of the same podman-portable build and this branch's, on the same day, cold debian pull and the 4236-file unpack. The aaf7e943 launcher already mounts the store `cache=watched` (the debug log shows `options: [rbind rw case-sensitive cache=watched]`), so only the runsc swap of results 2t is needed, no hook.
 
 ## Open
 

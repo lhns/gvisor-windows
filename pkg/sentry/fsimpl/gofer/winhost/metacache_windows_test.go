@@ -20,6 +20,9 @@ func TestOpensAfterCreate(t *testing.T) {
 	}
 	CountOpens(true)
 	defer CountOpens(false)
+	ttl := metaTTL
+	metaTTL = time.Minute // (exact counts: a stalled runner must not expire the entry)
+	defer func() { metaTTL = ttl }()
 	a := mustCreate(t, fs, fs.Root(), "f", Spec{Mode: 0o644})
 	step := func(what string, want OpenCounts, fn func() error) {
 		t.Helper()
@@ -40,7 +43,7 @@ func TestOpensAfterCreate(t *testing.T) {
 	step("chmod 0755 again", OpenCounts{}, func() error { return fs.SetAttr(a.ID, SetAttr{HasMode: true, Mode: 0o755}) })
 	step("utimensat", OpenCounts{ByID: 1}, func() error { return fs.SetAttr(a.ID, SetAttr{HasMtime: true, Mtime: 1e18}) })
 	step("stat", OpenCounts{ByID: 1}, func() error { _, err := fs.Stat(a.ID); return err })
-	time.Sleep(2 * metaTTL)
+	fs.forgetMeta(a.ID)
 	st, err := fs.Stat(a.ID)
 	if err != nil || st.Mode != SIFREG|0o755 || st.Size != 4 || st.Mtime != 1e18 {
 		t.Errorf("stat once forgotten: mode %#o size %d mtime %d, %v", st.Mode, st.Size, st.Mtime, err)

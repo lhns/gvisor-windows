@@ -37,10 +37,10 @@ type metaEntry struct {
 	expires time.Time
 }
 
-const (
-	metaTTL      = 200 * time.Millisecond
-	maxMetaCache = 4096
-)
+// metaTTL is how long a stream is remembered (a variable for tests).
+var metaTTL = 200 * time.Millisecond
+
+const maxMetaCache = 4096
 
 // knownMeta returns the remembered stream of id (nil: none).
 func (fs *FS) knownMeta(id ID) (*Metadata, bool) {
@@ -148,6 +148,14 @@ func (fs *FS) noteOwnWrite(id ID, h windows.Handle) {
 	bi := fileBasicInfo{LastWriteTime: unixNsToFt(time.Now().UnixNano())}
 	_ = setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi)))
 	fs.noteSelfHandle(id, h)
+}
+
+// ownNoteAccess is the access a writer's handle needs for noteOwnWrite.
+func (fs *FS) ownNoteAccess() uint32 {
+	if fs.watching.Load() {
+		return fileReadAttributes | fileWriteAttributes
+	}
+	return 0
 }
 
 // noteOwnAttrs is noteSelf through h after a change of only the metadata
