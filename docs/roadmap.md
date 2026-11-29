@@ -191,14 +191,14 @@ flowchart TB
 | Binary translation as a fallback | ⏸ parked | Translate guest code (as the owner's v3compat does with DynamoRIO on Linux) only if debugger faults or unpatchable syscalls prove too slow, or to support CPUs without FSGSBASE. |
 | Start guest processes fast | ✔ done · very-successful | A guest process takes 280-560 ms to start through the Sentry, against 18 ms for a bare stub; profile the gap and keep a pool of ready stubs. |
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
-| Defender quarantines the stub | ⚠ open | Since 2026-11-29 01:00 Defender on the development VM quarantines the stub exe that runsc writes to %TEMP% (Behavior:Win32/DefenseEvasion.A!ml), so every engine start there fails, v0.4.0 included; runsc reported it as "out of memory". |
+| Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
-| Fewer host opens per file | ○ next | Each file the guest creates or changes costs several host opens (the file, its metadata stream), about 1 to 3 ms each on the development VM; that is what remains of the slow first pull. |
+| Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -218,11 +218,6 @@ flowchart TB
 **windows-ci**
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
-
-**windows-local**
-
-- `fs-host-open-cost`: Fewer host opens per file
-- `platform-defender-blocks-stub`: Defender quarantines the stub
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -234,7 +229,9 @@ _None._
 ## Built, waiting
 
 <!-- BEGIN GENERATED: built-waiting -->
-_None._
+**a Defender exclusion on the development VM (no engine starts there)**
+
+- `fs-host-open-cost`: Fewer host opens per file
 <!-- END GENERATED: built-waiting -->
 
 ## Waiting on the owner
@@ -462,9 +459,9 @@ Generated on 2026-11-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 51 nodes (46 done, 1 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 51 nodes (46 done, 1 in progress, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 next)
+- [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

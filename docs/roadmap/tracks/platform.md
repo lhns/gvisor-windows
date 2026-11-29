@@ -56,7 +56,7 @@ flowchart TB
     platform_avx512_default_check>"✔ Is AVX-512 still<br/>hidden"]
     platform_windows_streaming_text_decode["✔ Decode text without<br/>a full list"]
     platform_windows_fs_no_window_sites>"✔ %fs sites without a<br/>patch window"]
-    platform_defender_blocks_stub>"⚠ Defender quarantines<br/>the stub"]
+    platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -111,10 +111,10 @@ flowchart TB
     platform_text_cache_pie ~~~ platform_avx512_default_check
     platform_shared_veneers_fill ~~~ platform_windows_streaming_text_decode
     platform_windows_engine_memory ~~~ platform_windows_fs_no_window_sites
-    platform_avx512_default_check ~~~ platform_defender_blocks_stub
+    platform_avx512_default_check ~~~ platform_stub_blocked_by_defender
     platform_windows_streaming_text_decode ~~~ platform_64k_mapping_conflicts
     platform_windows_fs_no_window_sites ~~~ platform_hardware_acceleration
-    platform_defender_blocks_stub ~~~ platform_binary_translation_fallback
+    platform_stub_blocked_by_defender ~~~ platform_binary_translation_fallback
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -160,7 +160,7 @@ flowchart TB
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
-    class platform_defender_blocks_stub finding
+    class platform_stub_blocked_by_defender finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -220,7 +220,7 @@ flowchart TB
 | `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | done | successful | 2026-11-29 | 2026-11-29 | platform-windows-engine-memory |  |  | start peak 711-773 -> 312-441 MB | docs/results/1y-one-pass-sweep.md; docs/adr/0027-one-pass-text-sweep.md |
 | `platform-windows-fs-no-window-sites` | %fs sites without a patch window | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/1w-speed-table.md; docs/results/1x-fs-window-sites.md; docs/adr/0026-pinned-slots-for-far-fs-windows.md |
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
-| `platform-defender-blocks-stub` | Defender quarantines the stub | defect | windows-local | next | unrated | 2026-11-29 |  |  |  |  |  |  |
+| `platform-stub-blocked-by-defender` | Defender blocks the stub process | defect | owner | in-progress | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2u-host-opens.md; docs/adr/0028-stub-executable-at-a-stable-path.md |
 
 ### Details per node
 
@@ -276,7 +276,7 @@ flowchart TB
 | `platform-windows-streaming-text-decode` | Decode text without a full list | the engine's working-set peak while its first programs are decoded falls from 711 to 773 MB to 312 to 441 MB | start peak 711-773 -> 312-441 MB | Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries. | Met: windows-profile engine-memory runs 46210147680 (before) and 46210123416 (after); TestScanDifferential (old sweep as oracle) green on the engine image's podman, python3, libpython, libc and Ubuntu busybox, netavark in windows-fsscan run 46210291839. The peak over the measured life (412-558 MB) is now set by the pull and first container. |  |  |  |  |
 | `platform-windows-fs-no-window-sites` | %fs sites without a patch window |  |  | In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively. | Fixed when: the start-up job shows the first python3 exec in the engine near the native cost in rewrite modes. Met: run 46210123416, +0.32 s rewrite, +0.46 s rewrite-fxsave, +0.23 s native (was +8.9 s, run 46206017462); 530 debugger runs. Open: 440 cold sites with a call right after the load; offsets 3 and 6 cannot be pinned. |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
-| `platform-defender-blocks-stub` | Defender quarantines the stub |  |  | Since 2026-11-29 01:00 Defender on the development VM quarantines the stub exe that runsc writes to %TEMP% (Behavior:Win32/DefenseEvasion.A!ml), so every engine start there fails, v0.4.0 included; runsc reported it as "out of memory". | The same VM ran the engine many times on 2026-11-28 without a detection; what changed is open (Defender cloud model or our build). Being done: report the Windows error, print Defender status in CI (is behaviour monitoring on there?), ship the stub as one fixed file instead of a new temp exe per start (ADR). Owner: allow or exclude locally, false-positive report to Microsoft, code signing. Not done: changing the stub to avoid detection. |  |  |  |  |
+| `platform-stub-blocked-by-defender` | Defender blocks the stub process |  |  | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". | runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. |  | the owner (a Defender exclusion, or a false-positive report to Microsoft) |  |  |
 
 ### Folded items per node
 

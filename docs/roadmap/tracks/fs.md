@@ -32,7 +32,7 @@ flowchart TB
     fs_overlay_upper_on_host_folder>"✔ Overlay with a host-<br/>folder upper layer"]
     fs_overlay_native_diff>"✔ Fast layer diffs<br/>with overlay"]
     fs_layers_empty_on_slow_host>"✔ Empty file read<br/>during a replace"]
-    fs_host_open_cost[/"○ Fewer host opens per<br/>file"/]
+    fs_host_open_cost[/"⏳ Fewer host opens per<br/>file"/]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
     fs_persistent_image_storage ~~~ fs_windows_directfs
     fs_windows_directfs ~~~ fs_change_notifications
@@ -83,7 +83,7 @@ flowchart TB
     class fs_persistent_image_storage,fs_attribute_cache mixed
     class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host succ
     class fs_persistent_storage_impl unrated
-    class fs_host_open_cost next
+    class fs_host_open_cost waiting
 ```
 <!-- END GENERATED: track-fs -->
 
@@ -115,7 +115,7 @@ flowchart TB
 | `fs-overlay-upper-on-host-folder` | Overlay with a host-folder upper layer | defect | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/adr/0002-what-done-means.md; docs/results/2r-step5-overlay.md; docs/results/2s-overlay-default.md; docs/adr/0021-overlay-storage-driver.md |
 | `fs-overlay-native-diff` | Fast layer diffs with overlay | defect | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/2r-step5-overlay.md; docs/results/2s-overlay-default.md; docs/adr/0021-overlay-storage-driver.md |
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace | defect | windows-local | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/1p-rewrite-heap.md |
-| `fs-host-open-cost` | Fewer host opens per file | experiment | windows-local | next | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2t-cold-pull.md |
+| `fs-host-open-cost` | Fewer host opens per file | experiment | windows-local | in-progress | unrated | 2026-11-29 |  | workloads-slow-cold-pull |  |  |  | docs/results/2u-host-opens.md; https://github.com/lhns/gvisor-windows/actions/runs/46211298615; https://github.com/lhns/gvisor-windows/actions/runs/46211344760 |
 
 ### Details per node
 
@@ -144,7 +144,7 @@ flowchart TB
 | `fs-overlay-upper-on-host-folder` | Overlay with a host-folder upper layer |  |  | Podman uses the slow vfs storage driver because native overlay with its upper layer on a Windows folder fails c/storage's probe: removing a directory in the merged view returns "directory not empty". | Fixed and now the default (ADR 0021): overlay passed all 10 steps 24 of 24 in native, rewrite and rewrite-fxsave (run 46048940236). |  |  |  |  |
 | `fs-overlay-native-diff` | Fast layer diffs with overlay |  |  | With overlay, c/storage's native-diff probe fails ("opaque flag erroneously copied up"), so it computes layer diffs the slow way. | Fixed: the overlay forced userxattr on gofer uppers, so trusted.overlay.opaque was copied up; podman info now reports Native Overlay Diff true. |  |  |  |  |
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace |  |  | On the slow development VM, aptrename saw an empty layers.json in 2 of 5 runs while another process replaced it, which atomic replace should rule out. | Not reproduced with the final build: aptrename 200 rounds passed 5 of 5 on the VM (rewrite plus fxsave, runsc.exe from ci run 46041024959); the 2 of 5 were on an intermediate build. |  |  |  |  |
-| `fs-host-open-cost` | Fewer host opens per file |  |  | Each file the guest creates or changes costs several host opens (the file, its metadata stream), about 1 to 3 ms each on the development VM; that is what remains of the slow first pull. | Plan: count host opens per guest operation during an unpack, cut the unneeded ones (metadata stream through the open handle, lookups the cache answers, opens relative to the parent handle), retry a directory rename another Windows program blocks. Measure on the VM and in CI; a Defender exclusion A/B only with the owner's yes. |  |  |  |  |
+| `fs-host-open-cost` | Fewer host opens per file |  |  | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. | Branch host-opens: create takes its parent from the directory-handle cache and does not read back the stream it wrote; the stream (or the defaults) is remembered by file ID for 200 ms, so a no-op chown or chmod opens nothing; writes and attribute changes record their own-change state through their own handle; refused directory renames are retried for about 0.6 s. Keeping the create handle open for 200 ms (2.3 opens per file) was reverted: Windows programs could not open or replace the file. Counted by TestVFSHostOpensPerOp (windows-fs); podman-windows step times unchanged in CI, as expected at 0.1 ms per open. Fixed when: the cold debian pull and the 4236-file unpack of results 2t are measured on the VM against the original runsc of the same build on the same day. |  | a Defender exclusion on the development VM (no engine starts there) |  |  |
 
 ### Folded items per node
 

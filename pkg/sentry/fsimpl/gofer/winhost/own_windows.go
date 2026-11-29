@@ -102,7 +102,9 @@ func (fs *FS) consume(kind tokKind, name string) bool {
 	return true
 }
 
-// noteSelf records the state our own change left the file in.
+// noteSelf records the state our own change left the file in, through a
+// handle of its own opened after the writer's is closed (noteOwnWrite and
+// noteOwnAttrs do it through the writer's handle instead).
 func (fs *FS) noteSelf(id ID) {
 	if !fs.watching.Load() {
 		return
@@ -111,11 +113,15 @@ func (fs *FS) noteSelf(id ID) {
 	if err != nil {
 		return
 	}
+	fs.noteSelfHandle(id, h)
+	windows.CloseHandle(h)
+}
+
+func (fs *FS) noteSelfHandle(id ID, h windows.Handle) {
 	var bi fileBasicInfo
 	var si fileStandardInfo
 	ok := getInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))) == nil &&
 		getInfo(h, classStandard, unsafe.Pointer(&si), uint32(unsafe.Sizeof(si))) == nil
-	windows.CloseHandle(h)
 	if !ok {
 		return
 	}

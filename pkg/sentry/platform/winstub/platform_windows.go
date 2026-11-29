@@ -19,10 +19,14 @@ package winstub
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/windows"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/cpuid"
@@ -139,13 +143,9 @@ func New(opts platform.Options) (*Platform, error) {
 	if !fxsave {
 		xmask = stubasm.XSaveMask()
 	}
-	f, err := os.CreateTemp("", "winstub-*.exe")
+	stubPath, err := stubFile(stubImage())
 	if err != nil {
-		return nil, fmt.Errorf("winstub: stub image: %w", err)
-	}
-	defer f.Close()
-	if _, err := f.Write(stubImage()); err != nil {
-		return nil, fmt.Errorf("winstub: stub image: %w", err)
+		return nil, err
 	}
 	return &Platform{
 		spinLimit: envInt("WINSTUB_SPINLIMIT", runtime.NumCPU()),
@@ -153,7 +153,7 @@ func New(opts platform.Options) (*Platform, error) {
 		xmask:     xmask,
 		fsRewrite: rewrite,
 		fpSize:    int(fpSize),
-		stubPath:  f.Name(),
+		stubPath:  stubPath,
 		image:     stubasm.Image(rewrite, fxsave),
 		ntSet:     uint64(pNtSetEvent.Addr()),
 		ntWait:    uint64(pNtWaitSingle.Addr()),
@@ -164,8 +164,8 @@ func New(opts platform.Options) (*Platform, error) {
 	}, nil
 }
 
-// Close removes the stub image file (best effort: Windows keeps it while a stub
-// runs).
+// Close ends the spare and recycled stubs. The stub file stays for the next
+// start (stubFile).
 func (p *Platform) Close() {
 	p.spareMu.Lock()
 	p.closed = true
@@ -175,7 +175,6 @@ func (p *Platform) Close() {
 	for _, as := range spares {
 		as.kill()
 	}
-	os.Remove(p.stubPath)
 }
 
 // takeSpare returns a started stub process if there is one, and makes sure the
@@ -263,7 +262,37 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 		}
 		debugf("NewAddressSpace attempt %d: %v", try+1, err)
 	}
+	reportStartFailure(err)
 	return nil, err
+}
+
+var (
+	startReportMu   sync.Mutex
+	lastStartReport time.Time // when reportStartFailure last wrote
+)
+
+// reportStartFailure writes why a stub process could not be started to stderr
+// (the engine's .err file), at most every 10 s. The kernel turns any
+// NewAddressSpace error into ENOMEM ("creating process: out of memory", or an
+// exec failing with ENOMEM in the guest) and logs the cause only to the debug
+// log. A caller that skips the write waits for one in progress: its error
+// may end runsc before the line is out.
+func reportStartFailure(err error) {
+	startReportMu.Lock()
+	defer startReportMu.Unlock()
+	if !lastStartReport.IsZero() && time.Since(lastStartReport) < 10*time.Second {
+		return
+	}
+	lastStartReport = time.Now()
+	log.Print(startFailureMessage(err))
+}
+
+func startFailureMessage(err error) string {
+	msg := fmt.Sprintf("winstub: cannot start a stub process (the guest sees out of memory): %v", err)
+	if errors.Is(err, windows.ERROR_VIRUS_INFECTED) || errors.Is(err, windows.ERROR_VIRUS_DELETED) {
+		msg += "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
+	}
+	return msg
 }
 
 // NewContext implements platform.Platform.
