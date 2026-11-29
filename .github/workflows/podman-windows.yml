@@ -18,7 +18,7 @@ on:
       only: {description: 'steps to run, e.g. 4 (default all)', default: ''}
       modes: {description: 'comma list of fs modes to compare: default, native, rewrite, rewrite-fxsave', default: 'default'}
       runs: {description: 'how many times to run the whole acceptance, in parallel (flakiness)', default: '1'}
-      java: {description: 'also run javac and jshell in eclipse-temurin:21-jdk after the acceptance (results 2v), not gating', type: boolean, default: false}
+      java: {description: 'also run the Java check (tools/windows/podman/java-check.sh, results 2x) after the acceptance, not gating', type: boolean, default: false}
 concurrency:
   group: podman-windows-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || github.event_name) }}
   cancel-in-progress: true
@@ -112,7 +112,7 @@ jobs:
           try { Get-MpThreatDetection | Format-List InitialDetectionTime,ThreatID,ProcessName,Resources } catch { "Get-MpThreatDetection: $_" }
           exit 0
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || inputs.java
         with:
           name: logs-podman-windows-${{ matrix.mode }}-${{ matrix.run }}
           path: |

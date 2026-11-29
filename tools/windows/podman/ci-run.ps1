@@ -3,6 +3,9 @@ param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [
 $ErrorActionPreference = 'Continue'
 # A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
 if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
+# Diagnostics of results 2x: "-nowxpatch" maps W^X windows executable unpatched; "-jvmdiag" adds JVM variants to the Java check.
+if ($FsMode -like '*-jvmdiag') { $FsMode = $FsMode -replace '-jvmdiag$', ''; $env:JVM_DIAG = '1' }
+if ($FsMode -like '*-nowxpatch') { $FsMode = $FsMode -replace '-nowxpatch$', ''; $env:WINSTUB_WXPATCH = '0' }
 # The storage driver is overlay (ADR 0021); a "-vfs" suffix on a mode (native-vfs, rewrite-vfs) selects vfs. A "-overlay" suffix (native-overlay)
 # is still accepted.
 if ($FsMode -like '*-vfs') { $FsMode = $FsMode -replace '-vfs$', ''; $StorageDriver = 'vfs' }
@@ -53,12 +56,17 @@ if ($nativeDiffFail) { Write-Host 'native overlay diff is not true' }
 $rc = $LASTEXITCODE
 if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
-# Java (results 2w: libjli.so's string table was patched as code): javac and jshell in the JDK image, not gating.
+# Java (results 2w, 2x): java -version, javac, threads, GC pressure and jshell in the JDK image (java-check.sh).
+# The script goes in base64 on the command line; the lines it prints with OK must match the Linux output.
 if ($Java -eq '1') {
   $jt = Get-Date
-  $o = & $podman --url $purl run --rm docker.io/library/eclipse-temurin:21-jdk sh -c 'javac -version 2>&1; echo ''System.out.println(12345*7);'' | jshell -q 2>&1' 2>&1 | Out-String
-  $ok = $o -match 'javac 21' -and $o -match '\b86415\b' -and $o -notmatch 'symbol lookup error'
-  "JAVA $(if ($ok) { 'PASS' } else { 'FAIL' }) mode $FsMode, $([int]((Get-Date) - $jt).TotalSeconds) s" | Tee-Object -Append "$work\results\steps.txt"
+  $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PSScriptRoot\java-check.sh"))
+  $o = & $podman --url $purl run --rm -e "JVM_DIAG=$env:JVM_DIAG" docker.io/library/eclipse-temurin:21-jdk sh -c "echo $b64 | base64 -d >/tmp/c.sh && sh /tmp/c.sh" 2>&1 | Out-String
+  $want = 'openjdk version "21', 'OK hello 86415', 'OK threads counter=1600000 keys=1000 sum=1600000 hash=-7694231326088809044',
+    'OK gc checksum=1485053357520624832 distinct=1', 'OK jshell 2'
+  $miss = @($want | Where-Object { -not $o.Contains($_) })
+  $ok = $miss.Count -eq 0 -and $o -notmatch 'hs_err_'
+  "JAVA $(if ($ok) { 'PASS' } else { 'FAIL' }) mode $FsMode, $([int]((Get-Date) - $jt).TotalSeconds) s$(if ($miss) { '; missing: ' + ($miss -join ' | ') })" | Tee-Object -Append "$work\results\steps.txt"
   $o | Tee-Object -Append "$work\results\java.txt"
 }
 try { & $ctl -Action stop } catch { }

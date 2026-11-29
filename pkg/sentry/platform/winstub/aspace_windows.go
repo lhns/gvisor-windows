@@ -860,6 +860,15 @@ const (
 
 const wxWindow = 1 << 20
 
+// Diagnostics for the JVM crash (results 2x): WINSTUB_WXPATCH=0 maps a W^X window
+// executable without patching it; every rescan with sites is counted and logged at
+// powers of two.
+var (
+	wxPatchOn = os.Getenv("WINSTUB_WXPATCH") != "0"
+	wxRescans atomic.Int64
+	wxSites   atomic.Int64
+)
+
 // wxExec handles an instruction fetch from a writable+executable view that is
 // still the shared memory: a 1 MiB window around a is scanned, patched and mapped
 // as a private read-execute copy.
@@ -886,8 +895,16 @@ func (as *addressSpace) wxExec(a uint64) bool {
 	shared := func() {
 		as.mapView(&view{lo: lo, hi: hi, sec: ws, off: wo, prot: protR | protW, wx: true, wxSec: ws, wxOff: wo})
 	}
-	st := as.patchText(buf, lo, hi, nil)
+	var st siteStats
+	if wxPatchOn {
+		st = as.patchText(buf, lo, hi, nil)
+	}
 	debugf("wx rescan %#x-%#x: %+v", lo, hi, st)
+	n0 := wxRescans.Add(1)
+	ns := wxSites.Add(int64(st.imm + st.reloc + st.ud2 + st.fs + st.fsUD2))
+	if n0&(n0-1) == 0 {
+		log.Printf("winstub: wx rescan %d (pid %d, %#x-%#x at fetch %#x): %+v; sites so far %d", n0, as.wpid, lo, hi, a, st, ns)
+	}
 	ps, err := as.newPrivate(buf)
 	if err != nil {
 		shared()
