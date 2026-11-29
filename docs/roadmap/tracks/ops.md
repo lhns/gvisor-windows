@@ -21,7 +21,7 @@ flowchart TB
     ops_portable_packaging["✔ Portable zip, no<br/>installer"]
     ops_ci_build_once["✔ Build once, run<br/>suites on demand"]
     ops_podman_on_the_dev_vm{{"✔ Podman on the<br/>development VM"}}
-    ops_perf_baseline_table["○ Speed table against<br/>Linux and native"]
+    ops_perf_baseline_table["✔ Speed table against<br/>Linux and native"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -51,8 +51,7 @@ flowchart TB
     class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm decided
     class ops_windows_ci_standard_user,ops_upstream_merges succ
     class ops_syscall_tests_on_windows mixed
-    class ops_portable_packaging,ops_ci_build_once unrated
-    class ops_perf_baseline_table next
+    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table unrated
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -74,7 +73,7 @@ flowchart TB
 | `ops-run-on-a-work-machine` | Try it on a real work machine | owner-decision | owner | next | n/a |  |  |  |  |  |  |  |
 | `ops-ci-build-once` | Build once, run suites on demand | tooling | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/6-ci.md |
 | `ops-podman-on-the-dev-vm` | Podman on the development VM | owner-decision | owner | done | successful | 2026-11-27 | 2026-11-28 |  |  |  |  | docs/results/1p-rewrite-heap.md; docs/results/5-podman-windows.md |
-| `ops-perf-baseline-table` | Speed table against Linux and native | tooling | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/6-ci.md |
+| `ops-perf-baseline-table` | Speed table against Linux and native | tooling | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/6-ci.md; docs/results/1w-speed-table.md |
 
 ### Details per node
 
@@ -90,10 +89,10 @@ flowchart TB
 | `ops-syscall-tests-on-windows` | gVisor syscall tests on Windows | 83.6% of the cases that pass on Linux pass (11298 of 14620, 138 of 256 binaries complete) | 83.6% | gVisor's own syscall test suite runs against the Windows port to show which Linux calls work. | Done when: the suite runs in CI on Windows and its pass rate is published. |  |  |  |  |
 | `ops-upstream-merges` | Merge upstream gVisor regularly | a weekly workflow now merges `google/gvisor` `go` into a branch from `windows`, builds it and opens an issue when that fails |  | Regularly take in upstream gVisor's Go branch so the port does not drift. | Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and opens or updates one issue on conflict or build failure; dry run merged 4 commits cleanly. |  |  |  |  |
 | `ops-portable-packaging` | Portable zip, no installer |  |  | Ship runsc for Windows as a zip or per-user installer that needs no admin. | The Podman bundle moved to lhns/podman-portable (ADR 0023); this repo ships runsc.exe plus a hello bundle, tested from a fresh standard user profile. Draft releases come from release.yml after the heavy suites pass on the same sha. |  |  |  |  |
-| `ops-run-on-a-work-machine` | Try it on a real work machine |  |  | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. | Defender with real-time protection already tolerated the debugged stubs on the development VM. What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable.exe v0.4.0 start (SmartScreen or a security product blocking it?), does `podman-portable.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. |  |  |  |  |
+| `ops-run-on-a-work-machine` | Try it on a real work machine |  |  | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. | Defender with real-time protection already tolerated the debugged stubs on the development VM. What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. |  |  |  |  |
 | `ops-ci-build-once` | Build once, run suites on demand |  |  | One ci.yml builds runsc.exe and the test binaries once and calls every Windows suite; worker branches start no runs and dispatch only what they need. About 62 to 40 job-minutes per push. | Next lever: merge the 16 small Linux acceptance jobs. Also uploads a runsc-windows-amd64-<shortsha> package (runsc.exe, hello bundle, README) for trying it on a work machine. |  |  |  |  |
 | `ops-podman-on-the-dev-vm` | Podman on the development VM | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on the development VM without FSGSBASE, XSAVE or AVX, started from the podman-portable v0.4.0 release |  | Podman has passed in rewrite-fxsave mode only on CI runners that force it; on the development VM (no FSGSBASE, XSAVE or AVX) only runsc bundles ran, because the engine opens a network listener. | Owner allowed the run. All 10 steps passed with podman-portable v0.4.0 in rewrite-fxsave mode; run.ps1 now also works under Windows PowerShell 5.1. Microsoft Defender real-time protection, behaviour monitoring and tamper protection were on during the run. |  |  |  |  |
-| `ops-perf-baseline-table` | Speed table against Linux and native |  |  | There is no current table comparing fork+exec, file and network speed on Windows with gVisor on Linux and with native Linux. | Done when: one results page has the table from a current CI run. |  |  |  |  |
+| `ops-perf-baseline-table` | Speed table against Linux and native |  |  | Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough. | Measured in run 46203730083 (windows-profile jobs=speed, median of 3, CPU models in the table). Windows modes share one runner, Linux runsc and native another. The same page splits the engine start-up (patching about 2.0 to 2.6 s of 4.1 s in the rewrite modes) and finds python3 in the engine image 9 to 10 s in rewrite modes, 7.6 s of it in 85,624 %fs debugger runs. No network workload in the table. |  |  |  |  |
 
 ### Folded items per node
 

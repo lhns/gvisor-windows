@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/cpu"
 )
 
 var (
@@ -106,6 +108,7 @@ func main() {
 		{"ovlopaque", testOvlOpaque},
 		{"cfr", testCfr},
 		{"clocks", testClocks},
+		{"avx512", testAvx512},
 		{"siglat", testSiglat},
 		{"logstall", testLogStall},
 		{"debian", testDebian},
@@ -916,6 +919,48 @@ func testLogStall() error {
 	}
 	if n := strings.Count(string(b), "Notified of signal"); n < 20 {
 		return fmt.Errorf("logstall: the debug log has %d signal lines, want at least 20", n)
+	}
+	return nil
+}
+
+// testAvx512 runs test/guests/avx512: what the guest sees of CPUID leaf 7 and XCR0, and (where it is
+// usable) zmm and mask registers across syscalls and signal handlers. It fails when the host CPU has
+// AVX-512 and the guest does not see it, or when state is lost (docs/results/1w-speed-table.md).
+func testAvx512() error {
+	host := cpu.X86.HasAVX512F
+	fmt.Printf("avx512: host AVX512F %v\n", host)
+	p, err := runsc("avx512-probe", []string{"/bin/avx512"}, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Print(p.stdout, p.stderr)
+	s, err := runsc("avx512-state", []string{"/bin/avx512", "state"}, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Print(s.stdout, s.stderr)
+	// WINSTUB_FPMODE=fxsave stands in for a CPU without XSAVE: the Sentry saves 512 bytes of state and hides AVX from
+	// its feature set (pkg/cpuid), but the guest's own CPUID still shows an AVX-512 host, so state loss over a signal is
+	// expected there. No real CPU has AVX-512 without XSAVE.
+	// Only the two signal rounds may fail; the plain syscall rounds must pass.
+	if *fpMode == "fxsave" && s.code != 0 {
+		lost := true
+		for _, l := range strings.Split(failedLines(s.stdout), "; ") {
+			if !strings.Contains(l, "signal") {
+				lost = false
+			}
+		}
+		if lost {
+			fmt.Printf("avx512: zmm state lost over signals in forced fxsave mode (expected: %s)\n", failedLines(s.stdout))
+			s.code = 0
+			s.stdout = strings.ReplaceAll(s.stdout, "FAIL", "expected loss")
+		}
+	}
+	if p.code != 0 || s.code != 0 || strings.Contains(s.stdout, "FAIL") {
+		return fmt.Errorf("avx512: probe exit %d, state exit %d: %s", p.code, s.code, failedLines(s.stdout))
+	}
+	if guest := strings.Contains(p.stdout, "avx512 usable=yes"); host && !guest {
+		return fmt.Errorf("avx512: the host has AVX-512 and the guest does not see it")
 	}
 	return nil
 }

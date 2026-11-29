@@ -192,7 +192,6 @@ flowchart TB
 | Start guest processes fast | ✔ done · very-successful | A guest process takes 280-560 ms to start through the Sentry, against 18 ms for a bare stub; profile the gap and keep a pool of ready stubs. |
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Decode text without a full list | ○ next | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. |
-| Is AVX-512 still hidden | ⚠ open | AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -205,13 +204,12 @@ flowchart TB
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
-| One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux. |
+| One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.5.0 (on runsc v0.3.0) for Windows and Linux. |
 | Pick gVisor as the base | ✔ done · unrated | Of all ways to run Linux code on Windows without admin, gVisor's user-space Linux kernel is the only one that already runs containers. |
 | Podman on Linux without root | ✔ done · successful | This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT. |
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
-| Speed table against Linux and native | ○ next | There is no current table comparing fork+exec, file and network speed on Windows with gVisor on Linux and with native Linux. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -220,8 +218,6 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-streaming-text-decode`: Decode text without a full list
-- `ops-perf-baseline-table`: Speed table against Linux and native
-- `platform-avx512-default-check`: Is AVX-512 still hidden
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 
 **windows-local**
@@ -258,7 +254,7 @@ Generated on 2026-11-29.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Nov 2026</b>: 133 done, 7 abandoned</summary>
+<details><summary><b>Nov 2026</b>: 135 done, 7 abandoned</summary>
 
 - `fs-attribute-cache`: Faster stat walks on host folders (✔ done · mixed). A git-status-like walk of 20000 files takes 1.2-2.4 s through the host folder; an attribute cache fed by the change watcher would bring stat near native.
   - Cold stat walk on a fresh mount is still about 4x native, 99-105 us per file (2026-11-26)
@@ -450,7 +446,9 @@ Generated on 2026-11-29.
 - `sentry-host-io-under-locks`: Host writes that block for seconds (✔ fixed). A WriteFile to the debug log blocked for seconds on CI runners, mostly at the first boot; any other host I/O done while holding a Sentry lock would stall the guest the same way.
 - `sentry-sh-wait-status-flake`: Flaky shell wait status test (✔ fixed). The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave).
 - `workloads-podman-client-on-pipe`: Podman client over the named pipe (✔ fixed). The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe.
-- `workloads-portable-bundle`: One download with Podman inside (✔ done · unrated). lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.4.0 for Windows and Linux.
+- `workloads-portable-bundle`: One download with Podman inside (✔ done · unrated). lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.5.0 (on runsc v0.3.0) for Windows and Linux.
+- `ops-perf-baseline-table`: Speed table against Linux and native (✔ done · unrated). Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough.
+- `platform-avx512-default-check`: Is AVX-512 still hidden (✔ fixed). AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed.
 - `workloads-slow-cold-pull`: Slow first image pull (✔ fixed). A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s.
 
 </details>
@@ -462,11 +460,11 @@ Generated on 2026-11-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 49 nodes (43 done, 2 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 49 nodes (44 done, 1 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 next)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 14 nodes (12 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 14 nodes (13 done, 1 next)
 <!-- END GENERATED: tracks -->

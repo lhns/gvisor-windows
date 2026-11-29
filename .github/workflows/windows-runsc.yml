@@ -83,7 +83,6 @@ jobs:
     env:
       WINSTUB_FSMODE: ${{ matrix.mode == 'native' && 'native' || 'rewrite' }}
       WINSTUB_FPMODE: ${{ matrix.mode == 'rewrite-fxsave' && 'fxsave' || '' }}
-      WINSTUB_KEEP_AVX512: ${{ matrix.mode == 'rewrite' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
@@ -106,7 +105,7 @@ jobs:
           # busybox applets are copies: the Windows folder has no Linux symlinks.
           $r = 'C:\ci\work\rootfs'
           foreach ($d in 'bin','etc','proc','dev','tmp','www') { New-Item -ItemType Directory -Force "$r\$d" | Out-Null }
-          Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
+          Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; Copy-Item guests\avx512 "$r\bin\avx512"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
           foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm') { Copy-Item guests\busybox "$r\bin\$a" }
           Copy-Item guests\rootfs.erofs C:\ci\work\rootfs.erofs
           Copy-Item guests\bench.sh "$r\bench.sh"; Copy-Item guests\small.tar "$r\small.tar"
@@ -146,6 +145,17 @@ jobs:
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-hostfs','-only','hostfs,forward,sockfs,fchmod,strace,cfr,restart')) `
+            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 300
+      - id: avx512
+        name: AVX-512 as the guest sees it, and zmm state across syscalls and signals (docs/results/1w-speed-table.md)
+        if: inputs.only == ''
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program C:\ci\bin\runsctest.exe `
+            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-avx512','-only','avx512')) `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 300
       - id: debian
         name: debian loader from the root folder
@@ -225,6 +235,7 @@ jobs:
             C:\ci\work\std-erofs\logs
             C:\ci\work\std-hostfs\logs
             C:\ci\work\std-case\logs
+            C:\ci\work\std-avx512\logs
             C:\ci\work\std-lifecycle\logs
             C:\ci\work\std-lifecycle\lifecycle-root
             C:\ci\work\std-bench\logs

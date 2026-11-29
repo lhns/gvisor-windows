@@ -53,7 +53,7 @@ flowchart TB
     platform_text_cache_pie>"✔ Patched-text cache<br/>for PIE programs"]
     platform_shared_veneers_fill>"✔ Shared veneer area<br/>fills up"]
     platform_windows_engine_memory>"✔ Engine memory on<br/>Windows"]
-    platform_avx512_default_check>"⚠ Is AVX-512 still<br/>hidden"]
+    platform_avx512_default_check>"✔ Is AVX-512 still<br/>hidden"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -152,12 +152,11 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
-    class platform_avx512_default_check finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_streaming_text_decode next
 ```
@@ -216,7 +215,7 @@ flowchart TB
 | `platform-shared-veneers-fill` | Shared veneer area fills up | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1t-pie-cache.md; docs/results/1u-veneer-reclaim.md; docs/adr/0025-shared-veneers-reclaimed.md |
 | `platform-windows-engine-memory` | Engine memory on Windows | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1v-engine-memory.md |
 | `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
-| `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | docs/results/1m-platform-repair.md |
+| `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
 
 ### Details per node
 
@@ -270,7 +269,7 @@ flowchart TB
 | `platform-shared-veneers-fill` | Shared veneer area fills up |  |  | Shared veneers (where a syscall returns into) are allocated per site address and never freed; after about 500 dynamic execs at new addresses in one sandbox the 224 KiB area is full and those sites fall back to the slow debugger path. | Fixed: address spaces and cached states hold their veneers until release; idle veneers are reused when the area is full (ADR 0025). 1000 dynamic execs in one sandbox: 0 area-full fallbacks (was 980). |  |  |  |  |
 | `platform-windows-engine-memory` | Engine memory on Windows |  |  | The 1.4 GB the Podman engine took at start on Windows was free Go heap left by decoding program text for patching; the engine now takes 0.2 to 0.5 GB at start and about 0.45 GB idle. | Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. Measured with runsc memdump (RUNSC_MEM_DUMP=1) in windows-profile jobs=engine-memory, runs 46194970188 (before) and 46196107944 (after): started 1431 -> 204 MB, idle 865 -> 429 MB, peak 1456 -> 772 MB working set. Open: the decode peak (streaming decoder drafted in 1v), heap kept after pulls until the Go scavenger returns it, memdump -free hangs with a folder root and the memory overlay. |  |  |  |  |
 | `platform-windows-streaming-text-decode` | Decode text without a full list |  |  | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. | Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md. |  |  |  |  |
-| `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more. | Fixed when: the default is checked, guests get AVX-512 where the CPU has it, and the stale variable is gone from the scripts. |  |  |  |  |
+| `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
 
 ### Folded items per node
 

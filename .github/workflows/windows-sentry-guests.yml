@@ -141,7 +141,7 @@ jobs:
           if ($env:ONLY) { $cases = @($cases | Where-Object { $_.n -match $env:ONLY }) }
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             "##### leg $leg" | Tee-Object -Append -FilePath guests-$leg.txt
             foreach ($c in $cases) {
               $a = @("-code=$($c.code)", "-timeout=120s")
@@ -169,7 +169,7 @@ jobs:
           . tools/windows/ci/leg.ps1
           $loop = 'i=0; while [ $i -lt 200 ]; do sleep 30 & p=$!; kill $p; wait $p; s=$?; [ $s = 143 ] || echo "iter $i bg=$s"; i=$((i+1)); done 2>/dev/null; echo loop done'
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" "-timeout=300s" /bin/busybox sh -c $loop 2>&1 | Out-String
             "WAITLOOP $leg : $(@($o -split "`n" | Select-String 'iter \d+ bg=').Count) bad of 200, finished: $($o -match 'loop done'); $(($o -split "`n" | Select-String 'iter \d+ bg=' | Select-Object -First 5) -join ' / ')" | Tee-Object -Append -FilePath waitdiag.txt
             $bad = 0
@@ -193,7 +193,7 @@ jobs:
           . tools/windows/ci/leg.ps1
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             $o = & ./sentryguest.exe -profstats -timeout=120s out/vdso 2>&1 | Out-String
             "===== vdso $leg" | Tee-Object -Append -FilePath vdso.txt
             $o | Tee-Object -Append -FilePath vdso.txt
@@ -217,7 +217,7 @@ jobs:
           . tools/windows/ci/leg.ps1
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             foreach ($pol in 'tokens', 'limit', 'always') {
               $env:WINSTUB_POLICY = $pol
               "===== $leg gopodman, spin policy $pol" | Tee-Object -Append -FilePath podman.txt
@@ -247,7 +247,7 @@ jobs:
         run: |
           . tools/windows/ci/leg.ps1
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ -and $_ -ne 'native' }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             "===== $leg" | Tee-Object -Append -FilePath diag.txt
             $o = & ./sentryguest.exe "-tar=out/rootfs.tar" "-timeout=60s" /bin/dlopen_glibc 2>&1 | Out-String
             $o -split "`n" | Where-Object { $_ -match 'fault|signal|unsupported|exception|illegal|unexpected' -and $_ -notmatch 'ud2 site' } | Select-Object -Last 150 | Tee-Object -Append -FilePath diag.txt
@@ -259,7 +259,7 @@ jobs:
         run: |
           . tools/windows/ci/leg.ps1
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
-            Set-Leg $leg -KeepAvx512
+            Set-Leg $leg
             foreach ($n in "hello_asm","hello_glibc","fork_glibc","hello_go") {
               $t = @()
               for ($i = 0; $i -lt 9; $i++) {
