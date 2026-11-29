@@ -3,8 +3,9 @@ param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [
 $ErrorActionPreference = 'Continue'
 # A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
 if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
-# A "-jvmdiag" suffix adds JVM variants (no JIT, C1 only) to the Java check (results 2x).
+# Diagnostics of results 2x: "-nowxpatch" maps W^X windows executable unpatched; "-jvmdiag" adds JVM variants to the Java check.
 if ($FsMode -like '*-jvmdiag') { $FsMode = $FsMode -replace '-jvmdiag$', ''; $env:JVM_DIAG = '1' }
+if ($FsMode -like '*-nowxpatch') { $FsMode = $FsMode -replace '-nowxpatch$', ''; $env:WINSTUB_WXPATCH = '0' }
 # The storage driver is overlay (ADR 0021); a "-vfs" suffix on a mode (native-vfs, rewrite-vfs) selects vfs. A "-overlay" suffix (native-overlay)
 # is still accepted.
 if ($FsMode -like '*-vfs') { $FsMode = $FsMode -replace '-vfs$', ''; $StorageDriver = 'vfs' }
@@ -56,12 +57,13 @@ $rc = $LASTEXITCODE
 if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
 # Java (results 2w, 2x): java -version, javac, threads, GC pressure and jshell in the JDK image (java-check.sh).
-# The script goes in base64 on the command line; the output must hold every line of java-check.expected.
+# The script goes in base64 on the command line; the lines it prints with OK must match the Linux output.
 if ($Java -eq '1') {
   $jt = Get-Date
   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(((Get-Content -Raw "$PSScriptRoot\java-check.sh") -replace "`r", '')))  # (the checkout may have CRLF)
   $o = & $podman --url $purl run --rm -e "JVM_DIAG=$env:JVM_DIAG" docker.io/library/eclipse-temurin:21-jdk sh -c "echo $b64 | base64 -d >/tmp/c.sh && sh /tmp/c.sh" 2>&1 | Out-String
-  $want = @(Get-Content "$PSScriptRoot\java-check.expected" | Where-Object { $_ })  # (the java-linux job checks them on Linux)
+  $want = 'openjdk version "21', 'OK hello 86415', 'OK threads counter=1600000 keys=1000 sum=1600000 hash=-7694231326088809044',
+    'OK gc checksum=1485053357520624832 distinct=1', 'OK jshell 2'
   $miss = @($want | Where-Object { -not $o.Contains($_) })
   $ok = $miss.Count -eq 0 -and $o -notmatch 'hs_err_'
   "JAVA $(if ($ok) { 'PASS' } else { 'FAIL' }) mode $FsMode, $([int]((Get-Date) - $jt).TotalSeconds) s$(if ($miss) { '; missing: ' + ($miss -join ' | ') })" | Tee-Object -Append "$work\results\steps.txt"

@@ -628,9 +628,6 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 				return dbgContinue
 			}
 		}
-		if as.p.fsRewrite && as.fsFault(t, ctx, rip) {
-			return dbgContinue
-		}
 		if as.p.fsRewrite {
 			// The %fs base is always zero in this mode: an %fs instruction that runs
 			// natively is one the patcher missed (the %fs tripwire).

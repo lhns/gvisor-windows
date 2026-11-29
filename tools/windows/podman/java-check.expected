@@ -1,5 +1,0 @@
-openjdk version "21
-OK hello 86415
-OK threads counter=1600000 keys=1000 sum=1600000 hash=-7694231326088809044
-OK gc checksum=1485053357520624832 distinct=1
-OK jshell 2
