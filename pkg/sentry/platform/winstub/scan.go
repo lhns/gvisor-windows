@@ -19,6 +19,7 @@ package winstub
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"runtime"
 	"sort"
 	"strings"
@@ -1328,4 +1329,55 @@ func hasFSPrefix(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// FSUnpatchable describes the %fs instructions of code for which no window of
+// minLen bytes exists (they run through the debugger), one line each: the site's
+// offset and, for each instruction around it, offset, length, mnemonic, class and
+// flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
+// to the instruction before the site as window start).
+func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
+	scan := scanText(code, 0, true)
+	for i := range scan.sites {
+		site := &scan.sites[i]
+		if !site.fs {
+			continue
+		}
+		x := site.win[site.s]
+		if x.cls == clsFSBad || x.n >= minLen {
+			continue
+		}
+		win, tgt := site.win[:site.n], site.tgt[:site.n]
+		if _, _, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true }); ok {
+			continue
+		}
+		var sb strings.Builder
+		for k := range win {
+			w := win[k]
+			mark := " "
+			if k == site.s {
+				mark = "*"
+			}
+			f := ""
+			if tgt[k] {
+				f += "T"
+			}
+			if w.noFault {
+				f += "F"
+			}
+			if w.reexec {
+				f += "R"
+			}
+			if w.precise {
+				f += "P"
+			}
+			if k > site.s && rollsBack(win, site.s, k) {
+				f += "B"
+			}
+			sb.WriteString(fmt.Sprintf(" |%s%+d/%d %v c%d %s", mark, w.off-x.off, w.n, w.op, w.cls, f))
+		}
+		offs = append(offs, x.off)
+		desc = append(desc, sb.String())
+	}
+	return
 }

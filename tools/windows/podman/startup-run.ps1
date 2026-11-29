@@ -20,7 +20,7 @@ function Patch([string[]]$errFiles) {
   foreach ($f in $errFiles) {
     foreach ($l in Get-Content $f -ErrorAction SilentlyContinue) {
       if ($l -match '^PROFSTATS key winstub text: (.*?)\s+(\d+)\s+([\d.]+) ms$') { $ms += [double]$Matches[3]; $n += [int]$Matches[2] }
-      if ($l -match '^PROFSTATS (key winstub|switch)') { $all += "    $($l.Trim())" }
+      if ($l -match '^PROFSTATS (key winstub|switch)' -or $l -match 'winstub: hot %fs') { $all += "    $($l.Trim())" }
     }
   }
   [pscustomobject]@{ Ms = $ms; Count = $n; Lines = $all }

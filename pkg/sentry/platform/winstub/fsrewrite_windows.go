@@ -202,6 +202,11 @@ func (as *addressSpace) fsUD2At(a uint64) []byte {
 		as.fsHits[a]++
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
+			if as.fsHits[a] == 500 {
+				// (the page offset and the bytes around find the site in the file)
+				ctx, _ := as.readStub(a-16, 48)
+				log.Printf("winstub: hot %%fs debugger site %#x (page offset %#x), %s: % x", a, a&0xfff, as.fsWhy[a], ctx)
+			}
 		}
 		return b
 	}

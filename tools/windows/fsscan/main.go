@@ -22,6 +22,10 @@
 //	fsscan file...
 //	fsscan -targets file...
 //	fsscan -audit file objdump-output.txt
+//	fsscan -none minlen file...
+//
+// -none lists the %fs instructions without a window of minlen bytes, with the
+// instructions around them (see winstub.FSUnpatchable).
 //
 // -audit compares the decoder's instruction boundaries and %fs instructions with
 // those of objdump -d (its output is in the file).
@@ -56,6 +60,15 @@ func main() {
 		seen := map[string]bool{}
 		for _, f := range os.Args[2:] {
 			if err := dumpWindows(f, seen); err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
+			}
+		}
+		return
+	}
+	if len(os.Args) > 3 && os.Args[1] == "-none" {
+		minLen, _ := strconv.Atoi(os.Args[2])
+		for _, f := range os.Args[3:] {
+			if err := none(f, minLen); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
 			}
 		}
@@ -429,6 +442,57 @@ func dumpWindows(path string, seen map[string]bool) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// none lists the %fs sites of path that have no window of minLen bytes.
+func none(path string, minLen int) error {
+	f, err := elf.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	shapes := map[string]int{}
+	n := 0
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+			continue
+		}
+		b := make([]byte, p.Filesz)
+		if _, err := p.ReadAt(b, 0); err != nil {
+			return err
+		}
+		offs, desc := winstub.FSUnpatchable(b, minLen)
+		for i, o := range offs {
+			n++
+			fmt.Printf("%s %#x % x%s\n", path, p.Vaddr+uint64(o), b[o:min(len(b), o+24)], desc[i])
+			// the shape: mnemonics and flags without offsets
+			var sh []string
+			for _, part := range strings.Split(desc[i], " |")[1:] {
+				fs := strings.Fields(part)
+				if len(fs) >= 3 {
+					sh = append(sh, strings.Join(append([]string{fs[0][:1]}, fs[1:]...), " "))
+				}
+			}
+			shapes[strings.Join(sh, " ; ")]++
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var all []kv
+	for k, v := range shapes {
+		all = append(all, kv{k, v})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].v > all[j].v })
+	fmt.Printf("%s: %d sites without a window of %d bytes; shapes:\n", path, n, minLen)
+	for i, e := range all {
+		if i >= 40 {
+			break
+		}
+		fmt.Printf("  %5d  %s\n", e.v, e.k)
 	}
 	return nil
 }
