@@ -143,13 +143,9 @@ func New(opts platform.Options) (*Platform, error) {
 	if !fxsave {
 		xmask = stubasm.XSaveMask()
 	}
-	f, err := os.CreateTemp("", "winstub-*.exe")
+	stubPath, err := stubFile(stubImage())
 	if err != nil {
-		return nil, fmt.Errorf("winstub: stub image: %w", err)
-	}
-	defer f.Close()
-	if _, err := f.Write(stubImage()); err != nil {
-		return nil, fmt.Errorf("winstub: stub image: %w", err)
+		return nil, err
 	}
 	return &Platform{
 		spinLimit: envInt("WINSTUB_SPINLIMIT", runtime.NumCPU()),
@@ -157,7 +153,7 @@ func New(opts platform.Options) (*Platform, error) {
 		xmask:     xmask,
 		fsRewrite: rewrite,
 		fpSize:    int(fpSize),
-		stubPath:  f.Name(),
+		stubPath:  stubPath,
 		image:     stubasm.Image(rewrite, fxsave),
 		ntSet:     uint64(pNtSetEvent.Addr()),
 		ntWait:    uint64(pNtWaitSingle.Addr()),
@@ -168,8 +164,8 @@ func New(opts platform.Options) (*Platform, error) {
 	}, nil
 }
 
-// Close removes the stub image file (best effort: Windows keeps it while a stub
-// runs).
+// Close ends the spare and recycled stubs. The stub file stays for the next
+// start (stubFile).
 func (p *Platform) Close() {
 	p.spareMu.Lock()
 	p.closed = true
@@ -179,7 +175,6 @@ func (p *Platform) Close() {
 	for _, as := range spares {
 		as.kill()
 	}
-	os.Remove(p.stubPath)
 }
 
 // takeSpare returns a started stub process if there is one, and makes sure the

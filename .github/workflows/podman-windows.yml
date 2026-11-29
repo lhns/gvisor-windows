@@ -100,6 +100,14 @@ jobs:
           Get-Content C:\ci\std\results\steps.txt -ErrorAction SilentlyContinue
           ./tools/windows/ci/summary.ps1 -Title 'podman-windows ${{ matrix.mode }} run ${{ matrix.run }}' -Code C:\ci\std\results\steps.txt -Tail 40
           Get-ChildItem C:\ci\std\engine\logs -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+      - name: Defender state (behaviour monitoring blocked the stub on the dev VM, ADR 0026)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          try { Get-MpComputerStatus | Format-List AMServiceEnabled,RealTimeProtectionEnabled,BehaviorMonitorEnabled,IsTamperProtected,AntivirusSignatureVersion } catch { "Get-MpComputerStatus: $_" }
+          try { Get-MpThreatDetection | Format-List InitialDetectionTime,ThreatID,ProcessName,Resources } catch { "Get-MpThreatDetection: $_" }
+          exit 0
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
