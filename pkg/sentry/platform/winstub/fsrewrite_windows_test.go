@@ -306,8 +306,9 @@ func TestFSReturnIntoWindow(t *testing.T) {
 // platform must report an address a signal handler can return to: with a
 // plain ret, and through sigreturn after repairing the fault in the context.
 // That is the window start when the instructions before it can run again and
-// write nothing it reads; otherwise the planner must not put a faulting
-// instruction there (docs/results/1s-veneers.md).
+// write nothing it reads (docs/results/1s-veneers.md); otherwise, in rewrite
+// mode, the load starts at offset 4 of a 7-byte jump through a pinned slot,
+// whose int3 there sends a ret into the veneer (ADR 0026).
 func TestFSFaultUnderJump(t *testing.T) {
 	const base, stackAt, dataAt = 0xC00000, 0x700000, 0x3000000
 	cases := []struct {
@@ -550,5 +551,40 @@ func TestFSInstructionAfterSplit(t *testing.T) {
 	ac.StateData().Regs.Fs_base = tlsBase + 0x100
 	if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != 0x5eed {
 		t.Fatalf("syscall %d, rdi %#x, want 500 and 0x5eed", nr, ac.StateData().Regs.Rdi)
+	}
+}
+
+// TestPinAddr checks the pinned slots (ADR 0026): every one lies in the pinned
+// part of the big area, apart from the others, and puts int3 at its offsets.
+func TestPinAddr(t *testing.T) {
+	seen := map[uint64]bool{}
+	for _, k := range []struct {
+		pins uint8
+		n    int
+	}{{pinAt4 | pinAt5, pinRowSize}, {pinAt5, pinBlock/8 - pinRowSize}, {pinAt4, (0x100 - 0xCD) * pinRowSize}} {
+		for i := 0; ; i++ {
+			a, ok := pinAddr(k.pins, i)
+			if !ok {
+				if i != k.n {
+					t.Errorf("pins %d: %d slots, want %d", k.pins, i, k.n)
+				}
+				break
+			}
+			j := binary.LittleEndian.AppendUint32([]byte{0xFF, 0x24, 0x25}, uint32(a))
+			if a < stubasm.FSPin || a+8 > stubasm.FSBig+stubasm.FSBigSize || seen[a] || !pinFits(a, k.pins) ||
+				(k.pins&pinAt4 != 0 && j[4] != 0xCC) || (k.pins&pinAt5 != 0 && j[5] != 0xCC) {
+				t.Fatalf("pins %d slot %d at %#x: outside, taken or no int3 (jump % x)", k.pins, i, a, j)
+			}
+			seen[a] = true
+		}
+	}
+	var p fsPins
+	p.n4, p.n5, p.n45 = 40, 6600, 3
+	n := 0
+	for _, r := range p.used() {
+		n += int(r.hi-r.lo) / 8
+	}
+	if n != 40+6600+3 {
+		t.Errorf("used ranges cover %d slots, want %d", n, 40+6600+3)
 	}
 }

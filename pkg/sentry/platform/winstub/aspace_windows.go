@@ -134,6 +134,7 @@ type addressSpace struct {
 	fbigView  unsafe.Pointer
 	gcur      uint64 // next free address in it
 	gcommit   uint64 // end of its committed part
+	pins      fsPins // pinned slots in use (at its top)
 	fcur      uint64 // next free address in the %fs veneer area
 	ftop      uint64 // end of the free space shared by syscall veneers (up from vcur) and overflowing %fs veneers (down)
 	fsCache   map[fsKey]uint64
