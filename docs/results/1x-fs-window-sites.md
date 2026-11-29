@@ -17,7 +17,7 @@ Measured with `tools/windows/fsscan -none` (new: every site without a window, wi
 
 - **Pinned slots** (ADR 0026, `fsrewrite_windows.go`, `scan.go`): the far jump is `ff 24 25` followed by the slot's address, so window offsets 4 and 5 hold bytes 1 and 2 of that address. A slot at an address with `0xcc` there puts an int3 where the inner instruction starts, which `windowResume` already handles as it does the filler. `planFSPinned` allows a faulting instruction at offset 4 or 5 when no window without pins exists, and says which offsets need it. Slots are allocated per address space from `[0x41cc0000, 0x42000000)` (both offsets 32, offset 5 8,160, offset 4 1,632), apart from the veneer code. They are part of the patch state (snapshot, relocation, recycle) and are committed page by page. Near code without a 5-byte window now tries a 7-byte one (it used to stop).
 - **A branch may end a window** (`scan.go`): `jmp` and `jcc` with rel8/rel32 (no prefix but hints and bnd) are a new class, allowed only as the last displaced instruction and never faulting. In the veneer a `jmp` becomes `jmp *0(%rip)` to its target. A `jcc` jumps over the window's own end jump to a stub that jumps to the target. A thread stopped in that stub is reported at the target (`unwind`). Both targets are recorded for relocation.
-- `fsscan` counts the sites only a pinned window reaches (`near-P`, `far-P`). `TestScanFS` expects them and the window that a jump now ends. `TestPinAddr` checks the slot addresses. `TestFSVeneerBranch` checks the branch encodings. `TestFSFaultUnderJump`'s two cases without rollback now run through a pinned window in rewrite mode, including the handler's plain `ret`.
+- `fsscan` counts the sites only a pinned window reaches (`near-P`, `far-P`). `TestScanFS` expects them and the window that a jump now ends. `TestPinAddr` checks the slot addresses. `TestFSVeneerBranch` checks the branch encodings and `TestFSBranchWindow` runs `jne` (taken, not taken) and `jmp` windows near and far. `TestTextRelocate` has a pinned and a jcc window in each piece. `TestFSFaultUnderJump`'s two cases without rollback now run through a pinned window in rewrite mode, including the handler's plain `ret`.
 
 ## Numbers
 
@@ -45,7 +45,7 @@ The counters are those of the last one-shot life with one `python3 -c pass` (as 
 
 | check | result |
 |---|---|
-| windows-platform, all legs (TestFSFaultUnderJump, TestPinAddr, TestFSVeneerBranch, TestTextRelocate, TestFSDifferential, TestFSRealWindows) | green: run 46209429425 (pinned slots), 46210321822 (with branches and the sweep of 1y) |
+| windows-platform, all legs (TestFSFaultUnderJump, which now asserts the pinned path, TestFSBranchWindow, TestPinAddr, TestTextRelocate with a pinned and a jcc window per piece, TestFSDifferential, TestFSRealWindows) | green: run 46209429425 (pinned slots), 46210321822 (with branches); with the new tests listed in the workflow: run 46212832099 |
 | windows-fsscan (scan tests on Linux, counts) | green, run 46210291839 |
 | gates on the final code (ff26e850b): windows-platform, windows-runsc, windows-sentry-guests, podman-windows native/rewrite/rewrite-fxsave runs=2 | green: runs 46211334347, 46211336485, 46211338695, 46211345965 |
 
