@@ -3091,7 +3091,7 @@
   depends_on: *id030
   replaced_by: *id031
   start: '2026-11-28'
-  end: ''
+  end: '2026-11-29'
   folded: *id032
   overview: false
   lane: windows-ci
@@ -3099,18 +3099,19 @@
   title: Speed table against Linux and native
   track: ops
   kind: tooling
-  state: next
+  state: done
   evidence:
   - docs/results/6-ci.md
-  plain: There is no current table comparing fork+exec, file and network speed on Windows with gVisor on Linux and with native Linux.
-  notes: 'Done when: one results page has the table from a current CI run.'
+  - docs/results/1w-speed-table.md
+  plain: Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough.
+  notes: 'Measured in run 46203730083 (windows-profile jobs=speed, median of 3, CPU models in the table). Windows modes share one runner, Linux runsc and native another. The same page splits the engine start-up (patching about 2.0 to 2.6 s of 4.1 s in the rewrite modes) and finds python3 in the engine image 9 to 10 s in rewrite modes, 7.6 s of it in 85,624 %fs debugger runs. No network workload in the table.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
   depends_on: *id030
   replaced_by: *id031
   start: '2026-11-28'
-  end: ''
+  end: '2026-11-29'
   folded: *id032
   overview: false
   lane: windows-ci
@@ -3118,11 +3119,12 @@
   title: Is AVX-512 still hidden
   track: platform
   kind: defect
-  state: next
+  state: done
   evidence:
   - docs/results/1m-platform-repair.md
-  plain: AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more.
-  notes: 'Fixed when: the default is checked, guests get AVX-512 where the CPU has it, and the stale variable is gone from the scripts.'
+  - docs/results/1w-speed-table.md
+  plain: 'AVX-512 is not hidden from guests: the guest''s own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed.'
+  notes: 'Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
