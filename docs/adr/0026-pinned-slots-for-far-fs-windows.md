@@ -10,6 +10,7 @@ A patched `%fs` window of a library above 4 GiB starts with `jmp *slot` (`ff 24 
 ## Decision
 - Bytes 4 and 5 of the far jump are bytes 1 and 2 of the slot address. For a site with no other window, the planner may put a faulting instruction at offset 4 or 5 under the jump if the slot's address has `0xcc` in that byte: an int3 at that instruction start, which `windowResume` already sends into the veneer, as for the filler.
 - Pinned slots live at the top of the big veneer area, `[0x41cc0000, 0x42000000)`, out of the bump allocator's way: 32 slots for both offsets (`0x41cccc00`), 8,160 for offset 5 (the rest of `0x41ccxxxx`), 1,632 for offset 4 (row `0xcc00` of each 64 KiB block above). They are part of the patch state (snapshot, relocation, recycle) like the rest of the area.
+- The planner knows which kinds are left: the shortest window of a kind that is left wins, so a site takes a longer window once the kind of its shortest is used up; with none left it goes to the debugger as "pinned slots used up".
 - Only when no window without pins exists; the 5-byte jump cannot be pinned (its bytes are the rel32), so near code that has no 5-byte window tries a pinned 7-byte one.
 - With it, a `jmp` or `jcc` may end a window: the veneer jumps to its target absolutely (a `jcc` through a stub after the window's end jump; a thread stopped in the stub is reported at the target).
 
