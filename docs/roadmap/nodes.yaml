@@ -3072,20 +3072,44 @@
   title: Decode text without a full list
   track: platform
   kind: feature
-  state: next
+  state: done
+  outcome: successful
+  verdict_quote: 'the engine''s working-set peak while its first programs are decoded falls from 711 to 773 MB to 312 to 441 MB'
+  headline: start peak 711-773 -> 312-441 MB
+  depends_on:
+  - platform-windows-engine-memory
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-11-29'
+  end: '2026-11-29'
+  folded: []
+  overview: false
+  evidence:
+  - docs/results/1y-one-pass-sweep.md
+  - docs/adr/0027-one-pass-text-sweep.md
+  plain: Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries.
+  notes: 'Met: windows-profile engine-memory runs 46210147680 (before) and 46210123416 (after); TestScanDifferential (old sweep as oracle) green on the engine image''s podman, python3, libpython, libc and Ubuntu busybox, netavark in windows-fsscan run 46210291839. The peak over the measured life (412-558 MB) is now set by the pull and first container.'
+- id: platform-windows-fs-no-window-sites
+  title: '%fs sites without a patch window'
+  track: platform
+  kind: defect
+  state: done
   outcome: unrated
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-11-29'
+  end: '2026-11-29'
   folded: []
   overview: false
-  evidence: []
-  plain: Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB.
-  notes: 'Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md.'
+  evidence:
+  - docs/results/1w-speed-table.md
+  - docs/results/1x-fs-window-sites.md
+  - docs/adr/0026-pinned-slots-for-far-fs-windows.md
+  plain: In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively.
+  notes: 'Fixed when: the start-up job shows the first python3 exec in the engine near the native cost in rewrite modes. Met: run 46210123416, +0.32 s rewrite, +0.46 s rewrite-fxsave, +0.23 s native (was +8.9 s, run 46206017462); 530 debugger runs. Open: 440 cold sites with a call right after the load; offsets 3 and 6 cannot be pinned.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
