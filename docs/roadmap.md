@@ -193,12 +193,14 @@ flowchart TB
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Decode text without a full list | ○ next | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. |
 | Is AVX-512 still hidden | ⚠ open | AVX-512 was hidden from guests for a GC crash that turned out to have another cause; harness scripts still set WINSTUB_KEEP_AVX512, which no code reads any more. |
+| Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
+| Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -236,7 +238,9 @@ _None._
 ## Built, waiting
 
 <!-- BEGIN GENERATED: built-waiting -->
-_None._
+**a Defender exclusion on the development VM (no engine starts there)**
+
+- `fs-host-open-cost`: Fewer host opens per file
 <!-- END GENERATED: built-waiting -->
 
 ## Waiting on the owner
@@ -250,7 +254,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-11-28.
+Generated on 2026-11-29.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -460,9 +464,9 @@ Generated on 2026-11-28.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 49 nodes (43 done, 2 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 50 nodes (43 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 23 nodes (23 done)
+- [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
 - [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (25 done, 1 in progress, 1 next)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

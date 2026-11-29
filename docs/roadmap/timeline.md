@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-11-28. Open bars end on that date.
+Generated on 2026-11-29. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -63,7 +63,8 @@ gantt
     Patched-text cache for PIE programs :platform_text_cache_pie, 2026-11-28, 2026-11-28
     Shared veneer area fills up :platform_shared_veneers_fill, 2026-11-28, 2026-11-28
     Engine memory on Windows :platform_windows_engine_memory, 2026-11-28, 2026-11-28
-    Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-28
+    Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-29
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -78,11 +79,11 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-11-28
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-11-29
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-11-28
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-11-29
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -107,6 +108,7 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
+    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-11-29
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -138,9 +140,9 @@ gantt
     Podman on CPUs without FSGSBASE :workloads_podman_without_fsgsbase, 2026-11-27, 2026-11-27
     Podman client over the named pipe :workloads_podman_client_on_pipe, 2026-11-28, 2026-11-28
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
-    Slow first image pull :active, workloads_slow_cold_pull, 2026-11-28, 2026-11-28
+    Slow first image pull :active, workloads_slow_cold_pull, 2026-11-28, 2026-11-29
     Short image names fail without a prompt :workloads_short_names_need_tty, 2026-11-28, 2026-11-28
-    Smaller first-run unpack :workloads_first_run_unpack, 2026-11-28, 2026-11-28
+    Smaller first-run unpack :workloads_first_run_unpack, 2026-11-28, 2026-11-29
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26
@@ -164,7 +166,7 @@ gantt
     Portable zip, no installer :ops_portable_packaging, 2026-11-27, 2026-11-27
     Build once, run suites on demand :ops_ci_build_once, 2026-11-27, 2026-11-27
     Podman on the development VM :ops_podman_on_the_dev_vm, 2026-11-27, 2026-11-28
-    Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-28
+    Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-29
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-windows-streaming-text-decode`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
