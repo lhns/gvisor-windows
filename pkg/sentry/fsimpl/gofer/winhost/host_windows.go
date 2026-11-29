@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -260,7 +261,7 @@ func (fs *FS) openPinByName(id ID, h windows.Handle) windows.Handle {
 	if err != nil {
 		return 0
 	}
-	if a, aerr := fs.attrOf(nh); aerr != nil || a.ID != id {
+	if a, _, aerr := fs.attrWith(nh, noMeta); aerr != nil || a.ID != id {
 		windows.CloseHandle(nh)
 		return 0
 	}
@@ -290,8 +291,18 @@ const (
 	statAccess = fileReadAttributes | fileReadEA | fileReadData
 )
 
-// attrOf builds the Attr of an open file.
+// attrOfMeta builds the Attr of an open file and returns its metadata stream
+// (nil if it has none).
 func (fs *FS) attrOfMeta(h windows.Handle) (Attr, *Metadata, error) {
+	return fs.attrWith(h, fs.readMeta)
+}
+
+// noMeta stands for the metadata stream where only the file's ID, size,
+// times and whether it is a directory are needed: it saves the stream's open.
+func noMeta(windows.Handle) *Metadata { return nil }
+
+// attrWith is attrOfMeta with the stream read by meta.
+func (fs *FS) attrWith(h windows.Handle, meta func(windows.Handle) *Metadata) (Attr, *Metadata, error) {
 	var a Attr
 	var bi fileBasicInfo
 	var si fileStandardInfo
@@ -340,7 +351,7 @@ func (fs *FS) attrOfMeta(h windows.Handle) (Attr, *Metadata, error) {
 			return a, nil, nil
 		}
 	}
-	m := fs.readMeta(h)
+	m := meta(h)
 	switch {
 	case m != nil && isDir == (m.Mode&SIFMT == SIFDIR):
 		a.Mode, a.UID, a.GID = m.Mode, m.UID, m.GID
@@ -447,11 +458,14 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 	if err := validName(name); err != nil {
 		return 0, Attr{}, err
 	}
-	dh, err := fs.openID(dir, dirAccess|fileWriteData|0x2 /*FILE_ADD_FILE*/ |0x4 /*FILE_ADD_SUBDIRECTORY*/ |fileWriteAttributes)
+	// The parent's handle from the lookup cache: a create relative to a
+	// handle needs no rights on that handle (the file system checks the
+	// directory's ACL), and an unpack creates many files in one directory.
+	dh, release, err := fs.dirHandle(dir)
 	if err != nil {
 		return 0, Attr{}, err
 	}
-	defer fs.closeID(dir, dh)
+	defer release()
 
 	typ := spec.Mode & SIFMT
 	if typ == 0 {
@@ -516,7 +530,8 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 			written = &def
 		}
 	}
-	a, err := fs.attrOf(h)
+	// The new file has the stream just written or none: no need to read it.
+	a, _, err := fs.attrWith(h, func(windows.Handle) *Metadata { return written })
 	if err != nil {
 		return fail(err)
 	}
@@ -781,7 +796,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		return err
 	}
 	defer windows.CloseHandle(sh)
-	src, err := fs.attrOf(sh)
+	src, _, err := fs.attrWith(sh, noMeta) // (ID and directory or not)
 	if err != nil {
 		return err
 	}
@@ -791,7 +806,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 	// Check the target for the errors rename(2) defines; Windows reports
 	// access denied for all of them.
 	if th, err := openChild(nh, newName, statAccess, 0); err == nil {
-		ta, aerr := fs.attrOf(th)
+		ta, _, aerr := fs.attrWith(th, noMeta)
 		windows.CloseHandle(th)
 		if aerr != nil {
 			return aerr
@@ -835,6 +850,17 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 			err = e2
 		}
 	}
+	// Windows refuses to rename a directory while another program has a file
+	// below it open (an indexer, an antivirus scan, a `du`; results 2t: a
+	// layer's rename to diff failed so). Short holds pass: try again a few
+	// times.
+	for try := 0; srcDir && (err == unix.EACCES || err == unix.EBUSY) && try < len(dirRenameBackoff); try++ {
+		time.Sleep(dirRenameBackoff[try])
+		fs.dirs.flush()
+		err = renameHandle(sh, full, flags&RenameNoReplace == 0)
+		dirRenameRetries.Add(1)
+		log.Infof("winhost: rename of directory %q -> %q refused, try %d: %v", oldName, newName, try+2, err)
+	}
 	if targetFile && (err == unix.EACCES || err == unix.EBUSY) {
 		// A target that is held open or has an unusual state may refuse to be
 		// replaced: delete it first (POSIX delete works while it is held) and
@@ -848,6 +874,13 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 	}
 	return err
 }
+
+// dirRenameBackoff are the waits before each new try of a refused directory
+// rename (about 0.6 s in all).
+var dirRenameBackoff = []time.Duration{10 * time.Millisecond, 30 * time.Millisecond, 60 * time.Millisecond, 120 * time.Millisecond, 400 * time.Millisecond}
+
+// dirRenameRetries counts the new tries of refused directory renames (tests).
+var dirRenameRetries atomic.Uint64
 
 // NT information classes of a rename (FILE_INFORMATION_CLASS).
 const (
@@ -1011,7 +1044,15 @@ type SetAttr struct {
 
 // SetAttr applies changes to a file.
 func (fs *FS) SetAttr(id ID, s SetAttr) error {
-	defer fs.noteSelf(id) // runs after the handles are closed
+	// A change of ours is recorded (after the handle is closed) so that the
+	// watch does not report it; a chmod or chown that changes nothing writes
+	// nothing and needs no record.
+	changed := s.HasSize || s.HasAtime || s.HasMtime
+	defer func() {
+		if changed {
+			fs.noteSelf(id)
+		}
+	}()
 	access := uint32(fileReadAttributes | fileWriteAttributes | fileReadEA | fileWriteEA)
 	if s.HasSize {
 		access |= fileWriteData
@@ -1024,7 +1065,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 
 	if s.HasMode || s.HasUID || s.HasGID {
 		fs.metaMu.Lock()
-		err := fs.updateMeta(id, h, func(m *Metadata) error {
+		wrote, err := fs.updateMeta(id, h, func(m *Metadata) error {
 			if m.Mode&SIFMT == SIFLNK && fs.isNativeLink(h) {
 				if s.HasMode {
 					return unix.EOPNOTSUPP
@@ -1042,6 +1083,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 			return nil
 		})
 		fs.metaMu.Unlock()
+		changed = changed || wrote
 		if err != nil {
 			return err
 		}
