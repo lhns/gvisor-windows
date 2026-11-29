@@ -21,7 +21,7 @@ order = [l for l in ("v030", "native", "rewrite", "rewrite-fxsave", "linux-runsc
 head = {"v030": "Windows v0.3.0 (default mode)", "native": "Windows native", "rewrite": "Windows rewrite",
         "rewrite-fxsave": "Windows rewrite-fxsave", "linux-runsc": "Linux runsc (systrap)", "linux-native": "Linux native"}
 # (key, title, higher is better)
-work = [("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
+work = [("pgready_wall", "postgres: container start to pg_isready, host wall (s)", 0), ("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
         ("pgbench_tps_ro", "postgres: pgbench -S -c 4 -T 20, read-only (tps)", 1),
         ("pgbench_tps", "postgres: pgbench -c 4 -T 20, TPC-B (tps)", 1),
         ("pgbench_tps_async", "postgres: TPC-B, synchronous_commit=off (tps)", 1),
