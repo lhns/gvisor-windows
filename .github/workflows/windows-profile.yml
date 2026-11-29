@@ -600,8 +600,7 @@ jobs:
         shell: pwsh
         run: |
           $runs = @(
-            @('default', 'C:\ci\v030\runsc.exe', 'v030'), @('native', '', 'native'),
-            @('rewrite', '', 'rewrite'), @('rewrite-fxsave', '', 'rewrite-fxsave'))
+            @('default', 'v030'), @('native', 'native'), @('rewrite', 'rewrite'), @('rewrite-fxsave', 'rewrite-fxsave'))
           foreach ($r in $runs) {
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `

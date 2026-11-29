@@ -7,8 +7,8 @@ param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('n
   [Parameter(Mandatory)][string]$Out, [string]$Label = '')
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
-if (-not $Runsc) { $Runsc = "$Root\bin\runsc.exe" }
 if (-not $Label) { $Label = $Mode }
+$Runsc = if ($Label -eq 'v030') { "$Root\v030\runsc.exe" } else { "$Root\bin\runsc.exe" }   # v030: the release asset
 $podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
 $work = "$Root\std\apps-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
