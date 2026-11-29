@@ -309,9 +309,9 @@ func TestFSVeneerBranch(t *testing.T) {
 		target := binary.LittleEndian.AppendUint64(nil, base+uint64(l[1].tgt))
 		end := binary.LittleEndian.AppendUint64(nil, base+uint64(len(code)))
 		if tc.jcc {
-			cc := tc.br[len(tc.br)-5] // (the opcode byte before the rel32, or the rel8's)
-			if len(tc.br) == 2 {
-				cc = tc.br[0]
+			cc := tc.br[0] // (the rel8 form's opcode, or the second byte of 0f 8x)
+			if cc == 0x0f {
+				cc = tc.br[1]
 			}
 			want := []byte{0x70 | cc&0xF, 14, 0xff, 0x25, 0, 0, 0, 0}
 			want = append(append(want, end...), 0xff, 0x25, 0, 0, 0, 0)
