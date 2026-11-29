@@ -38,7 +38,7 @@ The peak is no longer set by the start: it now comes from the image pull and the
 | windows-platform, all legs | green, run 46210321822; on the final code (ff26e850b): green, run 46211334347 |
 | windows-runsc, all legs | green, run 46211336485 |
 | windows-sentry-guests, all legs | green, run 46211338695 |
-| podman-windows modes=native,rewrite,rewrite-fxsave runs=2 | green, run 46211345965 |
+| podman-windows modes=native,rewrite,rewrite-fxsave runs=2 | green, all 10 steps in all 6 runs (FAILED_STEPS=0), run 46211345965 |
 
 ## Open
 
