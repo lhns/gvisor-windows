@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -158,7 +159,7 @@ func TestScanFS(t *testing.T) {
 	code := []byte{
 		0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0, // 9 bytes: direct
 		0xb9, 8, 0, 0, 0, 0x64, 0x48, 0x8b, 0x01, // mov $8,%ecx; 4 bytes with a neighbour: window
-		0x90, 0xeb, 0x00, 0x64, 0x8b, 0x01, 0xeb, 0x00, // 3 bytes between jumps: none
+		0x90, 0xeb, 0x00, 0x64, 0x8b, 0x01, 0xeb, 0x00, // 3 bytes between jumps
 		0x48, 0x8b, 0x0d, 0x10, 0, 0, 0, 0x64, 0x8b, 0x01, // mov x(%rip),%rcx; mov %fs:(%rcx),%eax: window with a rip load
 		0x64, 0x48, 0xa5, // movs: unsupported
 		0x64, 0xc4, 0xe2, 0xfb, 0xf7, 0x04, 0x25, 0x98, 0x06, 0, 0, // a BMI2 op the decoder does not know
@@ -167,12 +168,13 @@ func TestScanFS(t *testing.T) {
 	if rep.Total != 6 || rep.Unsupp != 1 {
 		t.Fatalf("report %+v: want 6 instructions, 1 unsupported", rep)
 	}
-	// the lone 3-byte one has neighbours that are not copyable: none. The 4-byte
+	// the lone 3-byte one between jumps: near, the jump after it ends a window
+	// (relocated as an absolute jump); far, 5 bytes are too short. The 4-byte
 	// one after mov $8,%ecx has a window only with the near jump: under the far
 	// jump's 7 bytes a fault of it would be reported at the window start, and the
 	// mov writes its base (rollsBack); it starts at offset 5, so a pinned slot
 	// reaches it (ADR 0026).
-	wantNear := FSClassCount{Direct: 2, Window: 2, None: 1}
+	wantNear := FSClassCount{Direct: 2, Window: 3}
 	wantFar := FSClassCount{Direct: 2, Window: 1, Pin: 1, None: 1}
 	if rep.Near != wantNear || rep.Far != wantFar {
 		t.Errorf("near %+v, far %+v, want %+v, %+v", rep.Near, rep.Far, wantNear, wantFar)
@@ -277,6 +279,51 @@ func TestDecodeBoundaries(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: the %%fs instruction after it is not found in % x: %v", c.name, code, list)
+		}
+	}
+}
+
+// TestFSVeneerBranch: a jmp or jcc that ends a window becomes an absolute jump
+// to its target in the veneer (a jcc over the window's end jump to a stub).
+func TestFSVeneerBranch(t *testing.T) {
+	const base = 0x7f00_0000_0000
+	for _, tc := range []struct {
+		name string
+		br   []byte
+		jcc  bool
+	}{{"jne rel8", []byte{0x75, 0x10}, true}, {"je rel32", []byte{0x0f, 0x84, 0x00, 0x01, 0, 0}, true}, {"jmp rel32", []byte{0xe9, 0x00, 0x02, 0, 0}, false}} {
+		code := append([]byte{0x64, 0x48, 0x8b, 0x01}, tc.br...) // mov %fs:(%rcx),%rax; branch
+		l := decodeRange(code, 0, len(code), nil)
+		if len(l) != 2 || l[1].cls != clsBranch {
+			t.Fatalf("%s: %d instructions, branch class %d", tc.name, len(l), l[len(l)-1].cls)
+		}
+		siteEffects(code, l)
+		a, b, ok := planFSWindow(l, []bool{false, false}, 0, 5, func(int, int) bool { return true })
+		if !ok || a != 0 || b != 1 {
+			t.Fatalf("%s: window %d..%d %v, want the branch in it", tc.name, a, b, ok)
+		}
+		v, ok := buildFSVeneer(code, base, l, 0, 1, 0)
+		if !ok {
+			t.Fatalf("%s: no veneer", tc.name)
+		}
+		target := binary.LittleEndian.AppendUint64(nil, base+uint64(l[1].tgt))
+		end := binary.LittleEndian.AppendUint64(nil, base+uint64(len(code)))
+		if tc.jcc {
+			cc := tc.br[len(tc.br)-5] // (the opcode byte before the rel32, or the rel8's)
+			if len(tc.br) == 2 {
+				cc = tc.br[0]
+			}
+			want := []byte{0x70 | cc&0xF, 14, 0xff, 0x25, 0, 0, 0, 0}
+			want = append(append(want, end...), 0xff, 0x25, 0, 0, 0, 0)
+			want = append(want, target...)
+			if !bytes.HasSuffix(v.code, want) || v.takenV != uint32(len(v.code)-14) || v.takenO != int64(l[1].tgt) {
+				t.Errorf("%s: veneer % x (taken %d, %d), want it to end in % x", tc.name, v.code, v.takenV, v.takenO, want)
+			}
+		} else {
+			want := append(append([]byte{0xff, 0x25, 0, 0, 0, 0}, target...), 0xff, 0x25, 0, 0, 0, 0)
+			if !bytes.HasSuffix(v.code, append(want, end...)) || v.takenV != 0 {
+				t.Errorf("%s: veneer % x, want it to end in % x", tc.name, v.code, append(want, end...))
+			}
 		}
 	}
 }

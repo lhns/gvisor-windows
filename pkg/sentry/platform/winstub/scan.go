@@ -43,6 +43,7 @@ const (
 	clsFS              // %fs memory access the veneer builder can rewrite
 	clsFSBad           // %fs memory access in an encoding it cannot rewrite
 	clsRip             // mov/lea of a rip-relative address into a register: relocatable
+	clsBranch          // jmp or jcc rel8/rel32: only as the last displaced instruction, as an absolute jump
 )
 
 // Kinds of relocatable rip-relative instructions (ins.rkind).
@@ -116,6 +117,8 @@ func classify(in x86asm.Inst, b []byte, x *ins) {
 		x.cls = clsNever
 		if _, isRel := in.Args[0].(x86asm.Rel); !isRel {
 			ripClass(in, x)
+		} else if _, ok := branchCC(b); ok {
+			x.cls = clsBranch
 		}
 		return
 	}
@@ -125,6 +128,25 @@ func classify(in x86asm.Inst, b []byte, x *ins) {
 	case x86asm.RET, x86asm.LRET, x86asm.JMP, x86asm.LJMP:
 		x.cls = clsLastOnly
 	}
+}
+
+// branchCC returns, for a jmp (cc -1) or jcc (its condition) with a rel8 or
+// rel32 operand, the condition, and whether b is one. Prefixes other than the
+// branch hints and bnd are refused (66 truncates rip on some CPUs).
+func branchCC(b []byte) (cc int, ok bool) {
+	i := 0
+	for i < len(b) && (b[i] == 0x2E || b[i] == 0x3E || b[i] == 0xF2) {
+		i++
+	}
+	switch {
+	case i < len(b) && (b[i] == 0xEB || b[i] == 0xE9):
+		return -1, true
+	case i < len(b) && b[i] >= 0x70 && b[i] <= 0x7F:
+		return int(b[i] & 0xF), true
+	case i+1 < len(b) && b[i] == 0x0F && b[i+1] >= 0x80 && b[i+1] <= 0x8F:
+		return int(b[i+1] & 0xF), true
+	}
+	return 0, false
 }
 
 // gpr returns the number of the general register r (0 for rax..al..ah) and
@@ -213,6 +235,9 @@ func effects(in x86asm.Inst, x *ins) {
 		if strings.HasPrefix(name, "SET") || strings.HasPrefix(name, "CMOV") {
 			x.noFault = !hasMem && !other
 		}
+	}
+	if x.cls == clsBranch {
+		x.noFault = true // (a fault at its target is reported there)
 	}
 	x.precise = x.cls != clsRip && !strings.Contains(name, "GATHER") && !strings.Contains(name, "SCATTER")
 	switch in.Op {
@@ -853,7 +878,7 @@ func planWindow(list []ins, tgt []bool, s, minLen int, pin bool, free func(lo, h
 			var need uint8
 			for k := ia; k <= ib && good; k++ {
 				c := list[k].cls
-				if k != s && c != clsOK && c != clsRip && !(c == clsLastOnly && k == ib) {
+				if k != s && c != clsOK && c != clsRip && !((c == clsLastOnly || c == clsBranch) && k == ib) {
 					good = false
 				}
 				if k > ia && tgt[k] {
@@ -912,6 +937,10 @@ type fsVeneer struct {
 	afterO  uint32 // window offset of what follows it
 	winLen  uint32
 	abs     []uint32 // code offsets of the 8-byte guest addresses in it (relocation)
+	// A jcc that ends the window jumps to a stub at takenV (0: none) that jumps to
+	// its target, w0+takenO; a thread stopped there is reported at the target.
+	takenV uint32
+	takenO int64
 }
 
 // buildFSVeneer builds the veneer for the window list[a..b] of code, which is
@@ -934,9 +963,24 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	v := &fsVeneer{r1: r1, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
 	v.afterO = uint32(list[s].off + list[s].n - w0)
 	var c []byte
+	taken, hasTaken := 0, false // the target of a jcc at the end, as an offset in code
 	displace := func(k int) bool {
 		x := list[k]
 		v.bnd = append(v.bnd, fsBound{uint32(len(c)), uint32(x.off - w0), k > a && rollsBack(list, a, k)})
+		if x.cls == clsBranch {
+			// The last instruction (planWindow): jmp *0(%rip) to the target, or a
+			// jcc over the window's own end jump (14 bytes) to a stub that does.
+			cc, _ := branchCC(code[x.off : x.off+x.n])
+			if cc >= 0 {
+				c = append(c, 0x70|byte(cc), 14)
+				taken, hasTaken = x.tgt, true
+				return true
+			}
+			c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+			v.abs = append(v.abs, uint32(len(c)))
+			c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(x.tgt)))
+			return true
+		}
 		if x.cls != clsRip {
 			c = append(c, code[x.off:x.off+x.n]...)
 			return true
@@ -990,6 +1034,12 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
 	v.abs = append(v.abs, uint32(len(c)))
 	c = binary.LittleEndian.AppendUint64(c, base+uint64(w0)+uint64(v.winLen))
+	if hasTaken {
+		v.takenV, v.takenO = uint32(len(c)), int64(taken-w0)
+		c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+		v.abs = append(v.abs, uint32(len(c)))
+		c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(taken)))
+	}
 	v.code = c
 	return v, true
 }

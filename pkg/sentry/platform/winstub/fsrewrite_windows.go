@@ -269,6 +269,9 @@ func (as *addressSpace) fsLocate(t *thread, rip uint64) *fsVenInfo {
 func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool) {
 	v := info.v
 	off := uint32(rip - info.lo)
+	if v.takenV != 0 && off >= v.takenV {
+		return uint64(int64(info.w0) + v.takenO), 0, false // the stub of a taken jcc: at its target
+	}
 	o := uint32(0)
 	switch {
 	case off == v.restore:

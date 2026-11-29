@@ -67,7 +67,7 @@ jobs:
       - name: Scan tests, the one-pass sweep against the old one on real binaries (ADR 0027)
         run: |
           pick() { for f in "$@"; do [ -e "$f" ] && echo "$f"; done; }
-          export WINSTUB_SCAN_BINARIES="$(echo fed/* $(pick /lib/x86_64-linux-gnu/libc.so.6 /usr/bin/busybox /usr/lib/podman/netavark "$(readlink -f /usr/bin/python3)"))"
+          export WINSTUB_SCAN_BINARIES="$(echo $PWD/fed/* $(pick /lib/x86_64-linux-gnu/libc.so.6 /usr/bin/busybox /usr/lib/podman/netavark "$(readlink -f /usr/bin/python3)"))"
           echo "$WINSTUB_SCAN_BINARIES"
           go test -count=1 -timeout 30m -run 'TestScan|TestSplitFSAt|TestFSVeneer|TestDecode' -v ./pkg/sentry/platform/winstub/ > scantest.txt 2>&1 && rc=0 || rc=$?
           grep -E '^(--- |PASS|FAIL|ok)|SCAN|scandiff|_test.go' scantest.txt | head -100 || true; tail -20 scantest.txt; exit $rc
