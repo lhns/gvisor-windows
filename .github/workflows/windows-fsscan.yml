@@ -59,7 +59,7 @@ jobs:
           mkdir -p fed
           docker run --rm -v "$PWD/fed:/out" quay.io/podman/stable:v6.2.0 sh -c '
             ldd /usr/bin/python3; py=$(readlink -f /usr/bin/python3)
-            for f in "$py" /usr/lib64/libpython3*.so.1.0 /usr/lib64/libc.so.6 /usr/lib64/ld-linux-x86-64.so.2 /usr/lib64/libm.so.6 /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/bash; do [ -e "$f" ] && cp -L "$f" /out/; done; ls -l /out'
+            for f in "$py" /usr/lib64/libpython3*.so.1.0 /usr/lib64/libc.so.6 /usr/lib64/ld-linux-x86-64.so.2 /usr/lib64/libm.so.6 /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/bash; do [ -e "$f" ] && cp -L "$f" /out/; done; chmod a+r /out/*; ls -l /out'
           {
             echo "=== Fedora (quay.io/podman/stable:v6.2.0)"; ./fsscan fed/*
             for m in 7 5; do ./fsscan -none $m fed/*; done
@@ -69,7 +69,8 @@ jobs:
           pick() { for f in "$@"; do [ -e "$f" ] && echo "$f"; done; }
           export WINSTUB_SCAN_BINARIES="$(echo fed/* $(pick /lib/x86_64-linux-gnu/libc.so.6 /usr/bin/busybox /usr/lib/podman/netavark "$(readlink -f /usr/bin/python3)"))"
           echo "$WINSTUB_SCAN_BINARIES"
-          go test -count=1 -timeout 30m -run 'TestScan|TestSplitFSAt|TestFSVeneer|TestDecode' -v ./pkg/sentry/platform/winstub/ > scantest.txt 2>&1; rc=$?
-          grep -E '^(--- |PASS|FAIL|ok)|SCAN|scandiff' scantest.txt | head -100; exit $rc
+          go test -count=1 -timeout 30m -run 'TestScan|TestSplitFSAt|TestFSVeneer|TestDecode' -v ./pkg/sentry/platform/winstub/ > scantest.txt 2>&1 && rc=0 || rc=$?
+          grep -E '^(--- |PASS|FAIL|ok)|SCAN|scandiff|_test.go' scantest.txt | head -100 || true; tail -20 scantest.txt; exit $rc
       - uses: actions/upload-artifact@v4
+        if: always()
         with: {name: fsscan, path: "fsscan.txt\ntargets.txt\naudit.txt\nfswindows.txt\nfedora.txt\nscantest.txt"}
