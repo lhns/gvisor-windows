@@ -71,7 +71,7 @@ Byte 32 is the `mov`, rewritten to `jmp *slot`. Java itself needs an %fs prefix 
 
 ## Gates
 
-On c3eb2e017, the last commit with code or workflow changes (later commits change only docs):
+On c3eb2e017 (with the Java check):
 
 | workflow | run | result |
 |---|---|---|
@@ -79,6 +79,8 @@ On c3eb2e017, the last commit with code or workflow changes (later commits chang
 | windows-platform (all three legs, with TestTextData and TestTextDataSeams) | [46255510551](https://github.com/lhns/gvisor-windows/actions/runs/46255510551) | success |
 | windows-runsc | [46255514409](https://github.com/lhns/gvisor-windows/actions/runs/46255514409) | success |
 | podman-windows, modes native, rewrite, rewrite-fxsave, `java=true` | [46255517944](https://github.com/lhns/gvisor-windows/actions/runs/46255517944) | success (steps 1-10 pass in every mode) |
+
+After `windows` at 16dec1ee2 (nat-dump) was merged, the gates ran again on a06f56899: windows-sentry-guests [46264335630](https://github.com/lhns/gvisor-windows/actions/runs/46264335630), windows-platform [46264342894](https://github.com/lhns/gvisor-windows/actions/runs/46264342894), windows-runsc [46264346993](https://github.com/lhns/gvisor-windows/actions/runs/46264346993) and podman-windows in all three modes [46264351898](https://github.com/lhns/gvisor-windows/actions/runs/46264351898), without the Java check. All succeeded.
 
 The first fix commit, 4c84b1dea, also passed windows-sentry-guests (46254127794), windows-platform (46254130342) and windows-runsc (46254133867). The branch then merged `windows` at a01691738 (scan-speed). The trial merge had no Go conflicts.
 
