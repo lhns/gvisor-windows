@@ -24,6 +24,9 @@ gcc -O1 -fstack-protector-all -o $O/hello_dyn $G/hello.c
 gcc -O1 -no-pie -o $O/hello_dyn_nopie $G/hello.c
 gcc -O1 -shared -fPIC -o $O/libplug.so $G/plug.c
 gcc -O1 -o $O/dlopen_glibc $G/dlopen.c -ldl
+# Data in the R E segment (old toolchains' layout): must come out unpatched (results 2v).
+gcc -O1 -shared -fPIC -Wl,-z,noseparate-code -DNOSEP_LIB -o $O/libnosep.so $G/nosep.c
+gcc -O1 -Wl,-z,noseparate-code -o $O/nosep $G/nosep.c -L$O -lnosep -Wl,-rpath,/lib
 gcc -static -no-pie -O1 -o $O/exec $G/exec.c
 gcc -static -no-pie -O1 -pthread -o $O/signals $G/signals.c
 gcc -static -no-pie -O1 -pthread -o $O/threads $G/threads.c
