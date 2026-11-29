@@ -4793,8 +4793,8 @@ func TestDumpOperations(t *testing.T) {
 				want := map[uint16]uint32{
 					linux.NFTA_NAT_TYPE:          uint32(stack.DNAT),
 					linux.NFTA_NAT_FAMILY:        linux.NFPROTO_IPV4,
-					linux.NFTA_NAT_REG_ADDR_MIN:  linux.NFT_REG32_00,
-					linux.NFTA_NAT_REG_ADDR_MAX:  linux.NFT_REG32_00,
+					linux.NFTA_NAT_REG_ADDR_MIN:  linux.NFT_REG_1, // NFT_REG32_00 starts NFT_REG_1; dumps use the 16-byte name, as Linux does.
+					linux.NFTA_NAT_REG_ADDR_MAX:  linux.NFT_REG_1,
 					linux.NFTA_NAT_REG_PROTO_MIN: linux.NFT_REG32_01,
 					linux.NFTA_NAT_REG_PROTO_MAX: linux.NFT_REG32_01,
 				}
