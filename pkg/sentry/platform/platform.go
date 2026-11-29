@@ -424,6 +424,15 @@ type AddressSpace interface {
 	AddressSpaceIO
 }
 
+// TextDataMapper is implemented by an AddressSpace that patches the code it maps
+// (gvisor-windows: winstub, ADR 0029). MapFileText is MapFile for an executable
+// mapping of which data (address ranges inside it, sorted and disjoint) is known
+// not to be code: an ELF file's tables and read-only data in its executable
+// segment.
+type TextDataMapper interface {
+	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data []hostarch.AddrRange) error
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch

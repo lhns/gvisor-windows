@@ -12,11 +12,13 @@ on:
       modes: {type: string, default: 'default'}
       runs: {type: string, default: '1'}
       group: {type: string, default: ''}   # concurrency group suffix of a caller other than ci.yml
+      java: {type: boolean, default: false}
   workflow_dispatch:
     inputs:
       only: {description: 'steps to run, e.g. 4 (default all)', default: ''}
       modes: {description: 'comma list of fs modes to compare: default, native, rewrite, rewrite-fxsave', default: 'default'}
       runs: {description: 'how many times to run the whole acceptance, in parallel (flakiness)', default: '1'}
+      java: {description: 'also run javac and jshell in eclipse-temurin:21-jdk after the acceptance (results 2v), not gating', type: boolean, default: false}
 concurrency:
   group: podman-windows-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || github.event_name) }}
   cancel-in-progress: true
@@ -80,7 +82,7 @@ jobs:
           New-Item -ItemType Directory -Force C:\ci\std\engine\storage | Out-Null
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-            -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\ci-run.ps1",'-Root','C:\ci','-Only','${{ inputs.only || 'all' }}','-FsMode','${{ matrix.mode }}' `
+            -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\ci-run.ps1",'-Root','C:\ci','-Only','${{ inputs.only || 'all' }}','-FsMode','${{ matrix.mode }}','-Java','${{ inputs.java && '1' || '0' }}' `
             -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std -TimeoutSeconds 2400
       - name: Steps that must pass (grows with every fixed step)
         shell: pwsh

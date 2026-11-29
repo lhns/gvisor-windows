@@ -1,0 +1,113 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build windows && amd64
+
+package winstub
+
+import (
+	"encoding/binary"
+
+	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
+)
+
+// Data in text (ADR 0029). An ELF file built with old toolchains has its headers,
+// symbol and string tables, relocations and read-only data in the executable
+// segment; the Sentry finds them (mm.TextDataHints) and maps the text with
+// MapFileText. A piece's data ranges (offsets in the piece) are decoded as nops,
+// so that the decoder is in step where the code resumes and finds no site there,
+// and kept from every patch window (patchCode's keep); the bytes go back after.
+// as.textData keeps them by the piece's start for the repatches that come later
+// (reseam, fixHead).
+
+// dataNop is what the decoder sees in place of data.
+const dataNop = 0x90
+
+// MapFileText implements platform.TextDataMapper.MapFileText.
+func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data []hostarch.AddrRange) error {
+	return as.mapFile(addr, f, fr, at, precommit, data)
+}
+
+// relData returns the parts of data inside [lo,hi), as offsets from lo.
+func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
+	var out []rng
+	for _, d := range data {
+		if s, e := max(uint64(d.Start), lo), min(uint64(d.End), hi); s < e {
+			out = append(out, rng{s - lo, e - lo})
+		}
+	}
+	return out
+}
+
+// dataKey encodes data ranges for a text cache key.
+func dataKey(d []rng) string {
+	if len(d) == 0 {
+		return ""
+	}
+	b := make([]byte, 0, 16*len(d))
+	for _, r := range d {
+		b = binary.LittleEndian.AppendUint64(b, r.lo)
+		b = binary.LittleEndian.AppendUint64(b, r.hi)
+	}
+	return string(b)
+}
+
+// maskData returns a copy of the bytes of b in the ranges d (offsets in b, from
+// off on: d is relative to b[off]) and puts nops there.
+func maskData(b []byte, off int, d []rng) []byte {
+	var saved []byte
+	for _, r := range d {
+		lo, hi := off+int(r.lo), min(off+int(r.hi), len(b))
+		if lo >= hi {
+			continue
+		}
+		saved = append(saved, b[lo:hi]...)
+		for i := lo; i < hi; i++ {
+			b[i] = dataNop
+		}
+	}
+	return saved
+}
+
+// unmaskData puts back what maskData saved.
+func unmaskData(b []byte, off int, d []rng, saved []byte) {
+	for _, r := range d {
+		lo, hi := off+int(r.lo), min(off+int(r.hi), len(b))
+		if lo >= hi {
+			continue
+		}
+		saved = saved[copy(b[lo:hi], saved):]
+	}
+}
+
+// keepData returns d as patchCode keep ranges of a buffer where the piece starts
+// at off.
+func keepData(off int, d []rng, keep []rng) []rng {
+	for _, r := range d {
+		keep = append(keep, rng{uint64(off) + r.lo, uint64(off) + r.hi})
+	}
+	return keep
+}
+
+// shiftData returns the ranges of d after offset by, relative to by.
+func shiftData(d []rng, by uint64) []rng {
+	var out []rng
+	for _, r := range d {
+		if r.hi > by {
+			out = append(out, rng{max(r.lo, by) - by, r.hi - by})
+		}
+	}
+	return out
+}

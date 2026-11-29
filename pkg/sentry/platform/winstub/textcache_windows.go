@@ -80,11 +80,13 @@ type textCache struct {
 	relocs     atomic.Uint64 // of them relocated (textreloc_windows.go)
 }
 
-// textKey: the history before, and the range relative to the base of its region.
+// textKey: the history before, the range relative to the base of its region and
+// its data ranges (dataKey, set by the caller of textKeyFor).
 type textKey struct {
 	hist   [32]byte
 	region int
 	lo, hi uint64
+	data   string
 }
 
 // regionOf returns the region of a guest address (see above).
@@ -140,6 +142,7 @@ type patchSnap struct {
 	fsCache                            map[fsKey]uint64
 	fsVen                              []*fsVenInfo
 	fsUD2, fsSplit, tails, heads       map[uint64][]byte
+	textData                           map[uint64][]rng
 	fsWhy                              map[uint64]string
 	edges                              map[uint64]edge
 	area                               []areaPiece
@@ -163,7 +166,7 @@ func (as *addressSpace) textKeyFor(lo, hi uint64) textKey {
 	if base == 0 {
 		base = lo // (the first text of the region: textStore sets it)
 	}
-	return textKey{as.hist, r, lo - base, hi - base}
+	return textKey{hist: as.hist, region: r, lo: lo - base, hi: hi - base}
 }
 
 // pinBases makes the history from now on depend on where the regions are: for
@@ -341,7 +344,7 @@ func (as *addressSpace) snapshot() (*patchSnap, int) {
 		siteCache: maps.Clone(as.siteCache), restartAt: maps.Clone(as.restartAt), ud2Sites: maps.Clone(as.ud2Sites),
 		tailExact: maps.Clone(as.tailExact), fsCache: maps.Clone(as.fsCache), fsVen: append([]*fsVenInfo(nil), as.fsVen...),
 		fsUD2: maps.Clone(as.fsUD2), fsSplit: maps.Clone(as.fsSplit), tails: maps.Clone(as.tails), heads: maps.Clone(as.heads),
-		fsWhy: maps.Clone(as.fsWhy), edges: maps.Clone(as.edges),
+		fsWhy: maps.Clone(as.fsWhy), edges: maps.Clone(as.edges), textData: maps.Clone(as.textData),
 		absAt: slices.Clone(as.absAt), relAt: slices.Clone(as.relAt), shared: slices.Clone(as.shared), inPlace: as.inPlace,
 		veneers: &as.p.veneers,
 	}
@@ -413,7 +416,10 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 	as.siteCache, as.restartAt, as.ud2Sites = maps.Clone(s.siteCache), maps.Clone(s.restartAt), maps.Clone(s.ud2Sites)
 	as.tailExact, as.fsCache, as.fsVen = maps.Clone(s.tailExact), maps.Clone(s.fsCache), append([]*fsVenInfo(nil), s.fsVen...)
 	as.fsUD2, as.fsSplit, as.tails, as.heads = maps.Clone(s.fsUD2), maps.Clone(s.fsSplit), maps.Clone(s.tails), maps.Clone(s.heads)
-	as.fsWhy, as.edges = maps.Clone(s.fsWhy), maps.Clone(s.edges)
+	as.fsWhy, as.edges, as.textData = maps.Clone(s.fsWhy), maps.Clone(s.edges), maps.Clone(s.textData)
+	if as.textData == nil {
+		as.textData = map[uint64][]rng{}
+	}
 	as.absAt, as.relAt, as.shared, as.inPlace = slices.Clone(s.absAt), slices.Clone(s.relAt), slices.Clone(s.shared), s.inPlace
 	as.holdVeneers(s.shared)
 	for as.fbigView != nil && as.gcommit < s.gcommit {

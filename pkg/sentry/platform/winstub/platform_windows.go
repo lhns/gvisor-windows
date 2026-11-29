@@ -327,4 +327,6 @@ func init() {
 		mm.EagerForkCopyLimit = 8 << 20
 		mm.EagerExecMap = true
 	}
+	// Data in an executable segment is not patched (ADR 0029).
+	mm.TextDataHints = os.Getenv("WINSTUB_TEXTDATA") != "0"
 }
