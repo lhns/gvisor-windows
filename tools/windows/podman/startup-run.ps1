@@ -19,7 +19,8 @@ function Patch([string[]]$errFiles) {
   $ms = 0.0; $n = 0; $all = @()
   foreach ($f in $errFiles) {
     foreach ($l in Get-Content $f -ErrorAction SilentlyContinue) {
-      if ($l -match '^PROFSTATS key winstub text: (.*?)\s+(\d+)\s+([\d.]+) ms$') { $ms += [double]$Matches[3]; $n += [int]$Matches[2]; $all += "    $($l.Trim())" }
+      if ($l -match '^PROFSTATS key winstub text: (.*?)\s+(\d+)\s+([\d.]+) ms$') { $ms += [double]$Matches[3]; $n += [int]$Matches[2] }
+      if ($l -match '^PROFSTATS (key winstub|switch)') { $all += "    $($l.Trim())" }
     }
   }
   [pscustomobject]@{ Ms = $ms; Count = $n; Lines = $all }
@@ -57,19 +58,19 @@ function OneShot([string]$work, [string]$tag, [string]$cmd) {
 $med = { param($xs) $s = @($xs | Sort-Object); $s[[int]($s.Count / 2)] }
 $f2 = { param($x) '{0:N2}' -f $x }
 $f0 = { param($x) '{0:N0}' -f $x }
-$E = @(); $V = @{ true = @(); py1 = @(); py2 = @() }
+$Eng = @(); $V = @{ true = @(); py1 = @(); py2 = @() }
 $cmds = @{ true = '/bin/true'; py1 = 'python3 -c pass'; py2 = 'python3 -c pass; python3 -c pass' }
 for ($i = 1; $i -le 3; $i++) {
   $work = "$Root\std\su-$Mode-$i"
-  $e = Engine $work
-  if ($e) { $E += $e }
+  $one = Engine $work
+  if ($one) { $Eng += $one }
   foreach ($k in 'true', 'py1', 'py2') { $r = OneShot $work "$k-$i" $cmds[$k]; if ($r) { $V[$k] += $r } }
 }
-if ($E.Count -lt 3 -or $V.true.Count -lt 3 -or $V.py1.Count -lt 3 -or $V.py2.Count -lt 3) {
-  "STARTUP ${Mode}: some runs failed (engine $($E.Count), true $($V.true.Count), python3 once $($V.py1.Count), twice $($V.py2.Count) of 3)" | Tee-Object -Append "$Out\startup-$Mode.txt"
+if ($Eng.Count -lt 3 -or $V.true.Count -lt 3 -or $V.py1.Count -lt 3 -or $V.py2.Count -lt 3) {
+  "STARTUP ${Mode}: some runs failed (engine $($Eng.Count), true $($V.true.Count), python3 once $($V.py1.Count), twice $($V.py2.Count) of 3)" | Tee-Object -Append "$Out\startup-$Mode.txt"
 }
 $o = @()
-if ($E.Count) { $o += "STARTUP ${Mode} engine start until the API answers: wall $(& $f2 (& $med ($E | ForEach-Object Wall))) s, patching $(& $f0 (& $med ($E | ForEach-Object { $_.Patch.Ms }))) ms in $(& $med ($E | ForEach-Object { $_.Patch.Count })) patched texts (the whole life, including the stop; median of $($E.Count))" }
+if ($Eng.Count) { $o += "STARTUP ${Mode} engine start until the API answers: wall $(& $f2 (& $med ($Eng | ForEach-Object Wall))) s, patching $(& $f0 (& $med ($Eng | ForEach-Object { $_.Patch.Ms }))) ms in $(& $med ($Eng | ForEach-Object { $_.Patch.Count })) patched texts (the whole life, including the stop; median of $($Eng.Count))" }
 foreach ($k in 'true', 'py1', 'py2') {
   if ($V[$k].Count) { $o += "STARTUP ${Mode} one-shot of the engine image running '$($cmds[$k])': wall $(& $f2 (& $med ($V[$k] | ForEach-Object Wall))) s, patching $(& $f0 (& $med ($V[$k] | ForEach-Object { $_.Patch.Ms }))) ms in $(& $med ($V[$k] | ForEach-Object { $_.Patch.Count })) patched texts (median of $($V[$k].Count))" }
 }

@@ -3,7 +3,7 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, startup and release-runsc only when named', default: ''}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -446,7 +446,7 @@ jobs:
   # Speed table (docs/results/1w-speed-table.md): the same workloads through a Podman engine on Windows (three modes),
   # on Linux in this branch's runsc (systrap) and natively; also the start-up split of the Windows engine.
   speed-image:
-    if: contains(format(',{0},', inputs.jobs), ',speed,')
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',startup,')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -455,6 +455,7 @@ jobs:
   # One job runs the three modes one after the other, so they share the runner (and its CPU).
   speed-windows:
     needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',speed,')
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -482,6 +483,33 @@ jobs:
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\speed-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Out','C:\ci\out' `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
           }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-speed-windows
+          path: |
+            C:\ci\out
+            C:\ci\std\su-*\logs\engine-*.err
+  startup-windows:
+    needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',startup,')
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - name: Client and root
+        shell: pwsh
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-startup.txt
       - name: Start-up split, per mode (standard user)
         if: always()
         shell: pwsh
@@ -495,10 +523,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-speed-windows
+          name: results-speed-startup
           path: |
             C:\ci\out
-            C:\ci\std\su-*\logs\engine-*.err
+            C:\ci\std\su-*\oneshot-*\stderr.txt
   # Native Podman and the engine in this branch's runsc on the same runner.
   speed-linux:
     if: contains(format(',{0},', inputs.jobs), ',speed,')
@@ -531,7 +559,7 @@ jobs:
           name: results-speed-linux
           path: out
   speed-table:
-    needs: [speed-windows, speed-linux]
+    needs: [speed-windows, speed-linux, startup-windows]
     if: always() && contains(format(',{0},', inputs.jobs), ',speed,')
     runs-on: ubuntu-latest
     steps:
