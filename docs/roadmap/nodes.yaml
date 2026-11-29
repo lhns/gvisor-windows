@@ -2032,7 +2032,7 @@
   lane: owner
   depends_on: []
   plain: All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged.
-  notes: 'Defender with real-time protection already tolerated the debugged stubs on the development VM. What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does
+  notes: 'Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-defender-blocks-stub). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does
     podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports.'
 - outcome: unrated
   evidence:
@@ -3185,3 +3185,21 @@
   - docs/results/2t-cold-pull.md
   plain: 'Each file the guest creates or changes costs several host opens (the file, its metadata stream), about 1 to 3 ms each on the development VM; that is what remains of the slow first pull.'
   notes: 'Plan: count host opens per guest operation during an unpack, cut the unneeded ones (metadata stream through the open handle, lookups the cache answers, opens relative to the parent handle), retry a directory rename another Windows program blocks. Measure on the VM and in CI; a Defender exclusion A/B only with the owner''s yes.'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  start: '2026-11-29'
+  end: ''
+  folded: []
+  overview: false
+  id: platform-defender-blocks-stub
+  title: Defender quarantines the stub
+  track: platform
+  kind: defect
+  state: next
+  lane: windows-local
+  evidence: []
+  plain: 'Since 2026-11-29 01:00 Defender on the development VM quarantines the stub exe that runsc writes to %TEMP% (Behavior:Win32/DefenseEvasion.A!ml), so every engine start there fails, v0.4.0 included; runsc reported it as "out of memory".'
+  notes: 'The same VM ran the engine many times on 2026-11-28 without a detection; what changed is open (Defender cloud model or our build). Being done: report the Windows error, print Defender status in CI (is behaviour monitoring on there?), ship the stub as one fixed file instead of a new temp exe per start (ADR). Owner: allow or exclude locally, false-positive report to Microsoft, code signing. Not done: changing the stub to avoid detection.'
