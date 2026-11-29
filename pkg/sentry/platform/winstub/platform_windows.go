@@ -19,10 +19,14 @@ package winstub
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/windows"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/cpuid"
@@ -263,7 +267,32 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 		}
 		debugf("NewAddressSpace attempt %d: %v", try+1, err)
 	}
+	reportStartFailure(err)
 	return nil, err
+}
+
+// lastStartReport is when reportStartFailure last wrote (UnixNano).
+var lastStartReport atomic.Int64
+
+// reportStartFailure writes why a stub process could not be started to stderr
+// (the engine's .err file), at most every 10 s. The kernel turns any
+// NewAddressSpace error into ENOMEM ("creating process: out of memory", or an
+// exec failing with ENOMEM in the guest) and logs the cause only to the debug
+// log.
+func reportStartFailure(err error) {
+	now, last := time.Now().UnixNano(), lastStartReport.Load()
+	if last != 0 && now-last < int64(10*time.Second) || !lastStartReport.CompareAndSwap(last, now) {
+		return
+	}
+	log.Print(startFailureMessage(err))
+}
+
+func startFailureMessage(err error) string {
+	msg := fmt.Sprintf("winstub: cannot start a stub process (the guest sees out of memory): %v", err)
+	if errors.Is(err, windows.ERROR_VIRUS_INFECTED) || errors.Is(err, windows.ERROR_VIRUS_DELETED) {
+		msg += "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
+	}
+	return msg
 }
 
 // NewContext implements platform.Platform.
