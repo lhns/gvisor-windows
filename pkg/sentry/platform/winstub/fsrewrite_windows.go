@@ -396,6 +396,38 @@ func (as *addressSpace) fsRunInline(t *thread, ctx *ctxBuf, rip uint64, orig []b
 	return ctx.set(t.hThread)
 }
 
+// fsFault runs an %fs instruction that faulted in the unpatched copy of writable and
+// executable memory (ADR 0030): the base is zero in this mode, so the access went to
+// the bare operand (below 64 KiB or in the kernel's half for the offsets of TLS).
+// The instruction runs in the thread's own veneer, as for a ud2 site.
+func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
+	as.mu.Lock()
+	v := as.findView(rip)
+	wx := v != nil && v.wx && v.wxPriv
+	as.mu.Unlock()
+	if !wx {
+		return false
+	}
+	b, ok := as.readStub(rip, 15)
+	if !ok || !hasFSPrefix(b) {
+		return false
+	}
+	n := 0
+	func() {
+		defer func() { recover() }()
+		if inst, err := x86asm.Decode(b, 64); err == nil {
+			n = inst.Len
+		}
+	}()
+	if n == 0 {
+		return false
+	}
+	if profkeys.On {
+		profkeys.Count("winstub %fs debugger run: writable and executable memory", 0)
+	}
+	return as.fsRunInline(t, ctx, rip, b[:n])
+}
+
 // fsSplitRun handles the int3 that stands for an %fs instruction split between
 // two pieces of text (see patchText): the whole instruction is read from the
 // guest now and run in the thread's own veneer, as for a ud2 site.

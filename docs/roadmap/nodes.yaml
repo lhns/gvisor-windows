@@ -3277,22 +3277,44 @@
   plain: 'Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode.'
   notes: 'Fixed on branch scan-elf-data: mm reads the data ranges from the ELF headers at mmap (section headers, else the dynamic table) and winstub leaves them unpatched (ADR 0029). Guest nosep_data failed in all three legs before the fix and passes after; Java''s libjli.so error was in rewrite modes only. Java still crashes in the JVM (platform-jvm-stack-walk-crash). Open: without section headers .rodata and .eh_frame are still scanned; mprotect to exec gets no ranges.'
 - outcome: unrated
-  verdict_quote: ''
+  verdict_quote: 'winstub patched data next to the code in HotSpot''s writable and executable code cache, so the JVM crashed walking stacks; that memory now runs unpatched (ADR 0030), and Java gives the Linux output in native, rewrite and rewrite-fxsave.'
   headline: ''
   depends_on: [platform-scan-patches-elf-data]
   replaced_by: []
   start: '2026-11-29'
-  end: ''
+  end: '2026-11-29'
   folded: []
   overview: false
   id: platform-jvm-stack-walk-crash
   title: The JVM crashes walking thread stacks
   track: platform
   kind: defect
+  state: done
+  lane: windows-ci
+  evidence:
+  - docs/results/2x-jvm-crash.md
+  - docs/adr/0030-writable-executable-memory-runs-unpatched.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46266362857
+  - https://github.com/lhns/gvisor-windows/actions/runs/46271736703
+  plain: 'The JVM keeps data next to its compiled code in memory that is writable and executable; the platform patched that data as code, so Java crashed. That memory now runs unpatched and Java gives the same output as on Linux in every mode.'
+  notes: 'Fixed on branch jvm-crash (ADR 0030): W^X copies are unpatched, %fs there runs through the debugger on its fault. Without patching (run 46266362857) every Java step passed in all three modes; with it every mode crashed (frame::sender, C1 code). Guest jitdata failed in all legs before and passes after (46271591727, 46271874237); the podman-windows Java check is required with java=true and matches the java-linux job. Not supported: raw syscalls in RWX code. Open: the W^X flip cost (Stage 2 baseline in 2x), mprotect-to-R-X data (platform-rx-anon-data-patched).'
+- outcome: unrated
+  verdict_quote: ''
+  headline: ''
+  depends_on: [platform-jvm-stack-walk-crash]
+  replaced_by: []
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  id: platform-rx-anon-data-patched
+  title: Data in mprotected anonymous code patched
+  track: platform
+  kind: defect
   state: next
   lane: windows-ci
   evidence:
-  - docs/results/2w-java-dynstr-patching.md
-  - https://github.com/lhns/gvisor-windows/actions/runs/46255517944
-  plain: 'With the string tables left alone, javac and jshell in eclipse-temurin:21-jdk get past the dynamic linker but the JVM dies with SIGSEGV while walking thread stacks (frame::sender, vframeStream), jshell in every mode and javac in rewrite mode.'
-  notes: 'Not diagnosed. Next: keep the hs_err file (run without --rm, or with -XX:ErrorFile on a bind mount) and see whether the faulting frame or return address lies in a veneer or patched window. Fixed when: javac -version and jshell pass the podman-windows java check in native, rewrite and rewrite-fxsave.'
+  - docs/results/2x-jvm-crash.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46271874237
+  plain: 'Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did.'
+  notes: 'Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR.'

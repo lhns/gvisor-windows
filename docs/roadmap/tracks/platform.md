@@ -58,10 +58,11 @@ flowchart TB
     platform_windows_fs_no_window_sites>"✔ %fs sites without a<br/>patch window"]
     platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
-    platform_jvm_stack_walk_crash>"⚠ The JVM crashes<br/>walking thread stacks"]
+    platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
+    platform_rx_anon_data_patched>"⚠ Data in mprotected<br/>anonymous code patched"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -121,8 +122,8 @@ flowchart TB
     platform_scan_patches_elf_data ~~~ platform_64k_mapping_conflicts
     platform_scan_patches_elf_data ~~~ platform_hardware_acceleration
     platform_jvm_stack_walk_crash ~~~ platform_binary_translation_fallback
-    platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
-    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
+    platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -149,6 +150,7 @@ flowchart TB
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
+    platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
     linkStyle 61,62 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
@@ -164,12 +166,12 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
-    class platform_stub_blocked_by_defender,platform_jvm_stack_walk_crash finding
+    class platform_stub_blocked_by_defender,platform_rx_anon_data_patched finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -231,7 +233,8 @@ flowchart TB
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process | defect | owner | in-progress | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2u-host-opens.md; docs/adr/0028-stub-executable-at-a-stable-path.md |
 | `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/2w-java-dynstr-patching.md; docs/adr/0029-elf-data-in-text-is-not-patched.md; https://github.com/lhns/gvisor-windows/actions/runs/46252280769 |
-| `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | defect | windows-ci | next | unrated | 2026-11-29 |  | platform-scan-patches-elf-data |  |  |  | docs/results/2w-java-dynstr-patching.md; https://github.com/lhns/gvisor-windows/actions/runs/46255517944 |
+| `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 | platform-scan-patches-elf-data |  |  |  | docs/results/2x-jvm-crash.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46266362857; https://github.com/lhns/gvisor-windows/actions/runs/46271736703 |
+| `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched | defect | windows-ci | next | unrated |  |  | platform-jvm-stack-walk-crash |  |  |  | docs/results/2x-jvm-crash.md; https://github.com/lhns/gvisor-windows/actions/runs/46271874237 |
 
 ### Details per node
 
@@ -289,7 +292,8 @@ flowchart TB
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
 | `platform-stub-blocked-by-defender` | Defender blocks the stub process |  |  | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". | runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. |  | the owner (a Defender exclusion, or a false-positive report to Microsoft) |  |  |
 | `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | winstub patched data in executable ELF segments as code in every mode, which broke Java in the rewrite modes; the platform now gets the file's data ranges (ADR 0029), data stays unpatched in all three modes, and Java gets past libjli.so but the JVM still crashes walking stacks. |  | Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode. | Fixed on branch scan-elf-data: mm reads the data ranges from the ELF headers at mmap (section headers, else the dynamic table) and winstub leaves them unpatched (ADR 0029). Guest nosep_data failed in all three legs before the fix and passes after; Java's libjli.so error was in rewrite modes only. Java still crashes in the JVM (platform-jvm-stack-walk-crash). Open: without section headers .rodata and .eh_frame are still scanned; mprotect to exec gets no ranges. |  |  |  |  |
-| `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks |  |  | With the string tables left alone, javac and jshell in eclipse-temurin:21-jdk get past the dynamic linker but the JVM dies with SIGSEGV while walking thread stacks (frame::sender, vframeStream), jshell in every mode and javac in rewrite mode. | Not diagnosed. Next: keep the hs_err file (run without --rm, or with -XX:ErrorFile on a bind mount) and see whether the faulting frame or return address lies in a veneer or patched window. Fixed when: javac -version and jshell pass the podman-windows java check in native, rewrite and rewrite-fxsave. |  |  |  |  |
+| `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | winstub patched data next to the code in HotSpot's writable and executable code cache, so the JVM crashed walking stacks; that memory now runs unpatched (ADR 0030), and Java gives the Linux output in native, rewrite and rewrite-fxsave. |  | The JVM keeps data next to its compiled code in memory that is writable and executable; the platform patched that data as code, so Java crashed. That memory now runs unpatched and Java gives the same output as on Linux in every mode. | Fixed on branch jvm-crash (ADR 0030): W^X copies are unpatched, %fs there runs through the debugger on its fault. Without patching (run 46266362857) every Java step passed in all three modes; with it every mode crashed (frame::sender, C1 code). Guest jitdata failed in all legs before and passes after (46271591727, 46271874237); the podman-windows Java check is required with java=true and matches the java-linux job. Not supported: raw syscalls in RWX code. Open: the W^X flip cost (Stage 2 baseline in 2x), mprotect-to-R-X data (platform-rx-anon-data-patched). |  |  |  |  |
+| `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched |  |  | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. | Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR. |  |  |  |  |
 
 ### Folded items per node
 
