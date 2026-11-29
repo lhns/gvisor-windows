@@ -38,7 +38,7 @@ foreach ($a in $apps) {
 # A plain Windows durable write on the disk that holds the engine's volumes ($work\storage is /var/lib/containers):
 # 200 x (write 8 KiB at offset 0, FileStream.Flush($true)), ms per op, three times.
 for ($i = 1; $i -le 3; $i++) {
-  $p = "$work\storagelush-test.tmp"; $buf = New-Object byte[] 8192
+  $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192
   $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'None', 8192); $sw = [Diagnostics.Stopwatch]::StartNew()
   for ($n = 0; $n -lt 200; $n++) { $fs.Position = 0; $fs.Write($buf, 0, 8192); $fs.Flush($true) }
   $sw.Stop(); $fs.Dispose(); Remove-Item $p -Force
