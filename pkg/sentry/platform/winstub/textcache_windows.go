@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"maps"
 	"slices"
 	"os"
@@ -134,6 +135,7 @@ type areaPiece struct {
 type patchSnap struct {
 	nsites                             int
 	vcur, fcur, ftop, gcur, gcommit    uint64
+	pins                               fsPins
 	siteCache                          map[uint64]siteInfo
 	restartAt                          map[uint64]uint64
 	ud2Sites, tailExact                map[uint64]bool
@@ -337,7 +339,7 @@ func (s *patchSnap) release() {
 // with the cache. The caller holds as.mu.
 func (as *addressSpace) snapshot() (*patchSnap, int) {
 	s := &patchSnap{
-		nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, gcommit: as.gcommit,
+		nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, gcommit: as.gcommit, pins: as.pins,
 		siteCache: maps.Clone(as.siteCache), restartAt: maps.Clone(as.restartAt), ud2Sites: maps.Clone(as.ud2Sites),
 		tailExact: maps.Clone(as.tailExact), fsCache: maps.Clone(as.fsCache), fsVen: append([]*fsVenInfo(nil), as.fsVen...),
 		fsUD2: maps.Clone(as.fsUD2), fsSplit: maps.Clone(as.fsSplit), tails: maps.Clone(as.tails), heads: maps.Clone(as.heads),
@@ -386,6 +388,7 @@ func (as *addressSpace) areaUsed() []rng {
 	}
 	if as.fbigView != nil {
 		r = append(r, rng{stubasm.FSBig, as.gcur})
+		r = append(r, as.pins.used()...)
 	}
 	out := r[:0]
 	for _, x := range r {
@@ -409,7 +412,7 @@ func (as *addressSpace) basesWith(k textKey, lo uint64) [2]uint64 {
 // as up to histAfter, at bases, the state of as and maps its text views. The caller
 // holds as.mu.
 func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uint64) error {
-	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur
+	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
 	as.siteCache, as.restartAt, as.ud2Sites = maps.Clone(s.siteCache), maps.Clone(s.restartAt), maps.Clone(s.ud2Sites)
 	as.tailExact, as.fsCache, as.fsVen = maps.Clone(s.tailExact), maps.Clone(s.fsCache), append([]*fsVenInfo(nil), s.fsVen...)
 	as.fsUD2, as.fsSplit, as.tails, as.heads = maps.Clone(s.fsUD2), maps.Clone(s.fsSplit), maps.Clone(s.tails), maps.Clone(s.heads)
@@ -424,6 +427,10 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 		as.gcommit += stubasm.FSBigChunk
 	}
 	for _, a := range s.area {
+		if !as.fsPinCommit(a.addr, a.addr+uint64(len(a.b))) {
+			as.histOK = false
+			return errors.New("commit of the pinned %fs slots failed")
+		}
 		as.fsPut(a.addr, a.b) // (the stub area or the big area, by address)
 	}
 	for _, t := range s.texts {

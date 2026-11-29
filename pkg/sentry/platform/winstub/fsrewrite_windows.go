@@ -82,16 +82,28 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	case fsForceUD2:
 		why = "WINSTUB_FSUD2"
 	case !unsure:
+		free := func(lo, hi int) bool { return !cl.taken(lo, hi) }
 		for _, minLen := range lens {
-			a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(lo, hi int) bool { return !cl.taken(lo, hi) })
+			a, b, ok := planFSWindow(win, tgt, site.s, minLen, free)
+			var pins uint8
+			if !ok && minLen == 7 {
+				a, b, pins, ok = planFSPinned(win, tgt, site.s, as.fsPinAvail, free)
+			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
-				break // (a longer jump needs a longer window)
+				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
+					why = "pinned slots used up"
+				}
+				continue // (a 7-byte window through a pinned slot may exist where a 5-byte one does not)
 			}
-			if as.fsWindow(code, base, win, a, b, site.s, minLen, cl) {
+			if as.fsWindow(code, base, win, a, b, site.s, minLen, pins, cl) {
 				st.fs++
 				if profkeys.On {
-					profkeys.Count(fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes", minLen), 0)
+					k := fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes", minLen)
+					if pins != 0 {
+						k += ", pinned slot"
+					}
+					profkeys.Count(k, 0)
 				}
 				return
 			}
@@ -113,7 +125,10 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	debugf("%%fs ud2 site %#x", base+uint64(x.off))
 }
 
-func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, minLen int, cl *claims) bool {
+// fsWindow builds the veneer of the window win[a..b] and replaces the window by
+// a jump of minLen bytes to it; pins (7 bytes only) are the offsets of the jump
+// whose byte must be int3 (planFSPinned).
+func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, minLen int, pins uint8, cl *claims) bool {
 	v, ok := buildFSVeneer(code, base, win, a, b, s)
 	if !ok {
 		return false
@@ -122,24 +137,47 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 	w0 := base + uint64(w0off)
 	wlen := int(v.winLen)
 	key := fsKey{addr: w0, h: sha256.Sum256(code[w0off : w0off+wlen])}
-	va, cached := as.fsCache[key]
-	if !cached {
+	slot, cached := as.fsCache[key]
+	if cached && !pinFits(slot, pins) {
+		cached = false // (a slot of the same window made without pins: patched again with them)
+	}
+	var entry uint64
+	if cached {
+		entry = binary.LittleEndian.Uint64(as.fsGet(slot, 8))
+	} else {
+		// The slot holding the entry address comes first, the code after it;
+		// a pinned slot lives apart from the code.
 		vlen := uint64(8+len(v.code)+7) &^ 7
-		if va = as.fsAlloc(vlen); va == 0 {
+		if pins != 0 {
+			if slot = as.fsPinSlot(pins); slot == 0 {
+				return false
+			}
+			vlen -= 8
+		}
+		va := as.fsAlloc(vlen)
+		if va == 0 {
+			if pins != 0 {
+				as.fsPinRelease(pins) // (the slot just taken is the last of its kind)
+			}
 			return false
 		}
+		if pins == 0 {
+			slot, entry = va, va+8
+		} else {
+			entry = va
+		}
 		if minLen == 5 {
-			if d := int64(va+8) - int64(w0+5); d != int64(int32(d)) {
+			if d := int64(entry) - int64(w0+5); d != int64(int32(d)) {
 				return false // (the veneer ended up out of reach of this code: only the low area can do that)
 			}
 		}
-		as.fsPut(va, binary.LittleEndian.AppendUint64(nil, va+8))
-		as.fsPut(va+8, v.code)
+		as.fsPut(slot, binary.LittleEndian.AppendUint64(nil, entry))
+		as.fsPut(entry, v.code)
 		for _, o := range v.abs {
-			as.absAt = append(as.absAt, absRec{va + 8 + uint64(o), regionOf(w0)})
+			as.absAt = append(as.absAt, absRec{entry + uint64(o), regionOf(w0)})
 		}
-		as.fsCache[key] = va
-		vi := &fsVenInfo{lo: va + 8, hi: va + 8 + uint64(len(v.code)), w0: w0, v: v, jlen: 7}
+		as.fsCache[key] = slot
+		vi := &fsVenInfo{lo: entry, hi: entry + uint64(len(v.code)), w0: w0, v: v, jlen: 7}
 		if minLen == 5 {
 			vi.jlen = 5
 		}
@@ -149,7 +187,6 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		as.fsVen[i] = vi
 		v.code = nil
 	}
-	entry := va + 8
 	var j []byte
 	if minLen == 5 {
 		j = []byte{0xE9}
@@ -157,7 +194,7 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		as.relAt = append(as.relAt, relRec{w0 + 1, entry})
 	} else {
 		j = []byte{0xFF, 0x24, 0x25}
-		j = binary.LittleEndian.AppendUint32(j, uint32(va))
+		j = binary.LittleEndian.AppendUint32(j, uint32(slot))
 	}
 	for len(j) < wlen {
 		j = append(j, 0xCC) // (planFSWindow: the other instruction starts are here)
@@ -202,6 +239,11 @@ func (as *addressSpace) fsUD2At(a uint64) []byte {
 		as.fsHits[a]++
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
+			if as.fsHits[a] == 500 {
+				// (the page offset and the bytes around find the site in the file)
+				ctx, _ := as.readStub(a-16, 48)
+				log.Printf("winstub: hot %%fs debugger site %#x (page offset %#x), %s: % x", a, a&0xfff, as.fsWhy[a], ctx)
+			}
 		}
 		return b
 	}
@@ -233,6 +275,9 @@ func (as *addressSpace) fsLocate(t *thread, rip uint64) *fsVenInfo {
 func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool) {
 	v := info.v
 	off := uint32(rip - info.lo)
+	if v.takenV != 0 && off >= v.takenV {
+		return uint64(int64(info.w0) + v.takenO), 0, false // the stub of a taken jcc: at its target
+	}
 	o := uint32(0)
 	switch {
 	case off == v.restore:
@@ -391,7 +436,7 @@ func (as *addressSpace) fsSplitRun(t *thread, ctx *ctxBuf, a uint64) bool {
 // the big area (committing it as it fills), else in the low area and the end of
 // the syscall veneers' space.
 func (as *addressSpace) fsAlloc(n uint64) uint64 {
-	if as.fbigView != nil && as.gcur+n <= stubasm.FSBig+stubasm.FSBigSize {
+	if as.fbigView != nil && as.gcur+n <= stubasm.FSPin {
 		ok := true
 		for as.gcommit < as.gcur+n {
 			if _, err := windows.VirtualAlloc(uintptr(as.fbigView)+uintptr(as.gcommit-stubasm.FSBig), uintptr(stubasm.FSBigChunk), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
@@ -428,4 +473,124 @@ func (as *addressSpace) fsPut(va uint64, b []byte) {
 		return
 	}
 	as.areaWrite(va, b)
+}
+
+// fsGet reads n bytes of veneer memory at an address fsAlloc or fsPinSlot returned.
+func (as *addressSpace) fsGet(va uint64, n int) []byte {
+	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
+		return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)...)
+	}
+	return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)...)
+}
+
+// fsPins counts the pinned slots in use (ADR 0026), by kind. A pinned slot's
+// address has 0xcc in the bytes that land at the pinned offsets of the jump
+// `ff 24 25 <slot>`: byte 1 at offset 4, byte 2 at offset 5. They are at the top
+// of the big area ([FSPin, FSBig+FSBigSize), FSPin = 0x41cc0000, so byte 2 is
+// 0xcc in its first 64 KiB):
+//   - both offsets: the row FSPin+0xcc00 (32 slots of 8 bytes);
+//   - offset 5: the rest of FSPin's first 64 KiB;
+//   - offset 4: the rows 0xcc00 of the 64 KiB blocks above it.
+type fsPins struct{ n4, n5, n45 int }
+
+const (
+	pinRowLen  = 0x100
+	pinRowSize = pinRowLen / 8
+	pinBlock   = 0x10000
+)
+
+// pinAddr returns the address of the i-th slot of kind pins, false past the last.
+func pinAddr(pins uint8, i int) (uint64, bool) {
+	row := stubasm.FSPin + 0xCC00
+	switch pins {
+	case pinAt4 | pinAt5:
+		return row + 8*uint64(i), i < pinRowSize
+	case pinAt5:
+		a := stubasm.FSPin + 8*uint64(i)
+		if a >= row {
+			a += pinRowLen
+		}
+		return a, a < stubasm.FSPin+pinBlock
+	case pinAt4:
+		a := row + uint64(1+i/pinRowSize)*pinBlock + 8*uint64(i%pinRowSize)
+		return a, a < stubasm.FSBig+stubasm.FSBigSize
+	}
+	return 0, false
+}
+
+// pinFits reports whether the jump through slot has int3 at the offsets pins.
+func pinFits(slot uint64, pins uint8) bool {
+	return (pins&pinAt4 == 0 || byte(slot>>8) == 0xCC) && (pins&pinAt5 == 0 || byte(slot>>16) == 0xCC)
+}
+
+// used returns the ranges the pinned slots in use cover.
+func (p fsPins) used() []rng {
+	var r []rng
+	add := func(pins uint8, n int) {
+		for i := 0; i < n; i++ {
+			a, _ := pinAddr(pins, i)
+			if k := len(r) - 1; k >= 0 && r[k].hi == a {
+				r[k].hi += 8
+			} else {
+				r = append(r, rng{a, a + 8})
+			}
+		}
+	}
+	add(pinAt5, p.n5)
+	add(pinAt4|pinAt5, p.n45)
+	add(pinAt4, p.n4)
+	return r
+}
+
+// count returns the counter of the slots of kind pins.
+func (p *fsPins) count(pins uint8) *int {
+	switch pins {
+	case pinAt5:
+		return &p.n5
+	case pinAt4 | pinAt5:
+		return &p.n45
+	}
+	return &p.n4
+}
+
+// fsPinAvail reports whether a pinned slot of kind pins is left.
+func (as *addressSpace) fsPinAvail(pins uint8) bool {
+	_, ok := pinAddr(pins, *as.pins.count(pins))
+	return as.fbigView != nil && ok
+}
+
+// fsPinRelease gives back the last slot of kind pins that fsPinSlot returned.
+func (as *addressSpace) fsPinRelease(pins uint8) {
+	if n := as.pins.count(pins); *n > 0 {
+		*n--
+	}
+}
+
+// fsPinSlot returns a free pinned slot of kind pins, committed, or 0.
+func (as *addressSpace) fsPinSlot(pins uint8) uint64 {
+	if as.fbigView == nil {
+		return 0
+	}
+	n := as.pins.count(pins)
+	a, ok := pinAddr(pins, *n)
+	if !ok || !pinFits(a, pins) || !as.fsPinCommit(a, a+8) {
+		return 0
+	}
+	*n++
+	return a
+}
+
+// fsPinCommit commits the pages of [lo,hi) that lie in the pinned slots (the
+// rest of the big area is committed as it fills).
+func (as *addressSpace) fsPinCommit(lo, hi uint64) bool {
+	lo = max(lo, stubasm.FSPin)
+	if as.fbigView == nil || hi <= lo {
+		return true
+	}
+	lo, hi = lo&^0xFFF, (hi+0xFFF)&^0xFFF
+	if _, err := windows.VirtualAlloc(uintptr(as.fbigView)+uintptr(lo-stubasm.FSBig), uintptr(hi-lo), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
+		debugf("commit of the pinned %%fs slots: %v", err)
+		return false
+	}
+	return true
 }

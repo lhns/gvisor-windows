@@ -28,7 +28,8 @@ import (
 
 // relocPiece is position-independent code of relocMinLen bytes: an imm site, a
 // site whose syscall returns into the text, one that returns into a shared veneer,
-// and (rewrite mode) an %fs instruction whose window displaces a rip-relative load.
+// and (rewrite mode) %fs instructions whose windows displace a rip-relative load,
+// need a pinned slot, or end in a jcc.
 // nr distinguishes the pieces. It returns the code and the offsets of the starts.
 func relocPiece(nr byte) (code []byte, noPost, withPost, imm int) {
 	a := &asm{}
@@ -48,9 +49,15 @@ func relocPiece(nr byte) (code []byte, noPost, withPost, imm int) {
 	a.emit(0x0f, 0x05)         // syscall (shared veneer: returns into it)
 	a.emit(0x48, 0x89, 0xc7)   // mov rdi,rax
 	a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05)
-	a.emit(0xeb, 0x0a)                           // jmp L (not taken by the tests)
+	a.emit(0xeb, 0x1e)                           // jmp L (the windows up to L never run)
 	a.emit(0x48, 0x8b, 0x05, 0x00, 0x01, 0, 0)   // mov rax,[rip+0x100]
-	a.emit(0x64, 0x8b, 0x01)                     // L-3: mov eax,%fs:(%rcx)
+	a.emit(0x64, 0x8b, 0x01)                     // mov eax,%fs:(%rcx)
+	a.emit(0x90)                                 // nop (the next one is a branch target)
+	a.emit(0x64, 0x48, 0x8b, 0x00)               // mov %fs:(%rax),%rax
+	a.emit(0x48, 0x8b, 0x50, 0x10)               // mov 0x10(%rax),%rdx: at offset 4, a pinned slot (ADR 0026)
+	a.emit(0x90)                                 // nop
+	a.emit(0x64, 0x48, 0x8b, 0x01)               // mov %fs:(%rcx),%rax
+	a.emit(0x0f, 0x85, 1, 0, 0, 0)               // jne imm: a window that ends in a jcc
 	a.emit(0x90)                                 // L
 	imm = len(a.b)
 	a.emit(0xb8, 39, 0, 0, 0, 0x0f, 0x05) // mov eax,39; syscall
@@ -70,6 +77,7 @@ type patchState struct {
 	fcur      uint64
 	ftop      uint64
 	gcur      uint64
+	pins      fsPins
 	siteCache map[uint64]siteInfo
 	restartAt map[uint64]uint64
 	ud2Sites  map[uint64]bool
@@ -89,7 +97,7 @@ func stateOf(t *testing.T, mm *testMM, pieces ...uint64) patchState {
 	as := mm.as.(*addressSpace)
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	s := patchState{nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur,
+	s := patchState{nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, pins: as.pins,
 		siteCache: as.siteCache, restartAt: as.restartAt, ud2Sites: as.ud2Sites, fsCache: as.fsCache,
 		fsUD2: as.fsUD2, tails: as.tails, heads: as.heads, edges: as.edges,
 		relAt: slices.Clone(as.relAt), absAt: slices.Clone(as.absAt)}
@@ -108,7 +116,7 @@ func stateOf(t *testing.T, mm *testMM, pieces ...uint64) patchState {
 		s.area = append(s.area, b...)
 	}
 	for _, v := range as.fsVen {
-		s.fsVen = append(s.fsVen, fmt.Sprintf("%#x-%#x w0 %#x jlen %d", v.lo, v.hi, v.w0, v.jlen))
+		s.fsVen = append(s.fsVen, fmt.Sprintf("%#x-%#x w0 %#x jlen %d taken %d %d", v.lo, v.hi, v.w0, v.jlen, v.v.takenV, v.v.takenO))
 	}
 	for _, sh := range as.shared {
 		s.shared = append(s.shared, fmt.Sprintf("%+v", sh))
@@ -156,8 +164,8 @@ func TestTextRelocate(t *testing.T) {
 	if len(want.relAt) == 0 || len(want.absAt) == 0 || len(want.shared) == 0 {
 		t.Fatalf("the pieces were not patched as the test needs: %d rel32 jumps, %d addresses in the stub area, %d shared veneers", len(want.relAt), len(want.absAt), len(want.shared))
 	}
-	if h.p.fsRewrite && len(want.fsVen) != 2 {
-		t.Fatalf("%d %%fs veneers, want one per piece", len(want.fsVen))
+	if h.p.fsRewrite && len(want.fsVen) != 6 {
+		t.Fatalf("%d %%fs veneers, want three per piece (rip load, pinned slot, jcc)", len(want.fsVen))
 	}
 	compareStates(t, got, want)
 	if !bytes.Equal(got.text[0], want.text[0]) {
