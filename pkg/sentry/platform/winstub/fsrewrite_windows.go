@@ -87,10 +87,13 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, free)
 			var pins uint8
 			if !ok && minLen == 7 {
-				a, b, pins, ok = planFSPinned(win, tgt, site.s, free)
+				a, b, pins, ok = planFSPinned(win, tgt, site.s, as.fsPinAvail, free)
 			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
+				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
+					why = "pinned slots used up"
+				}
 				continue // (a 7-byte window through a pinned slot may exist where a 5-byte one does not)
 			}
 			if as.fsWindow(code, base, win, a, b, site.s, minLen, pins, cl) {
@@ -153,6 +156,9 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		}
 		va := as.fsAlloc(vlen)
 		if va == 0 {
+			if pins != 0 {
+				as.fsPinRelease(pins) // (the slot just taken is the last of its kind)
+			}
 			return false
 		}
 		if pins == 0 {
@@ -536,18 +542,36 @@ func (p fsPins) used() []rng {
 	return r
 }
 
+// count returns the counter of the slots of kind pins.
+func (p *fsPins) count(pins uint8) *int {
+	switch pins {
+	case pinAt5:
+		return &p.n5
+	case pinAt4 | pinAt5:
+		return &p.n45
+	}
+	return &p.n4
+}
+
+// fsPinAvail reports whether a pinned slot of kind pins is left.
+func (as *addressSpace) fsPinAvail(pins uint8) bool {
+	_, ok := pinAddr(pins, *as.pins.count(pins))
+	return as.fbigView != nil && ok
+}
+
+// fsPinRelease gives back the last slot of kind pins that fsPinSlot returned.
+func (as *addressSpace) fsPinRelease(pins uint8) {
+	if n := as.pins.count(pins); *n > 0 {
+		*n--
+	}
+}
+
 // fsPinSlot returns a free pinned slot of kind pins, committed, or 0.
 func (as *addressSpace) fsPinSlot(pins uint8) uint64 {
 	if as.fbigView == nil {
 		return 0
 	}
-	n := &as.pins.n4
-	switch pins {
-	case pinAt5:
-		n = &as.pins.n5
-	case pinAt4 | pinAt5:
-		n = &as.pins.n45
-	}
+	n := as.pins.count(pins)
 	a, ok := pinAddr(pins, *n)
 	if !ok || !pinFits(a, pins) || !as.fsPinCommit(a, a+8) {
 		return 0

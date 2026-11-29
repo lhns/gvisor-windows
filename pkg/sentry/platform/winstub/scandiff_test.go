@@ -132,11 +132,19 @@ func TestScanDifferential(t *testing.T) {
 				scanMinChunk, scanHead = configs[0].chunk, configs[0].h
 			}
 		}
-		// Pieces that end inside an instruction, as text mapped in pieces does.
-		for cut := len(code); cut > len(code)-40 && cut > 0; cut -= 3 {
+		// Pieces that end inside an instruction, as text mapped in pieces does,
+		// decoded from 0 and from 1 (a context prefix: the old call passed a list
+		// relative to from; the oracle gets the absolute one, as intended).
+		for cut := len(code); cut > len(code)-40 && cut > 1; cut -= 3 {
 			piece := code[:cut]
-			if want, got := splitFSAtOld(piece, decodeAllOld(piece), 0), splitFSAt(piece, scanText(piece, 0, true).end15); want != got {
-				t.Fatalf("%s cut at %d: split at %d, want %d", name, cut, got, want)
+			for _, from := range []int{0, 1} {
+				list := decodeAllOld(piece[from:])
+				for i := range list {
+					list[i].off += from
+				}
+				if want, got := splitFSAtOld(piece, list, from), splitFSAt(piece, scanText(piece, from, true).end15); want != got {
+					t.Fatalf("%s cut at %d from %d: split at %d, want %d", name, cut, from, got, want)
+				}
 			}
 		}
 		t.Logf("%s: %d bytes, %d sites", name, len(code), len(scanText(code, 0, true).sites))

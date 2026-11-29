@@ -327,3 +327,41 @@ func TestFSVeneerBranch(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanPinnedAvail: a site whose shortest pinned window needs a kind of slot
+// that is used up takes a longer window of a kind that is left (ADR 0026).
+func TestPlanPinnedAvail(t *testing.T) {
+	// P (1 byte, can run again) ; mov %fs:(%rdx),%rax (4) ; mov (%rax),%rsi (3, faults, reads rax)
+	list := []ins{
+		{off: 0, n: 1, cls: clsOK, reexec: true, precise: true, wr: 1 << 3},
+		{off: 1, n: 4, cls: clsFS, reexec: true, precise: true, rd: 1 << 2, wr: 1 << 0},
+		{off: 5, n: 3, cls: clsOK, precise: true, rd: 1 << 0, wr: 1 << 6},
+	}
+	tgt := make([]bool, 3)
+	free := func(int, int) bool { return true }
+	for _, tc := range []struct {
+		name    string
+		left    uint8 // kinds left (bits: pinAt4 alone 1, pinAt5 alone 2)
+		a, b    int
+		pins    uint8
+		planned bool
+	}{
+		{"all left", 3, 1, 2, pinAt4, true},
+		{"offset 4 used up", 2, 0, 2, pinAt5, true},
+		{"none left", 0, 0, 0, 0, false},
+	} {
+		avail := func(p uint8) bool {
+			switch p {
+			case pinAt4:
+				return tc.left&1 != 0
+			case pinAt5:
+				return tc.left&2 != 0
+			}
+			return false
+		}
+		a, b, pins, ok := planFSPinned(list, tgt, 1, avail, free)
+		if ok != tc.planned || ok && (a != tc.a || b != tc.b || pins != tc.pins) {
+			t.Errorf("%s: window %d..%d pins %d planned %v, want %d..%d pins %d %v", tc.name, a, b, pins, ok, tc.a, tc.b, tc.pins, tc.planned)
+		}
+	}
+}

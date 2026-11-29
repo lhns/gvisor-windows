@@ -836,7 +836,7 @@ func gsMov(load bool, r int, off uint32) []byte {
 // it, see interrupt). The %fs instruction always faults. The shortest such
 // window wins.
 func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
-	a, b, _, ok = planWindow(list, tgt, s, minLen, false, free)
+	a, b, _, ok = planWindow(list, tgt, s, minLen, nil, free)
 	return
 }
 
@@ -854,12 +854,19 @@ const (
 // planFSPinned is planFSWindow for the 7-byte jump through a pinned slot, for
 // sites that have no window otherwise: an instruction under the jump that can
 // neither roll back nor is free of faults may start at offset 4 or 5. It
-// returns the offsets to pin.
-func planFSPinned(list []ins, tgt []bool, s int, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
-	return planWindow(list, tgt, s, 7, true, free)
+// returns the offsets to pin. avail reports whether a slot of a kind (pin mask)
+// is left; nil: all are. The shortest window whose kind is left wins, so a site
+// whose shortest window needs a kind that is used up takes a longer one.
+func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	if avail == nil {
+		avail = func(uint8) bool { return true }
+	}
+	return planWindow(list, tgt, s, 7, avail, free)
 }
 
-func planWindow(list []ins, tgt []bool, s, minLen int, pin bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+// planWindow is planFSWindow, and planFSPinned when avail is set.
+func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	pin := avail != nil
 	contig := func(i int) bool { return i > 0 && list[i-1].off+list[i-1].n == list[i].off }
 	best := 1 << 30
 	for ia := s; ia >= 0 && ia >= s-3; ia-- {
@@ -895,7 +902,7 @@ func planWindow(list []ins, tgt []bool, s, minLen int, pin bool, free func(lo, h
 					}
 				}
 			}
-			if good && free(list[ia].off, list[ib].off+list[ib].n) {
+			if good && (need == 0 || avail(need)) && free(list[ia].off, list[ib].off+list[ib].n) {
 				a, b, pins, best, ok = ia, ib, need, l, true
 			}
 		}
@@ -1398,7 +1405,7 @@ func ScanFS(code []byte) FSReport {
 			}
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true })
 			if !ok {
-				if _, _, _, pinned := planFSPinned(win, tgt, site.s, func(int, int) bool { return true }); pinned {
+				if _, _, _, pinned := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); pinned {
 					cc.Pin++
 				} else {
 					cc.None++
@@ -1543,7 +1550,7 @@ func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
 		if _, _, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true }); ok {
 			continue
 		}
-		if _, _, _, ok := planFSPinned(win, tgt, site.s, func(int, int) bool { return true }); ok {
+		if _, _, _, ok := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); ok {
 			continue
 		}
 		var sb strings.Builder
