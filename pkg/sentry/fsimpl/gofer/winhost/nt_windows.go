@@ -149,6 +149,7 @@ func ntOpenUS(root windows.Handle, us *windows.NTUnicodeString, access, share, d
 	var iosb windows.IO_STATUS_BLOCK
 	err := windows.NtCreateFile(&h, access|synchronize, &oa, &iosb, nil, attrs, share, disposition,
 		options|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_FOR_BACKUP_INTENT, 0, 0)
+	noteOpen(root, us, options, err)
 	if err != nil {
 		return 0, toErrno(err)
 	}
