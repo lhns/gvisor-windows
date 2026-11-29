@@ -3234,3 +3234,24 @@
   - docs/adr/0028-stub-executable-at-a-stable-path.md
   plain: 'Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".'
   notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup.'
+- id: net-stale-dnat-after-restart
+  title: Published port dies after restart
+  track: net
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/2v-port-after-restart.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-port-forwarding
+  - net-nftables-thread-safety
+  replaced_by: []
+  lane: windows-local
+  start: '2026-11-29'
+  end: '2026-11-29'
+  folded: []
+  overview: false
+  plain: After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place.
+  notes: 'Fixed: nat expressions are dumped, so netavark deletes the old rule; on the dev VM the port answers after two restarts in a row (results 2v).'

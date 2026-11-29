@@ -251,7 +251,7 @@ Generated on 2026-11-29.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Nov 2026</b>: 137 done, 7 abandoned</summary>
+<details><summary><b>Nov 2026</b>: 138 done, 7 abandoned</summary>
 
 - `fs-attribute-cache`: Faster stat walks on host folders (✔ done · mixed). A git-status-like walk of 20000 files takes 1.2-2.4 s through the host folder; an attribute cache fed by the change watcher would bring stat near native.
   - Cold stat walk on a fresh mount is still about 4x native, 99-105 us per file (2026-11-26)
@@ -444,6 +444,7 @@ Generated on 2026-11-29.
 - `sentry-sh-wait-status-flake`: Flaky shell wait status test (✔ fixed). The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave).
 - `workloads-podman-client-on-pipe`: Podman client over the named pipe (✔ fixed). The stock Windows podman client connects over a unix socket path without a drive letter, so the zip only works from drive C:; the docker CLI uses the named pipe.
 - `workloads-portable-bundle`: One download with Podman inside (✔ done · unrated). lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.5.0 (on runsc v0.3.0) for Windows and Linux.
+- `net-stale-dnat-after-restart`: Published port dies after restart (✔ fixed). After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place.
 - `ops-perf-baseline-table`: Speed table against Linux and native (✔ done · unrated). Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough.
 - `platform-avx512-default-check`: Is AVX-512 still hidden (✔ fixed). AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed.
 - `platform-windows-fs-no-window-sites`: %fs sites without a patch window (✔ fixed). In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively.
@@ -462,7 +463,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [platform - platform](roadmap/tracks/platform.md): 51 nodes (46 done, 1 in progress, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
-- [net - network](roadmap/tracks/net.md): 5 nodes (5 done)
+- [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 14 nodes (13 done, 1 next)
