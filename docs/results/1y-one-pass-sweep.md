@@ -35,10 +35,10 @@ The peak is no longer set by the start: it now comes from the image pull and the
 | check | result |
 |---|---|
 | windows-fsscan (differential test on real binaries, scan tests on Linux) | green, run 46210291839 |
-| windows-platform, all legs | green, run 46210321822; on the final head: run 46211334347 |
-| windows-runsc, all legs | run 46211336485 |
-| windows-sentry-guests, all legs | run 46211338695 |
-| podman-windows modes=native,rewrite,rewrite-fxsave runs=2 | run 46211345965 |
+| windows-platform, all legs | green, run 46210321822; on the final code (ff26e850b): green, run 46211334347 |
+| windows-runsc, all legs | green, run 46211336485 |
+| windows-sentry-guests, all legs | green, run 46211338695 |
+| podman-windows modes=native,rewrite,rewrite-fxsave runs=2 | green, run 46211345965 |
 
 ## Open
 

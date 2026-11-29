@@ -47,7 +47,7 @@ The last row's counters come from the life with two `python3` runs. No site reac
 |---|---|
 | windows-platform, all legs (TestFSFaultUnderJump, TestPinAddr, TestFSVeneerBranch, TestTextRelocate, TestFSDifferential, TestFSRealWindows) | green: run 46209429425 (pinned slots), 46210321822 (with branches and the sweep of 1y) |
 | windows-fsscan (scan tests on Linux, counts) | green, run 46210291839 |
-| gates on the final code | see docs/results/1y-one-pass-sweep.md |
+| gates on the final code (ff26e850b): windows-platform, windows-runsc, windows-sentry-guests, podman-windows native/rewrite/rewrite-fxsave runs=2 | green: runs 46211334347, 46211336485, 46211338695, 46211345965 |
 
 ## Open
 
