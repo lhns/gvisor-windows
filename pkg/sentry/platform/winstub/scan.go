@@ -943,6 +943,30 @@ func gsMov(load bool, r int, off uint32) []byte {
 // it, see interrupt). The %fs instruction always faults. The shortest such
 // window wins.
 func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
+	a, b, _, ok = planWindow(list, tgt, s, minLen, false, free)
+	return
+}
+
+// Pinned slots (ADR 0026): the far jump `jmp *abs32` is ff 24 25 and the slot's
+// address; at window offsets 4 and 5 it has the address's bytes 1 and 2. A slot
+// whose address has 0xcc there puts an int3 under the jump where an instruction
+// of the window starts, so that instruction may fault and be reported there
+// like one in the filler (windowResume). pinAt4 and pinAt5 are the bits of the
+// pin mask.
+const (
+	pinAt4 = 1 << iota
+	pinAt5
+)
+
+// planFSPinned is planFSWindow for the 7-byte jump through a pinned slot, for
+// sites that have no window otherwise: an instruction under the jump that can
+// neither roll back nor is free of faults may start at offset 4 or 5. It
+// returns the offsets to pin.
+func planFSPinned(list []ins, tgt []bool, s int, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	return planWindow(list, tgt, s, 7, true, free)
+}
+
+func planWindow(list []ins, tgt []bool, s, minLen int, pin bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
 	contig := func(i int) bool { return i > 0 && list[i-1].off+list[i-1].n == list[i].off }
 	best := 1 << 30
 	for ia := s; ia >= 0 && ia >= s-3; ia-- {
@@ -958,6 +982,7 @@ func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) b
 				continue
 			}
 			good := true
+			var need uint8
 			for k := ia; k <= ib && good; k++ {
 				c := list[k].cls
 				if k != s && c != clsOK && c != clsRip && !(c == clsLastOnly && k == ib) {
@@ -967,11 +992,18 @@ func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) b
 					good = false
 				}
 				if o := list[k].off - list[ia].off; o > 0 && o < minLen && !rollsBack(list, ia, k) && (k == s || !list[k].noFault) {
-					good = false
+					switch {
+					case pin && o == 4:
+						need |= pinAt4
+					case pin && o == 5:
+						need |= pinAt5
+					default:
+						good = false
+					}
 				}
 			}
 			if good && free(list[ia].off, list[ib].off+list[ib].n) {
-				a, b, best, ok = ia, ib, l, true
+				a, b, pins, best, ok = ia, ib, need, l, true
 			}
 		}
 	}
@@ -1164,7 +1196,8 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 type FSClassCount struct {
 	Direct int // the instruction itself is long enough for the jump
 	Window int // shorter, but a window of neighbouring instructions fits
-	None   int // neither
+	Pin    int // only a 7-byte window through a pinned slot fits (ADR 0026)
+	None   int // none
 }
 
 // FSReport is the result of ScanFS.
@@ -1203,7 +1236,11 @@ func ScanFS(code []byte) FSReport {
 			}
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true })
 			if !ok {
-				cc.None++
+				if _, _, _, pinned := planFSPinned(win, tgt, site.s, func(int, int) bool { return true }); pinned {
+					cc.Pin++
+				} else {
+					cc.None++
+				}
 				continue
 			}
 			cc.Window++
@@ -1332,7 +1369,7 @@ func hasFSPrefix(b []byte) bool {
 }
 
 // FSUnpatchable describes the %fs instructions of code for which no window of
-// minLen bytes exists (they run through the debugger), one line each: the site's
+// minLen bytes exists, nor a 7-byte one through a pinned slot (they run through the debugger), one line each: the site's
 // offset and, for each instruction around it, offset, length, mnemonic, class and
 // flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
 // to the instruction before the site as window start).
@@ -1349,6 +1386,9 @@ func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
 		}
 		win, tgt := site.win[:site.n], site.tgt[:site.n]
 		if _, _, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true }); ok {
+			continue
+		}
+		if _, _, _, ok := planFSPinned(win, tgt, site.s, func(int, int) bool { return true }); ok {
 			continue
 		}
 		var sb strings.Builder

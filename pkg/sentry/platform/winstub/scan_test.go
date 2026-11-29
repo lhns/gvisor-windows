@@ -170,9 +170,10 @@ func TestScanFS(t *testing.T) {
 	// the lone 3-byte one has neighbours that are not copyable: none. The 4-byte
 	// one after mov $8,%ecx has a window only with the near jump: under the far
 	// jump's 7 bytes a fault of it would be reported at the window start, and the
-	// mov writes its base (rollsBack).
+	// mov writes its base (rollsBack); it starts at offset 5, so a pinned slot
+	// reaches it (ADR 0026).
 	wantNear := FSClassCount{Direct: 2, Window: 2, None: 1}
-	wantFar := FSClassCount{Direct: 2, Window: 1, None: 2}
+	wantFar := FSClassCount{Direct: 2, Window: 1, Pin: 1, None: 1}
 	if rep.Near != wantNear || rep.Far != wantFar {
 		t.Errorf("near %+v, far %+v, want %+v, %+v", rep.Near, rep.Far, wantNear, wantFar)
 	}

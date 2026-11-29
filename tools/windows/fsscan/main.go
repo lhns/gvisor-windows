@@ -17,7 +17,8 @@
 // instruction is long enough for a jump), Window (a window of neighbouring
 // instructions is), None (it falls back to the debugger, ~100 us per execution).
 // "near" assumes the veneers are within rel32 reach (5-byte jump), "far" needs a
-// 7-byte jump (code above 2 GiB, e.g. shared libraries).
+// 7-byte jump (code above 2 GiB, e.g. shared libraries). -P counts the None ones
+// a 7-byte window through a pinned slot reaches (ADR 0026); they are not in -N.
 //
 //	fsscan file...
 //	fsscan -targets file...
@@ -84,7 +85,7 @@ func main() {
 	}
 	var tot winstub.FSReport
 	var textBytes int
-	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip")
+	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P")
 	for _, f := range os.Args[1:] {
 		r, n, err := scanFile(f)
 		if err != nil {
@@ -101,6 +102,8 @@ func main() {
 		tot.Far.Direct += r.Far.Direct
 		tot.Far.Window += r.Far.Window
 		tot.Far.None += r.Far.None
+		tot.Near.Pin += r.Near.Pin
+		tot.Far.Pin += r.Far.Pin
 		textBytes += n
 	}
 	line("TOTAL", tot, textBytes)
@@ -110,8 +113,8 @@ func line(name string, r winstub.FSReport, text int) {
 	if len(name) > 44 {
 		name = "..." + name[len(name)-41:]
 	}
-	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d\n", name, text, r.Total,
-		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip)
+	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d\n", name, text, r.Total,
+		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin)
 }
 
 // scanFile scans the executable segments of an ELF file.
@@ -141,6 +144,8 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		rep.Far.Direct += r.Far.Direct
 		rep.Far.Window += r.Far.Window
 		rep.Far.None += r.Far.None
+		rep.Near.Pin += r.Near.Pin
+		rep.Far.Pin += r.Far.Pin
 		n += len(b)
 	}
 	return rep, n, nil
