@@ -233,6 +233,7 @@ func (fs *FS) deliver(rel string, action uint32, fn func(Change)) {
 // modifiedState reads the ID, last write time and size of the file at rel.
 func (fs *FS) modifiedState(rel string) (id ID, cur sig, isDir, ok bool) {
 	h, err := ntOpen(fs.root, rel, fileReadAttributes, shareAll, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, 0)
+	noteWatchOpen()
 	if err != nil {
 		return
 	}

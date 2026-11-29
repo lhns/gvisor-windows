@@ -98,31 +98,36 @@ func (fs *FS) defaultMeta(h windows.Handle) (*Metadata, error) {
 }
 
 // updateMeta reads the metadata (or the defaults), applies fn and stores the
-// result unless fn changed nothing. fs.metaMu must be held.
-func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) error {
-	m := fs.readMeta(h)
+// result unless fn changed nothing; it says whether it wrote. fs.metaMu must
+// be held.
+func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) (bool, error) {
+	m := fs.metaOf(id)(h)
+	stream := m != nil
 	if m == nil {
 		var err error
 		if m, err = fs.defaultMeta(h); err != nil {
-			return err
+			return false, err
 		}
 	}
 	before := m.Encode()
 	if err := fn(m); err != nil {
-		return err
+		return false, err
 	}
 	// An unpacker sets mode and owner of every file it creates, mostly to what the file
 	// already has (0644 root:root, the defaults): writing the stream anyway cost two NT
 	// opens per call and gave every file a stream (docs/results/2t-cold-pull.md).
 	// The ctime of a no-op chmod or chown is not bumped.
 	if bytes.Equal(before, m.Encode()) {
-		return nil
+		fs.setKnown(id, m, stream)
+		return false, nil
 	}
 	if err := fs.writeMeta(h, m); err != nil {
-		return err
+		fs.forgetMeta(id) // (what the stream holds now is unknown)
+		return false, err
 	}
+	fs.setKnownMeta(id, m)
 	fs.touchShadow(id, m)
-	return nil
+	return true, nil
 }
 
 const xattrAccess = fileReadAttributes | fileWriteAttributes | fileReadEA | fileWriteEA
@@ -142,7 +147,7 @@ func (fs *FS) GetXattr(id ID, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer fs.closeID(id, h)
-	m := fs.readMeta(h)
+	m := fs.metaOf(id)(h)
 	if m == nil {
 		return nil, unix.ENODATA
 	}
@@ -169,7 +174,7 @@ func (fs *FS) SetXattr(id ID, name string, value []byte, flags uint32) error {
 	defer fs.closeID(id, h)
 	fs.metaMu.Lock()
 	defer fs.metaMu.Unlock()
-	return fs.updateMeta(id, h, func(m *Metadata) error {
+	_, err = fs.updateMeta(id, h, func(m *Metadata) error {
 		_, exists := m.Xattrs[name]
 		if flags&xattrCreate != 0 && exists {
 			return unix.EEXIST
@@ -183,6 +188,7 @@ func (fs *FS) SetXattr(id ID, name string, value []byte, flags uint32) error {
 		m.Xattrs[name] = append([]byte(nil), value...)
 		return nil
 	})
+	return err
 }
 
 // ListXattr returns the names of the extended attributes, sorted.
@@ -192,7 +198,7 @@ func (fs *FS) ListXattr(id ID) ([]string, error) {
 		return nil, err
 	}
 	defer fs.closeID(id, h)
-	m := fs.readMeta(h)
+	m := fs.metaOf(id)(h)
 	if m == nil {
 		return nil, nil
 	}
@@ -214,11 +220,12 @@ func (fs *FS) RemoveXattr(id ID, name string) error {
 	defer fs.closeID(id, h)
 	fs.metaMu.Lock()
 	defer fs.metaMu.Unlock()
-	return fs.updateMeta(id, h, func(m *Metadata) error {
+	_, err = fs.updateMeta(id, h, func(m *Metadata) error {
 		if _, ok := m.Xattrs[name]; !ok {
 			return unix.ENODATA
 		}
 		delete(m.Xattrs, name)
 		return nil
 	})
+	return err
 }

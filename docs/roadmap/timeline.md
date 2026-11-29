@@ -64,7 +64,7 @@ gantt
     Shared veneer area fills up :platform_shared_veneers_fill, 2026-11-28, 2026-11-28
     Engine memory on Windows :platform_windows_engine_memory, 2026-11-28, 2026-11-28
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
-    Defender quarantines the stub :platform_defender_blocks_stub, 2026-11-29, 2026-11-29
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-29
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -108,7 +108,7 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
-    Fewer host opens per file :fs_host_open_cost, 2026-11-29, 2026-11-29
+    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-11-29
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

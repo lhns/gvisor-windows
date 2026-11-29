@@ -54,7 +54,7 @@ flowchart TB
     platform_shared_veneers_fill>"✔ Shared veneer area<br/>fills up"]
     platform_windows_engine_memory>"✔ Engine memory on<br/>Windows"]
     platform_avx512_default_check>"✔ Is AVX-512 still<br/>hidden"]
-    platform_defender_blocks_stub>"⚠ Defender quarantines<br/>the stub"]
+    platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -108,10 +108,10 @@ flowchart TB
     platform_resume_inside_fs_window ~~~ platform_shared_veneers_fill
     platform_fault_under_fs_jump ~~~ platform_windows_engine_memory
     platform_text_cache_pie ~~~ platform_avx512_default_check
-    platform_shared_veneers_fill ~~~ platform_defender_blocks_stub
+    platform_shared_veneers_fill ~~~ platform_stub_blocked_by_defender
     platform_windows_engine_memory ~~~ platform_64k_mapping_conflicts
     platform_avx512_default_check ~~~ platform_hardware_acceleration
-    platform_defender_blocks_stub ~~~ platform_binary_translation_fallback
+    platform_stub_blocked_by_defender ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_windows_streaming_text_decode
     platform_hardware_acceleration ~~~ platform_windows_streaming_text_decode
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
@@ -158,7 +158,7 @@ flowchart TB
     class platform_zpoline_hooks dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
-    class platform_defender_blocks_stub finding
+    class platform_stub_blocked_by_defender finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_streaming_text_decode next
 ```
@@ -218,7 +218,7 @@ flowchart TB
 | `platform-windows-engine-memory` | Engine memory on Windows | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/1r-platform-speed.md; docs/results/1v-engine-memory.md |
 | `platform-windows-streaming-text-decode` | Decode text without a full list | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-29 |  |  |  |  | docs/results/1m-platform-repair.md; docs/results/1w-speed-table.md |
-| `platform-defender-blocks-stub` | Defender quarantines the stub | defect | windows-local | next | unrated | 2026-11-29 |  |  |  |  |  |  |
+| `platform-stub-blocked-by-defender` | Defender blocks the stub process | defect | owner | in-progress | unrated | 2026-11-29 |  |  |  |  |  | docs/results/2u-host-opens.md; docs/adr/0028-stub-executable-at-a-stable-path.md |
 
 ### Details per node
 
@@ -273,7 +273,7 @@ flowchart TB
 | `platform-windows-engine-memory` | Engine memory on Windows |  |  | The 1.4 GB the Podman engine took at start on Windows was free Go heap left by decoding program text for patching; the engine now takes 0.2 to 0.5 GB at start and about 0.45 GB idle. | Fixed when: the split between Go heap, memory file and stubs is measured and the largest share is cut, or explained. Measured with runsc memdump (RUNSC_MEM_DUMP=1) in windows-profile jobs=engine-memory, runs 46194970188 (before) and 46196107944 (after): started 1431 -> 204 MB, idle 865 -> 429 MB, peak 1456 -> 772 MB working set. Open: the decode peak (streaming decoder drafted in 1v), heap kept after pulls until the Go scavenger returns it, memdump -free hangs with a folder root and the memory overlay. |  |  |  |  |
 | `platform-windows-streaming-text-decode` | Decode text without a full list |  |  | Patching decodes every instruction of a program into one large list only to find a few thousand sites; finding them in one pass would drop the engine's memory peak of about 0.77 GB. | Done when: the peak working set of the engine-memory job falls well below 0.77 GB with the winstub scan tests and podman-windows in all fs modes green. Draft in docs/results/1v-engine-memory.md. |  |  |  |  |
 | `platform-avx512-default-check` | Is AVX-512 still hidden |  |  | AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed. | Guest test/guests/avx512 in every windows-runsc leg (Zen 5 native, Zen 4 rewrite, Emerald Rapids native passed). The only mask is the forced fxsave test mode (pkg/cpuid, Sentry feature set only): there zmm state is lost over signals by design, so runsctest tolerates exactly the two signal rounds. Not covered: rewrite on Intel, native on Zen 4. |  |  |  |  |
-| `platform-defender-blocks-stub` | Defender quarantines the stub |  |  | Since 2026-11-29 01:00 Defender on the development VM quarantines the stub exe that runsc writes to %TEMP% (Behavior:Win32/DefenseEvasion.A!ml), so every engine start there fails, v0.4.0 included; runsc reported it as "out of memory". | The same VM ran the engine many times on 2026-11-28 without a detection; what changed is open (Defender cloud model or our build). Being done: report the Windows error, print Defender status in CI (is behaviour monitoring on there?), ship the stub as one fixed file instead of a new temp exe per start (ADR). Owner: allow or exclude locally, false-positive report to Microsoft, code signing. Not done: changing the stub to avoid detection. |  |  |  |  |
+| `platform-stub-blocked-by-defender` | Defender blocks the stub process |  |  | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". | runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. |  | the owner (a Defender exclusion, or a false-positive report to Microsoft) |  |  |
 
 ### Folded items per node
 
