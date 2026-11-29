@@ -576,7 +576,7 @@ jobs:
     needs: speed-image
     if: contains(format(',{0},', inputs.jobs), ',appspeed,')
     runs-on: windows-latest
-    timeout-minutes: 340
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/podman-image
@@ -605,7 +605,7 @@ jobs:
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$r[0],'-Label',$r[1],'-Out','C:\ci\out' `
-              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 4500
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 5400
           }
       - uses: actions/upload-artifact@v4
         if: always()

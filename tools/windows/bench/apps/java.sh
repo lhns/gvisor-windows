@@ -18,8 +18,8 @@ echo "DIAG libjli sha256 $(sha256sum /opt/java/openjdk/lib/libjli.so 2>&1)"
 echo "DIAG java -version: $(java -version 2>&1 | head -n 3 | tr '\n' '|')"
 echo "DIAG javac -version: $(javac -version 2>&1 | head -n 3 | tr '\n' '|')"
 timeit java_version timeout -s KILL 180 java -version
-timeit javac timeout -s KILL 180 javac -d /tmp/j /tmp/j/B.java
-timeit java_run timeout -s KILL 180 java -cp /tmp/j B
+timeit javac timeout -s KILL 400 javac -d /tmp/j /tmp/j/B.java
+timeit java_run timeout -s KILL 400 java -cp /tmp/j B
 # Stage 2 Java steps (results 2y; Check.java copied from tools/windows/podman/java-check.sh): javac, 8 threads, 30 s of GC, jshell
 mkdir -p /tmp/jc && cat >/tmp/jc/Check.java <<'EOF'
 import java.util.*;
@@ -96,11 +96,11 @@ public class Check {
   }
 }
 EOF
-timeit javac_check timeout -s KILL 180 javac -d /tmp/jc /tmp/jc/Check.java
-timeit java_threads timeout -s KILL 180 java -cp /tmp/jc Check threads
-timeit java_gc30 timeout -s KILL 300 java -Xmx64m -cp /tmp/jc Check gc 30
+timeit javac_check timeout -s KILL 400 javac -d /tmp/jc /tmp/jc/Check.java
+timeit java_threads timeout -s KILL 400 java -cp /tmp/jc Check threads
+timeit java_gc30 timeout -s KILL 400 java -Xmx64m -cp /tmp/jc Check gc 30
 printf 'System.out.println("OK jshell " + (1+1))
 /exit
 ' >/tmp/j.jsh
-timeit jshell timeout -s KILL 180 jshell -q /tmp/j.jsh
+timeit jshell timeout -s KILL 400 jshell -q /tmp/j.jsh
 if grep -q 'Failed remote launch' /tmp/o.jshell; then echo "RESULT jshell_remote_timeout 1"; else echo "RESULT jshell_remote_timeout 0"; fi
