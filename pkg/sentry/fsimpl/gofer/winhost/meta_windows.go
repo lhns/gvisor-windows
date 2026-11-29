@@ -102,6 +102,7 @@ func (fs *FS) defaultMeta(h windows.Handle) (*Metadata, error) {
 // be held.
 func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) (bool, error) {
 	m := fs.metaOf(id)(h)
+	stream := m != nil
 	if m == nil {
 		var err error
 		if m, err = fs.defaultMeta(h); err != nil {
@@ -117,13 +118,14 @@ func (fs *FS) updateMeta(id ID, h windows.Handle, fn func(*Metadata) error) (boo
 	// opens per call and gave every file a stream (docs/results/2t-cold-pull.md).
 	// The ctime of a no-op chmod or chown is not bumped.
 	if bytes.Equal(before, m.Encode()) {
+		fs.setKnown(id, m, stream)
 		return false, nil
 	}
 	if err := fs.writeMeta(h, m); err != nil {
-		fs.flushHeld() // (what the stream holds now is unknown)
+		fs.forgetMeta(id) // (what the stream holds now is unknown)
 		return false, err
 	}
-	fs.setHeldMeta(id, h, m)
+	fs.setKnownMeta(id, m)
 	fs.touchShadow(id, m)
 	return true, nil
 }

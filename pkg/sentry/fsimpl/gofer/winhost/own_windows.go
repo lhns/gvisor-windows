@@ -102,23 +102,10 @@ func (fs *FS) consume(kind tokKind, name string) bool {
 	return true
 }
 
-// noteSelf records the state our own change left the file in. A file whose
-// handle is held (held_windows.go) is read through it (stampWrite keeps
-// NTFS from changing the time when it is closed).
+// noteSelf records the state our own change left the file in, through a
+// handle of its own opened after the writer's is closed (noteOwnWrite and
+// noteOwnAttrs do it through the writer's handle instead).
 func (fs *FS) noteSelf(id ID) {
-	if h := fs.heldWritten(id); h != 0 {
-		if fs.watching.Load() {
-			fs.noteSelfHandle(id, h)
-		}
-		fs.releaseHeld(id, h)
-		return
-	}
-	fs.noteSelfByID(id)
-}
-
-// noteSelfByID is noteSelf through a handle of its own (opened after the
-// writer's is closed).
-func (fs *FS) noteSelfByID(id ID) {
 	if !fs.watching.Load() {
 		return
 	}

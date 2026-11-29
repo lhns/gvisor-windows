@@ -3,6 +3,7 @@
 package winhost
 
 import (
+	"bytes"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,7 +50,7 @@ type FS struct {
 	ntfs     bool // file IDs are NTFS index numbers
 	caseErr  error // why the root could not be made case sensitive, if asked
 	dirs     dirCache
-	held     heldFiles
+	metas    metaCache
 	cbMu     sync.Mutex
 	recheck  map[string]bool
 
@@ -123,7 +124,6 @@ func Open(path string, opts Options) (*FS, error) {
 // Close releases the root handle and pins.
 func (fs *FS) Close() {
 	fs.dirs.flush()
-	fs.flushHeld()
 	fs.stopWatch()
 	fs.stopIndexFlusher()
 	fs.pinMu.Lock()
@@ -150,11 +150,6 @@ func (fs *FS) openID(id ID, access uint32) (windows.Handle, error) {
 	if h, ok := fs.pinned(id); ok {
 		return h, nil
 	}
-	if access&^heldAccess == 0 {
-		if h := fs.heldHandle(id); h != 0 {
-			return h, nil
-		}
-	}
 	return ntOpenByID(fs.root, id, access, shareAll, 0)
 }
 
@@ -163,21 +158,7 @@ func (fs *FS) closeID(id ID, h windows.Handle) {
 	if ph, ok := fs.pinned(id); ok && ph == h {
 		return
 	}
-	if fs.releaseHeld(id, h) {
-		return
-	}
 	windows.CloseHandle(h)
-}
-
-// metaOf returns how to read the metadata stream of id through its open
-// handle h: from what the held handle knows, else from the file.
-func (fs *FS) metaOf(id ID) func(windows.Handle) *Metadata {
-	return func(h windows.Handle) *Metadata {
-		if m, ok := fs.heldMeta(id, h); ok {
-			return m
-		}
-		return fs.readMeta(h)
-	}
 }
 
 func (fs *FS) pinned(id ID) (windows.Handle, bool) {
@@ -448,6 +429,15 @@ func (fs *FS) Lookup(dir ID, name string) (Attr, error) {
 	if err != nil {
 		return a, err
 	}
+	if a.Mode&SIFMT != SIFLNK {
+		if m != nil {
+			if m.Mode == a.Mode { // (else the stream does not fit the file and is not used)
+				fs.setKnown(a.ID, m, true)
+			}
+		} else {
+			fs.setKnown(a.ID, &Metadata{Mode: a.Mode, UID: a.UID, GID: a.GID}, false) // (the defaults)
+		}
+	}
 	return fs.noteMeta(dir, name, a, m), nil
 }
 
@@ -465,32 +455,27 @@ type Spec struct {
 // Create creates name in dir. The file does not exist yet. The result is the
 // new file's attributes.
 func (fs *FS) Create(dir ID, name string, spec Spec) (Attr, error) {
-	h, a, meta, err := fs.create(dir, name, spec)
+	h, a, err := fs.create(dir, name, spec)
 	if err != nil {
 		return Attr{}, err
 	}
-	if typ := spec.Mode & SIFMT; typ == 0 || typ == SIFREG {
-		fs.hold(a.ID, h, meta) // (opened with heldAccess)
-	} else {
-		windows.CloseHandle(h)
-	}
+	windows.CloseHandle(h)
 	return a, nil
 }
 
-// create is Create but also returns the new file's handle (opened with
-// heldAccess for regular files) and its metadata stream (nil: none); the
-// caller closes the handle.
-func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Metadata, error) {
+// create is Create but also returns the new file's handle (opened for
+// reading and writing for regular files); the caller closes it.
+func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, error) {
 	fs.expect(tokAppeared, name)
 	if err := validName(name); err != nil {
-		return 0, Attr{}, nil, err
+		return 0, Attr{}, err
 	}
 	// The parent's handle from the lookup cache: a create relative to a
 	// handle needs no rights on that handle (the file system checks the
 	// directory's ACL), and an unpack creates many files in one directory.
 	dh, release, err := fs.dirHandle(dir)
 	if err != nil {
-		return 0, Attr{}, nil, err
+		return 0, Attr{}, err
 	}
 	defer release()
 
@@ -515,9 +500,9 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Met
 				h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, 0)
 				native = true
 			} else if err != unix.EPERM && err != unix.EACCES && err != unix.EOPNOTSUPP && err != unix.EEXIST {
-				return 0, Attr{}, nil, err
+				return 0, Attr{}, err
 			} else if err == unix.EEXIST {
-				return 0, Attr{}, nil, err
+				return 0, Attr{}, err
 			}
 		}
 		if !native {
@@ -525,21 +510,21 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Met
 			h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, attrs)
 		}
 	case SIFREG:
-		h, err = ntOpen(dh, esc, heldAccess, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, 0)
+		h, err = ntOpen(dh, esc, access|fileReadData|fileWriteData|fileAppendData, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, 0)
 	case SIFIFO, SIFSOCK, SIFCHR, SIFBLK:
 		h, err = ntOpen(dh, esc, access, shareAll, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, attrSystem)
 	default:
-		return 0, Attr{}, nil, unix.EINVAL
+		return 0, Attr{}, unix.EINVAL
 	}
 	if err != nil {
-		return 0, Attr{}, nil, err
+		return 0, Attr{}, err
 	}
-	var written *Metadata
-	fail := func(err error) (windows.Handle, Attr, *Metadata, error) {
+	var written, eff *Metadata // the stream written; the new file's metadata
+	fail := func(err error) (windows.Handle, Attr, error) {
 		// Best effort: remove the half-made file.
 		_ = setDisposition(h)
 		windows.CloseHandle(h)
-		return 0, Attr{}, nil, err
+		return 0, Attr{}, err
 	}
 	if !native {
 		def := Metadata{Mode: spec.Mode, UID: spec.UID, GID: spec.GID}
@@ -556,6 +541,7 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Met
 			}
 			written = &def
 		}
+		eff = &def
 	}
 	// The new file has the stream just written or none: no need to read it.
 	a, _, err := fs.attrWith(h, func(windows.Handle) *Metadata { return written })
@@ -565,7 +551,10 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, *Met
 	if written != nil {
 		fs.remember(dir, name, a.ID, written)
 	}
-	return h, a, written, nil
+	if eff != nil {
+		fs.setKnown(a.ID, eff, written != nil)
+	}
+	return h, a, nil
 }
 
 // canNativeSymlink says whether a symlink with this Linux target can be an
@@ -762,7 +751,6 @@ func setDisposition(h windows.Handle) error {
 // Unlink removes name from dir. rmdir selects rmdir(2) over unlink(2).
 func (fs *FS) Unlink(dir ID, name string, rmdir bool) error {
 	fs.dirs.flush()
-	fs.flushHeld()
 	fs.forget(dir, name)
 	fs.expect(tokGone, name)
 	// No FILE_DELETE_CHILD on the parent: a standard user usually has DELETE on
@@ -802,7 +790,6 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		return err
 	}
 	fs.dirs.flush()
-	fs.flushHeld()
 	fs.forget(oldDir, oldName)
 	fs.forget(newDir, newName)
 	fs.expect(tokGone, oldName)
@@ -886,7 +873,6 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 	for try := 0; srcDir && (err == unix.EACCES || err == unix.EBUSY) && try < len(dirRenameBackoff); try++ {
 		time.Sleep(dirRenameBackoff[try])
 		fs.dirs.flush()
-		fs.flushHeld()
 		err = renameHandle(sh, full, flags&RenameNoReplace == 0)
 		dirRenameRetries.Add(1)
 		log.Infof("winhost: rename of directory %q -> %q refused, try %d: %v", oldName, newName, try+2, err)
@@ -1074,15 +1060,18 @@ type SetAttr struct {
 
 // SetAttr applies changes to a file.
 func (fs *FS) SetAttr(id ID, s SetAttr) error {
-	// A change of ours is recorded (after the handle is closed) so that the
-	// watch does not report it; a chmod or chown that changes nothing writes
-	// nothing and needs no record.
-	changed := s.HasSize || s.HasAtime || s.HasMtime
-	defer func() {
-		if changed {
-			fs.noteSelf(id)
+	if !s.HasSize && !s.HasAtime && !s.HasMtime {
+		// A chown or chmod to what the file has, known without opening it
+		// (an unpacker sets both on every file it creates, mostly to the
+		// mount's defaults).
+		if m, ok := fs.knownEffective(id); ok && m.Mode&SIFMT != SIFLNK {
+			before := m.Encode()
+			s.applyMeta(m)
+			if bytes.Equal(before, m.Encode()) {
+				return nil
+			}
 		}
-	}()
+	}
 	access := uint32(fileReadAttributes | fileWriteAttributes | fileReadEA | fileWriteEA)
 	if s.HasSize {
 		access |= fileWriteData
@@ -1092,6 +1081,18 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		return err
 	}
 	defer fs.closeID(id, h)
+	// A change of ours is recorded so that the watch does not report it,
+	// through h before it is closed (deferred after closeID, so it runs
+	// first); a chmod or chown that changes nothing needs no record.
+	changed, data := false, false
+	defer func() {
+		switch {
+		case data && !s.HasMtime:
+			fs.noteOwnWrite(id, h)
+		case changed:
+			fs.noteOwnAttrs(id, h)
+		}
+	}()
 
 	if s.HasMode || s.HasUID || s.HasGID {
 		fs.metaMu.Lock()
@@ -1101,15 +1102,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 					return unix.EOPNOTSUPP
 				}
 			}
-			if s.HasMode {
-				m.Mode = m.Mode&SIFMT | s.Mode&0o7777
-			}
-			if s.HasUID {
-				m.UID = s.UID
-			}
-			if s.HasGID {
-				m.GID = s.GID
-			}
+			s.applyMeta(m)
 			return nil
 		})
 		fs.metaMu.Unlock()
@@ -1123,7 +1116,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		if err := setInfo(h, classEndOfFile, unsafe.Pointer(&sz), 8); err != nil {
 			return err
 		}
-		fs.stampWrite(id, h)
+		changed, data = true, true
 	}
 	if s.HasAtime || s.HasMtime {
 		bi := fileBasicInfo{} // zero fields stay unchanged
@@ -1136,8 +1129,22 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		if err := setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))); err != nil {
 			return err
 		}
+		changed = true
 	}
 	return nil
+}
+
+// applyMeta applies the mode and owner changes of s to m.
+func (s SetAttr) applyMeta(m *Metadata) {
+	if s.HasMode {
+		m.Mode = m.Mode&SIFMT | s.Mode&0o7777
+	}
+	if s.HasUID {
+		m.UID = s.UID
+	}
+	if s.HasGID {
+		m.GID = s.GID
+	}
 }
 
 func (fs *FS) isNativeLink(h windows.Handle) bool {
@@ -1156,11 +1163,10 @@ func (fs *FS) Truncate(id ID, size uint64) error {
 
 // Allocate extends a file to at least off+length (fallocate mode 0).
 func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
-	defer fs.noteSelf(id) // runs after the handles are closed
 	if mode != 0 {
 		return unix.EOPNOTSUPP
 	}
-	h, err := fs.openID(id, fileReadAttributes|fileWriteData)
+	h, err := fs.openID(id, fileReadAttributes|fileWriteAttributes|fileWriteData)
 	if err != nil {
 		return err
 	}
@@ -1173,7 +1179,7 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 		if err := setInfo(h, classEndOfFile, unsafe.Pointer(&want), 8); err != nil {
 			return err
 		}
-		fs.stampWrite(id, h)
+		fs.noteOwnWrite(id, h)
 	}
 	return nil
 }
@@ -1212,8 +1218,7 @@ func (fs *FS) ReadAt(id ID, p []byte, off int64) (int, error) {
 
 // WriteAt writes to a regular file through a short-lived handle.
 func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
-	defer fs.noteSelf(id) // runs after the handles are closed
-	h, err := fs.openID(id, fileWriteData)
+	h, err := fs.openID(id, fileReadAttributes|fileWriteAttributes|fileWriteData)
 	if err != nil {
 		return 0, err
 	}
@@ -1228,7 +1233,7 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		ov := windows.Overlapped{Offset: uint32(off), OffsetHigh: uint32(off >> 32)}
 		if err := windows.WriteFile(h, chunk, &n, &ov); err != nil {
 			if total+int(n) > 0 {
-				fs.stampWrite(id, h)
+				fs.noteOwnWrite(id, h)
 			}
 			return total, toErrno(err)
 		}
@@ -1236,7 +1241,7 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		p = p[n:]
 		off += int64(n)
 	}
-	fs.stampWrite(id, h)
+	fs.noteOwnWrite(id, h)
 	return total, nil
 }
 

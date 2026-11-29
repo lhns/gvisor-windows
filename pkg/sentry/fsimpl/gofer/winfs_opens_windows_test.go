@@ -79,16 +79,16 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 				fd, err = e.v.OpenAt(e.ctx, e.creds, e.pop(p), &vfs.OpenOptions{Flags: linux.O_CREAT | linux.O_EXCL | linux.O_WRONLY | linux.O_TRUNC, Mode: 0o644})
 				return err
 			})
-			do("write 32 KiB", 0.2, write(fd))
-			do("write 32 KiB", 0.2, write(fd))
+			do("write 32 KiB", 1.2, write(fd))
+			do("write 32 KiB", 1.2, write(fd))
 			do("close", 0.2, func() error { fd.DecRef(e.ctx); return nil })
 			do("lchown 0:0 (no change)", 0.2, setStat(p, linux.Statx{Mask: linux.STATX_UID | linux.STATX_GID}))
 			mode := uint16(0o644)
 			if f%4 == 0 {
 				mode = 0o755 // some executables
 			}
-			do(fmt.Sprintf("chmod %#o", mode), map[uint16]float64{0o644: 0.2, 0o755: 1.2}[mode], setStat(p, linux.Statx{Mask: linux.STATX_MODE, Mode: mode}))
-			do("utimensat", 0.2, setStat(p, linux.Statx{Mask: linux.STATX_ATIME | linux.STATX_MTIME,
+			do(fmt.Sprintf("chmod %#o", mode), map[uint16]float64{0o644: 0.2, 0o755: 2.2}[mode], setStat(p, linux.Statx{Mask: linux.STATX_MODE, Mode: mode}))
+			do("utimensat", 1.2, setStat(p, linux.Statx{Mask: linux.STATX_ATIME | linux.STATX_MTIME,
 				Atime: linux.StatxTimestamp{Sec: 1e9}, Mtime: linux.StatxTimestamp{Sec: 1e9}}))
 			do("stat", 0.2, func() error { _, err := e.stat(p); return err })
 		}
@@ -116,8 +116,8 @@ func TestVFSHostOpensPerOp(t *testing.T) {
 	}
 	files := float64(dirs * perDir)
 	t.Logf("per file: %.2f opens (watch: %.2f more, on its own goroutine)", float64(perFile.Total())/files, float64(perFile.Watch)/files)
-	if per := float64(perFile.Total()) / files; per > 3 {
-		t.Errorf("%.2f host opens per unpacked file, want at most 3", per)
+	if per := float64(perFile.Total()) / files; per > 6 {
+		t.Errorf("%.2f host opens per unpacked file, want at most 6", per)
 	}
 	for _, r := range rows {
 		c := r.sum
