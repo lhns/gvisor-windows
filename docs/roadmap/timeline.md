@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-11-29. Open bars end on that date.
+Generated on 2026-11-30. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -66,7 +66,7 @@ gantt
     Decode text without a full list :platform_windows_streaming_text_decode, 2026-11-29, 2026-11-29
     %fs sites without a patch window :platform_windows_fs_no_window_sites, 2026-11-29, 2026-11-29
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
-    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-29
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-30
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     section sentry - sentry
@@ -83,11 +83,11 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-11-29
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-11-30
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-11-29
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-11-30
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -112,7 +112,7 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
-    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-11-29
+    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-11-30
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -172,7 +172,8 @@ gantt
     Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-29
     Speed table for five applications :ops_app_speed_table, 2026-11-29, 2026-11-29
     Stage 2 first speed measurement :ops_stage2_first_measure, 2026-11-29, 2026-11-29
+    Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `platform-java-within-10x`, `platform-fxsave-postgres-start`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

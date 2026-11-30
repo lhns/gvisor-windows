@@ -193,6 +193,8 @@ flowchart TB
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Data in mprotected anonymous code patched | ⚠ open | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. |
+| Java within ten times Linux | ○ next | Java startup, javac, jshell and a threaded program take 10 to 114 times as long as under gVisor on Linux; the limit is 10 times. Find where the time goes and bring a design (ADR draft) before building it. |
+| Slow postgres start with fxsave | ⚠ open | In rewrite-fxsave mode postgres takes 4.3 times as long as under gVisor on Linux to accept connections (limit 3 times); the other modes take 1.9 and 2.3 times. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -220,6 +222,8 @@ flowchart TB
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
+- `platform-java-within-10x`: Java within ten times Linux
+- `platform-fxsave-postgres-start`: Slow postgres start with fxsave
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -247,13 +251,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-11-29.
+Generated on 2026-11-30.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Nov 2026</b>: 142 done, 7 abandoned</summary>
+<details><summary><b>Nov 2026</b>: 143 done, 7 abandoned</summary>
 
 - `fs-attribute-cache`: Faster stat walks on host folders (✔ done · mixed). A git-status-like walk of 20000 files takes 1.2-2.4 s through the host folder; an attribute cache fed by the change watcher would bring stat near native.
   - Cold stat walk on a fresh mount is still about 4x native, 99-105 us per file (2026-11-26)
@@ -456,6 +460,7 @@ Generated on 2026-11-29.
 - `platform-windows-fs-no-window-sites`: %fs sites without a patch window (✔ fixed). In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively.
 - `platform-windows-streaming-text-decode`: Decode text without a full list (✔ done · successful). Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries.
 - `workloads-slow-cold-pull`: Slow first image pull (✔ fixed). A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s.
+- `ops-stage2-thresholds`: Stage 2 speed limits fixed (✔ done · unrated). The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.
 
 </details>
 <!-- END GENERATED: done-by-month -->
@@ -466,11 +471,11 @@ Generated on 2026-11-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 54 nodes (48 done, 1 in progress, 1 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 56 nodes (48 done, 1 in progress, 3 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 16 nodes (15 done, 1 next)
+- [ops - operations](roadmap/tracks/ops.md): 17 nodes (16 done, 1 next)
 <!-- END GENERATED: tracks -->
