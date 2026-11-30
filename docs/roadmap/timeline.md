@@ -70,6 +70,7 @@ gantt
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     Java within ten times Linux :platform_java_within_10x, 2026-11-30, 2026-11-30
+    Slow postgres start with fxsave :platform_fxsave_postgres_start, 2026-11-30, 2026-11-30
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -176,5 +177,5 @@ gantt
     Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `platform-fxsave-postgres-start`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-pg-first-run-after-pull`, `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

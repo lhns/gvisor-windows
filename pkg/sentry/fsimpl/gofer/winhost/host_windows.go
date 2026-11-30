@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"golang.org/x/sys/windows"
 )
 
@@ -150,13 +151,23 @@ func (fs *FS) openID(id ID, access uint32) (windows.Handle, error) {
 	if h, ok := fs.pinned(id); ok {
 		return h, nil
 	}
+	if profkeys.On {
+		defer hostCall("open by ID (openID)", profkeys.Now())
+	}
 	return ntOpenByID(fs.root, id, access, shareAll, 0)
 }
+
+// hostCall counts a host call of the data path under GVISOR_PROFSTATS, so the
+// calls behind one guest operation can be read off (docs/results/3b-stage2-pg-start-fsync.md).
+func hostCall(what string, t0 int64) { profkeys.Count("winhost "+what, profkeys.Now()-t0) }
 
 // closeID closes a handle from openID unless it belongs to a pin.
 func (fs *FS) closeID(id ID, h windows.Handle) {
 	if ph, ok := fs.pinned(id); ok && ph == h {
 		return
+	}
+	if profkeys.On {
+		defer hostCall("CloseHandle (closeID)", profkeys.Now())
 	}
 	windows.CloseHandle(h)
 }
@@ -1231,7 +1242,15 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		}
 		var n uint32
 		ov := windows.Overlapped{Offset: uint32(off), OffsetHigh: uint32(off >> 32)}
-		if err := windows.WriteFile(h, chunk, &n, &ov); err != nil {
+		var t0 int64
+		if profkeys.On {
+			t0 = profkeys.Now()
+		}
+		err := windows.WriteFile(h, chunk, &n, &ov)
+		if profkeys.On {
+			hostCall("WriteFile (WriteAt)", t0)
+		}
+		if err != nil {
 			if total+int(n) > 0 {
 				fs.noteOwnWrite(id, h)
 			}
@@ -1253,6 +1272,9 @@ func (fs *FS) Sync(id ID) error {
 		return nil
 	}
 	defer fs.closeID(id, h)
+	if profkeys.On {
+		defer hostCall("FlushFileBuffers (Sync)", profkeys.Now())
+	}
 	return toErrno(windows.FlushFileBuffers(h))
 }
 

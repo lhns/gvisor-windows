@@ -3,11 +3,12 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, startup, javaprof and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, pgstart, startup, javaprof and release-runsc only when named', default: ''}
       javaprof_steps: {description: 'javaprof: comma list of step:variant of tools/windows/bench/javaprof/step.sh', default: 'version:base,version:base:warm,javac:base:warm,javac:base:warm+noprof,run:base:warm,threads:base:warm,jshell:base:warm,javacheck:base:warm,javac:xint:warm,javac:c1:warm,javac:nocccp:warm,javac:xshareoff:warm,javac:cc32m:warm,javac:cpu1:warm,javac:serial:warm,jshell:cpu1:warm'}
       javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
       javaprof_extra: {description: 'javaprof: comma list of K=V environment for runsc.exe (diagnostic WINSTUB_ variables)', default: 'none=1'}
+      pg_modes: {description: 'pgstart: comma list of modes, run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -450,7 +451,7 @@ jobs:
   # Speed table (docs/results/1w-speed-table.md): the same workloads through a Podman engine on Windows (three modes),
   # on Linux in this branch's runsc (systrap) and natively; also the start-up split of the Windows engine.
   speed-image:
-    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,')
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,') || contains(format(',{0},', inputs.jobs), ',pgstart,')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -727,6 +728,90 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: results-javaprof-windows, path: 'C:\ci\out'}
+  # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
+  # Postgres start and durable writes, repeated (docs/results/3b-stage2-pg-start-fsync.md): pg_modes in that order on
+  # one runner, each in a fresh engine folder; Windows disk counters sampled once a second beside it.
+  pgstart-windows:
+    needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',pgstart,')
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - name: Client and root
+        shell: pwsh
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
+          Get-Content C:\ci\out\cpu-windows.txt
+      - name: Postgres start and flushes, per mode (standard user)
+        shell: pwsh
+        run: |
+          $ctr = '\PhysicalDisk(_Total)\Avg. Disk sec/Write', '\PhysicalDisk(_Total)\Disk Writes/sec', '\PhysicalDisk(_Total)\Disk Write Bytes/sec',
+            '\PhysicalDisk(_Total)\Current Disk Queue Length', '\Cache\Dirty Pages', '\Processor(_Total)\% Processor Time', '\Process(MsMpEng)\% Processor Time'
+          $perf = Start-Process typeperf -ArgumentList (($ctr | ForEach-Object { "`"$_`"" }) + '-si', '1', '-f', 'CSV', '-o', 'C:\ci\out\perf.csv', '-y') -PassThru -WindowStyle Hidden
+          $n = @{}
+          foreach ($mode in '${{ inputs.pg_modes }}' -split ',') {
+            $n[$mode] = 1 + [int]$n[$mode]; $label = if ($n[$mode] -gt 1) { "$mode-r$($n[$mode])" } else { $mode }
+            & tools/windows/ci/run-as-standard-user.ps1 `
+              -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\pgstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out' `
+              -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
+          }
+          Stop-Process -Id $perf.Id -ErrorAction SilentlyContinue
+          Get-ChildItem C:\ci\std\pg-*\logs\engine-*.err | ForEach-Object { "===== $($_.FullName)"; Get-Content $_ | Select-String 'PROFSTATS (key winhost|key winstub|syscalls|switch| *(f|fdata)sync |pwrite|write |openat|execve|mmap|wait4|futex)' | ForEach-Object { $_.Line } } | Tee-Object C:\ci\out\profstats.txt | Out-Null
+          & { foreach ($p in Get-ChildItem C:\ci\out\cpu-*.pprof) { "===== $($p.Name)"; go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50 } } *> C:\ci\out\pprof.txt
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-pgstart-windows
+          path: |
+            C:\ci\out
+            C:\ci\std\pg-*\logs\engine-*.err
+  pgstart-linux:
+    if: contains(format(',{0},', inputs.jobs), ',pgstart,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Engine and runsc of this branch
+        run: |
+          mkdir -p out
+          lscpu | grep -E 'Model name|^CPU\(s\)' | sed 's/  */ /g' > out/cpu-linux.txt; cat out/cpu-linux.txt
+          for i in 1 2 3; do BUILD_RUNSC=1 PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=out test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
+      - name: Engine in runsc (systrap)
+        run: |
+          h=test/e2e/podman-acceptance/harness
+          sudo jq '.runtimes["runsc-speed"] = {path: "/usr/local/bin/runsc", runtimeArgs: ["--platform=systrap","--net-raw","--in-sandbox-cgroup=v2","--allow-packet-socket-write","--overlay2=root:memory"]}' /etc/docker/daemon.json > /tmp/daemon.json
+          sudo cp /tmp/daemon.json /etc/docker/daemon.json && sudo systemctl restart docker
+          RUNTIME=runsc-speed STORAGE=hostdir SOCK=/tmp/podman-runsc.sock PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 $h/engine-runsc.sh start
+          SOCK=/tmp/podman-runsc.sock bash tools/windows/bench/pgstart-driver.sh linux-runsc out/speed-linux-runsc.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-pgstart-linux, path: out}
+  pgstart-table:
+    needs: [pgstart-windows, pgstart-linux]
+    if: always() && contains(format(',{0},', inputs.jobs), ',pgstart,')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: tools/windows/bench}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'results-pgstart-*', path: dl}
+      - run: python3 tools/windows/bench/pgstart-table.py dl | tee table.md
+      - uses: actions/upload-artifact@v4
+        with: {name: results-pgstart-table, path: table.md}
   # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
   release-runsc:
     if: contains(format(',{0},', inputs.jobs), ',release-runsc,')
