@@ -3358,3 +3358,26 @@
   overview: false
   plain: 'First Stage 2 numbers against Linux runsc: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.'
   notes: 'Run 46282322727 (windows-profile jobs=appspeed, commit 8724907f6), Windows AMD EPYC 9V45 and Linux Xeon 8370C, both 4 CPUs; CPU-loop ratio beside every factor. The v0.3.0 column did not finish its Java step. Thresholds for Java and postgres start are for the owner to set.'
+- id: platform-java-within-10x
+  title: Java within 10x of Linux runsc
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3a-java-speed-diagnosis.md
+  - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46409111964
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-first-measure
+  - platform-jvm-stack-walk-crash
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-11-30'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take 10 to 114 times; almost all of it is the JIT''s code memory flipping between writable and executable.'
+  notes: 'Diagnosis in results 3a (run 46409111964): W^X flips are 74 to 92 % of every JVM run, about 1 ms per copy; native mode adds 1.44 %fs repairs per flip and sees about twice the flips. Proposed: ADR 0031, map writable and executable memory writable and executable (no flips); estimated 3.5 to 4.7x for javac in the rewrite modes, about 10x in native (conservative). Waits for the owner''s approval of ADR 0031; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes.'

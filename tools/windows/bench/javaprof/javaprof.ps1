@@ -1,7 +1,8 @@
 # Windows half of the Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md), as the standard CI user: each step
 # of step.sh in its own `runsc.exe run` on the javaprof erofs root, with GVISOR_PROFSTATS=1, so every JVM run gets its
 # own counters (debug events by kind, W^X copies, MapFile, syscalls). A step is name:variant[:flags] with flags
-# joined by '+': warm (see step.sh), noprof (a control run without GVISOR_PROFSTATS). Writes
+# joined by '+': warm (see step.sh), noprof (a control run without GVISOR_PROFSTATS), wx<bytes> (WINSTUB_WXWINDOW
+# for this step). Writes
 # <Out>\<mode>\<step>.{out,err} and appends "JP <mode> <step> <ms>" lines to <Out>\jp-windows.txt.
 # $env:JAVAPROF_EXTRA: comma list of K=V set for runsc.exe (diagnostic WINSTUB_ variables).
 param([Parameter(Mandatory)][string]$Runsc, [Parameter(Mandatory)][string]$Image, [Parameter(Mandatory)][string]$Work,
@@ -33,6 +34,8 @@ foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
     $fl = "$flags" -split '\+'
     if ($fl -contains 'noprof') { Remove-Item Env:GVISOR_PROFSTATS -ErrorAction SilentlyContinue } else { $env:GVISOR_PROFSTATS = '1' }
     $warm = if ($fl -contains 'warm') { 'warm' } else { '' }
+    $wx = $fl | Where-Object { $_ -match '^wx\d+$' } | Select-Object -First 1
+    if ($wx) { $env:WINSTUB_WXWINDOW = $wx.Substring(2) } elseif ("$env:JAVAPROF_EXTRA" -notmatch 'WINSTUB_WXWINDOW') { Remove-Item Env:WINSTUB_WXWINDOW -ErrorAction SilentlyContinue }
     $n++
     $bundle = New-Item -ItemType Directory -Force (Join-Path $Work "b$n")
     $spec = [ordered]@{
