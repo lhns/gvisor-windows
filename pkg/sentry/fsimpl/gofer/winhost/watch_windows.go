@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -13,6 +14,25 @@ import (
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/log"
 )
+
+// watchStats counts what happened to the watches of all mounts (WatchStats).
+var watchStats struct {
+	overflows, ends atomic.Uint64
+	last            atomic.Value // string: the folder and error of the last end
+}
+
+// WatchStats returns how often a watch overflowed and ended, and why the last
+// one ended (diagnostics: an ended watch leaves its mount revalidating every
+// path, docs/results/3b-stage2-pg-start-fsync.md).
+func WatchStats() (overflows, ends uint64, last string) {
+	last, _ = watchStats.last.Load().(string)
+	return watchStats.overflows.Load(), watchStats.ends.Load(), last
+}
+
+func noteWatchEnd(path, why string, err error) {
+	watchStats.ends.Add(1)
+	watchStats.last.Store(fmt.Sprintf("%s: %s: %v", path, why, err))
+}
 
 // ChangeAction is what happened to a path.
 type ChangeAction int
@@ -111,6 +131,7 @@ func (fs *FS) Watch(fn func(Change)) error {
 			if err := windows.GetOverlappedResult(h, &ov, &n, false); err != nil {
 				if err != windows.ERROR_NOTIFY_ENUM_DIR && err != windows.ERROR_MORE_DATA {
 					log.Warningf("winhost: watch of %q ended: %v", fs.path, err)
+					noteWatchEnd(fs.path, "read", err)
 					return
 				}
 				n = 0 // records were lost: an overflow, the watch goes on
@@ -118,9 +139,11 @@ func (fs *FS) Watch(fn func(Change)) error {
 			data := append([]byte(nil), buf[:n]...)
 			if err := arm(); err != nil {
 				log.Warningf("winhost: watch of %q ended, re-arming failed: %v", fs.path, err)
+				noteWatchEnd(fs.path, "re-arm", err)
 				return
 			}
 			if n == 0 {
+				watchStats.overflows.Add(1)
 				fn(Change{Overflow: true})
 				continue
 			}

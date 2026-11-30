@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/gofer/winhost"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	susage "gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/runsc/boot"
@@ -78,6 +79,8 @@ const mb = 1 << 20
 
 func memCounters(w io.Writer, l *boot.Loader) {
 	fmt.Fprintf(w, "uptime %.1f s, %d goroutines, GOGC=%q GOMEMLIMIT=%q\n", time.Since(started).Seconds(), runtime.NumGoroutine(), os.Getenv("GOGC"), os.Getenv("GOMEMLIMIT"))
+	ov, ends, last := winhost.WatchStats()
+	fmt.Fprintf(w, "winhost watch: %d overflows, %d ended (last: %q)\n", ov, ends, last)
 
 	var pmc processMemoryCountersEx
 	pmc.cb = uint32(unsafe.Sizeof(pmc))
