@@ -578,10 +578,11 @@ func TestForkedAddressSpace(t *testing.T) {
 	}
 }
 
-// TestWriteExecute: read-write-execute memory runs unpatched (ADR 0030). The page
-// holds code and, after it, data that the text scan would patch (a JIT's code blob);
-// the data stays as written, the code's %fs load gives the guest's TLS (natively, or
-// through the debugger in rewrite mode), and the code is copied again after a write.
+// TestWriteExecute: read-write-execute memory runs unpatched (ADR 0030) from the
+// shared memory (ADR 0031). The page holds code and, after it, data that the text
+// scan would patch (a JIT's code blob); the data stays as written, the code's %fs
+// load gives the guest's TLS (natively, or through the debugger in rewrite mode),
+// and code written by the Sentry runs as written.
 func TestWriteExecute(t *testing.T) {
 	h := newHarness(t)
 	mm := h.newMM()
@@ -616,16 +617,23 @@ func TestWriteExecute(t *testing.T) {
 		}
 	}
 	run("first run")
-	// The Sentry writes the page (in the shared memory) and the memory manager
-	// maps it again, as after a copy-on-write: the new code runs.
+	rerun := func(what string) {
+		t.Helper()
+		ac := newAC(0xA00000, 0)
+		ac.StateData().Regs.Fs_base = tlsBase
+		if res := h.sw(c, mm, ac); res.err != platform.ErrContextSignal || ac.StateData().Regs.Rdi != 0x2222 {
+			t.Fatalf("%s: got %v, rdi %#x, want the fault and 0x2222", what, res.err, ac.StateData().Regs.Rdi)
+		}
+	}
+	// The Sentry writes the page (in the shared memory, as read(2) into it would):
+	// the guest runs the new code with no write of its own and no new mapping, since
+	// what executes is the shared memory itself (ADR 0031).
 	bs, _ := h.mf.MapInternal(fr, hostarch.ReadWrite)
 	copy(bs.Head().ToSlice()[5:], []byte{8}) // mov %fs:0x8,%rax
+	rerun("code the Sentry wrote")
+	// The memory manager maps it again, as after a copy-on-write: the same.
 	h.mapAt(mm, 0xA00000, fr, hostarch.AnyAccess)
-	ac := newAC(0xA00000, 0)
-	ac.StateData().Regs.Fs_base = tlsBase
-	if res := h.sw(c, mm, ac); res.err != platform.ErrContextSignal || ac.StateData().Regs.Rdi != 0x2222 {
-		t.Fatalf("rewritten code: got %v, rdi %#x, want the fault and 0x2222", res.err, ac.StateData().Regs.Rdi)
-	}
+	rerun("code mapped again")
 }
 
 func TestMain(m *testing.M) {

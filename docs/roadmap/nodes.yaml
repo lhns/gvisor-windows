@@ -3402,16 +3402,19 @@
   title: Java within ten times Linux
   track: platform
   kind: experiment
-  state: blocked
-  outcome: unrated
+  state: done
+  outcome: very-successful
   evidence:
+  - docs/results/3c-java-fix.md
   - docs/results/3a-java-speed-diagnosis.md
   - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46493300241
+  - https://github.com/lhns/gvisor-windows/actions/runs/46502353954
   - https://github.com/lhns/gvisor-windows/actions/runs/46409111964
-  - https://github.com/lhns/gvisor-windows/actions/runs/46416871236
   - https://github.com/lhns/gvisor-windows/actions/runs/46421655210
-  verdict_quote: ''
-  headline: ''
+  - https://github.com/lhns/gvisor-windows/actions/runs/46416871236
+  verdict_quote: with writable and executable memory mapped as one read-write-execute view (ADR 0031), java -version, javac, jshell and the threads test take 1.5 to 4.3 times as long as Linux runsc in every mode (appspeed, median of 3), down from 10.9 to 114 times, so all are within the 10x limit
+  headline: up to 114x down to 1.5 to 4.3x
   depends_on:
   - ops-stage2-thresholds
   - platform-jvm-stack-walk-crash
@@ -3419,11 +3422,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-11-30'
-  end: ''
+  end: '2026-11-30'
   folded: []
   overview: false
-  plain: 'java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take up to 108 times; almost all of it is the JIT''s code memory flipping between writable and executable, and in native mode repairing a register Windows drops.'
-  notes: 'Diagnosis in results 3a (runs 46409111964, 46416871236): W^X flips are 70 to 90 % of every JVM run; the 1 MiB copy window shares executed and written code, so a 64 KiB window cuts native javac from 95.8 to 14.4 s and rewrite from 31.4 to 6.5 s (measured, env WINSTUB_WXWINDOW). Native mode also repairs dropped %fs bases (0.66 per flip plus about 42,000 per javac from descheduling). Proposed ADR 0031: map RWX memory writable and executable (no flips), estimated 2.4 to 3.1x for javac, threads and jshell in the rewrite modes and 3.3 to 10x in native (depends on whether the repairs not caused by flips stay; if they do, native needs a second change). Interim candidate, measured, not built: a 64 KiB window (meets 10x in the rewrite modes, not native javac and jshell; warm java -version 2.2 to 2.8x in all modes, run 46421655210). Waits for the owner; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes.'
+  plain: java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). They took up to 114 times; with the JIT's memory mapped writable and executable at once they take 1.5 to 4.3 times.
+  notes: 'Results 3c, appspeed run 46493300241 (median of 3): java -version 3.4 / 4.1 / 4.3x, javac of Check.java 3.0 / 1.9 / 1.9x, threads 1.6 / 1.6 / 1.5x, jshell 2.8 / 1.9 / 1.9x (native / rewrite / rewrite-fxsave); run 46502353954 confirms it on another runner. Native %fs repairs fell from 57,097 to 4,264 per javac, so no second mechanism was needed. Diagnosis in results 3a.'
 - id: platform-fxsave-postgres-start
   title: Slow postgres start with fxsave
   track: platform
@@ -3471,58 +3474,65 @@
   title: Smaller copy window for JIT code
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: superseded
+  evidence:
+  - docs/results/3c-java-fix.md
+  - docs/results/3a-java-speed-diagnosis.md
+  verdict_quote: This was the interim step; step 3 replaced it in the same branch, so it was not measured on its own here
   headline: ''
   depends_on:
   - platform-java-fix-decided
-  replaced_by: []
+  replaced_by:
+  - platform-wx-single-view
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-11-30'
+  end: '2026-11-30'
   folded: []
   overview: false
   plain: 'Copy 64 KiB instead of 1 MiB when writable and executable memory is run, so the copy rarely holds the code being written; measured to bring the rewrite modes under 10 times Linux for Java.'
-  notes: 'One constant (WINSTUB_WXWINDOW today). Results 3a: native javac 14.4 s (11.8x), rewrite 6.5 s (5.4x).'
+  notes: 'Commit 559e6c8e2: 64 KiB default window and a stale W^X fault run again instead of sent to the Sentry. Measured only in results 3a (javac 11.8x native, 5.4x rewrite). Removed with the W^X copies by ADR 0031.'
 - id: platform-wx-single-view
   title: One writable executable view
   track: platform
   kind: feature
-  state: blocked
-  outcome: unrated
+  state: done
+  outcome: very-successful
   evidence:
   - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
-  verdict_quote: ''
-  headline: ''
+  - docs/results/3c-java-fix.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46493300241
+  verdict_quote: with writable and executable memory mapped as one read-write-execute view (ADR 0031), java -version, javac, jshell and the threads test take 1.5 to 4.3 times as long as Linux runsc in every mode (appspeed, median of 3), down from 10.9 to 114 times, so all are within the 10x limit
+  headline: native javac 114x to 3.0x
   depends_on:
   - platform-wx-window-64k
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-11-30'
+  end: '2026-11-30'
   folded: []
   overview: false
-  plain: 'Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch; estimated 2.5 to 3 times Linux for javac in the rewrite modes and 4.6 to 8 times in native.'
-  notes: 'ADR 0031, accepted by the owner on 2026-11-30. Risks: Defender with executable views of the memory file; native may still need %fs repairs without flips.'
+  plain: Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch between a writable and an executable copy.
+  notes: 'ADR 0031, built in 47cc61425 on branch wx-fix: memory file sections created PAGE_EXECUTE_READWRITE, W^X copies and WINSTUB_WXWINDOW removed. CI green in all three modes (runs 46491560913, 46491571888, 46491579098, 46491592553); Defender accepted it on the CI runners, the dev VM is not tried.'
 - id: platform-tripwire-in-releases
   title: Raw-syscall tripwire in releases
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
+  - docs/results/3c-java-fix.md
   - docs/adr/0030-writable-executable-memory-runs-unpatched.md
-  verdict_quote: ''
+  - https://github.com/lhns/gvisor-windows/actions/runs/46502353954
+  verdict_quote: the raw-syscall tripwire, now on by default, costs nothing measurable
   headline: ''
   depends_on:
   - platform-java-fix-decided
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-11-30'
+  end: '2026-11-30'
   folded: []
   overview: false
   plain: 'Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run.'
-  notes: 'Owner, 2026-11-30. Measure its cost on appspeed and report it.'
+  notes: 'Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise.'

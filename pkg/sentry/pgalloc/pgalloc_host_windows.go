@@ -105,8 +105,12 @@ func (f *MemoryFile) hostGrow(oldNrChunks, newNrChunks uint64, huge bool, chunks
 
 // createExtent creates and maps the section of extent e of the chunk.
 // Preconditions: x.mu is held and the extent has no section.
+//
+// The section allows execute: memory the guest maps writable and executable is
+// one view of it with both (ADR 0031). Every view keeps its own protection; the
+// Sentry's own stays read-write.
 func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
-	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, extentSize, nil)
+	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_EXECUTE_READWRITE, 0, extentSize, nil)
 	if err != nil {
 		return err
 	}

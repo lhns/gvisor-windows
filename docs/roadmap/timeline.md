@@ -72,6 +72,9 @@ gantt
     Java within ten times Linux :platform_java_within_10x, 2026-11-30, 2026-11-30
     Slow postgres start with fxsave :platform_fxsave_postgres_start, 2026-11-30, 2026-11-30
     Java fix and tripwire decided :platform_java_fix_decided, 2026-11-30, 2026-11-30
+    Smaller copy window for JIT code :platform_wx_window_64k, 2026-11-30, 2026-11-30
+    One writable executable view :platform_wx_single_view, 2026-11-30, 2026-11-30
+    Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -178,5 +181,5 @@ gantt
     Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
 ```
 
-Not shown (no `start`): `platform-pg-first-run-after-pull`, `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-pg-first-run-after-pull`, `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

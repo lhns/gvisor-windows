@@ -4,8 +4,12 @@
 # podman-portable does (native where the CPU has FSGSBASE); label v030 uses the v0.3.0 release asset.
 # Appends "SPEED <label> <name> <v1> <v2> <v3>" lines to -Out\speed-<label>.txt; a failed command counts as "fail".
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave', 'default')][string]$Mode,
-  [Parameter(Mandatory)][string]$Out, [string]$Label = '')
+  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [string]$Extra = '')
 $ErrorActionPreference = 'Continue'
+# -Extra K=V+K=V: environment for this run. Set here, not through run-as-standard-user -Environment: touching
+# ProcessStartInfo.Environment hands the runner's own environment (its LOCALAPPDATA) to the standard user, and
+# runsc then exits 128 (run 46493300241).
+foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
 $Runsc = if ($Label -eq 'v030') { "$Root\v030\runsc.exe" } else { "$Root\bin\runsc.exe" }   # v030: the release asset

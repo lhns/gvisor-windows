@@ -17,9 +17,12 @@ for f in files("cpu"):
     m = re.search(r"Model name:\s*(.*)", text(f))
     cpus[os.path.basename(f)[4:-4]] = (m.group(1) if m else text(f)).strip()
 cpu_of = lambda l: cpus.get("linux" if l.startswith("linux") else "windows", "?")
-order = [l for l in ("v030", "native", "rewrite", "rewrite-fxsave", "linux-runsc", "linux-native") if l in rows]
+known = ("v030", "native", "rewrite", "rewrite-fxsave", "linux-runsc", "linux-native")
+extra = sorted(l for l in rows if l not in known)  # other labels of appspeed_runs, Windows columns before Linux's
+order = [l for l in known[:4] if l in rows] + extra + [l for l in known[4:] if l in rows]
 head = {"v030": "Windows v0.3.0 (default mode)", "native": "Windows native", "rewrite": "Windows rewrite",
         "rewrite-fxsave": "Windows rewrite-fxsave", "linux-runsc": "Linux runsc (systrap)", "linux-native": "Linux native"}
+head.update({l: "Windows " + l for l in extra})
 # (key, title, higher is better)
 work = [("pgready_wall", "postgres: container start to pg_isready, host wall (s)", 0), ("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
         ("pgbench_tps_ro", "postgres: pgbench -S -c 4 -T 20, read-only (tps)", 1),
