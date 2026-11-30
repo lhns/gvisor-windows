@@ -24,7 +24,7 @@ The Windows flush changed from 2y in three ways:
 The ratio divides the container's mean op time by the mean of the two flush sets around it. pg_test_fsync reports a mean too, so both sides use the same statistic. 2y measured the flush once, after all the apps, against a container number taken at another time. That is why its ratio swung with the disk: 1.1 to 3.0 ms normally, and 56 to 70 ms in one run of every mode.
 
 Runs:
-- [46425376765](https://github.com/lhns/gvisor-windows/actions/runs/46425376765) on `07741b0c8`, with the fix. All numbers below come from this run unless noted.
+- [46425376765](https://github.com/lhns/gvisor-windows/actions/runs/46425376765) on `eb0b77136`, with the fix. All numbers below come from this run unless noted.
 - [46411673643](https://github.com/lhns/gvisor-windows/actions/runs/46411673643) and smoke run 46408741427, before the fix: these show the slow state.
 - [46421433669](https://github.com/lhns/gvisor-windows/actions/runs/46421433669), before the fix, with watch counters (no slow state that time).
 - windows-fs [46421820515](https://github.com/lhns/gvisor-windows/actions/runs/46421820515), the new test failing on the old code, and [46423260694](https://github.com/lhns/gvisor-windows/actions/runs/46423260694), all tests passing with the fix.
