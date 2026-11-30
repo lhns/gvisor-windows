@@ -33,10 +33,12 @@
   - Estimate at 64 KiB: native javac 13.5 s (11.1x), jshell 33.2 s (15x); rewrite javac 5.6 s (4.6x), jshell 14.3 s (6.4x).
   - It needs the same executable section rights as A, so it costs as much to build. It is slower than A in every mode, and it keeps the race below.
 - **C. A smaller window only.** Measured (table above): the rewrite modes reach 10x for all four Java steps (`java -version` 8.7 to 8.9x, javac 5.2 to 5.4x, threads 4.9 to 5.0x, jshell 7.6 to 7.9x). Native mode does not: javac 11.8x, jshell 16.2x.
+  - Native threads is 8.3x in one run and 13x in another (the race below).
+  - `java -version` with the text cache warm: 0.26 to 0.34 s in all modes, 2.2 to 2.8x (run 46421655210).
   - Below 64 KiB the threads test gets 3 to 6 times slower (at 4 KiB, 28x native and 24x rewrite). Eight threads fault on the same small window at once. The second fault finds the window already flipped and goes to the Sentry, whose `MapFile` rwx undoes the copy.
   - C keeps that race and every flip.
 - **D. Patch syscalls in the copy again.** Rejected in ADR 0030: the JIT's data is corrupted, in native mode too.
-- **E. Fix only the race of concurrent W^X faults.** It is 1 to 5 % of the events at 64 KiB. A bug, but not where the time goes.
+- **E. Fix only the race of concurrent W^X faults.** It is under 3 % of the X flips in javac and jshell, so it does not matter there. In the threads test at 64 KiB it is 46 to 53 % (native 4.3 s against 6.8 s between two runs), and more with smaller windows. With C it is worth fixing; with A it is gone.
 
 ## Raw syscalls and the tripwire
 - **A, raw syscall exposure.** As in ADR 0030: a raw `syscall` in RWX code is unpatched and enters the NT kernel as a stub process system call. Nothing new is exposed, because the bytes that execute are the guest's own bytes, exactly as with today's unpatched copy.
@@ -47,17 +49,18 @@
 
 ## Consequences
 - **Expected factors over Linux runsc**, per mode (java -version / javac / threads / jshell).
-  - How they were estimated: from the 64 KiB sweep, guest time minus the flip events' handling time, minus the 0.66 repairs that follow each flip.
+  - How they were estimated: from the 64 KiB sweep, guest time minus the flip events' handling time. For native mode the range is between taking off only the 0.66 repairs that follow each flip and taking off all repairs.
+  - `java -version` here is from a cold sandbox.
   - The estimate is conservative: the time Windows spends delivering and resuming the removed events outside the handler is not credited.
   - The official check is appspeed after the change.
 
   | | native | rewrite | rewrite-fxsave |
   |---|---|---|---|
-  | A (this decision) | ~8x / ~8x / ~4.6x / ~10x | ~8.4x / ~2.5x / ~2.4x / ~3.1x | ~8.6x / ~2.5x / ~2.5x / ~2.9x |
-  | C only (measured) | 8.3x / 11.8x / 8.3x / 16.2x | 8.7x / 5.4x / 4.9x / 7.9x | 8.9x / 5.2x / 5.0x / 7.6x |
+  | A (this decision) | ~8x / 4.6 to 8x / 3.3 to 4.6x / 5.3 to 10x | ~8.4x / ~2.5x / ~2.4x / ~3.1x | ~8.6x / ~2.5x / ~2.5x / ~2.9x |
+  | C only (measured) | 8.3x / 11.8x / 8.3 to 13x / 16.2x | 8.7x / 5.4x / 4.9x / 7.9x | 8.9x / 5.2x / 5.0x / 7.6x |
 
-- **The rewrite modes** reach the limit with A for every step. `java -version` at 8 to 9x is then held by first-time text patching in a cold sandbox (about 1 s) and by Sentry page faults, not by flips; in appspeed's long-lived engine the patching is cached.
-- **Native mode stays at about 10x with A.** The repairs that do not come from flips are what is left: 4.3 s per javac and 10.7 s per jshell. Meeting the limit in native mode with a margin needs a second decision, not part of this ADR:
+- **The rewrite modes** reach the limit with A for every step. In a cold sandbox `java -version` is 8 to 9x, held by first-time text patching (about 1 s), not by flips. With the text cache warm, as in appspeed's engine, it is 2.2 to 2.8x already with C.
+- **Native mode with A lands between 3.3 and 10x.** Which end it reaches depends on the repairs that do not follow flips: 4.3 s per javac and 10.7 s per jshell, extrapolated from two window sizes. They come either from descheduling, and stay, or from repairs feeding each other, and go with the flips. Results 3a cannot tell these apart. If they stay, meeting the limit in native mode with a margin needs a second decision, not part of this ADR:
   - %fs base repairs that need no debug event, or
   - Java in rewrite mode on FSGSBASE CPUs. Rewrite mode beats native mode for every JIT workload measured here.
 - **Removed:** the W^X window code, its view states and the race of concurrent W^X faults.
