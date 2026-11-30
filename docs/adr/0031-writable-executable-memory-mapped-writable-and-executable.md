@@ -2,7 +2,7 @@
 
 - Status: Accepted (owner, 2026-11-30: first the 64 KiB window as an interim step, then this)
 - Date: 2026-11-30
-- Would supersede: in ADR 0030, "the window still flips between the shared memory (read-write) and the private copy (read-execute) on write and fetch faults"
+- Supersedes: in ADR 0030, "the window still flips between the shared memory (read-write) and the private copy (read-execute) on write and fetch faults"
 
 ## Context
 - **How it works today.** Memory the guest maps writable and executable runs as an unpatched private copy (ADR 0030). The shared memory is mapped read-write. The first fetch copies a window of up to 1 MiB into a new section and maps the copy read-execute; the next write maps the shared memory back. HotSpot writes its code cache all the time: nmethods, call sites and stubs. Each switch between writing and executing is a debug event, and while one is handled every thread of the stub process stands still.
