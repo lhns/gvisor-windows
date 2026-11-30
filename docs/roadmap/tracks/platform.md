@@ -59,13 +59,17 @@ flowchart TB
     platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
-    platform_java_within_10x[/"○ Java within ten<br/>times Linux"/]
     platform_fxsave_postgres_start>"✔ Slow postgres start<br/>with fxsave"]
+    platform_java_fix_decided{{"✔ Java fix and<br/>tripwire decided"}}
     platform_pg_first_run_after_pull[/"○ Slow first runs<br/>after a pull"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_rx_anon_data_patched>"⚠ Data in mprotected<br/>anonymous code patched"]
+    platform_wx_window_64k["○ Smaller copy window<br/>for JIT code"]
+    platform_wx_single_view["⛔ One writable<br/>executable view"]
+    platform_java_within_10x[/"⛔ Java within ten<br/>times Linux"/]
+    platform_tripwire_in_releases["○ Raw-syscall tripwire<br/>in releases"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -122,14 +126,19 @@ flowchart TB
     platform_windows_fs_no_window_sites ~~~ platform_scan_patches_elf_data
     platform_stub_blocked_by_defender ~~~ platform_scan_patches_elf_data
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
-    platform_jvm_stack_walk_crash ~~~ platform_java_within_10x
-    platform_jvm_stack_walk_crash ~~~ platform_fxsave_postgres_start
-    platform_java_within_10x ~~~ platform_pg_first_run_after_pull
+    platform_scan_patches_elf_data ~~~ platform_fxsave_postgres_start
+    platform_scan_patches_elf_data ~~~ platform_java_fix_decided
+    platform_jvm_stack_walk_crash ~~~ platform_pg_first_run_after_pull
     platform_fxsave_postgres_start ~~~ platform_64k_mapping_conflicts
-    platform_fxsave_postgres_start ~~~ platform_hardware_acceleration
+    platform_java_fix_decided ~~~ platform_hardware_acceleration
     platform_pg_first_run_after_pull ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
-    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_wx_window_64k
+    platform_binary_translation_fallback ~~~ platform_wx_single_view
+    platform_rx_anon_data_patched ~~~ platform_wx_single_view
+    platform_wx_window_64k ~~~ platform_wx_single_view
+    platform_wx_single_view ~~~ platform_java_within_10x
+    platform_wx_single_view ~~~ platform_tripwire_in_releases
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -154,12 +163,16 @@ flowchart TB
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
-    platform_jvm_stack_walk_crash --> platform_java_within_10x
     platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 64,65 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    platform_java_fix_decided --> platform_wx_window_64k
+    platform_wx_window_64k --> platform_wx_single_view
+    platform_jvm_stack_walk_crash --> platform_java_within_10x
+    platform_wx_single_view --> platform_java_within_10x
+    platform_java_fix_decided --> platform_tripwire_in_releases
+    linkStyle 69,70 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -180,8 +193,10 @@ flowchart TB
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
     class platform_stub_blocked_by_defender,platform_rx_anon_data_patched finding
-    class platform_java_within_10x,platform_pg_first_run_after_pull next
+    class platform_java_fix_decided decided
+    class platform_pg_first_run_after_pull,platform_wx_window_64k,platform_tripwire_in_releases next
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_wx_single_view,platform_java_within_10x blocked
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -245,8 +260,12 @@ flowchart TB
 | `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/2w-java-dynstr-patching.md; docs/adr/0029-elf-data-in-text-is-not-patched.md; https://github.com/lhns/gvisor-windows/actions/runs/46252280769 |
 | `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 | platform-scan-patches-elf-data |  |  |  | docs/results/2x-jvm-crash.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46266362857; https://github.com/lhns/gvisor-windows/actions/runs/46271736703 |
 | `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched | defect | windows-ci | next | unrated |  |  | platform-jvm-stack-walk-crash |  |  |  | docs/results/2x-jvm-crash.md; https://github.com/lhns/gvisor-windows/actions/runs/46271874237 |
-| `platform-java-within-10x` | Java within ten times Linux | experiment | windows-ci | next | unrated | 2026-11-30 |  | ops-stage2-thresholds, platform-jvm-stack-walk-crash |  |  |  | docs/results/3a-java-speed-diagnosis.md; docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; https://github.com/lhns/gvisor-windows/actions/runs/46409111964; https://github.com/lhns/gvisor-windows/actions/runs/46416871236; https://github.com/lhns/gvisor-windows/actions/runs/46421655210 |
+| `platform-java-within-10x` | Java within ten times Linux | experiment | windows-ci | blocked | unrated | 2026-11-30 |  | ops-stage2-thresholds, platform-jvm-stack-walk-crash, platform-wx-single-view |  |  |  | docs/results/3a-java-speed-diagnosis.md; docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; https://github.com/lhns/gvisor-windows/actions/runs/46409111964; https://github.com/lhns/gvisor-windows/actions/runs/46416871236; https://github.com/lhns/gvisor-windows/actions/runs/46421655210 |
 | `platform-fxsave-postgres-start` | Slow postgres start with fxsave | defect | windows-ci | done | unrated | 2026-11-30 | 2026-11-30 | ops-stage2-thresholds |  |  |  | docs/results/3b-stage2-pg-start-fsync.md; https://github.com/lhns/gvisor-windows/actions/runs/46425376765; https://github.com/lhns/gvisor-windows/actions/runs/46421820515 |
+| `platform-java-fix-decided` | Java fix and tripwire decided | owner-decision | owner | done | unrated | 2026-11-30 | 2026-11-30 | ops-stage2-thresholds |  |  |  | docs/results/3a-java-speed-diagnosis.md; docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md |
+| `platform-wx-window-64k` | Smaller copy window for JIT code | feature | windows-ci | next | unrated |  |  | platform-java-fix-decided |  |  |  |  |
+| `platform-wx-single-view` | One writable executable view | feature | windows-ci | blocked | unrated |  |  | platform-wx-window-64k |  |  |  | docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md |
+| `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | next | unrated |  |  | platform-java-fix-decided |  |  |  | docs/adr/0030-writable-executable-memory-runs-unpatched.md |
 
 ### Details per node
 
@@ -309,6 +328,10 @@ flowchart TB
 | `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched |  |  | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. | Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR. |  |  |  |  |
 | `platform-java-within-10x` | Java within ten times Linux |  |  | java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take up to 108 times; almost all of it is the JIT's code memory flipping between writable and executable, and in native mode repairing a register Windows drops. | Diagnosis in results 3a (runs 46409111964, 46416871236): W^X flips are 70 to 90 % of every JVM run; the 1 MiB copy window shares executed and written code, so a 64 KiB window cuts native javac from 95.8 to 14.4 s and rewrite from 31.4 to 6.5 s (measured, env WINSTUB_WXWINDOW). Native mode also repairs dropped %fs bases (0.66 per flip plus about 42,000 per javac from descheduling). Proposed ADR 0031: map RWX memory writable and executable (no flips), estimated 2.4 to 3.1x for javac, threads and jshell in the rewrite modes and 3.3 to 10x in native (depends on whether the repairs not caused by flips stay; if they do, native needs a second change). Interim candidate, measured, not built: a 64 KiB window (meets 10x in the rewrite modes, not native javac and jshell; warm java -version 2.2 to 2.8x in all modes, run 46421655210). Waits for the owner; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes. |  |  |  |  |
 | `platform-fxsave-postgres-start` | Slow postgres start with fxsave | fxsave is no slower than rewrite; a host-folder watch bug behind 13 to 24 s starts is fixed, leaving rewrite-fxsave at 2.80x Linux runsc (median of 14), but the first runs after a pull still miss 3x; one container fsync costs 1.03x to 1.22x a Windows flush. |  | fxsave starts postgres as fast as rewrite. A bug could end the watch of the host folder when a Sentry thread exited, making starts take 13 to 24 s until a restart; it is fixed. Steady starts are within 3 times Linux gVisor, but the first runs after an image pull are not. | Fixed on branch pg-start: watch reads come from one locked thread (TestWatchOutlivesCallerThread fails on the old code). Medians of 14: native 2.33x, rewrite 2.85x, rewrite-fxsave 2.80x of runsc (CPU loop 1.24 to 1.53x slower on Windows). The link from the bug to the slow engines is inferred (same signature: about 57 host opens per stat); no engine reported an ended watch. Open: platform-pg-first-run-after-pull. |  |  |  |  |
+| `platform-java-fix-decided` | Java fix and tripwire decided |  |  | The owner chose: first a 64 KiB copy window for writable and executable memory, then ADR 0031 (one writable and executable view, no flips); the raw-syscall tripwire is turned on in releases; and data must survive both a container and an engine restart. | Window and ADR 0031 measured or estimated in results 3a. The tripwire cost in releases is to be measured and reported. |  |  |  |  |
+| `platform-wx-window-64k` | Smaller copy window for JIT code |  |  | Copy 64 KiB instead of 1 MiB when writable and executable memory is run, so the copy rarely holds the code being written; measured to bring the rewrite modes under 10 times Linux for Java. | One constant (WINSTUB_WXWINDOW today). Results 3a: native javac 14.4 s (11.8x), rewrite 6.5 s (5.4x). |  |  |  |  |
+| `platform-wx-single-view` | One writable executable view |  |  | Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch; estimated 2.5 to 3 times Linux for javac in the rewrite modes and 4.6 to 8 times in native. | ADR 0031, accepted by the owner on 2026-11-30. Risks: Defender with executable views of the memory file; native may still need %fs repairs without flips. |  |  |  |  |
+| `platform-tripwire-in-releases` | Raw-syscall tripwire in releases |  |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Owner, 2026-11-30. Measure its cost on appspeed and report it. |  |  |  |  |
 
 ### Folded items per node
 

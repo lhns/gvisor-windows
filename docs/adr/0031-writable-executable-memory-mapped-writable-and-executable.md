@@ -1,6 +1,6 @@
 # 0031. Writable and executable memory is mapped writable and executable
 
-- Status: Proposed (for the owner's decision; nothing is built)
+- Status: Accepted (owner, 2026-11-30: first the 64 KiB window as an interim step, then this)
 - Date: 2026-11-30
 - Would supersede: in ADR 0030, "the window still flips between the shared memory (read-write) and the private copy (read-execute) on write and fetch faults"
 

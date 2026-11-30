@@ -3402,7 +3402,7 @@
   title: Java within ten times Linux
   track: platform
   kind: experiment
-  state: next
+  state: blocked
   outcome: unrated
   evidence:
   - docs/results/3a-java-speed-diagnosis.md
@@ -3415,6 +3415,7 @@
   depends_on:
   - ops-stage2-thresholds
   - platform-jvm-stack-walk-crash
+  - platform-wx-single-view
   replaced_by: []
   lane: windows-ci
   start: '2026-11-30'
@@ -3445,3 +3446,83 @@
   overview: false
   plain: 'fxsave starts postgres as fast as rewrite. A bug could end the watch of the host folder when a Sentry thread exited, making starts take 13 to 24 s until a restart; it is fixed. Steady starts are within 3 times Linux gVisor, but the first runs after an image pull are not.'
   notes: 'Fixed on branch pg-start: watch reads come from one locked thread (TestWatchOutlivesCallerThread fails on the old code). Medians of 14: native 2.33x, rewrite 2.85x, rewrite-fxsave 2.80x of runsc (CPU loop 1.24 to 1.53x slower on Windows). The link from the bug to the slow engines is inferred (same signature: about 57 host opens per stat); no engine reported an ended watch. Open: platform-pg-first-run-after-pull.'
+- id: platform-java-fix-decided
+  title: Java fix and tripwire decided
+  track: platform
+  kind: owner-decision
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3a-java-speed-diagnosis.md
+  - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-thresholds
+  replaced_by: []
+  lane: owner
+  start: '2026-11-30'
+  end: '2026-11-30'
+  folded: []
+  overview: false
+  plain: 'The owner chose: first a 64 KiB copy window for writable and executable memory, then ADR 0031 (one writable and executable view, no flips); the raw-syscall tripwire is turned on in releases; and data must survive both a container and an engine restart.'
+  notes: 'Window and ADR 0031 measured or estimated in results 3a. The tripwire cost in releases is to be measured and reported.'
+- id: platform-wx-window-64k
+  title: Smaller copy window for JIT code
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-java-fix-decided
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Copy 64 KiB instead of 1 MiB when writable and executable memory is run, so the copy rarely holds the code being written; measured to bring the rewrite modes under 10 times Linux for Java.'
+  notes: 'One constant (WINSTUB_WXWINDOW today). Results 3a: native javac 14.4 s (11.8x), rewrite 6.5 s (5.4x).'
+- id: platform-wx-single-view
+  title: One writable executable view
+  track: platform
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-wx-window-64k
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch; estimated 2.5 to 3 times Linux for javac in the rewrite modes and 4.6 to 8 times in native.'
+  notes: 'ADR 0031, accepted by the owner on 2026-11-30. Risks: Defender with executable views of the memory file; native may still need %fs repairs without flips.'
+- id: platform-tripwire-in-releases
+  title: Raw-syscall tripwire in releases
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/adr/0030-writable-executable-memory-runs-unpatched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-java-fix-decided
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run.'
+  notes: 'Owner, 2026-11-30. Measure its cost on appspeed and report it.'
