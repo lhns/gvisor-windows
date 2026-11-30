@@ -2,7 +2,8 @@
 # 1. Engine in runsc.exe (as apps-run.ps1), pull postgres:16, then -Runs x pgstart.sh, each in a fresh container.
 # 2. -Sets x (Windows flush set, container pg_test_fsync, Windows flush set), so both sides see the same disk moment.
 #    A flush set: -Warm discarded then 200 x (write 8 KiB at offset 0 of a 16 MiB file, FileStream.Flush($true)), each
-#    op timed; prints the mean and the median, p90 and max of the op times.
+#    op timed; prints the mean and the median, p90 and max of the op times. Then one set that also sets the write time
+#    before each flush, as the Sentry does on every write to a cache=watched mount (winhost noteOwnWrite).
 # Then 3 x cpu.sh (the CPU loop of results 2y).
 # 3. -ProfRuns > 0: the engine restarts (image stays on disk, in-memory caches go) with GVISOR_PROFSTATS=1 and
 #    RUNSC_CPUPROFILE, runs pgstart.sh that often, stops; the counters land in the engine's .err log.
@@ -32,18 +33,18 @@ function Run-App($sc, [switch]$Wall, $image = $img) {
   if ($Wall) { Add "${sc}_wall" ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds) }
   foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$sc] $l" } }
 }
-function Win-Flush {
-  $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192
+function Win-Flush([switch]$Mtime) {
+  $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192; $k = if ($Mtime) { 'win_flushmt' } else { 'win_flush' }
   $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'None', 8192); $fs.SetLength(16MB); $fs.Flush($true)
   $ms = New-Object double[] 200; $sw = [Diagnostics.Stopwatch]::new()
   for ($n = -$Warm; $n -lt 200; $n++) {
-    $sw.Restart(); $fs.Position = 0; $fs.Write($buf, 0, 8192); $fs.Flush($true); $sw.Stop()
+    $sw.Restart(); $fs.Position = 0; $fs.Write($buf, 0, 8192); if ($Mtime) { $fs.Flush(); [IO.File]::SetLastWriteTimeUtc($fs.SafeFileHandle, [DateTime]::UtcNow) }; $fs.Flush($true); $sw.Stop()
     if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }
   }
   $fs.Dispose(); Remove-Item $p -Force
   $s = $ms | Sort-Object
-  Add 'win_flush_ms' ('{0:N3}' -f (($ms | Measure-Object -Sum).Sum / 200))
-  Add 'win_flush_p50' ('{0:N3}' -f $s[99]); Add 'win_flush_p90' ('{0:N3}' -f $s[179]); Add 'win_flush_max' ('{0:N3}' -f $s[199])
+  Add "${k}_ms" ('{0:N3}' -f (($ms | Measure-Object -Sum).Sum / 200))
+  Add "${k}_p50" ('{0:N3}' -f $s[99]); Add "${k}_p90" ('{0:N3}' -f $s[179]); Add "${k}_max" ('{0:N3}' -f $s[199])
 }
 
 try { Engine start } catch { Write-Host "engine start failed: $_"; exit 1 }
@@ -57,7 +58,7 @@ At 'runs'
 for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall }
 Flush-All
 for ($i = 1; $i -le $Sets; $i++) {
-  At "set$i"; Win-Flush; Run-App fsync; Win-Flush
+  At "set$i"; Win-Flush; Run-App fsync; Win-Flush; Win-Flush -Mtime
 }
 At 'cpu'; for ($i = 1; $i -le 3; $i++) { Run-App cpu -image $py }
 Flush-All
