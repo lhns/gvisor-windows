@@ -1,13 +1,14 @@
 # Windows half of the Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md), as the standard CI user: each step
 # of step.sh in its own `runsc.exe run` on the javaprof erofs root, with GVISOR_PROFSTATS=1, so every JVM run gets its
-# own counters (debug events by kind, W^X copies, MapFile, syscalls). Writes <Out>\<mode>\<step>.{out,err} and appends
-# "JP <mode> <name:variant> <ms>" lines to <Out>\jp-windows.txt.
+# own counters (debug events by kind, W^X copies, MapFile, syscalls). A step is name:variant[:flags] with flags
+# joined by '+': warm (see step.sh), noprof (a control run without GVISOR_PROFSTATS). Writes
+# <Out>\<mode>\<step>.{out,err} and appends "JP <mode> <step> <ms>" lines to <Out>\jp-windows.txt.
+# $env:JAVAPROF_EXTRA: comma list of K=V set for runsc.exe (diagnostic WINSTUB_ variables).
 param([Parameter(Mandatory)][string]$Runsc, [Parameter(Mandatory)][string]$Image, [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$Modes, [Parameter(Mandatory)][string]$Steps,
-  [string]$Extra = '', [string]$CpuProfile = 'javac:base')
+  [string]$CpuProfile = 'javac:base:warm')
 $ErrorActionPreference = 'Continue'
-foreach ($kv in ($Extra -split ',' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v }
-$env:GVISOR_PROFSTATS = '1'
+foreach ($kv in ("$env:JAVAPROF_EXTRA" -split ',' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $mounts = @(
   @{ destination = '/proc'; type = 'proc'; source = 'proc' },
   @{ destination = '/dev'; type = 'tmpfs'; source = 'tmpfs'; options = @('nosuid', 'mode=755', 'size=65536k') },
@@ -21,18 +22,22 @@ $devices = @(
   @{ path = '/dev/random'; type = 'c'; major = 1; minor = 8; fileMode = 438; uid = 0; gid = 0 },
   @{ path = '/dev/urandom'; type = 'c'; major = 1; minor = 9; fileMode = 438; uid = 0; gid = 0 })
 $n = 0
-foreach ($mode in ($Modes -split ',')) {
+foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
   Remove-Item Env:WINSTUB_FPMODE -ErrorAction SilentlyContinue
   $env:WINSTUB_FSMODE = if ($mode -eq 'native') { 'native' } else { 'rewrite' }
   if ($mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
   $od = New-Item -ItemType Directory -Force (Join-Path $Out $mode)
   foreach ($s in ($Steps -split ',')) {
-    $name, $variant = $s -split ':', 2
+    $name, $variant, $flags = $s -split ':', 3
+    if (-not $variant) { $variant = 'base' }
+    $fl = "$flags" -split '\+'
+    if ($fl -contains 'noprof') { Remove-Item Env:GVISOR_PROFSTATS -ErrorAction SilentlyContinue } else { $env:GVISOR_PROFSTATS = '1' }
+    $warm = if ($fl -contains 'warm') { 'warm' } else { '' }
     $n++
     $bundle = New-Item -ItemType Directory -Force (Join-Path $Work "b$n")
     $spec = [ordered]@{
       ociVersion = '1.0.2'
-      process    = [ordered]@{ terminal = $false; user = @{ uid = 0; gid = 0 }; args = @('sh', '/jp/step.sh', $name, $variant)
+      process    = [ordered]@{ terminal = $false; user = @{ uid = 0; gid = 0 }; args = @('sh', '/jp/step.sh', $name, $variant, $warm)
         env = @('PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root', 'JAVA_HOME=/opt/java/openjdk', 'LANG=en_US.UTF-8'); cwd = '/' }
       root       = @{ path = $Image; readonly = $false }
       hostname   = 'javaprof'
@@ -41,7 +46,7 @@ foreach ($mode in ($Modes -split ',')) {
       annotations = @{ 'dev.gvisor.windows.rootfs-options' = 'file-mode=0755,dir-mode=0755' }
     }
     $spec | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $bundle 'config.json') -Encoding ascii
-    $tag = "$name-$variant"
+    $tag = ('{0:D2}-' -f $n) + ($s -replace '[:+]', '-')
     if ($s -eq $CpuProfile) { $env:RUNSC_CPUPROFILE = Join-Path $od "$tag.pprof" } else { Remove-Item Env:RUNSC_CPUPROFILE -ErrorAction SilentlyContinue }
     $t = Get-Date
     $p = Start-Process -FilePath $Runsc -ArgumentList @('--network=windows-nat', '--overlay2=root:memory', 'run', '-bundle', $bundle.FullName, "jp$n") -PassThru -NoNewWindow `

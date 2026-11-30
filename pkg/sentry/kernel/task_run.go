@@ -28,6 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // A taskRunState is a reified state in the task state machine. See README.md
@@ -326,7 +327,18 @@ func (app *runApp) execute(t *Task) taskRunState {
 
 			region := trace.StartRegion(t.traceContext, faultRegion)
 			addr := hostarch.Addr(info.Addr())
+			var profF int64
+			if ProfStats {
+				profF = profNow()
+			}
 			err := t.MemoryManager().HandleUserFault(t, addr, at, hostarch.Addr(t.Arch().Stack()))
+			if ProfStats {
+				k := "sentry fault: handled, "
+				if err != nil {
+					k = "sentry fault: not handled (signal), "
+				}
+				profkeys.Count(k+at.String(), profNow()-profF)
+			}
 			region.End()
 			if err == nil {
 				// The fault was handled appropriately.

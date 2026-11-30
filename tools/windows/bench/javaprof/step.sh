@@ -1,8 +1,10 @@
 #!/bin/sh
 # One timed JVM step for the Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md), inside the javaprof image.
-# usage: step.sh NAME [VARIANT]; VARIANT sets JVM flags through JAVA_TOOL_OPTIONS (jshell's second JVM gets them too).
+# usage: step.sh NAME [VARIANT [warm]]; VARIANT sets JVM flags through JAVA_TOOL_OPTIONS (jshell's second JVM gets them
+# too); warm runs an untimed java -version first, so the Sentry's text cache holds libjvm.so as in a long-lived engine.
 # Prints "RESULT NAME-VARIANT <ms>" or "RESULT NAME-VARIANT fail rc=<rc> <ms>".
-n=$1 v=${2:-base}
+n=$1 v=${2:-base} w=${3:-}
+[ "$w" = warm ] && java -version >/dev/null 2>&1
 case $v in
   base) f= ;;
   xint) f=-Xint ;;
