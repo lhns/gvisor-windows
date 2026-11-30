@@ -8,6 +8,8 @@ import importlib.util
 import os
 import sys
 
+sys.dont_write_bytecode = True  # importing apps-table.py would leave a __pycache__ in the tree
+
 # The thresholds, fixed by the owner on 2026-11-30 (docs/results/2y-stage2-first.md, last section). Judged on the raw
 # factor, except postgres time-to-ready: owner decision of 2026-12-01 (docs/results/3d-stage2-verdict.md), both rows
 # gated on the CPU-corrected factor (raw divided by the CPU-loop ratio), raw printed beside it.
