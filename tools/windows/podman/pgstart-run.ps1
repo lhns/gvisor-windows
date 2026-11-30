@@ -7,7 +7,8 @@
 # Then 3 x cpu.sh (the CPU loop of results 2y).
 # 3. -ProfRuns > 0: the engine restarts (image stays on disk, in-memory caches go) with GVISOR_PROFSTATS=1 and
 #    RUNSC_CPUPROFILE, runs pgstart.sh that often, stops; the counters land in the engine's .err log.
-# 4. The engine restarts once more with GVISOR_PROFSTATS=1 for synctrace.sh (1000 x write + fdatasync, then fsync).
+# 4. The engine restarts once more with GVISOR_PROFSTATS=1 for synctrace.sh (1000 x write + fdatasync in place, the same
+#    with fsync, 1000 appends + fdatasync).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 3)
@@ -47,9 +48,10 @@ public static class PgFlush {
 # One flush set, $How: '' FlushFileBuffers; 'mt' also sets the write time before each flush, as the Sentry does on
 # every write to a cache=watched mount (winhost noteOwnWrite); 'ds' / 'mtds' the same with the data-sync flush;
 # 'oc' / 'ocmt' open and close a handle for the write and another for the flush, as winhost WriteAt and Sync do.
+# 'ap' appends to a new file instead (each flush also commits a size change). All others write in place at offset 0.
 function Win-Flush($How = '') {
   $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192; $k = "win_flush$How"
-  $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'ReadWrite', 8192); $fs.SetLength(16MB); $fs.Flush($true)
+  $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'ReadWrite', 8192); $ap = $How -eq 'ap'; if (-not $ap) { $fs.SetLength(16MB) }; $fs.Flush($true)
   $ms = New-Object double[] 200; $sw = [Diagnostics.Stopwatch]::new(); $mt = $How -like '*mt*'; $ds = $How -like '*ds'; $oc = $How -like 'oc*'; $st = 0
   for ($n = -$Warm; $n -lt 200; $n++) {
     $sw.Restart()
@@ -59,7 +61,7 @@ function Win-Flush($How = '') {
       $w = [IO.FileStream]::new($p, 'Open', 'ReadWrite', 'ReadWrite', 1); $w.Flush($true); $w.Dispose()
       $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }; continue
     }
-    $fs.Position = 0; $fs.Write($buf, 0, 8192); $fs.Flush()
+    if (-not $ap) { $fs.Position = 0 }; $fs.Write($buf, 0, 8192); $fs.Flush()
     if ($mt) { [IO.File]::SetLastWriteTimeUtc($fs.SafeFileHandle, [DateTime]::UtcNow) }
     if ($ds) { $r = [PgFlush]::DataSync($fs.SafeFileHandle); if ($r -ne 0) { $st = $r } } else { $fs.Flush($true) }
     $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }
@@ -82,7 +84,7 @@ At 'runs'
 for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall }
 Flush-All
 for ($i = 1; $i -le $Sets; $i++) {
-  At "set$i"; Win-Flush; Run-App fsync; Win-Flush; foreach ($h in "mt", "ds", "mtds", "oc", "ocmt") { Win-Flush $h }
+  At "set$i"; Win-Flush; Run-App fsync; Win-Flush; foreach ($h in "mt", "ds", "mtds", "oc", "ocmt", "ap") { Win-Flush $h }
 }
 At 'cpu'; for ($i = 1; $i -le 3; $i++) { Run-App cpu -image $py }
 Flush-All
