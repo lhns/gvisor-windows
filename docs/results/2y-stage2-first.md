@@ -122,3 +122,16 @@ Windows value against Linux runsc (systrap), both in this run. "norm" divides th
 | postgres container start to pg_isready (host wall) | 1.9x (norm 3.5x) | 2.3x (norm 3.7x) | 4.3x (norm 7.0x) | owner to set | to set |
 
 Also measured, no threshold given: TPC-B with the commit sync is 22 to 23% of runsc (pg_test_fsync 3%); jshell 99x, 55x, 49x (no "Failed remote launch" in any run); the 30 s GC run 1.1 to 1.2x; node start 2.3 to 3.9x; python start 1.2 to 2.2x.
+
+## Thresholds, fixed by the owner (2026-11-30)
+
+Judged on the raw factor against Linux runsc on the same run; the norm figure stays printed beside it.
+
+| measure | fixed threshold | now |
+|---|---|---|
+| pgbench -S and synchronous_commit=off | native >= 50 %, rewrite modes >= 33 % of Linux runsc | met in all three |
+| one container fsync | <= 2x a Windows flush on the same disk (CI and dev VM) | met at the median in CI; re-measure with the corrected flush path (below) and on the dev VM |
+| java -version, javac, jshell, test program | <= 10x Linux runsc, every mode | not met (10.9x to 114x; jshell 49x to 99x); needs a new mechanism, so numbers and an ADR draft come first |
+| postgres container start to pg_isready | <= 3x Linux runsc | met in native (1.9x) and rewrite (2.3x); not met in rewrite-fxsave (4.3x) |
+
+The Windows flush in this run wrote `storage<form feed>lush-test.tmp` in the engine's work folder instead of `storage\flush-test.tmp` (a form feed byte had replaced `\f` in `apps-run.ps1`, fixed in 65428573b). It is the same disk, so the numbers stand, but the next run measures the intended folder.
