@@ -59,11 +59,11 @@ flowchart TB
     platform_stub_blocked_by_defender>"⚠ Defender blocks the<br/>stub process"]
     platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
+    platform_java_within_10x[/"○ Java within ten<br/>times Linux"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_rx_anon_data_patched>"⚠ Data in mprotected<br/>anonymous code patched"]
-    platform_java_within_10x[/"○ Java within ten<br/>times Linux"/]
     platform_fxsave_postgres_start>"⚠ Slow postgres start<br/>with fxsave"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
@@ -121,14 +121,12 @@ flowchart TB
     platform_windows_fs_no_window_sites ~~~ platform_scan_patches_elf_data
     platform_stub_blocked_by_defender ~~~ platform_scan_patches_elf_data
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
-    platform_scan_patches_elf_data ~~~ platform_64k_mapping_conflicts
-    platform_scan_patches_elf_data ~~~ platform_hardware_acceleration
-    platform_jvm_stack_walk_crash ~~~ platform_binary_translation_fallback
+    platform_jvm_stack_walk_crash ~~~ platform_java_within_10x
+    platform_jvm_stack_walk_crash ~~~ platform_64k_mapping_conflicts
+    platform_jvm_stack_walk_crash ~~~ platform_hardware_acceleration
+    platform_java_within_10x ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
-    platform_hardware_acceleration ~~~ platform_java_within_10x
-    platform_binary_translation_fallback ~~~ platform_fxsave_postgres_start
-    platform_rx_anon_data_patched ~~~ platform_fxsave_postgres_start
-    platform_java_within_10x ~~~ platform_fxsave_postgres_start
+    platform_hardware_acceleration ~~~ platform_fxsave_postgres_start
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -153,10 +151,11 @@ flowchart TB
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
+    platform_jvm_stack_walk_crash --> platform_java_within_10x
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 64,65 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 62,63 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -177,8 +176,8 @@ flowchart TB
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
     class platform_stub_blocked_by_defender,platform_rx_anon_data_patched,platform_fxsave_postgres_start finding
-    class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_java_within_10x next
+    class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -241,7 +240,7 @@ flowchart TB
 | `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 |  |  |  |  | docs/results/2w-java-dynstr-patching.md; docs/adr/0029-elf-data-in-text-is-not-patched.md; https://github.com/lhns/gvisor-windows/actions/runs/46252280769 |
 | `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | defect | windows-ci | done | unrated | 2026-11-29 | 2026-11-29 | platform-scan-patches-elf-data |  |  |  | docs/results/2x-jvm-crash.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46266362857; https://github.com/lhns/gvisor-windows/actions/runs/46271736703 |
 | `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched | defect | windows-ci | next | unrated |  |  | platform-jvm-stack-walk-crash |  |  |  | docs/results/2x-jvm-crash.md; https://github.com/lhns/gvisor-windows/actions/runs/46271874237 |
-| `platform-java-within-10x` | Java within ten times Linux | experiment | windows-ci | next | unrated |  |  | ops-stage2-thresholds |  |  |  |  |
+| `platform-java-within-10x` | Java within ten times Linux | experiment | windows-ci | next | unrated | 2026-11-30 |  | ops-stage2-thresholds, platform-jvm-stack-walk-crash |  |  |  | docs/results/3a-java-speed-diagnosis.md; docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; https://github.com/lhns/gvisor-windows/actions/runs/46409111964; https://github.com/lhns/gvisor-windows/actions/runs/46416871236; https://github.com/lhns/gvisor-windows/actions/runs/46421655210 |
 | `platform-fxsave-postgres-start` | Slow postgres start with fxsave | defect | windows-ci | next | unrated |  |  | ops-stage2-thresholds |  |  |  |  |
 
 ### Details per node
@@ -302,7 +301,7 @@ flowchart TB
 | `platform-scan-patches-elf-data` | The text scan patches data in ELF code segments | winstub patched data in executable ELF segments as code in every mode, which broke Java in the rewrite modes; the platform now gets the file's data ranges (ADR 0029), data stays unpatched in all three modes, and Java gets past libjli.so but the JVM still crashes walking stacks. |  | Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode. | Fixed on branch scan-elf-data: mm reads the data ranges from the ELF headers at mmap (section headers, else the dynamic table) and winstub leaves them unpatched (ADR 0029). Guest nosep_data failed in all three legs before the fix and passes after; Java's libjli.so error was in rewrite modes only. Java still crashes in the JVM (platform-jvm-stack-walk-crash). Open: without section headers .rodata and .eh_frame are still scanned; mprotect to exec gets no ranges. |  |  |  |  |
 | `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | winstub patched data next to the code in HotSpot's writable and executable code cache, so the JVM crashed walking stacks; that memory now runs unpatched (ADR 0030), and Java gives the Linux output in native, rewrite and rewrite-fxsave. |  | The JVM keeps data next to its compiled code in memory that is writable and executable; the platform patched that data as code, so Java crashed. That memory now runs unpatched and Java gives the same output as on Linux in every mode. | Fixed on branch jvm-crash (ADR 0030): W^X copies are unpatched, %fs there runs through the debugger on its fault. Without patching (run 46266362857) every Java step passed in all three modes; with it every mode crashed (frame::sender, C1 code). Guest jitdata failed in all legs before and passes after (46271591727, 46271874237); the podman-windows Java check is required with java=true and matches the java-linux job. Not supported: raw syscalls in RWX code. Open: the W^X flip cost (Stage 2 baseline in 2x), mprotect-to-R-X data (platform-rx-anon-data-patched). |  |  |  |  |
 | `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched |  |  | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. | Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR. |  |  |  |  |
-| `platform-java-within-10x` | Java within ten times Linux |  |  | Java startup, javac, jshell and a threaded program take 10 to 114 times as long as under gVisor on Linux; the limit is 10 times. Find where the time goes and bring a design (ADR draft) before building it. | Numbers in results 2y. Likely cost: memory pages switching between writable and executable for the JIT (results 2x). |  |  |  |  |
+| `platform-java-within-10x` | Java within ten times Linux |  |  | java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take up to 108 times; almost all of it is the JIT's code memory flipping between writable and executable, and in native mode repairing a register Windows drops. | Diagnosis in results 3a (runs 46409111964, 46416871236): W^X flips are 70 to 90 % of every JVM run; the 1 MiB copy window shares executed and written code, so a 64 KiB window cuts native javac from 95.8 to 14.4 s and rewrite from 31.4 to 6.5 s (measured, env WINSTUB_WXWINDOW). Native mode also repairs dropped %fs bases (0.66 per flip plus about 42,000 per javac from descheduling). Proposed ADR 0031: map RWX memory writable and executable (no flips), estimated 2.4 to 3.1x for javac, threads and jshell in the rewrite modes and 3.3 to 10x in native (depends on whether the repairs not caused by flips stay; if they do, native needs a second change). Interim candidate, measured, not built: a 64 KiB window (meets 10x in the rewrite modes, not native javac and jshell; warm java -version 2.2 to 2.8x in all modes, run 46421655210). Waits for the owner; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes. |  |  |  |  |
 | `platform-fxsave-postgres-start` | Slow postgres start with fxsave |  |  | In rewrite-fxsave mode postgres takes 4.3 times as long as under gVisor on Linux to accept connections (limit 3 times); the other modes take 1.9 and 2.3 times. | Results 2y: 9.98, 10.65, 5.40 s against 4.5 to 5.5 s in the other modes; the first two runs were slow, not explained. |  |  |  |  |
 
 ### Folded items per node

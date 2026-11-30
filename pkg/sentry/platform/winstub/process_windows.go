@@ -30,6 +30,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/pe"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 )
@@ -501,6 +502,11 @@ func (as *addressSpace) debugLoop() {
 			return
 		}
 		as.nEvents.Add(1)
+		var tEv int64
+		if profkeys.On {
+			tEv = qpc()
+			as.evClass = fmt.Sprintf("debug event %d", ev.code())
+		}
 		status := uint32(dbgContinue)
 		exited := false
 		as.lastEvent.Store(fmt.Sprintf("handling event %d tid %d code %#x", ev.code(), ev.tid(), ev.u32(16)))
@@ -529,6 +535,9 @@ func (as *addressSpace) debugLoop() {
 			exited = true
 		}
 		cr, _, ce := pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), uintptr(status))
+		if profkeys.On {
+			profkeys.Count("winstub event: "+as.evClass, qpc()-tEv)
+		}
 		as.lastEvent.Store(fmt.Sprintf("continued event %d tid %d code %#x (status %#x, ContinueDebugEvent ok=%v err=%v)", ev.code(), ev.tid(), ev.u32(16), status, cr != 0, ce))
 		if cr != 0 {
 			fails = 0
@@ -568,6 +577,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	as.tmu.Lock()
 	t := as.byTid[ev.tid()]
 	as.tmu.Unlock()
+	as.setClass("exception %#x", code)
 	if t == nil || t.idx == 0 {
 		if code == excBreakpoint && !*seenBP {
 			*seenBP = true // the loader breakpoint
@@ -595,10 +605,12 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	t.mu.Unlock()
 	// A stale event for a thread that was moved away meanwhile.
 	if !ctx.get(t.hThread, ctxControlInt) {
+		as.setClass("stale (thread moved)")
 		return dbgContinue
 	}
 	rip := *ctx.u64(ctxRipOff)
 	if parked {
+		as.setClass("while parked")
 		// An interrupt captured the thread (saved its registers and redirected
 		// it) while this event was pending. The event may resume the thread with
 		// the context it had when it faulted, undoing the redirect: if the thread
@@ -611,6 +623,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		return dbgContinue
 	}
 	if rip != excAddr && code != excBreakpoint && code != excSingleStep {
+		as.setClass("stale (rip moved)")
 		return dbgContinue
 	}
 
@@ -619,17 +632,34 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		kind, addr := ev.u64(48), ev.u64(56)
 		switch {
 		case kind == 1 && as.wxWrite(addr):
+			as.setClass("av: wx write, back to shared")
 			return dbgContinue
 		case kind == 8 && as.wxExec(addr):
+			as.setClass("av: wx fetch, copy made")
 			return dbgContinue
 		}
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
 			if as.repairFS(t, ctx, rip, addr) {
+				as.setClass("av: %%fs base repaired (native)")
 				return dbgContinue
 			}
 		}
 		if as.p.fsRewrite && as.fsFault(t, ctx, rip) {
+			as.setClass("av: %%fs in wx memory run by the debugger")
 			return dbgContinue
+		}
+		if profkeys.On {
+			as.mu.Lock()
+			v := as.findView(addr)
+			as.mu.Unlock()
+			switch {
+			case v != nil && v.wx:
+				as.setClass("av: to the Sentry, kind %d on a wx view (copy %v)", kind, v.wxPriv)
+			case v != nil:
+				as.setClass("av: to the Sentry, kind %d on a mapped view (prot %d)", kind, v.prot)
+			default:
+				as.setClass("av: to the Sentry, kind %d, not mapped", kind)
+			}
 		}
 		if as.p.fsRewrite {
 			// The %fs base is always zero in this mode: an %fs instruction that runs
@@ -664,10 +694,13 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		}
 		if isUD2 && as.isUD2Site(rip) {
 			// A rewritten syscall that could not be patched: make it a request.
+			as.setClass("ud2: syscall site")
 			as.parkAs(t, ctx, request{kind: reqSyscall}, rip+2)
 		} else if orig := as.fsUD2At(rip); isUD2 && orig != nil && as.fsRunInline(t, ctx, rip, orig) {
 			// An %fs instruction that could not be patched runs in a veneer of the thread's own.
+			as.setClass("ud2: %%fs site")
 		} else {
+			as.setClass("illegal instruction: to the Sentry")
 			if debugEnabled {
 				bb, _ := as.readStub(rip-8, 24)
 				debugf("illegal instruction at %#x (thread %d): % x", rip, t.idx, bb)
@@ -676,22 +709,35 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		}
 	case excBreakpoint:
 		if as.fsSplitRun(t, ctx, excAddr) || as.windowResume(t, ctx, excAddr) {
+			as.setClass("int3: split %%fs or window resume")
 			break
 		}
+		as.setClass("int3: to the Sentry")
 		as.park(t, ctx, request{kind: reqFault, sig: 5, code: 128, addr: rip})
 	case excSingleStep:
+		as.setClass("single step")
 		as.park(t, ctx, request{kind: reqFault, sig: 5, code: 2, addr: rip})
 	case excIntDivide, excIntOverflow:
+		as.setClass("divide: to the Sentry")
 		as.park(t, ctx, request{kind: reqFault, sig: 8, code: 1, addr: rip})
 	case excPrivileged, excStackOverflow, excGuardPage, excInPageError:
+		as.setClass("exception %#x: to the Sentry", code)
 		as.park(t, ctx, request{kind: reqFault, sig: 11, code: 1, addr: ev.u64(56)})
 	case excDatatypeMisalgn:
 		as.park(t, ctx, request{kind: reqFault, sig: 7, code: 1, addr: rip})
 	default:
+		as.setClass("exception %#x: to the Sentry", code)
 		debugf("unexpected exception %#x at %#x", code, rip)
 		as.park(t, ctx, request{kind: reqFault, sig: 11, code: 1, addr: rip})
 	}
 	return dbgContinue
+}
+
+// setClass names the debug event being handled, for its GVISOR_PROFSTATS key.
+func (as *addressSpace) setClass(format string, a ...any) {
+	if profkeys.On {
+		as.evClass = fmt.Sprintf(format, a...)
+	}
 }
 
 // tripped reports a thread that the instrumentation callback caught returning from

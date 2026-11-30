@@ -3,7 +3,11 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, startup and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, startup, javaprof and release-runsc only when named', default: ''}
+      javaprof_steps: {description: 'javaprof: comma list of step:variant of tools/windows/bench/javaprof/step.sh', default: 'version:base,version:base:warm,javac:base:warm,javac:base:warm+noprof,run:base:warm,threads:base:warm,jshell:base:warm,javacheck:base:warm,javac:xint:warm,javac:c1:warm,javac:nocccp:warm,javac:xshareoff:warm,javac:cc32m:warm,javac:cpu1:warm,javac:serial:warm,jshell:cpu1:warm'}
+      javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
+      javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
+      javaprof_extra: {description: 'javaprof: comma list of K=V environment for runsc.exe (diagnostic WINSTUB_ variables)', default: 'none=1'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -656,6 +660,73 @@ jobs:
       - run: python3 tools/windows/bench/apps-table.py dl | tee table.md
       - uses: actions/upload-artifact@v4
         with: {name: results-apps-table, path: table.md}
+  # Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md): each JVM step alone in runsc.exe with GVISOR_PROFSTATS,
+  # per mode, and the same steps under runc and upstream runsc (systrap) on Linux.
+  javaprof-image:
+    if: contains(format(',{0},', inputs.jobs), ',javaprof,') && contains(inputs.javaprof_sides, 'windows')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/windows/bench/javaprof/build.sh out
+      - uses: actions/upload-artifact@v4
+        with: {name: tmp-javaprof-image, path: out/javaprof.erofs, compression-level: 1, retention-days: 1}
+  javaprof-linux:
+    if: contains(format(',{0},', inputs.jobs), ',javaprof,') && contains(inputs.javaprof_sides, 'linux')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Image and this branch's runsc
+        run: |
+          bash tools/windows/bench/javaprof/build.sh out
+          lscpu | grep -E 'Model name|^CPU\(s\)' | sed 's/  */ /g' | tee out/cpu-linux.txt
+          for i in 1 2 3; do BUILD_RUNSC=1 PODMAN_IMAGE=mirror.gcr.io/library/alpine:3.20 RESULTS_DIR=out test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
+      - name: Steps under runc and runsc
+        run: bash tools/windows/bench/javaprof/linux.sh out/jp-linux.txt $(echo '${{ inputs.javaprof_steps }}' | tr ',' ' ' | xargs -n1 | grep -v noprof | sort -u)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-javaprof-linux, path: 'out/*.txt'}
+  javaprof-windows:
+    needs: javaprof-image
+    if: contains(format(',{0},', inputs.jobs), ',javaprof,') && contains(inputs.javaprof_sides, 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - uses: actions/download-artifact@v4
+        with: {name: tmp-javaprof-image, path: 'C:\ci\img'}
+      - name: Steps per mode (standard user)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\std, C:\ci\out | Out-Null
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Tee-Object C:\ci\out\cpu-windows.txt
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+            -Arguments '-NoProfile','-File',"$PWD\tools\windows\bench\javaprof\javaprof.ps1",'-Runsc','C:\ci\bin\runsc.exe','-Image','C:\ci\img\javaprof.erofs','-Work','C:\ci\std','-Out','C:\ci\out','-Modes','${{ inputs.javaprof_modes }}','-Steps','${{ inputs.javaprof_steps }}' `
+            -Environment @{ JAVAPROF_EXTRA = '${{ inputs.javaprof_extra }}' } `
+            -GrantPath C:\ci\bin,C:\ci\img,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 19000
+      - name: Counters and profiles
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          foreach ($f in Get-ChildItem C:\ci\out -Recurse -Filter *.err) {
+            "===== $($f.Directory.Name)/$($f.BaseName)"
+            Get-Content $f.FullName | Select-String -Pattern '^PROFSTATS (key winstub (event|wx|MapFile|Unmap)|syscalls:|switch|mprotect|mmap|munmap|futex|sched_yield|madvise)' | ForEach-Object { $_.Line }
+          }
+          foreach ($p in Get-ChildItem C:\ci\out -Recurse -Filter *.pprof) {
+            "===== pprof $($p.FullName)"
+            go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50
+            go tool pprof -top -cum -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-javaprof-windows, path: 'C:\ci\out'}
   # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
   release-runsc:
     if: contains(format(',{0},', inputs.jobs), ',release-runsc,')
