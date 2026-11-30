@@ -1,8 +1,8 @@
 # 3b: Stage 2, postgres start and the durable-write ratio rechecked
 
-Verdict: the slow postgres starts came from a host-folder watch bug, not fxsave; with it fixed, rewrite-fxsave starts in 2.80x Linux runsc (median of 14), and one container fdatasync or fsync costs 1.10x or 1.03x a Windows flush.
+Verdict: fxsave is no slower than rewrite; a host-folder watch bug behind 13 to 24 s starts is fixed, leaving rewrite-fxsave at 2.80x Linux runsc (median of 14), but the first runs after a pull still miss 3x; one container fsync costs 1.03x to 1.22x a Windows flush.
 
-Nodes: `platform-fxsave-postgres-start`, note on `ops-stage2-thresholds`. Branch `pg-start`.
+Nodes: `platform-fxsave-postgres-start`, `platform-pg-first-run-after-pull`, note on `ops-stage2-thresholds`. Branch `pg-start`.
 
 ## Method
 
@@ -63,13 +63,22 @@ About 57 host opens per stat is the gofer revalidating every path component in e
 
 The new test `TestWatchOutlivesCallerThread` calls Watch from a goroutine that exits while locked to its thread. On the old code it fails every time, with "read: The I/O operation has been aborted because of either a thread exit or an application request". With the fix it passes.
 
+The link from this test to the engine is inferred, not observed. The slow state's signature is exactly what an ended watch causes, but no engine reported an ended watch: the counters that would show it came in run 46421433669, which happened to have no slow state in its 42 runs. So the 84 clean runs after the fix fit the explanation without proving it.
+
+One other slow run had a different signature. In 46411673643, the native profiled session ran 20.80 s and then 6.13 s onward. In that run `FlushFileBuffers` took 7.4 ms per call instead of about 1 ms and file creates took 5 ms each, with no extra opens by ID. That was a slow-disk episode that recovered by itself, not the revalidating state.
+
 The fix is in `winhost/watch_windows.go`: every read is now issued from one goroutine that holds its thread for the life of the watch. `WatchStats` counts overflows and ends, and memdump prints them. After the fix, the 84 Windows runs show no slow state and 0 ended watches.
 
 ### What is left: the first runs after a pull
 
 The first one or two runs of a fresh engine take 9.5 to 12.8 s in every mode, native included, against about 8 s after that. On the same engine after a restart, the first run is only about 1 s slower. Some of the cost is first-exec patching: in the profiled sessions of 46411673643, "patched, first time" took 3.3 s in run 1 against 0.8 s in run 4. The rest comes with freshly pulled files and was not traced further.
 
-The first three runs of each round have a median of 10.75 s, which is 3.67x runsc. So a method that takes three runs in a fresh engine, as 2y did, can still miss 3x. 2y's rewrite-fxsave figures (9.98, 10.65, then 5.40 s) look like this first-run effect, not like the persistent slow state.
+Measured 2y's way, by the first three runs of a fresh engine, both rewrite modes still miss 3x:
+- rewrite-fxsave: 9.51 s in one round (3.2x) and 12.00 s in the other (4.1x); 10.75 s pooled (3.67x).
+- rewrite: 9.75 s pooled (3.3x).
+- native: 8.27 s pooled (2.8x).
+
+Whether the cost follows the run's place in the sequence or the time since the pull is not settled. Node `platform-pg-first-run-after-pull` holds it. 2y's rewrite-fxsave figures (9.98, 10.65, then 5.40 s) look like this first-run effect, not like the persistent slow state.
 
 ## Durable writes
 
@@ -104,7 +113,7 @@ The Windows-side variants put a cost on each difference (rewrite-fxsave rounds; 
 | + set the write time before each flush (as winhost does) | 3.262 |
 | + open and close a handle for the write and another for the flush (as winhost does) | 3.374 |
 | both | 3.379 |
-| `NtFlushBuffersFileEx(FLUSH_FLAGS_FILE_DATA_SYNC_ONLY)` | 1.590 |
+| `NtFlushBuffersFileEx(FLUSH_FLAGS_FILE_DATA_SYNC_ONLY)`, flag value 4 (not checked against the SDK header) | 1.590 |
 | write time set + that data-sync flush | 3.255 |
 
 The extra host calls cost at most 0.1 ms, and the in-place container sync is about 0.2 to 0.8 ms above the flush's set mean. The Sentry's work per sync accounts for that: its `fdatasync` averages 4.7 ms over in-place and appending ops together.
@@ -117,4 +126,4 @@ A plain `FlushFileBuffers` already costs about two data-sync flushes, because NT
 - `watchthread_windows_test.go`: the reproducing test.
 - `host_windows.go`, `metacache_windows.go`: host-call counters under `GVISOR_PROFSTATS` (open by ID, close, WriteFile, write-time set, query, FlushFileBuffers).
 - `runsc/winrunsc`: memdump also writes the profiling counters and the watch counts.
-- windows-profile: the jobs `pgstart-windows`, `pgstart-linux` and `pgstart-table`, plus the input `pg_modes`. The scripts are `tools/windows/podman/pgstart-run.ps1`, `tools/windows/bench/pgstart-driver.sh`, `pgstart-table.py`, `apps/pgstart.sh`, `apps/fsync.sh` and `apps/synctrace.sh`. `apps-run.ps1` is unchanged, so appspeed still measures the flush the 2y way.
+- windows-profile: the jobs `pgstart-windows`, `pgstart-linux` and `pgstart-table`, plus the input `pg_modes`. The scripts are `tools/windows/podman/pgstart-run.ps1`, `tools/windows/bench/pgstart-driver.sh`, `pgstart-table.py`, `apps/pgstart.sh`, `apps/fsync.sh` and `apps/synctrace.sh`. `apps-run.ps1` is unchanged, so appspeed still measures the flush the 2y way and will keep showing about 2x; porting the interleaved flush there is the follow-up.

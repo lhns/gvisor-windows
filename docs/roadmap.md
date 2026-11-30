@@ -181,6 +181,7 @@ flowchart TB
 | title | status | in plain words |
 |---|---|---|
 | Run a container with runsc | ✔ done · successful | The main goal: gVisor's runtime runs an OCI container on Windows for a standard user, with no admin, VM, WSL or Hyper-V. |
+| Slow first runs after a pull | ○ next | The first one or two postgres starts after an image pull take 9.5 to 12.8 s in every mode, against about 8 s later, so the first three runs miss the 3 times limit in both rewrite modes. |
 | Set the TLS register | ✔ done · mixed ⚠ | Check whether a normal Windows program can set the register Linux programs use for thread-local data; without it native execution fails. |
 | Handle 64 KB mapping conflicts | ⏸ parked | When Linux puts two file pieces inside one 64 KB Windows window, the Sentry copies them into one fresh range instead. |
 | Windows platform for the Sentry | ✔ done · successful | gVisor's platform interface implemented for Windows: address spaces, context switches and syscall delivery through stub processes. |
@@ -219,6 +220,7 @@ flowchart TB
 <!-- BEGIN GENERATED: ready-now -->
 **windows-ci**
 
+- `platform-pg-first-run-after-pull`: Slow first runs after a pull
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
 - `platform-java-within-10x`: Java within ten times Linux
@@ -459,7 +461,7 @@ Generated on 2026-11-30.
 - `platform-windows-streaming-text-decode`: Decode text without a full list (✔ done · successful). Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries.
 - `workloads-slow-cold-pull`: Slow first image pull (✔ fixed). A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s.
 - `ops-stage2-thresholds`: Stage 2 speed limits fixed (✔ done · unrated). The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.
-- `platform-fxsave-postgres-start`: Slow postgres start with fxsave (✔ fixed). Postgres starts were slow because the watch of the host folder could end when a Sentry thread exited, leaving the engine checking every path on Windows until a restart; with that fixed, all modes start postgres within 3 times Linux gVisor, fxsave as fast as rewrite.
+- `platform-fxsave-postgres-start`: Slow postgres start with fxsave (✔ fixed). fxsave starts postgres as fast as rewrite. A bug could end the watch of the host folder when a Sentry thread exited, making starts take 13 to 24 s until a restart; it is fixed. Steady starts are within 3 times Linux gVisor, but the first runs after an image pull are not.
 
 </details>
 <!-- END GENERATED: done-by-month -->
@@ -470,7 +472,7 @@ Generated on 2026-11-30.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 56 nodes (49 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 57 nodes (49 done, 1 in progress, 3 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

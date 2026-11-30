@@ -60,6 +60,7 @@ flowchart TB
     platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
     platform_fxsave_postgres_start>"✔ Slow postgres start<br/>with fxsave"]
+    platform_pg_first_run_after_pull[/"○ Slow first runs<br/>after a pull"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -122,13 +123,12 @@ flowchart TB
     platform_stub_blocked_by_defender ~~~ platform_scan_patches_elf_data
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
     platform_scan_patches_elf_data ~~~ platform_fxsave_postgres_start
-    platform_scan_patches_elf_data ~~~ platform_64k_mapping_conflicts
-    platform_jvm_stack_walk_crash ~~~ platform_hardware_acceleration
-    platform_fxsave_postgres_start ~~~ platform_binary_translation_fallback
+    platform_jvm_stack_walk_crash ~~~ platform_pg_first_run_after_pull
+    platform_fxsave_postgres_start ~~~ platform_64k_mapping_conflicts
+    platform_fxsave_postgres_start ~~~ platform_hardware_acceleration
+    platform_pg_first_run_after_pull ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_hardware_acceleration ~~~ platform_java_within_10x
-    platform_binary_translation_fallback ~~~ platform_java_within_10x
-    platform_rx_anon_data_patched ~~~ platform_java_within_10x
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -153,10 +153,11 @@ flowchart TB
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
+    platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 64,65 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 63,64 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -177,8 +178,8 @@ flowchart TB
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs vsucc
     class platform_stub_blocked_by_defender,platform_rx_anon_data_patched finding
+    class platform_pg_first_run_after_pull,platform_java_within_10x next
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
-    class platform_java_within_10x next
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -187,6 +188,7 @@ flowchart TB
 <!-- BEGIN GENERATED: table-platform -->
 | id | title | kind | lane | state | outcome | start | end | depends_on | replaced_by | qualified_by | headline | evidence |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `platform-pg-first-run-after-pull` | Slow first runs after a pull | experiment | windows-ci | next | unrated |  |  | platform-fxsave-postgres-start |  |  |  | docs/results/3b-stage2-pg-start-fsync.md |
 | `platform-elf-alignment-survey` | Survey ELF segment alignment | experiment | linux-ci | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  |  |  | docs/results/0a-linux.md |
 | `platform-trap-cost` | Measure syscall trap cost | experiment | windows-local | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  | platform-veh-on-guest-stack-unsafe | about 8 us per trap | docs/results/0b-windows.md |
 | `platform-4k-section-views` | Test 4 KB section views | experiment | windows-local | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  |  |  | docs/results/0b-windows.md |
@@ -248,6 +250,7 @@ flowchart TB
 
 | id | title | verdict | headline | in plain words | notes | confirmed | waiting on | queue order | order reason |
 |---|---|---|---|---|---|---|---|---|---|
+| `platform-pg-first-run-after-pull` | Slow first runs after a pull |  |  | The first one or two postgres starts after an image pull take 9.5 to 12.8 s in every mode, against about 8 s later, so the first three runs miss the 3 times limit in both rewrite modes. | After an engine restart the first run costs only about 1 s extra, part of it first-exec patching (3.3 s against 0.8 s in results 3b). Next: decide between the run ordinal and the time since the pull (profiled first engine; an idle wait after the pull). |  |  |  |  |
 | `platform-elf-alignment-survey` | Survey ELF segment alignment | so a 64 KiB-granularity host cannot map ELF segments 1:1 and the conflict path of R2 is the common case. |  | Count how often program files place code at addresses Windows cannot map directly (64 KB alignment). | Done when: per-image counts are in docs/results/0a-linux.md. |  |  |  |  |
 | `platform-trap-cost` | Measure syscall trap cost | A `ud2` caught by a raw-assembly vectored exception handler costs about 8 us per trap on this QEMU-guest machine | about 8 us per trap | Measure what it costs to catch one Linux system call on Windows and hand it to another process. | Done when: S1 results are in docs/results/0b-windows.md. |  |  |  |  |
 | `platform-4k-section-views` | Test 4 KB section views | With placeholders, a non-elevated process can map section views into a child at 4 KB-aligned addresses (not 64 KB-aligned), at 4 KB-multiple file offsets, with 4 KB view sizes, and change protection per 4 KB page |  | Check whether Windows can map shared memory at the 4 KB steps Linux programs expect, instead of 64 KB. | Done when: S2 results are in docs/results/0b-windows.md. |  |  |  |  |
@@ -303,7 +306,7 @@ flowchart TB
 | `platform-jvm-stack-walk-crash` | The JVM crashes walking thread stacks | winstub patched data next to the code in HotSpot's writable and executable code cache, so the JVM crashed walking stacks; that memory now runs unpatched (ADR 0030), and Java gives the Linux output in native, rewrite and rewrite-fxsave. |  | The JVM keeps data next to its compiled code in memory that is writable and executable; the platform patched that data as code, so Java crashed. That memory now runs unpatched and Java gives the same output as on Linux in every mode. | Fixed on branch jvm-crash (ADR 0030): W^X copies are unpatched, %fs there runs through the debugger on its fault. Without patching (run 46266362857) every Java step passed in all three modes; with it every mode crashed (frame::sender, C1 code). Guest jitdata failed in all legs before and passes after (46271591727, 46271874237); the podman-windows Java check is required with java=true and matches the java-linux job. Not supported: raw syscalls in RWX code. Open: the W^X flip cost (Stage 2 baseline in 2x), mprotect-to-R-X data (platform-rx-anon-data-patched). |  |  |  |  |
 | `platform-rx-anon-data-patched` | Data in mprotected anonymous code patched |  |  | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. | Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR. |  |  |  |  |
 | `platform-java-within-10x` | Java within ten times Linux |  |  | Java startup, javac, jshell and a threaded program take 10 to 114 times as long as under gVisor on Linux; the limit is 10 times. Find where the time goes and bring a design (ADR draft) before building it. | Numbers in results 2y. Likely cost: memory pages switching between writable and executable for the JIT (results 2x). |  |  |  |  |
-| `platform-fxsave-postgres-start` | Slow postgres start with fxsave | the slow postgres starts came from a host-folder watch bug, not fxsave; with it fixed, rewrite-fxsave starts in 2.80x Linux runsc (median of 14), and one container fdatasync or fsync costs 1.10x or 1.03x a Windows flush. |  | Postgres starts were slow because the watch of the host folder could end when a Sentry thread exited, leaving the engine checking every path on Windows until a restart; with that fixed, all modes start postgres within 3 times Linux gVisor, fxsave as fast as rewrite. | Fixed on branch pg-start: watch reads come from one locked thread (TestWatchOutlivesCallerThread fails on the old code). Medians of 14: native 2.33x, rewrite 2.85x, rewrite-fxsave 2.80x of runsc (CPU loop 1.24 to 1.53x slower on Windows). Open: the first one or two runs after a pull take 9.5 to 12.8 s in every mode (first three runs 3.67x for rewrite-fxsave), partly first-exec patching. |  |  |  |  |
+| `platform-fxsave-postgres-start` | Slow postgres start with fxsave | fxsave is no slower than rewrite; a host-folder watch bug behind 13 to 24 s starts is fixed, leaving rewrite-fxsave at 2.80x Linux runsc (median of 14), but the first runs after a pull still miss 3x; one container fsync costs 1.03x to 1.22x a Windows flush. |  | fxsave starts postgres as fast as rewrite. A bug could end the watch of the host folder when a Sentry thread exited, making starts take 13 to 24 s until a restart; it is fixed. Steady starts are within 3 times Linux gVisor, but the first runs after an image pull are not. | Fixed on branch pg-start: watch reads come from one locked thread (TestWatchOutlivesCallerThread fails on the old code). Medians of 14: native 2.33x, rewrite 2.85x, rewrite-fxsave 2.80x of runsc (CPU loop 1.24 to 1.53x slower on Windows). The link from the bug to the slow engines is inferred (same signature: about 57 host opens per stat); no engine reported an ended watch. Open: platform-pg-first-run-after-pull. |  |  |  |  |
 
 ### Folded items per node
 
