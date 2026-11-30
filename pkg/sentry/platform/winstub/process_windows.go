@@ -631,12 +631,8 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	case excAccessViolation:
 		kind, addr := ev.u64(48), ev.u64(56)
 		switch {
-		case kind == 1 && as.wxWrite(addr):
-			as.setClass("av: wx write, back to shared")
-			return dbgContinue
-		case kind == 8 && as.wxExec(addr):
-			as.setClass("av: wx fetch, copy made")
-			return dbgContinue
+		case kind == 1 && as.wxWrite(addr), kind == 8 && as.wxExec(addr):
+			return dbgContinue // (they name the event)
 		}
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
 			if as.repairFS(t, ctx, rip, addr) {

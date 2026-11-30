@@ -868,11 +868,12 @@ const (
 // ---- W^X ---------------------------------------------------------------------
 
 // wxWindow is the size of a W^X copy; WINSTUB_WXWINDOW (a power of two of at
-// least a page) changes it for measurements (docs/results/3a-java-speed-diagnosis.md).
-var wxWindow = uint64(envInt("WINSTUB_WXWINDOW", 1<<20))
+// least a page) changes it. 64 KiB rarely holds code being executed next to code
+// being written; 1 MiB did, and Java flipped 7 times as often (results 3a).
+var wxWindow = uint64(envInt("WINSTUB_WXWINDOW", 64<<10))
 
 // wxExec handles an instruction fetch from a writable+executable view that is
-// still the shared memory: a 1 MiB window around a is copied and mapped as a
+// still the shared memory: a window around a is copied and mapped as a
 // private read-execute copy, unpatched (ADR 0030). A JIT keeps data next to its
 // code there and reads it back (HotSpot's code blobs, results 2x), so a patch would
 // change the guest's data; a syscall in such memory is not supported, and an %fs
@@ -881,8 +882,14 @@ func (as *addressSpace) wxExec(a uint64) bool {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	v := as.findView(a)
-	if v == nil || !v.wx || v.wxPriv {
+	if v == nil || !v.wx {
 		return false // (the first fetch from text not mapped yet: not W^X)
+	}
+	if v.wxPriv {
+		// Another thread's fetch fault made the copy after this one faulted: run
+		// again. Sent to the Sentry, its MapFile would undo the copy (results 3a).
+		as.setClass("av: wx fetch, copy already made")
+		return true
 	}
 	as.histOK = false
 	lo := max(v.lo, a&^(wxWindow-1))
@@ -916,6 +923,7 @@ func (as *addressSpace) wxExec(a uint64) bool {
 		shared()
 		return false
 	}
+	as.setClass("av: wx fetch, copy made")
 	return true
 }
 
@@ -925,8 +933,12 @@ func (as *addressSpace) wxWrite(a uint64) bool {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	v := as.findView(a)
-	if v == nil || !v.wx || !v.wxPriv {
+	if v == nil || !v.wx {
 		return false
+	}
+	if !v.wxPriv {
+		as.setClass("av: wx write, already shared") // another thread's write fault went back first
+		return true
 	}
 	lo, hi, ws, wo := v.lo, v.hi, v.wxSec, v.wxOff
 	if err := as.removeRange(lo, hi); err != nil {
@@ -937,6 +949,7 @@ func (as *addressSpace) wxWrite(a uint64) bool {
 		debugf("wxWrite map: %v", err)
 		return false
 	}
+	as.setClass("av: wx write, back to shared")
 	return true
 }
 
