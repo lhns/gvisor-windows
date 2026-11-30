@@ -2,22 +2,24 @@
   title: Slow first runs after a pull
   track: platform
   kind: experiment
-  state: next
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
+  - docs/results/3d-stage2-verdict.md
   - docs/results/3b-stage2-pg-start-fsync.md
-  verdict_quote: ''
+  - https://github.com/lhns/gvisor-windows/actions/runs/46518102819
+  verdict_quote: So the cost follows the time since the pull, not the run's place in the sequence.
   headline: ''
   depends_on:
   - platform-fxsave-postgres-start
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-11-30'
+  end: '2026-12-01'
   folded: []
   overview: false
-  plain: 'The first one or two postgres starts after an image pull take 9.5 to 12.8 s in every mode, against about 8 s later, so the first three runs miss the 3 times limit in both rewrite modes.'
-  notes: 'After an engine restart the first run costs only about 1 s extra, part of it first-exec patching (3.3 s against 0.8 s in results 3b). Next: decide between the run ordinal and the time since the pull (profiled first engine; an idle wait after the pull).'
+  plain: 'The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb''s 1060 file syncs wait behind them.'
+  notes: 'Results 3d (run 46518102819): with 120 s idle after the pull the first run is only about 1 s slower (a cold engine), against +3.9 s without; profiled first engine: FlushFileBuffers 4.27 ms per call in run 1 against 0.55 to 0.94 ms later (+3.9 s), first-time text patching +1.3 s. No Sentry fix: the syncs are the guest''s own and the queue is the host disk. Not built: waiting for the write-back in the benchmark, which would change what the gated row measures.'
 - id: research-gvisor-base
   title: Pick gVisor as the base
   track: research
@@ -3397,7 +3399,7 @@
   folded: []
   overview: false
   plain: 'The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.'
-  notes: 'Java (10.9x to 114x) and rewrite-fxsave postgres start (4.3x) miss their limits. Java needs a new mechanism, so it comes back with numbers and an ADR draft first. Results 3b: with the Windows flush measured next to the container sync (in place, set means), fdatasync is 1.07x to 1.22x and fsync 1.03x to 1.20x of a flush (medians of 10, worst set 2.10x), so the fsync limit is met; one guest sync is one FlushFileBuffers. Postgres start in results 3b: 2.33x to 2.85x of runsc steady (medians of 14), but the first three runs after a pull are 3.3x (rewrite) and 3.67x (rewrite-fxsave).'
+  notes: 'Java (10.9x to 114x) and rewrite-fxsave postgres start (4.3x) miss their limits. Java needs a new mechanism, so it comes back with numbers and an ADR draft first. Results 3b: with the Windows flush measured next to the container sync (in place, set means), fdatasync is 1.07x to 1.22x and fsync 1.03x to 1.20x of a flush (medians of 10, worst set 2.10x), so the fsync limit is met; one guest sync is one FlushFileBuffers. Postgres start in results 3b: 2.33x to 2.85x of runsc steady (medians of 14), but the first three runs after a pull are 3.3x (rewrite) and 3.67x (rewrite-fxsave). Owner, 2026-12-01: postgres time-to-ready is gated on both the first starts after a pull and the steady start, on the CPU-corrected factor (node ops-stage2-pg-gate-corrected).'
 - id: platform-java-within-10x
   title: Java within ten times Linux
   track: platform
@@ -3536,3 +3538,91 @@
   overview: false
   plain: 'Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run.'
   notes: 'Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise.'
+- id: ops-stage2-check
+  title: A Stage 2 check that fails
+  track: ops
+  kind: tooling
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  - tools/windows/bench/stage2-check.py
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-thresholds
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded:
+  - Interleaved in-place flush in appspeed, shared with pgstart (2026-12-01, commit 5ff1ebeca)
+  - Steady postgres start row in appspeed (2026-12-01, commit 5ff1ebeca)
+  - Idle and ProfFirst options of the pgstart rounds (2026-12-01, commit 9c9490721)
+  overview: false
+  plain: 'A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.'
+  notes: 'The limits sit in one block at the top of tools/windows/bench/stage2-check.py, with a reference to results 2y; a missing value is a fail. The appspeed fsync is now measured as in pgstart: each pg_test_fsync run between two Windows flush sets, ratio against their mean.'
+- id: ops-stage2-pg-gate-corrected
+  title: Postgres start judged CPU-corrected
+  track: ops
+  kind: owner-decision
+  state: done
+  outcome: n/a
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-thresholds
+  replaced_by: []
+  lane: owner
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded: []
+  overview: false
+  plain: 'The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor.'
+  notes: 'Both figures are printed. The extra rows of the check (fdatasync, the small-program javac, the threads test program) stay.'
+- id: ops-stage2-verdict
+  title: Stage 2 verdict in CI
+  track: ops
+  kind: experiment
+  state: done
+  outcome: mixed
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46518102819
+  verdict_quote: in CI every Stage 2 threshold is met in all three modes except postgres time-to-ready right after an image pull in the rewrite modes (4.66x and 4.45x Linux runsc CPU-corrected, limit 3x)
+  headline: 4.66x and 4.45x Linux runsc CPU-corrected
+  depends_on:
+  - ops-stage2-check
+  - ops-stage2-pg-gate-corrected
+  - platform-java-within-10x
+  - platform-pg-first-run-after-pull
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded: []
+  overview: true
+  plain: 'In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.'
+  notes: 'Steady start 2.47x to 2.85x corrected; fsync 1.01x to 1.50x a Windows flush; Java 1.0x to 2.9x raw; pgbench at least 244 % of runsc. The Windows CPU was the faster one (CPU-loop ratio 0.57x to 0.62x), so the correction raised the postgres factors. Unmeasured: the dev VM, run separately by the coordinator.'
+- id: platform-engine-hang-after-idle
+  title: Engine stopped answering after idle
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46518102819
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes.'
+  notes: 'Seen once (run 46518102819, round rewrite-idle120): the memdump after the wait worked, 0 ended watches, working set 370 MB against a 690 MB peak; no request in the API log after the wait. Done when: the cause is known, or the same rounds repeat without a hang.'

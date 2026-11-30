@@ -14,8 +14,8 @@ import sys
 MODES = ("native", "rewrite", "rewrite-fxsave")
 THRESHOLDS = [
     # (key, measure, kind, limit per mode[, "norm": gate on the CPU-corrected figure]): kind "pct" is a rate as % of
-    # runsc (at least), "x" a time as a factor over
-    # runsc (at most), "flush" a container sync over the Windows flush sets around it (at most).
+    # runsc (at least), "x" a time as a factor over runsc (at most), "flush" a container sync over the Windows flush
+    # sets around it (at most).
     ("pgbench_tps_ro", "pgbench -S, % of runsc", "pct", {"native": 50, "rewrite": 33, "rewrite-fxsave": 33}),
     ("pgbench_tps_async", "TPC-B synchronous_commit=off, % of runsc", "pct", {"native": 50, "rewrite": 33, "rewrite-fxsave": 33}),
     ("fsync_fsync", "one container fsync / Windows flush", "flush", 2.0),
