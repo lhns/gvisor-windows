@@ -11,6 +11,7 @@ on:
       pg_modes: {description: 'pgstart: comma list of mode[:K=V+K=V] (K=V: -K V of pgstart-run.ps1, e.g. Idle=120, ProfFirst=1), run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
+      stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -452,7 +453,7 @@ jobs:
   # Speed table (docs/results/1w-speed-table.md): the same workloads through a Podman engine on Windows (three modes),
   # on Linux in this branch's runsc (systrap) and natively; also the start-up split of the Windows engine.
   speed-image:
-    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,') || contains(format(',{0},', inputs.jobs), ',pgstart,')
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,') || contains(format(',{0},', inputs.jobs), ',pgstart,') || contains(format(',{0},', inputs.jobs), ',stress,')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -754,6 +755,51 @@ jobs:
   # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
   # Postgres start and durable writes, repeated (docs/results/3b-stage2-pg-start-fsync.md): pg_modes in that order on
   # one runner, each in a fresh engine folder; Windows disk counters sampled once a second beside it.
+  # Engine hang hunt (docs/results/3e-engine-hang.md): fresh engines, runs and idle waits until a run hangs, with a
+  # goroutine and winstub dump of each hang; the tripwire on and off splits its cause.
+  stress-windows:
+    needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',stress,')
+    runs-on: windows-latest
+    timeout-minutes: 190
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [native, rewrite]
+        tripwire: ['1', '0']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - name: Client and root
+        shell: pwsh
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+      - name: Stress (standard user)
+        shell: pwsh
+        run: |
+          $more = @(); foreach ($kv in ('${{ inputs.stress_opts }}' -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $more += "-$k", $v }
+          $label = "${{ matrix.mode }}-tw${{ matrix.tripwire }}"
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+            -Arguments (@('-NoProfile','-File',"$PWD\tools\windows\podman\stress-run.ps1",'-Root','C:\ci','-Mode','${{ matrix.mode }}','-Label',$label,'-Out','C:\ci\out') + $more) `
+            -Environment @{ WINSTUB_TRIPWIRE = '${{ matrix.tripwire }}' } `
+            -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 10800
+          Get-Content C:\ci\out\stress-$label.txt | Select-String 'HANG|total|fail|dump' | ForEach-Object { $_.Line }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-stress-${{ matrix.mode }}-tw${{ matrix.tripwire }}
+          path: |
+            C:\ci\out
+            C:\ci\std\stress-*\logs\engine-*.err
   pgstart-windows:
     needs: speed-image
     if: contains(format(',{0},', inputs.jobs), ',pgstart,')

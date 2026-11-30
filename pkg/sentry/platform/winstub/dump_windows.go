@@ -50,6 +50,10 @@ func unregisterAS(as *addressSpace) {
 func DumpState(w io.Writer) {
 	liveMu.Lock()
 	defer liveMu.Unlock()
+	// First what needs no lock of the address space: a hang may hold one.
+	for as := range live {
+		fmt.Fprintf(w, "winstub: address space pid %d dead=%v debug events %d, last: %v\n", as.wpid, as.dead.Load(), as.nEvents.Load(), as.lastEvent.Load())
+	}
 	// CPU cycles each thread used in 300 ms: which threads are running at all.
 	cycles := func() map[*thread]uint64 {
 		m := map[*thread]uint64{}

@@ -34,8 +34,9 @@ type request struct {
 	Cwd    string   `json:"cwd,omitempty"`
 	UID    uint32   `json:"uid,omitempty"`
 	GID    uint32   `json:"gid,omitempty"`
-	Path   string   `json:"path,omitempty"` // memdump: output prefix
-	Free   bool     `json:"free,omitempty"` // memdump: FreeOSMemory after the dump
+	Path   string   `json:"path,omitempty"`   // memdump: output prefix
+	Free   bool     `json:"free,omitempty"`   // memdump: FreeOSMemory after the dump
+	Stacks bool     `json:"stacks,omitempty"` // memdump: goroutines and winstub state only
 }
 
 type response struct {
@@ -446,7 +447,7 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 					}
 					_ = enc.Encode(&response{OK: true})
 				case "memdump":
-					if err := writeMemDump(l, req.Path, req.Free); err != nil {
+					if err := writeMemDump(l, req.Path, req.Free, req.Stacks); err != nil {
 						_ = enc.Encode(&response{Err: err.Error()})
 						return
 					}
