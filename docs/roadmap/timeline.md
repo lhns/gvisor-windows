@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-11-30. Open bars end on that date.
+Generated on 2026-12-01. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -19,6 +19,7 @@ gantt
     Boot runsc on Windows :runsc_windows_boot, 2026-11-26, 2026-11-26
     Container lifecycle commands on Windows :runsc_windows_lifecycle_commands, 2026-11-27, 2026-11-27
     section platform - platform
+    Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26
     Measure syscall trap cost :platform_trap_cost, 2026-11-26, 2026-11-26
     Test 4 KB section views :platform_4k_section_views, 2026-11-26, 2026-11-26
@@ -66,7 +67,7 @@ gantt
     Decode text without a full list :platform_windows_streaming_text_decode, 2026-11-29, 2026-11-29
     %fs sites without a patch window :platform_windows_fs_no_window_sites, 2026-11-29, 2026-11-29
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
-    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-11-30
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-01
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     Java within ten times Linux :platform_java_within_10x, 2026-11-30, 2026-11-30
@@ -75,6 +76,7 @@ gantt
     Smaller copy window for JIT code :platform_wx_window_64k, 2026-11-30, 2026-11-30
     One writable executable view :platform_wx_single_view, 2026-11-30, 2026-11-30
     Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
+    Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -89,11 +91,11 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-11-30
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-01
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-11-30
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-01
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -118,7 +120,7 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
-    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-11-30
+    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-01
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -179,7 +181,10 @@ gantt
     Speed table for five applications :ops_app_speed_table, 2026-11-29, 2026-11-29
     Stage 2 first speed measurement :ops_stage2_first_measure, 2026-11-29, 2026-11-29
     Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
+    A Stage 2 check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
+    Postgres start judged CPU-corrected :ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
+    Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
 ```
 
-Not shown (no `start`): `platform-pg-first-run-after-pull`, `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

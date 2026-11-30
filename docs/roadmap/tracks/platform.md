@@ -60,12 +60,12 @@ flowchart TB
     platform_scan_patches_elf_data>"✔ The text scan<br/>patches data in ELF<br/>code segments"]
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
     platform_fxsave_postgres_start>"✔ Slow postgres start<br/>with fxsave"]
-    platform_java_fix_decided{{"✔ Java fix and<br/>tripwire decided"}}
+    platform_pg_first_run_after_pull[/"✔ Slow first runs<br/>after a pull"/]
     platform_wx_window_64k["✔ Smaller copy window<br/>for JIT code"]
     platform_wx_single_view["✔ One writable<br/>executable view"]
     platform_java_within_10x[/"✔ Java within ten<br/>times Linux"/]
     platform_tripwire_in_releases["✔ Raw-syscall tripwire<br/>in releases"]
-    platform_pg_first_run_after_pull[/"○ Slow first runs<br/>after a pull"/]
+    platform_engine_hang_after_idle>"⚠ Engine stopped<br/>answering after idle"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -127,17 +127,16 @@ flowchart TB
     platform_stub_blocked_by_defender ~~~ platform_scan_patches_elf_data
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
     platform_scan_patches_elf_data ~~~ platform_fxsave_postgres_start
-    platform_scan_patches_elf_data ~~~ platform_java_fix_decided
-    platform_jvm_stack_walk_crash ~~~ platform_wx_window_64k
+    platform_jvm_stack_walk_crash ~~~ platform_pg_first_run_after_pull
     platform_fxsave_postgres_start ~~~ platform_wx_window_64k
-    platform_java_fix_decided ~~~ platform_wx_window_64k
+    platform_pg_first_run_after_pull ~~~ platform_wx_single_view
     platform_wx_window_64k ~~~ platform_wx_single_view
     platform_wx_single_view ~~~ platform_java_within_10x
     platform_wx_single_view ~~~ platform_tripwire_in_releases
-    platform_wx_single_view ~~~ platform_pg_first_run_after_pull
+    platform_wx_single_view ~~~ platform_engine_hang_after_idle
     platform_java_within_10x ~~~ platform_64k_mapping_conflicts
     platform_tripwire_in_releases ~~~ platform_hardware_acceleration
-    platform_pg_first_run_after_pull ~~~ platform_binary_translation_fallback
+    platform_engine_hang_after_idle ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
     platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
@@ -147,6 +146,9 @@ flowchart TB
     platform_exception_stack --> platform_veh_on_guest_stack_unsafe
     platform_exception_stack --> platform_debug_event_cost
     platform_elf_alignment_survey --> platform_syscall_site_survey
+    platform_4k_section_views --> platform_stub_controller
+    platform_tls_register --> platform_stub_controller
+    platform_restricted_stub --> platform_stub_controller
     platform_debug_event_cost --> platform_stub_controller
     platform_syscall_site_survey --> platform_stub_controller
     platform_faults_per_exec --> platform_stub_controller
@@ -165,17 +167,15 @@ flowchart TB
     platform_no_fsgsbase_fallback --> platform_recycle_stubs
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
-    platform_java_fix_decided --> platform_wx_window_64k
+    platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
     platform_wx_window_64k -.-> platform_wx_single_view
     platform_wx_window_64k --> platform_wx_single_view
     platform_jvm_stack_walk_crash --> platform_java_within_10x
     platform_wx_single_view --> platform_java_within_10x
-    platform_java_fix_decided --> platform_tripwire_in_releases
-    platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 71,72 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 70,71 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -190,14 +190,12 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_tripwire_in_releases succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks,platform_wx_window_64k dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_rx_anon_data_patched finding
-    class platform_java_fix_decided decided
-    class platform_pg_first_run_after_pull next
+    class platform_stub_blocked_by_defender,platform_engine_hang_after_idle,platform_rx_anon_data_patched finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -207,7 +205,7 @@ flowchart TB
 <!-- BEGIN GENERATED: table-platform -->
 | id | title | kind | lane | state | outcome | start | end | depends_on | replaced_by | qualified_by | headline | evidence |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `platform-pg-first-run-after-pull` | Slow first runs after a pull | experiment | windows-ci | next | unrated |  |  | platform-fxsave-postgres-start |  |  |  | docs/results/3b-stage2-pg-start-fsync.md |
+| `platform-pg-first-run-after-pull` | Slow first runs after a pull | experiment | windows-ci | done | successful | 2026-11-30 | 2026-12-01 | platform-fxsave-postgres-start |  |  |  | docs/results/3d-stage2-verdict.md; docs/results/3b-stage2-pg-start-fsync.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
 | `platform-elf-alignment-survey` | Survey ELF segment alignment | experiment | linux-ci | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  |  |  | docs/results/0a-linux.md |
 | `platform-trap-cost` | Measure syscall trap cost | experiment | windows-local | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  | platform-veh-on-guest-stack-unsafe | about 8 us per trap | docs/results/0b-windows.md |
 | `platform-4k-section-views` | Test 4 KB section views | experiment | windows-local | done | successful | 2026-11-26 | 2026-11-26 | research-gvisor-base |  |  |  | docs/results/0b-windows.md |
@@ -268,12 +266,13 @@ flowchart TB
 | `platform-wx-window-64k` | Smaller copy window for JIT code | feature | windows-ci | done | superseded | 2026-11-30 | 2026-11-30 | platform-java-fix-decided | platform-wx-single-view |  |  | docs/results/3c-java-fix.md; docs/results/3a-java-speed-diagnosis.md |
 | `platform-wx-single-view` | One writable executable view | feature | windows-ci | done | very-successful | 2026-11-30 | 2026-11-30 | platform-wx-window-64k |  |  | native javac 114x to 3.0x | docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; docs/results/3c-java-fix.md; https://github.com/lhns/gvisor-windows/actions/runs/46493300241 |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | done | successful | 2026-11-30 | 2026-11-30 | platform-java-fix-decided |  |  |  | docs/results/3c-java-fix.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46502353954 |
+| `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
 
 ### Details per node
 
 | id | title | verdict | headline | in plain words | notes | confirmed | waiting on | queue order | order reason |
 |---|---|---|---|---|---|---|---|---|---|
-| `platform-pg-first-run-after-pull` | Slow first runs after a pull |  |  | The first one or two postgres starts after an image pull take 9.5 to 12.8 s in every mode, against about 8 s later, so the first three runs miss the 3 times limit in both rewrite modes. | After an engine restart the first run costs only about 1 s extra, part of it first-exec patching (3.3 s against 0.8 s in results 3b). Next: decide between the run ordinal and the time since the pull (profiled first engine; an idle wait after the pull). |  |  |  |  |
+| `platform-pg-first-run-after-pull` | Slow first runs after a pull | So the cost follows the time since the pull, not the run's place in the sequence. |  | The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them. | Results 3d (run 46518102819): with 120 s idle after the pull the first run is only about 1 s slower (a cold engine), against +3.9 s without; profiled first engine: FlushFileBuffers 4.27 ms per call in run 1 against 0.55 to 0.94 ms later (+3.9 s), first-time text patching +1.3 s. No Sentry fix: the syncs are the guest's own and the queue is the host disk. Not built: waiting for the write-back in the benchmark, which would change what the gated row measures. |  |  |  |  |
 | `platform-elf-alignment-survey` | Survey ELF segment alignment | so a 64 KiB-granularity host cannot map ELF segments 1:1 and the conflict path of R2 is the common case. |  | Count how often program files place code at addresses Windows cannot map directly (64 KB alignment). | Done when: per-image counts are in docs/results/0a-linux.md. |  |  |  |  |
 | `platform-trap-cost` | Measure syscall trap cost | A `ud2` caught by a raw-assembly vectored exception handler costs about 8 us per trap on this QEMU-guest machine | about 8 us per trap | Measure what it costs to catch one Linux system call on Windows and hand it to another process. | Done when: S1 results are in docs/results/0b-windows.md. |  |  |  |  |
 | `platform-4k-section-views` | Test 4 KB section views | With placeholders, a non-elevated process can map section views into a child at 4 KB-aligned addresses (not 64 KB-aligned), at 4 KB-multiple file offsets, with 4 KB view sizes, and change protection per 4 KB page |  | Check whether Windows can map shared memory at the 4 KB steps Linux programs expect, instead of 64 KB. | Done when: S2 results are in docs/results/0b-windows.md. |  |  |  |  |
@@ -334,6 +333,7 @@ flowchart TB
 | `platform-wx-window-64k` | Smaller copy window for JIT code | This was the interim step; step 3 replaced it in the same branch, so it was not measured on its own here |  | Copy 64 KiB instead of 1 MiB when writable and executable memory is run, so the copy rarely holds the code being written; measured to bring the rewrite modes under 10 times Linux for Java. | Commit 559e6c8e2: 64 KiB default window and a stale W^X fault run again instead of sent to the Sentry. Measured only in results 3a (javac 11.8x native, 5.4x rewrite). Removed with the W^X copies by ADR 0031. |  |  |  |  |
 | `platform-wx-single-view` | One writable executable view | with writable and executable memory mapped as one read-write-execute view (ADR 0031), java -version, javac, jshell and the threads test take 1.5 to 4.3 times as long as Linux runsc in every mode (appspeed, median of 3), down from 10.9 to 114 times, so all are within the 10x limit | native javac 114x to 3.0x | Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch between a writable and an executable copy. | ADR 0031, built in 47cc61425 on branch wx-fix: memory file sections created PAGE_EXECUTE_READWRITE, W^X copies and WINSTUB_WXWINDOW removed. CI green in all three modes (runs 46491560913, 46491571888, 46491579098, 46491592553); Defender accepted it on the CI runners, the dev VM is not tried. |  |  |  |  |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | the raw-syscall tripwire, now on by default, costs nothing measurable |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise. |  |  |  |  |
+| `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes. | Seen once (run 46518102819, round rewrite-idle120): the memdump after the wait worked, 0 ended watches, working set 370 MB against a 690 MB peak; no request in the API log after the wait. Done when: the cause is known, or the same rounds repeat without a hang. |  |  |  |  |
 
 ### Folded items per node
 

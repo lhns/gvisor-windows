@@ -10,9 +10,13 @@
 #    final counters land in the engine's .err log.
 # 4. The engine restarts once more with GVISOR_PROFSTATS=1 for synctrace.sh (1000 x write + fdatasync in place, the same
 #    with fsync, 1000 appends + fdatasync).
+# -Idle N: wait N s after the pull before the runs (does the first-run cost follow the time since the pull?);
+# -ProfFirst 1: the first engine runs with GVISOR_PROFSTATS=1, so its memdumps give each run's counters
+# (docs/results/3d-stage2-verdict.md).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
-  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7)
+  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7,
+  [int]$Idle = 0, [int]$ProfFirst = 0)
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
@@ -36,55 +40,21 @@ function Run-App($sc, [switch]$Wall, $image = $img) {
   if ($Wall) { Add "${sc}_wall" ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds) }
   foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$sc] $l" } }
 }
-# NtFlushBuffersFileEx with FLUSH_FLAGS_FILE_DATA_SYNC_ONLY (4): the fdatasync of NTFS (data and the metadata needed
-# to read it back).
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class PgFlush {
-  [StructLayout(LayoutKind.Sequential)] struct Iosb { public IntPtr Status; public IntPtr Info; }
-  [DllImport("ntdll.dll")] static extern int NtFlushBuffersFileEx(IntPtr h, uint flags, IntPtr p, uint n, out Iosb io);
-  public static int DataSync(Microsoft.Win32.SafeHandles.SafeFileHandle h) { Iosb io; return NtFlushBuffersFileEx(h.DangerousGetHandle(), 4, IntPtr.Zero, 0, out io); }
-}
-'@
-# One flush set, $How: '' FlushFileBuffers; 'mt' also sets the write time before each flush, as the Sentry does on
-# every write to a cache=watched mount (winhost noteOwnWrite); 'ds' / 'mtds' the same with the data-sync flush;
-# 'oc' / 'ocmt' open and close a handle for the write and another for the flush, as winhost WriteAt and Sync do.
-# 'ap' appends to a new file instead (each flush also commits a size change). All others write in place at offset 0.
-function Win-Flush($How = '') {
-  $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192; $k = "win_flush$How"
-  $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'ReadWrite', 8192); $ap = $How -eq 'ap'; if (-not $ap) { $fs.SetLength(16MB) }; $fs.Flush($true)
-  $ms = New-Object double[] 200; $sw = [Diagnostics.Stopwatch]::new(); $mt = $How -like '*mt*'; $ds = $How -like '*ds'; $oc = $How -like 'oc*'; $st = 0
-  for ($n = -$Warm; $n -lt 200; $n++) {
-    $sw.Restart()
-    if ($oc) {  # as winhost: a handle of its own for the write and for the flush
-      $w = [IO.FileStream]::new($p, 'Open', 'ReadWrite', 'ReadWrite', 1); $w.Write($buf, 0, 8192); $w.Flush()
-      if ($mt) { [IO.File]::SetLastWriteTimeUtc($w.SafeFileHandle, [DateTime]::UtcNow) }; $w.Dispose()
-      $w = [IO.FileStream]::new($p, 'Open', 'ReadWrite', 'ReadWrite', 1); $w.Flush($true); $w.Dispose()
-      $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }; continue
-    }
-    if (-not $ap) { $fs.Position = 0 }; $fs.Write($buf, 0, 8192); $fs.Flush()
-    if ($mt) { [IO.File]::SetLastWriteTimeUtc($fs.SafeFileHandle, [DateTime]::UtcNow) }
-    if ($ds) { $r = [PgFlush]::DataSync($fs.SafeFileHandle); if ($r -ne 0) { $st = $r } } else { $fs.Flush($true) }
-    $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }
-  }
-  $fs.Dispose(); Remove-Item $p -Force
-  if ($st -ne 0) { Write-Host ("flush {0}: NTSTATUS 0x{1:x8}" -f $How, $st); Add "${k}_status" ('0x{0:x8}' -f $st) }
-  $s = $ms | Sort-Object
-  Add "${k}_ms" ('{0:N3}' -f (($ms | Measure-Object -Sum).Sum / 200))
-  Add "${k}_p50" ('{0:N3}' -f $s[99]); Add "${k}_p90" ('{0:N3}' -f $s[179]); Add "${k}_max" ('{0:N3}' -f $s[199])
-}
+. "$PSScriptRoot/winflush.ps1"   # Win-Flush: one flush set (uses $work, $Warm, Add)
 
 # memdump after each run: memory and the counters so far (consecutive dumps give each run's counts).
 function Mem-Dump($n) { & $Runsc memdump podman-ci "$Out\mem-$Label-$n" 2>&1 | ForEach-Object { Write-Host "memdump: $_" } }
 $env:RUNSC_MEM_DUMP = '1'   # memdump only acts when called (Mem-Dump)
+if ($ProfFirst) { $env:GVISOR_PROFSTATS = '1' }
 try { Engine start } catch { Write-Host "engine start failed: $_"; exit 1 }
-Remove-Item Env:RUNSC_MEM_DUMP
+Remove-Item Env:RUNSC_MEM_DUMP, Env:GVISOR_PROFSTATS -ErrorAction SilentlyContinue
 $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
 $py = 'docker.io/library/python:3.12-slim'
 foreach ($i in $img, $py) {
   $t = Get-Date; & $podman --url $url pull -q $i 2>&1 | Out-Null
   Write-Host ("pull {0}: exit {1}, {2:N0} s" -f $i, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
 }
+if ($Idle -gt 0) { At 'idle'; Start-Sleep -Seconds $Idle }
 At 'runs'
 Mem-Dump main0; for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall; Mem-Dump main$i }
 Flush-All

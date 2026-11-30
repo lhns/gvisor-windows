@@ -9,42 +9,29 @@ Scope: CI, packaging, owner decisions on process.
 <!-- BEGIN GENERATED: track-ops -->
 ```mermaid
 flowchart TB
-    ops_name_and_fork{{"✔ Name it gvisor-<br/>windows"}}
-    ops_linux_tests_on_actions{{"✔ Run Linux tests on<br/>GitHub Actions"}}
-    ops_borrow_code{{"✔ Borrow code, check<br/>licenses later"}}
-    ops_podman_only_the_bar{{"✔ Podman only as the<br/>bar"}}
-    ops_phase0_go_no_go{{"✔ Go or no-go after<br/>Phase 0"}}
     ops_windows_ci_standard_user["✔ Windows CI as a<br/>standard user"]
-    ops_syscall_test_strategy{{"✔ Choose how to run<br/>gVisor's tests"}}
     ops_syscall_tests_on_windows["✔ gVisor syscall tests<br/>on Windows"]
     ops_upstream_merges["✔ Merge upstream<br/>gVisor regularly"]
     ops_portable_packaging["✔ Portable zip, no<br/>installer"]
     ops_ci_build_once["✔ Build once, run<br/>suites on demand"]
-    ops_podman_on_the_dev_vm{{"✔ Podman on the<br/>development VM"}}
     ops_perf_baseline_table["✔ Speed table against<br/>Linux and native"]
     ops_app_speed_table["✔ Speed table for five<br/>applications"]
     ops_stage2_first_measure[/"✔ Stage 2 first speed<br/>measurement"/]
-    ops_stage2_thresholds{{"✔ Stage 2 speed limits<br/>fixed"}}
-    ops_name_and_fork ~~~ ops_podman_only_the_bar
-    ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
-    ops_borrow_code ~~~ ops_phase0_go_no_go
-    ops_podman_only_the_bar ~~~ ops_windows_ci_standard_user
-    ops_phase0_go_no_go ~~~ ops_syscall_test_strategy
-    ops_windows_ci_standard_user ~~~ ops_syscall_tests_on_windows
-    ops_syscall_test_strategy ~~~ ops_upstream_merges
-    ops_syscall_test_strategy ~~~ ops_portable_packaging
+    ops_stage2_check["✔ A Stage 2 check that<br/>fails"]
+    ops_stage2_verdict[/"✔ Stage 2 verdict in<br/>CI"/]
+    ops_windows_ci_standard_user ~~~ ops_portable_packaging
     ops_syscall_tests_on_windows ~~~ ops_ci_build_once
-    ops_upstream_merges ~~~ ops_podman_on_the_dev_vm
-    ops_portable_packaging ~~~ ops_perf_baseline_table
+    ops_upstream_merges ~~~ ops_perf_baseline_table
+    ops_portable_packaging ~~~ ops_app_speed_table
     ops_ci_build_once ~~~ ops_app_speed_table
-    ops_podman_on_the_dev_vm ~~~ ops_app_speed_table
     ops_perf_baseline_table ~~~ ops_app_speed_table
     ops_app_speed_table ~~~ ops_stage2_first_measure
-    ops_stage2_first_measure ~~~ ops_stage2_thresholds
-    ops_phase0_go_no_go --> ops_windows_ci_standard_user
+    ops_stage2_first_measure ~~~ ops_stage2_check
+    ops_stage2_check ~~~ ops_stage2_verdict
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
-    ops_stage2_first_measure --> ops_stage2_thresholds
+    ops_stage2_first_measure --> ops_stage2_check
+    ops_stage2_check --> ops_stage2_verdict
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -59,10 +46,9 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds decided
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure succ
-    class ops_syscall_tests_on_windows mixed
-    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table unrated
+    class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
+    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check unrated
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -88,6 +74,9 @@ flowchart TB
 | `ops-app-speed-table` | Speed table for five applications | tooling | windows-ci | done | successful | 2026-11-29 | 2026-11-29 | ops-perf-baseline-table |  |  |  | docs/results/1z-app-speed.md |
 | `ops-stage2-first-measure` | Stage 2 first speed measurement | experiment | windows-ci | done | successful | 2026-11-29 | 2026-11-29 | ops-app-speed-table |  |  |  | docs/results/2y-stage2-first.md |
 | `ops-stage2-thresholds` | Stage 2 speed limits fixed | owner-decision | owner | done | unrated | 2026-11-30 | 2026-11-30 | ops-stage2-first-measure |  |  |  | docs/results/2y-stage2-first.md |
+| `ops-stage2-check` | A Stage 2 check that fails | tooling | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 | ops-stage2-thresholds |  |  |  | docs/results/3d-stage2-verdict.md; tools/windows/bench/stage2-check.py |
+| `ops-stage2-pg-gate-corrected` | Postgres start judged CPU-corrected | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-thresholds |  |  |  | docs/results/3d-stage2-verdict.md |
+| `ops-stage2-verdict` | Stage 2 verdict in CI | experiment | windows-ci | done | mixed | 2026-12-01 | 2026-12-01 | ops-stage2-check, ops-stage2-pg-gate-corrected, platform-java-within-10x, platform-pg-first-run-after-pull |  |  | 4.66x and 4.45x Linux runsc CPU-corrected | docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
 
 ### Details per node
 
@@ -109,7 +98,10 @@ flowchart TB
 | `ops-perf-baseline-table` | Speed table against Linux and native |  |  | Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough. | Measured in run 46203730083 (windows-profile jobs=speed, median of 3, CPU models in the table). Windows modes share one runner, Linux runsc and native another. The same page splits the engine start-up (patching about 2.0 to 2.6 s of 4.1 s in the rewrite modes) and finds python3 in the engine image 9 to 10 s in rewrite modes, 7.6 s of it in 85,624 %fs debugger runs. No network workload in the table. |  |  |  |  |
 | `ops-app-speed-table` | Speed table for five applications | through a Podman engine, postgres on Windows is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times, java does not run, and v0.3.0 is no different (cross-runner ratios are rough). |  | Five real applications through the Podman engine: on Windows postgres is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync is the cost), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times; javac hangs in native mode and java dies in rewrite mode. | Measured in run 46265850074 (windows-profile jobs=appspeed, median of 3, v0.3.0 runsc as the before column, which shows no measurable difference to this branch on these workloads). Windows runner AMD EPYC 7763, Linux runner Intel Xeon 6975P-C, so cross-OS ratios are rough. Java: javac killed after 180 s in native and v0.3.0, undefined symbol freastrcmp in libjli.so in both rewrite modes (platform defect, not fixed here). |  |  |  |  |
 | `ops-stage2-first-measure` | Stage 2 first speed measurement | against Linux runsc, pgbench -S and synchronous_commit=off meet the provisional thresholds in all three modes (at least 200 % of runsc), the container fsync is about 2x a Windows flush, TPC-B with commit syncs is 22 %, and Java is 10 to 114 times slower. |  | First Stage 2 numbers against Linux runsc: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower. | Run 46282322727 (windows-profile jobs=appspeed, commit 8724907f6), Windows AMD EPYC 9V45 and Linux Xeon 8370C, both 4 CPUs; CPU-loop ratio beside every factor. The v0.3.0 column did not finish its Java step. Thresholds fixed by the owner on 2026-11-30, see ops-stage2-thresholds. |  |  |  |  |
-| `ops-stage2-thresholds` | Stage 2 speed limits fixed |  |  | The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor. | Java (10.9x to 114x) and rewrite-fxsave postgres start (4.3x) miss their limits. Java needs a new mechanism, so it comes back with numbers and an ADR draft first. Results 3b: with the Windows flush measured next to the container sync (in place, set means), fdatasync is 1.07x to 1.22x and fsync 1.03x to 1.20x of a flush (medians of 10, worst set 2.10x), so the fsync limit is met; one guest sync is one FlushFileBuffers. Postgres start in results 3b: 2.33x to 2.85x of runsc steady (medians of 14), but the first three runs after a pull are 3.3x (rewrite) and 3.67x (rewrite-fxsave). |  |  |  |  |
+| `ops-stage2-thresholds` | Stage 2 speed limits fixed |  |  | The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor. | Java (10.9x to 114x) and rewrite-fxsave postgres start (4.3x) miss their limits. Java needs a new mechanism, so it comes back with numbers and an ADR draft first. Results 3b: with the Windows flush measured next to the container sync (in place, set means), fdatasync is 1.07x to 1.22x and fsync 1.03x to 1.20x of a flush (medians of 10, worst set 2.10x), so the fsync limit is met; one guest sync is one FlushFileBuffers. Postgres start in results 3b: 2.33x to 2.85x of runsc steady (medians of 14), but the first three runs after a pull are 3.3x (rewrite) and 3.67x (rewrite-fxsave). Owner, 2026-12-01: postgres time-to-ready is gated on both the first starts after a pull and the steady start, on the CPU-corrected factor (node ops-stage2-pg-gate-corrected). |  |  |  |  |
+| `ops-stage2-check` | A Stage 2 check that fails |  |  | A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss. | The limits sit in one block at the top of tools/windows/bench/stage2-check.py, with a reference to results 2y; a missing value is a fail. The appspeed fsync is now measured as in pgstart: each pg_test_fsync run between two Windows flush sets, ratio against their mean. |  |  |  |  |
+| `ops-stage2-pg-gate-corrected` | Postgres start judged CPU-corrected |  |  | The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor. | Both figures are printed. The extra rows of the check (fdatasync, the small-program javac, the threads test program) stay. |  |  |  |  |
+| `ops-stage2-verdict` | Stage 2 verdict in CI | in CI every Stage 2 threshold is met in all three modes except postgres time-to-ready right after an image pull in the rewrite modes (4.66x and 4.45x Linux runsc CPU-corrected, limit 3x) | 4.66x and 4.45x Linux runsc CPU-corrected | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. | Steady start 2.47x to 2.85x corrected; fsync 1.01x to 1.50x a Windows flush; Java 1.0x to 2.9x raw; pgbench at least 244 % of runsc. The Windows CPU was the faster one (CPU-loop ratio 0.57x to 0.62x), so the correction raised the postgres factors. Unmeasured: the dev VM, run separately by the coordinator. |  |  |  |  |
 
 ### Folded items per node
 
@@ -124,4 +116,8 @@ flowchart TB
 - `ops-ci-build-once`: Build once, run suites on demand
   - Owner decision: CI on push only, no scheduled test runs; repeats are dispatched when needed (2026-11-28, commit 8760b32fc)
   - Artifacts: one download per run (runsc-windows-amd64-<shortsha>), job hand-offs as tmp- with 1-day retention or from cache, logs only on failure with results in job summaries (2026-11-28, commit 01a68d038)
+- `ops-stage2-check`: A Stage 2 check that fails
+  - Interleaved in-place flush in appspeed, shared with pgstart (2026-12-01, commit 5ff1ebeca)
+  - Steady postgres start row in appspeed (2026-12-01, commit 5ff1ebeca)
+  - Idle and ProfFirst options of the pgstart rounds (2026-12-01, commit 9c9490721)
 <!-- END GENERATED: table-ops -->

@@ -28,25 +28,20 @@ foreach ($a in $apps) {
 }
 $vals = [ordered]@{}
 function Add($n, $v) { if (-not $vals.Contains($n)) { $vals[$n] = @() }; $vals[$n] += $v }
+# fsync.sh runs between two Windows flush sets on the disk of the engine's volumes ($work\storage is
+# /var/lib/containers), so both sides see the same disk moment (results 3b; apps-table.py divides by their mean).
+$Warm = 20; . "$PSScriptRoot/winflush.ps1"
 foreach ($a in $apps) {
   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Lf "$repo\tools\windows\bench\apps\lib.sh") + (Lf "$repo\tools\windows\bench\apps\$($a.Sc).sh")))
   for ($i = 1; $i -le 3; $i++) {
-    $ex = $a.Extra; $t = Get-Date
+    $ex = $a.Extra; $fl = $a.Sc -eq 'fsync'; if ($fl) { Win-Flush }; $t = Get-Date
     $o = & $podman --url $url run --rm @ex -e "APP_SH=$b64" $a.Img sh -c 'printf %s $APP_SH | base64 -d | sh' 2>&1
     Add "$($a.Sc)_wall" ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds)
     foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$($a.Sc)] $l" } }
+    if ($fl) { Win-Flush }
   }
   & $podman --url $url volume rm -f pgvol 2>&1 | Out-Null
   foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Add-Content "$Out\speed-$Label.partial" }
-}
-# A plain Windows durable write on the disk that holds the engine's volumes ($work\storage is /var/lib/containers):
-# 200 x (write 8 KiB at offset 0, FileStream.Flush($true)), ms per op, three times.
-for ($i = 1; $i -le 3; $i++) {
-  $p = "$work\storage\flush-test.tmp"; $buf = New-Object byte[] 8192
-  $fs = [IO.FileStream]::new($p, 'Create', 'ReadWrite', 'None', 8192); $sw = [Diagnostics.Stopwatch]::StartNew()
-  for ($n = 0; $n -lt 200; $n++) { $fs.Position = 0; $fs.Write($buf, 0, 8192); $fs.Flush($true) }
-  $sw.Stop(); $fs.Dispose(); Remove-Item $p -Force
-  Add 'win_flush_ms' ('{0:N3}' -f ($sw.Elapsed.TotalMilliseconds / 200))
 }
 foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Label.txt" }
 & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $Runsc -Work $work -Name ci | Out-Null

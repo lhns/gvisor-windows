@@ -62,7 +62,9 @@ def main():
     modes = merge(vals)
     ref = modes.get("linux-runsc", {})
     rwall, rcpu = ref.get("pgstart_wall", []), ref.get("cpu_loop", [])
-    order = [m for m in ("native", "rewrite", "rewrite-fxsave", "linux-runsc") if m in modes]
+    known = ("native", "rewrite", "rewrite-fxsave")
+    order = [m for m in known if m in modes] + sorted(m for m in modes if m not in known + ("linux-runsc",))
+    order += ["linux-runsc"] if "linux-runsc" in modes else []
     print("## Postgres start (s): median (min to max, n)\n")
     print("| mode | container start to pg_isready, host wall | x Linux runsc | first 3 of each round | CPU loop x runsc | in the container | initdb | pg_ctl start to ready | after an engine restart, host wall | per round (host wall) |")
     print("|---|---|---|---|---|---|---|---|---|---|")

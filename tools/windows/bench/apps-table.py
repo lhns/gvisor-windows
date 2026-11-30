@@ -24,7 +24,8 @@ head = {"v030": "Windows v0.3.0 (default mode)", "native": "Windows native", "re
         "rewrite-fxsave": "Windows rewrite-fxsave", "linux-runsc": "Linux runsc (systrap)", "linux-native": "Linux native"}
 head.update({l: "Windows " + l for l in extra})
 # (key, title, higher is better)
-work = [("pgready_wall", "postgres: container start to pg_isready, host wall (s)", 0), ("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
+work = [("pgready_wall", "postgres: container start to pg_isready, host wall (s)", 0),
+        ("pgsteady_wall", "postgres: the same, steady: last in the set, after the other apps (s)", 0),("pg_start", "postgres: initdb + start until pg_isready (s)", 0), ("pgbench_init", "postgres: pgbench -i -s 5 (s)", 0),
         ("pgbench_tps_ro", "postgres: pgbench -S -c 4 -T 20, read-only (tps)", 1),
         ("pgbench_tps", "postgres: pgbench -c 4 -T 20, TPC-B (tps)", 1),
         ("pgbench_tps_async", "postgres: TPC-B, synchronous_commit=off (tps)", 1),
@@ -110,22 +111,37 @@ def stage2():
     print("\nRate rows are the column's value as % of Linux runsc (`norm` multiplies by the CPU ratio); time rows are the factor over runsc (`norm` divides by it). `cpu` is the CPU-loop time ratio: above 1 the Windows CPU is slower.")
 
 
+def fsync_ratios(l, k):
+    """Per fsync.sh run: the container's mean op time (1000 / ops/s of pg_test_fsync line k) over the mean of the
+    Windows flush sets right before and after that run (set means, as pg_test_fsync's figure is a mean; results 3b)."""
+    fl, c = rows[l].get("win_flush_ms") or [], rows[l].get(k) or []
+    return [1000.0 / c[i] / ((fl[2 * i] + fl[2 * i + 1]) / 2) if c[i] and fl[2 * i] and fl[2 * i + 1] else None
+            for i in range(min(len(fl) // 2, len(c)))]
+
+
+def med_of(v):
+    return statistics.median(v) if v and len(v) >= 3 and None not in v else None
+
+
 def durable():
-    """a plain Windows flush on the engine's disk against the container's durable writes (ms per op)"""
-    print("\n### Durable writes: container against a plain Windows flush (same disk)\n")
-    print("| column | Windows flush 8 KiB (ms) | container fdatasync (ms) | container fsync (ms) | dd 8k oflag=dsync (ms/op) | fdatasync / flush | fsync / flush | dd / flush |")
+    """a plain Windows flush on the engine's disk against the container's durable writes (ms per op); the sync ratios
+    are per fsync.sh run against the flush sets around it, median of 3"""
+    print("\n### Durable writes: container against a plain Windows flush (same disk, interleaved)\n")
+    print("| column | Windows flush 8 KiB, set mean (ms) | container fdatasync (ms) | container fsync (ms) | dd 8k oflag=dsync (ms/op) | fdatasync / flush | fsync / flush | dd / flush |")
     print("|---|---|---|---|---|---|---|---|")
     ms = lambda ops: 1000.0 / ops if ops else None
+    f = lambda x: "%.3f" % x if x is not None else "n/a"
+    r = lambda x: "%.2fx" % x if x is not None else "n/a"
     for l in order:
         fl, dd = med(l, "win_flush_ms"), med(l, "dd_dsync_200")
         vals = [fl, ms(med(l, "fsync_fdatasync")), ms(med(l, "fsync_fsync")), dd * 5 if dd else None]
-        f = lambda x: "%.3f" % x if x is not None else "n/a"
-        ratio = lambda x: "%.1fx" % (x / fl) if x is not None and fl else "n/a"
-        print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (head[l], *[f(x) for x in vals], ratio(vals[1]), ratio(vals[2]), ratio(vals[3])))
+        rd, rs = med_of(fsync_ratios(l, "fsync_fdatasync")), med_of(fsync_ratios(l, "fsync_fsync"))
+        print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (head[l], *[f(x) for x in vals], r(rd), r(rs), r(vals[3] / fl if vals[3] and fl else None)))
 
 
-vs_native()
-print("\nRunner CPUs: " + "; ".join("%s: %s" % (k, v) for k, v in sorted(cpus.items())))
-stage2()
-durable()
-print("\nWindows and Linux ran on different runners (CPU model in each header), so factors are rough.")
+if __name__ == "__main__":
+    vs_native()
+    print("\nRunner CPUs: " + "; ".join("%s: %s" % (k, v) for k, v in sorted(cpus.items())))
+    stage2()
+    durable()
+    print("\nWindows and Linux ran on different runners (CPU model in each header), so factors are rough.")
