@@ -166,6 +166,7 @@ type addressSpace struct {
 	// debug-event counts: events handled, %fs instructions run by the debugger, stops moved out of a veneer
 	nEvents, nFSInline, nFSFix           atomic.Uint64
 	nFSRepair, nFSGenuine, nFSRepairFail atomic.Uint64 // %fs bases restored by the repair routine, faults it reported
+	evClass                              string        // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread
 	slots                                [stubasm.MaxThreads]*thread
@@ -501,6 +502,10 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	if as.dead.Load() {
 		return errDead
 	}
+	if profkeys.On {
+		t0 := qpc()
+		defer func() { profkeys.Count("winstub MapFile: "+at.String(), qpc()-t0) }()
+	}
 	sf, isSec := f.(SectionFile)
 	lo, hi := uint64(addr), uint64(addr)+fr.Length()
 	if traceOn {
@@ -701,6 +706,10 @@ func (as *addressSpace) Unmap(addr hostarch.Addr, length uint64) {
 	if as.dead.Load() {
 		return
 	}
+	if profkeys.On {
+		t0 := qpc()
+		defer func() { profkeys.Count("winstub Unmap", qpc()-t0) }()
+	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	// The memory manager widens an unmap to the gaps between its mappings, up to
@@ -858,7 +867,9 @@ const (
 
 // ---- W^X ---------------------------------------------------------------------
 
-const wxWindow = 1 << 20
+// wxWindow is the size of a W^X copy; WINSTUB_WXWINDOW (a power of two of at
+// least a page) changes it for measurements (docs/results/3a-java-speed-diagnosis.md).
+var wxWindow = uint64(envInt("WINSTUB_WXWINDOW", 1<<20))
 
 // wxExec handles an instruction fetch from a writable+executable view that is
 // still the shared memory: a 1 MiB window around a is copied and mapped as a
@@ -890,6 +901,9 @@ func (as *addressSpace) wxExec(a uint64) bool {
 		as.mapView(&view{lo: lo, hi: hi, sec: ws, off: wo, prot: protR | protW, wx: true, wxSec: ws, wxOff: wo})
 	}
 	debugf("wx copy %#x-%#x", lo, hi)
+	if profkeys.On {
+		profkeys.Count(fmt.Sprintf("winstub wx: copies of %d KiB", (hi-lo)>>10), 0)
+	}
 	ps, err := as.newPrivate(buf)
 	if err != nil {
 		shared()
