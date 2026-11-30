@@ -8,7 +8,7 @@ on:
       javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
       javaprof_extra: {description: 'javaprof: comma list of K=V environment for runsc.exe (diagnostic WINSTUB_ variables)', default: 'none=1'}
-      pg_modes: {description: 'pgstart: comma list of modes, run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
+      pg_modes: {description: 'pgstart: comma list of mode[:K=V+K=V] (K=V: -K V of pgstart-run.ps1, e.g. Idle=120, ProfFirst=1), run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
 concurrency:
@@ -661,8 +661,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {pattern: 'results-speed-*', path: dl}
       - run: python3 tools/windows/bench/apps-table.py dl | tee table.md
+      # Fails the job when a mode misses a Stage 2 threshold (stage2-check.py holds them, from results 2y).
+      - name: Stage 2 thresholds
+        shell: bash
+        run: |
+          set +e; python3 tools/windows/bench/stage2-check.py dl | tee check.md; s=${PIPESTATUS[0]}
+          cat check.md >> "$GITHUB_STEP_SUMMARY"; exit $s
       - uses: actions/upload-artifact@v4
-        with: {name: results-apps-table, path: table.md}
+        if: always()
+        with:
+          name: results-apps-table
+          path: |
+            table.md
+            check.md
   # Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md): each JVM step alone in runsc.exe with GVISOR_PROFSTATS,
   # per mode, and the same steps under runc and upstream runsc (systrap) on Linux.
   javaprof-image:
@@ -771,11 +782,14 @@ jobs:
             '\PhysicalDisk(_Total)\Current Disk Queue Length', '\Cache\Dirty Pages', '\Processor(_Total)\% Processor Time', '\Process(MsMpEng)\% Processor Time'
           $perf = Start-Process typeperf -ArgumentList (($ctr | ForEach-Object { "`"$_`"" }) + '-si', '1', '-f', 'CSV', '-o', 'C:\ci\out\perf.csv', '-y') -PassThru -WindowStyle Hidden
           $n = @{}
-          foreach ($mode in '${{ inputs.pg_modes }}' -split ',') {
-            $n[$mode] = 1 + [int]$n[$mode]; $label = if ($n[$mode] -gt 1) { "$mode-r$($n[$mode])" } else { $mode }
+          foreach ($r in '${{ inputs.pg_modes }}' -split ',') {
+            # mode[:K=V+K=V]: each K=V is -K V of pgstart-run.ps1 and goes into the label (rewrite:Idle=120 is rewrite-idle120)
+            $mode, $opt = $r -split ':', 2; $more = @(); $base = $mode
+            foreach ($kv in ($opt -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $more += "-$k", $v; $base += "-$($k.ToLower())$v" }
+            $n[$base] = 1 + [int]$n[$base]; $label = if ($n[$base] -gt 1) { "$base-r$($n[$base])" } else { $base }
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\pgstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out' `
+              -Arguments (@('-NoProfile','-File',"$PWD\tools\windows\podman\pgstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out') + $more) `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
           }
           Stop-Process -Id $perf.Id -ErrorAction SilentlyContinue
