@@ -3368,6 +3368,7 @@
   - docs/results/3a-java-speed-diagnosis.md
   - docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md
   - https://github.com/lhns/gvisor-windows/actions/runs/46409111964
+  - https://github.com/lhns/gvisor-windows/actions/runs/46416871236
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -3379,5 +3380,5 @@
   end: ''
   folded: []
   overview: false
-  plain: 'java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take 10 to 114 times; almost all of it is the JIT''s code memory flipping between writable and executable.'
-  notes: 'Diagnosis in results 3a (run 46409111964): W^X flips are 74 to 92 % of every JVM run, about 1 ms per copy; native mode adds 1.44 %fs repairs per flip and sees about twice the flips. Proposed: ADR 0031, map writable and executable memory writable and executable (no flips); estimated 3.5 to 4.7x for javac in the rewrite modes, about 10x in native (conservative). Waits for the owner''s approval of ADR 0031; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes.'
+  plain: 'java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). Today they take up to 108 times; almost all of it is the JIT''s code memory flipping between writable and executable, and in native mode repairing a register Windows drops.'
+  notes: 'Diagnosis in results 3a (runs 46409111964, 46416871236): W^X flips are 70 to 90 % of every JVM run; the 1 MiB copy window shares executed and written code, so a 64 KiB window cuts native javac from 95.8 to 14.4 s and rewrite from 31.4 to 6.5 s (measured, env WINSTUB_WXWINDOW). Native mode also repairs dropped %fs bases (0.66 per flip plus about 42,000 per javac from descheduling). Proposed ADR 0031: map RWX memory writable and executable (no flips), estimated 2.4 to 3.1x for javac, threads and jshell in the rewrite modes and about 8 to 10x in native; native needs a second change (repairs without debug events, or rewrite mode) for margin. Interim candidate: 64 KiB window (meets 10x in the rewrite modes, not native). Waits for the owner; nothing built. Fixed when: appspeed shows all four Java rows at 10x or less in all three modes.'

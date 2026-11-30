@@ -1,67 +1,70 @@
 # 0031. Writable and executable memory is mapped writable and executable
 
-- Status: Proposed (needs the owner's approval; nothing is built)
+- Status: Proposed (for the owner's decision; nothing is built)
 - Date: 2026-11-30
 - Would supersede: in ADR 0030, "the window still flips between the shared memory (read-write) and the private copy (read-execute) on write and fetch faults"
 
 ## Context
-- **The flip is the cost.** Memory the guest maps writable and executable runs as an unpatched private copy (ADR 0030). The shared memory is mapped read-write. The first fetch copies a window of up to 1 MiB into a new section and maps it read-execute; the next write maps the shared memory back. HotSpot writes its code cache all the time (nmethods, call sites, stubs), so every write phase and every execute phase is a debug event. While a debug event is handled, every thread of the stub process stands still.
-- **Numbers** (results 3a, run 46409111964, per JVM run):
+- **How it works today.** Memory the guest maps writable and executable runs as an unpatched private copy (ADR 0030). The shared memory is mapped read-write. The first fetch copies a window of up to 1 MiB into a new section and maps the copy read-execute; the next write maps the shared memory back. HotSpot writes its code cache all the time: nmethods, call sites and stubs. Each switch between writing and executing is a debug event, and while one is handled every thread of the stub process stands still.
+- **Measured** (results 3a; sweep run 46416871236, one runner; guest seconds and the factor over Linux runsc on the same CPU model):
 
-  | step | native | rewrite | rewrite-fxsave |
+  | window | native javac / jshell | rewrite javac / jshell | rewrite-fxsave javac / jshell |
   |---|---|---|---|
-  | javac, flip events | 85,000 | 42,000 | 47,000 |
-  | javac, flip handling time | 51 s of 76 s | 24 s of 28 s | 30 s of 35 s |
-  | jshell, flip handling time | 120 s of 174 s | 43 s of 51 s | 47 s of 53 s |
-  | java -version, flip handling time | 2.9 s of 4.3 s | 2.9 s of 4.0 s | 2.8 s of 4.0 s |
+  | 1 MiB (today) | 95.8 (79x) / 239.9 (108x) | 31.4 (26x) / 80.8 (36x) | 33.4 (27x) / 48.9 (22x) |
+  | 64 KiB | 14.4 (11.8x) / 36.0 (16.2x) | 6.5 (5.4x) / 17.5 (7.9x) | 6.4 (5.2x) / 16.9 (7.6x) |
 
-  - A fetch flip costs about 1 ms, mostly the copy and the new section. A write flip costs 0.15 ms.
-  - In native mode each flip also costs 1.44 %fs base repairs, each one more debug event (13 s of javac, 28 s of jshell).
-  - With `-Xint` (no JIT, few flips) native javac is at 1.2x Linux runsc.
-- **The copy has no purpose left.** It existed so the copy could be patched. ADR 0030 stopped patching it, because the JIT's data sits in the same pages.
-- **The memory file cannot be executable today.** Its extents are sections created `PAGE_READWRITE` (`pgalloc_host_windows.go`), so no view of them can be executable.
+  - At 1 MiB, the flip events' handling time is 70 to 90 % of guest time.
+  - A fetch flip costs about 1 ms at 1 MiB (the copy and the new section) and 0.2 ms at 64 KiB. A write flip costs 0.1 to 0.18 ms.
+  - A 1 MiB window also flips far more often, because it holds code being executed next to code being written: 149,000 flip events in native javac at 1 MiB, 22,000 at 64 KiB.
+  - Native mode also repairs %fs bases that Windows drops (`repairFS`). 0.66 repairs follow each flip; the rest come from descheduling: about 42,000 per javac and 90,000 per jshell, flips or not.
+  - With `-Xint` (no JIT) native javac is at 1.2x Linux runsc.
+- **Why the copy no longer earns its keep.** It existed so it could be patched. ADR 0030 stopped patching it, because the JIT's data sits in the same pages.
+- **Why the memory file cannot be executable today.** Its extents are sections created `PAGE_READWRITE` (`pgalloc_host_windows.go`), so no view of them can be executable.
 
 ## Decision
-- **Section rights.** The memory file's extents are created `PAGE_EXECUTE_READWRITE`. That is the maximum protection of the section; each view keeps its own. The Sentry's own view stays read-write, and the guest's read-only and read-write views do not change.
-- **One view.** Memory the guest maps writable and executable is one view of the shared memory, mapped `PAGE_EXECUTE_READWRITE`. There are no W^X windows, no copies and no flips. `wxExec`, `wxWrite`, the `wx` view fields and `fsFault`'s W^X check go.
-- **%fs.** In rewrite mode an %fs instruction in such memory still faults on its bare operand, and `fsFault` runs it in the thread's veneer as today. The test becomes "an RWX view" instead of "a W^X copy".
-- **Not changed.** Memory made executable without write (mmap R-X, or mprotect from RW to R-X) is scanned and patched as text, as before. That is node `platform-rx-anon-data-patched`.
+- **Section rights.** The memory file's extents are created `PAGE_EXECUTE_READWRITE`. That is the section's maximum protection; every view keeps its own. The Sentry's own view stays read-write, and the guest's read-only and read-write views do not change.
+- **One view.** Memory the guest maps writable and executable is one view of the shared memory, mapped `PAGE_EXECUTE_READWRITE`. There are no W^X windows, no copies and no flips. `wxExec`, `wxWrite` and the `wx` fields of a view go.
+- **%fs in such memory.** In rewrite mode an %fs instruction there still faults on its bare operand, and `fsFault` runs it in the thread's veneer as today. Its test becomes "an RWX view" instead of "a W^X copy".
+- **What does not change.** Memory made executable without write (mmap R-X, or mprotect from RW to R-X) is scanned and patched as text, as before (node `platform-rx-anon-data-patched`).
+- **Until A is approved and built.** The W^X window can drop from 1 MiB to 64 KiB (alternative C). That is a constant, not a mechanism, and it is measured.
 
 ## Alternatives
-- **B. Two views of the same memory, no copy.** The executable view is the shared memory mapped read-execute; a write fault remaps it read-write, and a fetch fault remaps it back. This removes the copy: a fetch flip would cost about a write flip's 0.15 ms. It keeps every flip event and, in native mode, every repair. Estimate for javac: 37 s native (31x), 11.4 s rewrite (9.3x), 13.8 s rewrite-fxsave (11.3x). It misses 10x in two modes. It needs the same executable section rights as A, so it costs as much to build and does less.
-- **C. Smaller windows.** A smaller copy costs less, but a smaller window flips more often. The 64 KiB A/B is in results 3a. Like B, it keeps the event count and the repairs.
+- **B. Two views of the same memory, without a copy.** The executable view is the shared memory mapped read-execute. A write fault remaps it read-write; a fetch fault remaps it back. A fetch flip then costs about a write flip (0.1 to 0.18 ms). Every flip event and every repair it causes stays.
+  - Estimate at 64 KiB: native javac 13.5 s (11.1x), jshell 33.2 s (15x); rewrite javac 5.6 s (4.6x), jshell 14.3 s (6.4x).
+  - It needs the same executable section rights as A, so it costs as much to build. It is slower than A in every mode, and it keeps the race below.
+- **C. A smaller window only.** Measured (table above): the rewrite modes reach 10x for all four Java steps (`java -version` 8.7 to 8.9x, javac 5.2 to 5.4x, threads 4.9 to 5.0x, jshell 7.6 to 7.9x). Native mode does not: javac 11.8x, jshell 16.2x.
+  - Below 64 KiB the threads test gets 3 to 6 times slower (at 4 KiB, 28x native and 24x rewrite). Eight threads fault on the same small window at once. The second fault finds the window already flipped and goes to the Sentry, whose `MapFile` rwx undoes the copy.
+  - C keeps that race and every flip.
 - **D. Patch syscalls in the copy again.** Rejected in ADR 0030: the JIT's data is corrupted, in native mode too.
-- **E. Fix only the fall-through of concurrent W^X faults to the Sentry.** That is 2 to 4 % of the flips: a real bug, but a small share of the time.
+- **E. Fix only the race of concurrent W^X faults.** It is 1 to 5 % of the events at 64 KiB. A bug, but not where the time goes.
 
 ## Raw syscalls and the tripwire
-- **A.**
-  - **Raw syscall exposure.** As in ADR 0030: a raw `syscall` in RWX code is unpatched and enters the NT kernel as a stub process system call. There is no new exposure: the bytes that execute are the guest's bytes, as with today's unpatched copy.
-  - **Tripwire.** `WINSTUB_TRIPWIRE` works unchanged. The instrumentation callback checks the return address range and the two bytes before it in whatever memory is mapped there (`stubasm` `icb`), not the kind of view.
-- **B.** Same exposure as A and today, and the tripwire works the same way.
-- **What else changes.** Both A and B make the bytes that execute exactly the shared memory. Today a write that does not come from the guest's own instructions is not seen by the private copy until the guest's next write fault: the Sentry's `read(2)` or `process_vm_writev` into the region, or another mapping of the same memory. A and B remove that stale-copy hazard.
-- **Owner decision.** The ADR 0030 limitation stays a limitation under either option. Keeping RWX code unpatched is what keeps HotSpot's data intact.
+- **A, raw syscall exposure.** As in ADR 0030: a raw `syscall` in RWX code is unpatched and enters the NT kernel as a stub process system call. Nothing new is exposed, because the bytes that execute are the guest's own bytes, exactly as with today's unpatched copy.
+- **A, tripwire.** `WINSTUB_TRIPWIRE` works unchanged. The instrumentation callback (`stubasm` `icb`) checks the return address range and the two bytes before it in whatever is mapped there, not the kind of view.
+- **B and C.** The same exposure as A and as today, and the tripwire works the same way.
+- **What A and B also change.** The bytes that execute become exactly the shared memory. Today a write that does not come from the guest's own instructions is not seen by the private copy until the guest's next write fault: the Sentry's `read(2)` or `process_vm_writev` into the region, or another mapping of the same memory. A and B remove that stale-copy hazard; C keeps it.
+- **For the owner.** The ADR 0030 limitation stays a limitation under every option. RWX code stays unpatched so that HotSpot's data stays intact. Whether that limitation is acceptable is the owner's decision, together with the mechanism.
 
 ## Consequences
-- **Expected factors over Linux runsc**, from results 3a.
-  - Method: guest time minus the handling time of the events that go. The handling time of each event is measured; native mode's repairs are scaled to the debug events left.
-  - Conservative: the 8 to 15 % of guest time that Windows spends delivering and resuming events outside the handler is not credited.
-  - Linux reference: this branch's runsc on another CPU. The official check is appspeed after the change.
+- **Expected factors over Linux runsc**, per mode (java -version / javac / threads / jshell).
+  - How they were estimated: from the 64 KiB sweep, guest time minus the flip events' handling time, minus the 0.66 repairs that follow each flip.
+  - The estimate is conservative: the time Windows spends delivering and resuming the removed events outside the handler is not credited.
+  - The official check is appspeed after the change.
 
-  | step | native | rewrite | rewrite-fxsave |
+  | | native | rewrite | rewrite-fxsave |
   |---|---|---|---|
-  | java -version (cold sandbox, includes 0.76 s of first-time patching) | 9.6x | 9.6x | 9.8x |
-  | javac | 9.8x | 3.5x | 4.2x |
-  | javac Check.java | 11.9x | 4.7x | 4.5x |
-  | threads test | 7.2x | 4.1x | 4.3x |
-  | jshell | 14.1x | 3.6x | 2.6x |
+  | A (this decision) | ~8x / ~8x / ~4.6x / ~10x | ~8.4x / ~2.5x / ~2.4x / ~3.1x | ~8.6x / ~2.5x / ~2.5x / ~2.9x |
+  | C only (measured) | 8.3x / 11.8x / 8.3x / 16.2x | 8.7x / 5.4x / 4.9x / 7.9x | 8.9x / 5.2x / 5.0x / 7.6x |
 
-  The rewrite modes reach 10x for every step with room to spare. Native mode is at or above 10x by this conservative estimate. Its leftover is mostly the per-event residue of the 210,000 events that go, about 11 s in javac. `-Xint`, which has almost no flips, runs at 1.2x in native mode. If the residue goes with the events, native mode ends below rewrite mode, as it does without the JIT.
-- **java -version.** It must be checked in appspeed's long-lived engine, where text patching is cached. With 2y's reference (0.08 s), 10x is 0.8 s; this harness puts the warm floor at about 0.4 to 0.5 s.
-- **Removed.** The W^X window code, its view states and the fall-through bug of concurrent W^X faults.
+- **The rewrite modes** reach the limit with A for every step. `java -version` at 8 to 9x is then held by first-time text patching in a cold sandbox (about 1 s) and by Sentry page faults, not by flips; in appspeed's long-lived engine the patching is cached.
+- **Native mode stays at about 10x with A.** The repairs that do not come from flips are what is left: 4.3 s per javac and 10.7 s per jshell. Meeting the limit in native mode with a margin needs a second decision, not part of this ADR:
+  - %fs base repairs that need no debug event, or
+  - Java in rewrite mode on FSGSBASE CPUs. Rewrite mode beats native mode for every JIT workload measured here.
+- **Removed:** the W^X window code, its view states and the race of concurrent W^X faults.
 - **Risks.**
-  - **Defender.** RWX views of pagefile sections in a debugged child process have not been tried against Defender. The same CI that builds A must run podman-windows and the dev VM.
-  - **Every extent is executable-capable.** Every memory file section can now be mapped executable, so the stub's views are the only guard. A bug that maps a data view with execute rights would no longer fail at `MapViewOfFile3`.
+  - Defender: RWX views of pagefile sections in a debugged child process have not been tried against it. The CI that builds A has to run podman-windows, and the dev VM too.
+  - Every memory file section can be mapped executable, so the stub's views are the only guard. A bug that maps a data view with execute rights would no longer fail at `MapViewOfFile3`.
 - **Tests.**
-  - `TestWriteExecute` and the `jitdata` guest stay as they are: data unchanged, %fs from RWX code right.
-  - New: code written into RWX memory by the Sentry (`read(2)` into the region) runs as written, without a guest write first.
-  - New: a javaprof gate, with zero `wx` events in a JVM run.
+  - Kept as they are: `TestWriteExecute` and the `jitdata` guest (data unchanged, %fs from RWX code right).
+  - New: code that the Sentry writes into RWX memory (`read(2)` into the region) runs as written, without a guest write first.
+  - New: a javaprof check that a JVM run has no `wx` events.

@@ -1,62 +1,82 @@
 # 3a: where Java's time goes on Windows
 
-Verdict: 74 to 92 % of every JVM run is the debugger handling faults that flip the JIT's writable and executable code cache between its writable view and its unpatched executable copy (ADR 0030), about 1 ms per copy, and native mode is the slowest because each of those debug events also makes the other threads lose their %fs base, which costs 1.4 more debug events per flip, and it sees about twice as many flips.
+Verdict: 70 to 90 % of every JVM run is the debugger flipping the JIT's writable and executable code cache between its writable view and its unpatched copy (ADR 0030), multiplied by false sharing in the 1 MiB copy window; native mode is the slowest because it also pays for repairing %fs bases that Windows drops (0.6 to 1.4 repairs per flip, plus repairs that do not come from flips), and that repair cost remains after the flips are gone.
 
-Node: `platform-java-within-10x`. Branch `java-speed`. Diagnosis only: counters and a CI job, no change to what the platform does.
+Node: `platform-java-within-10x`. Branch `java-speed`. This is diagnosis only: counters, a CI job and an environment variable for measurement. Nothing the platform does by default changes.
 
 ## Setup
 
-- New `windows-profile` job `javaprof` (inputs `javaprof_steps`, `javaprof_modes`, `javaprof_sides`, `javaprof_extra`). Each JVM step runs in its own `runsc.exe run` with `GVISOR_PROFSTATS=1`. The root is an erofs image of eclipse-temurin:21-jdk with the sources of `tools/windows/bench/apps/java.sh` compiled into `/jp`. Scripts are in `tools/windows/bench/javaprof/`. `step.sh` times the command inside the guest.
-- `warm` steps first run an untimed `java -version` in the same sandbox, so the Sentry's text cache holds libjvm.so as it does in a long-lived engine. The counters of a warm step include that warm-up. The tables below subtract the cold `java -version` run's counters from them.
-- New counters: every debug event by what it was and how long its handling took (from WaitForDebugEvent's return to ContinueDebugEvent's). Also W^X copies by size, `MapFile` by protection, `Unmap`, and the Sentry's `HandleUserFault`, handled or not. The existing switch and syscall counters are kept. `WINSTUB_WXWINDOW` changes the size of a W^X copy, for the A/B below.
-- Run [46409111964](https://github.com/lhns/gvisor-windows/actions/runs/46409111964) on `5de734692`. Windows runner: Intel Xeon 6973P-C, 4 logical CPUs, all three modes one after the other. Linux: AMD EPYC 7763, 4 CPUs, docker with runc and with this branch's runsc (systrap, the runtime flags of `appspeed-linux`), median of three. One run per step on Windows.
-- These factors are diagnostic. The CPUs differ, and the official factors are appspeed's (results 2y, one long-lived engine, a Podman container). Here the Linux runsc reference is slower than in 2y (java -version 0.12 s, javac 1.22 s, jshell 2.22 s against 0.08, 0.81 and 1.71 s).
-- Control: javac without `GVISOR_PROFSTATS` took 72.3, 35.5 and 31.7 s, against 75.9, 28.3 and 35.2 s with it. The run-to-run spread is larger than what the counters cost.
+- **Job.** A new `windows-profile` job, `javaprof`, with inputs `javaprof_steps`, `javaprof_modes`, `javaprof_sides` and `javaprof_extra`. Each JVM step runs in its own `runsc.exe run` with `GVISOR_PROFSTATS=1`. The root is an erofs image of eclipse-temurin:21-jdk, with the sources of `tools/windows/bench/apps/java.sh` compiled into `/jp`. The scripts are in `tools/windows/bench/javaprof/`. `step.sh` times the command inside the guest.
+- **Warm steps.** A `warm` step first runs an untimed `java -version` in the same sandbox. The Sentry's text cache then holds libjvm.so, as in a long-lived engine. A `wx<bytes>` flag sets `WINSTUB_WXWINDOW`, the size of a W^X copy, for that step only.
+- **Counters.**
+  - New: every debug event, by what it was and how long its handling took, from the return of WaitForDebugEvent to the return of ContinueDebugEvent.
+  - New: W^X copies by size, `MapFile` by protection, `Unmap`, and the Sentry's `HandleUserFault`, handled or not.
+  - Kept: the switch and syscall counters.
+- **Runs.**
+  - Sweep [46416871236](https://github.com/lhns/gvisor-windows/actions/runs/46416871236) on `55b3334ab`: windows-latest, AMD EPYC 7763, 4 logical CPUs. All window sizes and modes ran on that one runner.
+  - Full step list and JVM A/Bs [46409111964](https://github.com/lhns/gvisor-windows/actions/runs/46409111964) on `5de734692`: Intel Xeon 6973P-C. Its `javaprof-linux` job is the Linux reference: AMD EPYC 7763 (the sweep's CPU model), docker with runc and with this branch's runsc (systrap, the runtime flags of `appspeed-linux`), median of three.
+  - [46415381894](https://github.com/lhns/gvisor-windows/actions/runs/46415381894): 64 KiB on an AMD EPYC 9V74. It agrees with the sweep within 10 %.
+- **Diagnostic factors.** These factors are diagnostic. The official ones are appspeed's (results 2y: one long-lived engine, Podman containers, a Linux runsc on another CPU that was faster: 0.08, 0.81 and 1.71 s against 0.12, 1.22 and 2.22 s here).
+- **Control.** javac without `GVISOR_PROFSTATS` took 72.3, 35.5 and 31.7 s, against 75.9, 28.3 and 35.2 s with it (46409111964). The spread between runs is larger than what the counters cost.
 
-## Guest time (s) and factor over Linux runsc
+## Guest time by W^X window size (s, factor over Linux runsc on the same CPU model)
 
-| step | Linux runc | Linux runsc | native | rewrite | rewrite-fxsave |
+Linux runsc: `java -version` 0.12 s, javac 1.22 s, `Check threads` 0.52 s, jshell 2.22 s. Linux runc: 0.03, 0.60, 0.23 and 1.30 s.
+
+| mode | window | java -version (cold sandbox) | javac | threads | jshell |
 |---|---|---|---|---|---|
-| java -version (cold sandbox) | 0.03 | 0.12 | 4.3 (36x) | 4.0 (33x) | 4.0 (33x) |
-| java -version (warm) | 0.03 | 0.12 | 2.7 (22x) | 3.4 (29x) | 3.8 (31x) |
-| javac B.java | 0.60 | 1.22 | 75.9 (62x) | 28.3 (23x) | 35.2 (29x) |
-| javac Check.java | 0.72 | 1.34 | 81.2 (61x) | 40.4 (30x) | 39.5 (30x) |
-| Check threads | 0.23 | 0.52 | 15.5 (30x) | 8.6 (16x) | 9.1 (17x) |
-| jshell | 1.30 | 2.22 | 174.3 (78x) | 50.7 (23x) | 52.7 (24x) |
+| native | 1 MiB (today) | 1.35 (11x) | 95.8 (79x) | 19.6 (38x) | 239.9 (108x) |
+| native | 64 KiB | 1.00 (8.3x) | 14.4 (11.8x) | 4.3 (8.3x) | 36.0 (16.2x) |
+| native | 16 KiB | 1.22 (10x) | 13.4 (11.0x) | 3.8 (7.4x) | 34.0 (15.3x) |
+| native | 4 KiB | 0.93 (7.7x) | 12.2 (10.0x) | 14.5 (28x) | 32.4 (14.6x) |
+| rewrite | 1 MiB (today) | 3.73 (31x) | 31.4 (26x) | 4.8 (9.3x) | 80.8 (36x) |
+| rewrite | 64 KiB | 1.05 (8.7x) | 6.5 (5.4x) | 2.5 (4.9x) | 17.5 (7.9x) |
+| rewrite | 16 KiB | 1.05 (8.7x) | 5.7 (4.7x) | 5.2 (10x) | 17.9 (8.0x) |
+| rewrite | 4 KiB | 1.05 (8.7x) | 6.1 (5.0x) | 12.5 (24x) | 17.7 (8.0x) |
+| rewrite-fxsave | 1 MiB (today) | 3.67 (30x) | 33.4 (27x) | 4.8 (9.2x) | 48.9 (22x) |
+| rewrite-fxsave | 64 KiB | 1.08 (8.9x) | 6.4 (5.2x) | 2.6 (5.0x) | 16.9 (7.6x) |
+| rewrite-fxsave | 16 KiB | 1.05 (8.7x) | 5.6 (4.6x) | 2.1 (4.0x) | 14.9 (6.7x) |
+| rewrite-fxsave | 4 KiB | 1.06 (8.7x) | 6.1 (5.0x) | 17.1 (33x) | 16.0 (7.2x) |
 
-The same shape as 2y: native is the slowest at javac and jshell.
+Today's shape is the same as in 2y: native is the slowest at javac and jshell. One run per cell. The cold `java -version` pays 0.76 to 1.3 s of first-time text patching (libjvm.so), which a long-lived engine pays once.
 
-## Where the time goes
+## Where the time goes (sweep, per JVM run)
 
-The counts below are per JVM run, with the warm-up subtracted. The time beside each count is the debugger's handling time for that kind of event. While a debug event is pending, Windows stops every thread of the stub process, so handling time is wall time for the whole guest process. "X flip" is a fetch fault on the writable view: a copy of up to 1 MiB is made and mapped read-execute. "W flip" is a write fault on that copy: the shared memory goes back, read-write. "Repairs" are native mode's lost %fs bases. "Other" covers every other debug event: faults forwarded to the Sentry, ud2 sites, %fs run by the debugger, and thread and process events.
+While a debug event is handled, Windows stops every thread of the stub process, so handling time is wall time for the whole guest process. The event kinds:
+- X flip: a fetch fault on the writable view; a copy of the window is made and mapped read-execute.
+- W flip: a write fault on that copy; the shared memory goes back, read-write.
+- Repair: in native mode, a thread's lost %fs base is restored.
+- Other: every other debug event, including faults forwarded to the Sentry.
 
-| mode | step | guest s | X flips n / s | W flips n / s | %fs repairs n / s | other n / s | events / guest time |
+The counts of warm steps include the untimed warm-up `java -version` (at 1 MiB about 4,600 flip events and 2.4 s; at 64 KiB about 200 events).
+
+| mode | window | step | guest s | X flips n / s | W flips n / s | repairs n / s | other n / s |
 |---|---|---|---|---|---|---|---|
-| native | java -version | 4.3 | 2657 / 2.6 | 2475 / 0.3 | 2320 / 0.3 | 891 / 0.1 | 77 % |
-| native | javac | 75.9 | 42904 / 45.0 | 42156 / 6.2 | 122691 / 13.1 | 2438 / 0.3 | 85 % |
-| native | jshell | 174.3 | 103954 / 107.3 | 81764 / 12.4 | 261431 / 28.2 | 38425 / 5.2 | 88 % |
-| native | threads | 15.5 | 9462 / 9.6 | 5592 / 0.9 | 16865 / 1.9 | 7407 / 1.1 | 87 % |
-| rewrite | java -version | 4.0 | 2420 / 2.5 | 2298 / 0.4 | 0 | 1021 / 0.1 | 74 % |
-| rewrite | javac | 28.3 | 21122 / 20.6 | 21046 / 3.6 | 0 | 1725 / 0.2 | 86 % |
-| rewrite | jshell | 50.7 | 37013 / 37.0 | 31954 / 5.6 | 0 | 8340 / 1.3 | 87 % |
-| rewrite | threads | 8.6 | 5854 / 5.7 | 4280 / 0.7 | 0 | 3889 / 0.6 | 82 % |
-| rewrite-fxsave | java -version | 4.0 | 2424 / 2.4 | 2306 / 0.4 | 0 | 1000 / 0.1 | 74 % |
-| rewrite-fxsave | javac | 35.2 | 23961 / 25.8 | 23396 / 4.3 | 0 | 2632 / 0.4 | 87 % |
-| rewrite-fxsave | jshell | 52.7 | 39640 / 40.8 | 33895 / 6.1 | 0 | 9091 / 1.4 | 92 % |
-| rewrite-fxsave | threads | 9.1 | 5886 / 6.1 | 4218 / 0.8 | 0 | 3908 / 0.6 | 82 % |
+| native | 1 MiB | javac | 95.8 | 74791 / 57.1 | 74459 / 10.1 | 142409 / 14.8 | 2659 / 0.3 |
+| native | 64 KiB | javac | 14.4 | 11165 / 2.0 | 10728 / 1.1 | 57097 / 5.8 | 2132 / 0.2 |
+| native | 1 MiB | jshell | 239.9 | 187679 / 151.0 | 168113 / 24.6 | 325187 / 33.9 | 29464 / 4.1 |
+| native | 64 KiB | jshell | 36.0 | 32517 / 6.4 | 24106 / 2.7 | 127602 / 15.2 | 4048 / 0.5 |
+| rewrite | 1 MiB | javac | 31.4 | 28648 / 23.6 | 28391 / 4.7 | 0 | 3078 / 0.4 |
+| rewrite | 64 KiB | javac | 6.5 | 10933 / 2.3 | 9925 / 1.2 | 0 | 2631 / 0.3 |
+| rewrite | 1 MiB | jshell | 80.8 | 71478 / 60.0 | 59400 / 10.7 | 0 | 19512 / 3.2 |
+| rewrite | 64 KiB | jshell | 17.5 | 34680 / 7.6 | 23643 / 3.0 | 0 | 5800 / 0.7 |
+| rewrite-fxsave | 1 MiB | javac | 33.4 | 30533 / 22.8 | 29744 / 5.0 | 0 | 3528 / 0.4 |
+| rewrite-fxsave | 64 KiB | javac | 6.4 | 10887 / 2.2 | 9930 / 1.2 | 0 | 2725 / 0.3 |
 
-Costs per event, the same in every mode: an X flip takes 0.95 to 1.08 ms, a W flip 0.15 to 0.18 ms, a repair 0.11 ms. The Go CPU profile of native javac attributes the X flip mainly to the copy: `wxExec` 41.6 s, of which `newPrivate` (section creation and copy) 26.3 s, plus `runtime.memmove` 22.2 s.
+Run 46409111964 (Xeon, 1 MiB) gives the same picture for every step. Handling time was 74 to 92 % of guest time, for example native javac: 45.0 s of X flips, 6.2 s of W flips and 13.1 s of repairs in 75.9 s.
 
-What is small, per javac run:
-- System calls: 15,000 to 18,000, all modes. At the 1 to 30 µs per round trip of results 1d, that is 0.5 s at most.
-- Faults the Sentry handles: 2,100 to 3,200, 1.0 to 1.2 s.
-- `MapFile`/`Unmap`: 0.3 s.
-- Text patching: cached in warm steps. A cold sandbox's first `java -version` pays 0.76 s for 48 first-time patches, which a long-lived engine pays once.
-- %fs by the debugger in rewrite modes (ADR 0030 `fsFault` and ud2 sites): about 500 events, under 0.1 s.
+- **What a flip costs.**
+  - An X flip costs about 1 ms with a 1 MiB window and 0.2 ms with a 64 KiB window. The Go CPU profile of native javac puts it in the copy: `wxExec` 41.6 s, of which `newPrivate` (section and copy) is 26.3 s, plus `runtime.memmove` 22.2 s.
+  - A W flip costs 0.1 to 0.18 ms. A repair costs 0.1 ms.
+- **False sharing.** A small window also flips far less often. A 1 MiB window holds code the JVM runs (interpreter, stubs, hot nmethods) next to code it is writing, so each write phase stops the executing threads too. Native javac goes from 149,000 flip events to 22,000. A cold `java -version` at 64 KiB has about 200 flip events; at 1 MiB in run 46409111964 it had about 5,100.
+- **4 KiB windows** make the threads test 3 to 6 times slower. Eight threads run the same code, so they fault on the same window at the same time. The second fault finds the window already flipped, so `wxExec` returns false and the fault goes to the Sentry. `HandleUserFault` then maps the range again through `MapFile` rwx, which undoes the copy. At 4 KiB: native threads 56,525 X flips and 11,939 faults sent to the Sentry. At 64 KiB the same bug costs 1,800 to 2,400 events in the threads test.
+- **What is small**, per javac run:
+  - System calls: 12,000 to 19,000. At 1 to 30 µs per round trip (results 1d), that is at most 0.5 s.
+  - Faults the Sentry handles: 2,000 to 2,600, taking 1.0 to 1.3 s.
+  - `MapFile` and `Unmap`: 0.3 s.
+  - %fs run by the debugger in the rewrite modes (ADR 0030 `fsFault` and ud2 sites): about 500 events, under 0.1 s.
 
-A bug that is small here: 2 to 4 % of the flip faults find their window already flipped by another thread's event (`av: to the Sentry, kind 8 on a wx view (copy true)`: 905 native, 122 rewrite, 658 rewrite-fxsave in javac). `wxExec` then returns false and the fault goes to the Sentry. Its `HandleUserFault` maps the range again through `MapFile` rwx, which puts back the writable view and causes one more copy. The write side does the same (`kind 1 on a wx view (copy false)`, about 300 to 400). Not fixed here: it is not where the time goes, and the mechanism below removes it.
-
-## JVM-side A/Bs (javac B.java, guest s)
+## JVM-side A/Bs (javac B.java at 1 MiB, run 46409111964, guest s)
 
 | variant | Linux runc | Linux runsc | native | rewrite | rewrite-fxsave |
 |---|---|---|---|---|---|
@@ -69,40 +89,37 @@ A bug that is small here: 2 to 4 % of the flip faults find their window already 
 | `-Xshare:off` | 0.65 | 1.27 | 69.3 | 31.2 | 31.8 |
 | `-XX:ReservedCodeCacheSize=32m` | 0.63 | 1.24 | 83.1 | 33.5 | 29.3 |
 
-- The cost is JIT cost, not start-up cost. Without the JIT, native mode is at 1.2x Linux runsc and the rewrite modes at 4x. With C1 only, the time falls by 2 to 3x, with fewer flips (36,000 native and 30,500 rewrite, against 85,000 and 42,000).
-- CDS, compressed class pointers and the size of the code cache change little.
-- Fewer JVM threads (`ActiveProcessorCount=1`, Serial GC) cut 10 to 15 % in native mode. The repairs fall with them (105,880 against 122,691), but most of the cost stays. The repairs follow the flips, not the number of threads.
+- **The cost is the JIT, not start-up.** Without the JIT, native javac is at 1.2x Linux runsc and the rewrite modes at 4x. With C1 only, the time falls by 2 to 3x, with fewer flips.
+- **The JVM flags change little.** CDS, compressed class pointers and the code cache size change the time by little; fewer JVM threads by 10 to 15 %.
 
 ## Why native mode is the slowest
 
-1. **Repairs.** In native mode the guest's %fs base is set with FSGSBASE, and Windows does not keep it across a debug event of another thread or a reschedule (the `repairFS` comment in `process_windows.go`). Every flip stops the process. Afterwards each thread that touches TLS in libjvm.so faults once and is repaired by one more debug event. That is 1.44 repairs per flip in javac (122,691 against 85,060) and 1.41 in jshell. With `-Xint` (few flips) there are almost none. Repairs alone are 13 s of javac and 28 s of jshell. The rewrite modes have no repairs, because their %fs accesses go through veneers.
-2. **More flips.** Native javac sees about twice the flips of the rewrite modes (85,000 against 42,000 to 47,000; jshell 186,000 against 69,000 to 74,000). With C1 alone the ratio is 1.2. The two modes report the same CPUID to the guest. The likely cause is a feedback loop, not shown here: each stop is longer in native mode (flip plus repairs), so tiered compilation, which is driven by time and counters, keeps code longer in its profiled tiers and patches call sites and nmethods more often.
+1. **Repairs.**
+   - **The cause.** In native mode the guest's %fs base is set with FSGSBASE, and Windows does not keep it: the base is lost when a thread is descheduled and when another thread's debug event is handled (`repairFS`, `process_windows.go`). Each lost base costs the next %fs access a fault and a debug event.
+   - **Before.** At 1 MiB, 142,000 repairs take 14.8 s of javac and 325,000 take 33.9 s of jshell.
+   - **How many follow the flips.** Going from 1 MiB to 64 KiB removes 127,000 flips from javac and 85,000 repairs: 0.67 repairs per flip. jshell gives 0.66.
+   - **What is left.** At 64 KiB there are still 57,000 repairs (5.8 s) in javac and 128,000 (15.2 s) in jshell. That is 2.1 to 2.4 per remaining event, so most of them come from descheduling, not from flips.
+   - **Without the JIT,** native javac has almost no repairs and runs at 1.2x runsc. The rewrite modes have none, because their %fs accesses go through veneers.
+2. **More flips at 1 MiB.** Native javac sees 149,000 flip events against 57,000 to 60,000 in the rewrite modes. With C1 only the ratio is 1.2. Both modes report the same CPUID to the guest. The likely cause is feedback, not shown here: each stop lasts longer in native mode (flip plus repairs), so tiered compilation keeps code longer in its profiled tiers and patches call sites more often. At 64 KiB the flip counts of all three modes are close: 22,000, 21,000 and 21,000.
 
-ADR 0030's per-%fs debug events do not exist in native mode and are not the cause.
+ADR 0030's per-%fs debug events exist only in the rewrite modes and are under 0.1 s. They are not the cause.
 
 ## What would have to change to reach 10x
 
-Flips are 70 to 90 % of every Java step in every mode, so the mechanism to change is the W^X flip itself. The estimates below come from the counts above: guest time minus the handling time of the events an option removes. They are conservative. They give no credit for the time Windows spends delivering and resuming each removed event outside the handler, the 8 to 15 % of guest time the handlers do not cover.
-
 | step | native | rewrite | rewrite-fxsave |
 |---|---|---|---|
-| java -version, no flips | 1.2 s (9.6x) | 1.2 s (9.6x) | 1.2 s (9.8x) |
-| javac, no flips | 11.9 s (9.8x) | 4.2 s (3.5x) | 5.1 s (4.2x) |
-| javac Check.java, no flips | 15.9 s (11.9x) | 6.3 s (4.7x) | 6.0 s (4.5x) |
-| threads, no flips | 3.8 s (7.2x) | 2.2 s (4.1x) | 2.3 s (4.3x) |
-| jshell, no flips | 31.3 s (14.1x) | 8.1 s (3.6x) | 5.8 s (2.6x) |
-| javac, flips kept but without the copy (remap only) | 37.2 s (31x) | 11.4 s (9.3x) | 13.8 s (11.3x) |
+| today, 1 MiB | 11x / 79x / 38x / 108x | 31x / 26x / 9.3x / 36x | 30x / 27x / 9.2x / 22x |
+| 64 KiB window (measured) | 8.3x / 11.8x / 8.3x / 16.2x | 8.7x / 5.4x / 4.9x / 7.9x | 8.9x / 5.2x / 5.0x / 7.6x |
+| no flips (estimate) | ~8x / ~8x / ~4.6x / ~10x | ~8.4x / ~2.5x / ~2.4x / ~3.1x | ~8.6x / ~2.5x / ~2.5x / ~2.9x |
 
-- Mapping that memory writable and executable at once (no flips, ADR 0031 option A) reaches 10x in the rewrite modes with room to spare. In native mode it is at the limit for javac and above it for javacheck and jshell by this conservative estimate. Native's remainder is the unmeasured per-event residue (11 s of javac), which should go with the events. The 64 KiB A/B below bounds it.
-- Two views of the same memory, flipping without a copy (option B), keep every flip and every repair. That is not enough in any mode for javac.
-- `java -version` is the tightest. Its 1.2 s without flips includes 0.76 s of cold text patching, which a long-lived engine pays once (warm: about 0.4 to 0.5 s, 3 to 4x). In 2y's engine, Windows java -version was 0.87 to 2.1 s against runsc's 0.08 s. With flips gone, 2y's own reference would still need about 0.8 s or less. This harness cannot show that, so the factor for `java -version` must be measured with appspeed after the change.
+Order in each cell: java -version / javac / threads / jshell.
 
-## Window-size A/B (`WINSTUB_WXWINDOW=65536`)
-
-Pending: run 46415381894.
+- **How "no flips" is estimated.** From the 64 KiB run: guest time minus the flip events' handling time, minus the repairs that follow flips (0.66 per flip). The estimate gives no credit for the time Windows spends delivering and resuming each removed event outside the handler. Native javac leaves 5.4 s that the handlers do not cover.
+- **The 64 KiB window alone** (no new mechanism, a constant) brings the rewrite modes within 10x on all four steps. Native mode stays above 10x for javac and jshell.
+- **Removing the flips** (ADR 0031) puts every rewrite-mode step at 2.4 to 3.1x, except `java -version`. Native mode stays at about 8 to 10x, held there by repairs that do not come from flips: about 42,000 (4.3 s) per javac and 90,000 (10.7 s) per jshell. Meeting the limit with a margin in native mode needs a second change: %fs base repairs that need no debug event, or a fall-back to rewrite mode.
+- **`java -version` is not held by flips at 64 KiB** (about 200). In a cold sandbox it is first-time text patching (about 1 s) plus Sentry page faults. Appspeed's long-lived engine caches the patching, so the limit for it has to be checked there.
 
 ## Open
 
-- Native mode's lost %fs base after debug events is a second cost. With flips gone it is small for Java, about 1.4 repairs for each remaining debug event. A program that faults often for other reasons pays it too.
-- The fall-through of concurrent W^X faults to the Sentry (above) remains a bug while flips exist.
-- The dev VM (rewrite-fxsave, no FSGSBASE and no XSAVE) was not measured. Its jshell timeout is the same flip cost on a slower CPU.
+- The fall-through of concurrent W^X faults to the Sentry, described above, is a bug while flips exist. At 64 KiB it is 1 to 5 % of the events.
+- The dev VM (rewrite-fxsave, no FSGSBASE and no XSAVE) was not measured. Its jshell timeout fits the flip cost on a slower CPU.
