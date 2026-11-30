@@ -608,13 +608,10 @@ jobs:
           foreach ($r in ('${{ inputs.appspeed_runs }}' -split ',' | Where-Object { $_ })) {
             $mode, $label, $extra = $r -split ':', 3
             if (-not $label) { $label = $mode }
-            $envs = @{}
-            foreach ($kv in ("$extra" -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $envs[$k] = $v }
-            Write-Host "== $mode as $label, environment: $(($envs.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
+            Write-Host "== $mode as $label, environment: $extra"
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out' `
-              -Environment $envs `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
               -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 5400
           }
       - uses: actions/upload-artifact@v4
