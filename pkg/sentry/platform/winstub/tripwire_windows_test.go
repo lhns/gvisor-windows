@@ -48,7 +48,7 @@ func writeText(t *testing.T, as *addressSpace, addr uint64, b []byte) {
 func TestTripwire(t *testing.T) {
 	h := newHarness(t)
 	if !h.p.tripwire {
-		t.Skip("WINSTUB_TRIPWIRE is not set")
+		t.Skip("WINSTUB_TRIPWIRE=0")
 	}
 	code := []byte{0xb8, 40, 0, 0, 0, 0x0f, 0x05, 0xb8, 0xff, 0x07, 0, 0, 0x0f, 0x05, 0xc3}
 	pg := make([]byte, pageSz)

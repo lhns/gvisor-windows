@@ -86,7 +86,7 @@ type Platform struct {
 	// Emptied stubs of released address spaces (recycle_windows.go).
 	recycled               []*addressSpace
 	nRecycled, nRecycleFail atomic.Uint64
-	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (WINSTUB_TRIPWIRE=1)
+	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 }
 
 // New creates the platform.
@@ -160,7 +160,7 @@ func New(opts platform.Options) (*Platform, error) {
 		ntTerm:    uint64(pNtTerminateThread.Addr()),
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		nSpares:   envInt("WINSTUB_SPARES", 0),
-		tripwire:  os.Getenv("WINSTUB_TRIPWIRE") != "",
+		tripwire:  os.Getenv("WINSTUB_TRIPWIRE") != "0", // on in releases too (owner, 2026-11-30)
 	}, nil
 }
 
