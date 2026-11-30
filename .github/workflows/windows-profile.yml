@@ -695,7 +695,7 @@ jobs:
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
           }
           Stop-Process -Id $perf.Id -ErrorAction SilentlyContinue
-          Get-ChildItem C:\ci\std\pg-*\logs\engine-*.err | ForEach-Object { "===== $($_.FullName)"; Get-Content $_ | Select-String 'PROFSTATS' | Select-Object -First 80 | ForEach-Object { $_.Line } } | Tee-Object C:\ci\out\profstats.txt | Out-Null
+          Get-ChildItem C:\ci\std\pg-*\logs\engine-*.err | ForEach-Object { "===== $($_.FullName)"; Get-Content $_ | Select-String 'PROFSTATS (key winhost|key winstub|syscalls|switch| *(f|fdata)sync |pwrite|write |openat|execve|mmap|wait4|futex)' | ForEach-Object { $_.Line } } | Tee-Object C:\ci\out\profstats.txt | Out-Null
           & { foreach ($p in Get-ChildItem C:\ci\out\cpu-*.pprof) { "===== $($p.Name)"; go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50 } } *> C:\ci\out\pprof.txt
           exit 0
       - uses: actions/upload-artifact@v4

@@ -74,8 +74,8 @@ def main():
         print(f"| {mo} | {spread(w)} | {x} | {cx} | {spread(m.get('pgready_in', []))} | {spread(m.get('pg_initdb', []))} | "
               f"{spread(m.get('pg_ready', []))} | {spread(m.get('prof_pgstart_wall', []))} | {rounds} |")
     print("\n## Durable writes (ms per op): median (min to max, n)\n")
-    print("| mode | Windows flush, op median per set | flush mean per set | flush p90 | flush max | container fdatasync | container fsync | fdatasync / flush, per set | fsync / flush, per set | flush with a write-time set, op median |")
-    print("|---|---|---|---|---|---|---|---|---|---|")
+    print("| mode | Windows flush, op median per set | flush mean per set | flush p90 | flush max | container fdatasync | container fsync | fdatasync / flush, per set | fsync / flush, per set | flush + write-time set | data-sync flush | write-time set + data-sync flush | open, write, close, open, flush, close | the same + write-time set | guest loop: write + fdatasync | guest loop: write + fsync |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for mo in order:
         m = modes[mo]
         fd = [1000 / v for v in m.get("fsync_fdatasync", []) if v]
@@ -87,7 +87,7 @@ def main():
                     rd.append(a / w)
                     rs.append(b / w)
         print(f"| {mo} | {spread(m.get('win_flush_p50', []), 3)} | {spread(m.get('win_flush_ms', []), 3)} | {spread(m.get('win_flush_p90', []), 3)} | "
-              f"{spread(m.get('win_flush_max', []), 3)} | {spread(fd, 3)} | {spread(fs, 3)} | {spread(rd)} | {spread(rs)} | {spread(m.get('win_flushmt_p50', []), 3)} |")
+              f"{spread(m.get('win_flush_max', []), 3)} | {spread(fd, 3)} | {spread(fs, 3)} | {spread(rd)} | {spread(rs)} | " + " | ".join(spread(m.get(f'win_flush{h}_p50', []), 3) for h in ('mt', 'ds', 'mtds', 'oc', 'ocmt')) + " | " + " | ".join(spread(m.get(k, []), 3) for k in ('trace_sync_fdatasync_s', 'trace_sync_fsync_s')) + " |")
 
 
 if __name__ == "__main__":

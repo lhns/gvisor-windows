@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Linux half of pgstart-run.ps1 (docs/results/3b-stage2-pg-start-fsync.md): RUNS x pgstart.sh, SETS x fsync.sh and
-# 3 x cpu.sh through a podman engine (unix://$SOCK), each in a fresh container.
+# Linux half of pgstart-run.ps1 (docs/results/3b-stage2-pg-start-fsync.md): RUNS x pgstart.sh, SETS x fsync.sh,
+# 3 x cpu.sh and synctrace.sh through a podman engine (unix://$SOCK), each in a fresh container.
 # Usage: pgstart-driver.sh LABEL OUTFILE; env SOCK, RUNS (7), SETS (5). Prints "SPEED <label> <name> <v>...".
 set -u
 label=$1; out=$2; : >"$out.items"
@@ -21,5 +21,6 @@ run() {  # run SCRIPT IMAGE N [wall]
 run pgstart $pg "${RUNS:-7}" wall
 run fsync $pg "${SETS:-5}"
 run cpu $py 3
+run synctrace $pg 1
 $P volume rm -f pgvol >/dev/null 2>&1 </dev/null
 awk -v l="$label" '$1=="SPEED_ITEM" { v[$2] = v[$2] " " $3 } END { for (k in v) print "SPEED " l " " k v[k] }' "$out.items" | sort | tee "$out"

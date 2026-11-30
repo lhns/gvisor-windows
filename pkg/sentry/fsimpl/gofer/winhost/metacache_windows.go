@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // The metadata stream the backend just wrote or read is remembered by file ID
@@ -145,9 +146,20 @@ func (fs *FS) noteOwnWrite(id ID, h windows.Handle) {
 	if !fs.watching.Load() {
 		return
 	}
+	var t0 int64
+	if profkeys.On {
+		t0 = profkeys.Now()
+	}
 	bi := fileBasicInfo{LastWriteTime: unixNsToFt(time.Now().UnixNano())}
 	_ = setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi)))
+	if profkeys.On {
+		hostCall("set LastWriteTime (noteOwnWrite)", t0)
+		t0 = profkeys.Now()
+	}
 	fs.noteSelfHandle(id, h)
+	if profkeys.On {
+		hostCall("query basic + standard info (noteOwnWrite)", t0)
+	}
 }
 
 // ownNoteAccess is the access a writer's handle needs for noteOwnWrite.
