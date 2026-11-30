@@ -4,6 +4,7 @@ package winhost
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,27 +90,35 @@ func (fs *FS) Watch(fn func(Change)) error {
 	const filter = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40 // names, attributes, size, last write, creation
 	ov := windows.Overlapped{HEvent: ev}
 	// The folder only collects changes while a read is pending, so the first
-	// read is issued before Watch returns, and each later read is issued
+	// read is pending before Watch returns, and each later read is issued
 	// before the previous result is processed (a change made in between would
 	// be lost otherwise).
 	arm := func() error {
 		windows.ResetEvent(ev)
 		return windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, filter, nil, &ov, 0)
 	}
-	err = arm()
-	if err == windows.ERROR_INVALID_PARAMETER {
-		// A folder on a network share takes at most 64 KiB.
-		buf = buf[:64*1024]
-		err = arm()
-	}
-	if err != nil {
-		windows.CloseHandle(ev)
-		windows.CloseHandle(h)
-		return fmt.Errorf("watch: first read: %w", err)
-	}
+	// Windows cancels a pending read when the thread that issued it exits, and
+	// Go threads do exit: a goroutine that ends locked to its thread (each
+	// winstub debugger loop) takes the thread along, and unlocked goroutines
+	// run on the same threads before that. An aborted read ended the watch and
+	// left the mount revalidating every path for good (results 3b), so every
+	// read is issued from one thread held for the watch.
 	fs.watcher = w
 	fs.watching.Store(true)
+	first := make(chan error, 1)
 	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		err := arm()
+		if err == windows.ERROR_INVALID_PARAMETER {
+			// A folder on a network share takes at most 64 KiB.
+			buf = buf[:64*1024]
+			err = arm()
+		}
+		first <- err
+		if err != nil {
+			return
+		}
 		defer close(w.done)
 		defer windows.CloseHandle(ev)
 		defer windows.CloseHandle(h)
@@ -150,6 +159,13 @@ func (fs *FS) Watch(fn func(Change)) error {
 			fs.dispatch(data, fn)
 		}
 	}()
+	if err := <-first; err != nil {
+		fs.watching.Store(false)
+		fs.watcher = nil
+		windows.CloseHandle(ev)
+		windows.CloseHandle(h)
+		return fmt.Errorf("watch: first read: %w", err)
+	}
 	return nil
 }
 
