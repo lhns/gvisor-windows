@@ -86,10 +86,8 @@ type privSection struct {
 // view is one mapped range of the stub's address space. Its backing is a section
 // range; the Windows protection is uniform over the view.
 //
-// Execute permission requested together with write (W^X): the view starts as the
-// shared memory mapped read-write; the first instruction fetch from it makes an
-// unpatched private copy mapped read-execute (wxPriv, ADR 0030), and the first
-// write to that copy goes back to the shared memory.
+// Execute permission requested together with write: the view is the shared memory
+// mapped read-write-execute, unpatched (rwx, ADR 0031).
 type view struct {
 	lo, hi uint64
 	sec    uintptr
@@ -97,12 +95,10 @@ type view struct {
 	prot   int
 	priv   *privSection
 	sys    bool
-
-	wx     bool
-	wxPriv bool
-	wxSec  uintptr
-	wxOff  uint64 // shared backing of lo
 }
+
+// rwx reports whether v is guest memory mapped writable and executable (ADR 0031).
+func (v *view) rwx() bool { return !v.sys && v.priv == nil && v.prot&(protW|protX) == protW|protX }
 
 // addressSpace implements platform.AddressSpace on one stub process.
 type addressSpace struct {
@@ -427,7 +423,6 @@ func (v *view) slice(lo, hi uint64) *view {
 	n := *v
 	n.lo, n.hi = lo, hi
 	n.off = v.off + (lo - v.lo)
-	n.wxOff = v.wxOff + (lo - v.lo)
 	if n.priv != nil {
 		n.priv.refs++
 	}
@@ -455,7 +450,7 @@ func (as *addressSpace) closePriv(p *privSection) {
 }
 
 // isText reports whether v is patched text (a private executable copy).
-func (v *view) isText() bool { return v.priv != nil && v.prot&protX != 0 && !v.wx }
+func (v *view) isText() bool { return v.priv != nil && v.prot&protX != 0 }
 
 // newPrivate creates a private section holding content.
 func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
@@ -688,12 +683,14 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		}
 		return nil
 	}
-	wx := prot&protX != 0 // with write: W^X, executable only after a scan
-	prot &^= protX
+	// Execute with write (a JIT's code cache): the shared memory, writable and
+	// executable at once and unpatched (ADR 0031). A JIT keeps data next to its code
+	// and reads it back (HotSpot's code blobs, results 2x), so a patch would change
+	// the guest's data; a syscall in such memory is not supported (ADR 0030), and an
+	// %fs instruction runs through the debugger when it faults (fsFault).
 	for _, sr := range srs {
 		va := lo + (sr.FileOffset - fr.Start)
-		v := &view{lo: va, hi: va + sr.Length, sec: uintptr(sr.Section), off: sr.SectionOffset, prot: prot,
-			wx: wx, wxSec: uintptr(sr.Section), wxOff: sr.SectionOffset}
+		v := &view{lo: va, hi: va + sr.Length, sec: uintptr(sr.Section), off: sr.SectionOffset, prot: prot}
 		if err := as.mapView(v); err != nil {
 			return err
 		}
@@ -864,94 +861,6 @@ const (
 	holeEnd   hostarch.Addr = 0x7FFF0000
 	holeName                = "[winstub-reserved]"
 )
-
-// ---- W^X ---------------------------------------------------------------------
-
-// wxWindow is the size of a W^X copy; WINSTUB_WXWINDOW (a power of two of at
-// least a page) changes it. 64 KiB rarely holds code being executed next to code
-// being written; 1 MiB did, and Java flipped 7 times as often (results 3a).
-var wxWindow = uint64(envInt("WINSTUB_WXWINDOW", 64<<10))
-
-// wxExec handles an instruction fetch from a writable+executable view that is
-// still the shared memory: a window around a is copied and mapped as a
-// private read-execute copy, unpatched (ADR 0030). A JIT keeps data next to its
-// code there and reads it back (HotSpot's code blobs, results 2x), so a patch would
-// change the guest's data; a syscall in such memory is not supported, and an %fs
-// instruction runs through the debugger when it faults (fsFault).
-func (as *addressSpace) wxExec(a uint64) bool {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	v := as.findView(a)
-	if v == nil || !v.wx {
-		return false // (the first fetch from text not mapped yet: not W^X)
-	}
-	if v.wxPriv {
-		// Another thread's fetch fault made the copy after this one faulted: run
-		// again. Sent to the Sentry, its MapFile would undo the copy (results 3a).
-		as.setClass("av: wx fetch, copy already made")
-		return true
-	}
-	as.histOK = false
-	lo := max(v.lo, a&^(wxWindow-1))
-	hi := min(v.hi, (a&^(wxWindow-1))+wxWindow)
-	buf := make([]byte, hi-lo)
-	var n uintptr
-	if _, err := call(pReadProcMem, as.h, uintptr(lo), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&n))); err != nil {
-		debugf("wxExec read: %v", err)
-		return false
-	}
-	ws, wo := v.wxSec, v.wxOff+(lo-v.lo)
-	if err := as.removeRange(lo, hi); err != nil {
-		return false
-	}
-	shared := func() {
-		as.mapView(&view{lo: lo, hi: hi, sec: ws, off: wo, prot: protR | protW, wx: true, wxSec: ws, wxOff: wo})
-	}
-	debugf("wx copy %#x-%#x", lo, hi)
-	if profkeys.On {
-		profkeys.Count(fmt.Sprintf("winstub wx: copies of %d KiB", (hi-lo)>>10), 0)
-	}
-	ps, err := as.newPrivate(buf)
-	if err != nil {
-		shared()
-		return false
-	}
-	nv := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps, wx: true, wxPriv: true, wxSec: ws, wxOff: wo}
-	if err := as.mapView(nv); err != nil {
-		as.unrefPriv(ps)
-		debugf("wxExec map: %v", err)
-		shared()
-		return false
-	}
-	as.setClass("av: wx fetch, copy made")
-	return true
-}
-
-// wxWrite handles a write to the private executable copy: the range goes back to
-// the shared memory, writable and not executable.
-func (as *addressSpace) wxWrite(a uint64) bool {
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	v := as.findView(a)
-	if v == nil || !v.wx {
-		return false
-	}
-	if !v.wxPriv {
-		as.setClass("av: wx write, already shared") // another thread's write fault went back first
-		return true
-	}
-	lo, hi, ws, wo := v.lo, v.hi, v.wxSec, v.wxOff
-	if err := as.removeRange(lo, hi); err != nil {
-		return false
-	}
-	nv := &view{lo: lo, hi: hi, sec: ws, off: wo, prot: protR | protW, wx: true, wxSec: ws, wxOff: wo}
-	if err := as.mapView(nv); err != nil {
-		debugf("wxWrite map: %v", err)
-		return false
-	}
-	as.setClass("av: wx write, back to shared")
-	return true
-}
 
 // patchText scans and patches the text content that will be mapped at [lo,hi)
 // and handles a syscall instruction that straddles one of its ends: 0x0f ends
@@ -1260,7 +1169,7 @@ func (as *addressSpace) viewDesc(a uint64) string {
 	if v == nil {
 		return "unmapped"
 	}
-	return fmt.Sprintf("view %#x-%#x prot %d priv %v wx %v/%v", v.lo, v.hi, v.prot, v.priv != nil, v.wx, v.wxPriv)
+	return fmt.Sprintf("view %#x-%#x prot %d priv %v", v.lo, v.hi, v.prot, v.priv != nil)
 }
 
 // mapped reports whether a lies in a view (to tell SEGV_ACCERR from SEGV_MAPERR).

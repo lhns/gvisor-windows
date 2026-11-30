@@ -630,10 +630,6 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	switch code {
 	case excAccessViolation:
 		kind, addr := ev.u64(48), ev.u64(56)
-		switch {
-		case kind == 1 && as.wxWrite(addr), kind == 8 && as.wxExec(addr):
-			return dbgContinue // (they name the event)
-		}
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
 			if as.repairFS(t, ctx, rip, addr) {
 				as.setClass("av: %%fs base repaired (native)")
@@ -641,7 +637,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			}
 		}
 		if as.p.fsRewrite && as.fsFault(t, ctx, rip) {
-			as.setClass("av: %%fs in wx memory run by the debugger")
+			as.setClass("av: %%fs in rwx memory run by the debugger")
 			return dbgContinue
 		}
 		if profkeys.On {
@@ -649,8 +645,8 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			v := as.findView(addr)
 			as.mu.Unlock()
 			switch {
-			case v != nil && v.wx:
-				as.setClass("av: to the Sentry, kind %d on a wx view (copy %v)", kind, v.wxPriv)
+			case v != nil && v.rwx():
+				as.setClass("av: to the Sentry, kind %d on an rwx view", kind)
 			case v != nil:
 				as.setClass("av: to the Sentry, kind %d on a mapped view (prot %d)", kind, v.prot)
 			default:

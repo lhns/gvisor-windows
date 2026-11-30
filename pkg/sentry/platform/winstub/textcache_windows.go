@@ -55,8 +55,8 @@ import (
 // program lands elsewhere in every exec, but each region moves as a whole: an entry
 // made at other bases is relocated by the difference (textreloc_windows.go, ADR 0024).
 //
-// An address space that turns writable memory into text (W^X, JIT) leaves the cache
-// for good (histOK false).
+// Writable and executable memory (a JIT's) is not text: it is never patched and
+// leaves no history (ADR 0031).
 
 // textCacheOn can be turned off (WINSTUB_TEXTCACHE=0) to compare.
 var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"

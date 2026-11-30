@@ -158,7 +158,7 @@ func releaseHeapSoon() {
 }
 
 // siteInfo remembers a patched `mov $imm,%eax; syscall` site so that scanning the
-// same text again (W^X rescans) reuses its table entry.
+// same text again (an mprotect back to read-execute rescans) reuses its table entry.
 type siteInfo struct {
 	nr    uint32
 	entry uint64
