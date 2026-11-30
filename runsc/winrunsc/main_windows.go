@@ -13,6 +13,7 @@ import (
 	"runtime/pprof"
 	"bytes"
 	"fmt"
+	"io"
 	"strconv"
 	"os"
 	"path/filepath"
@@ -66,13 +67,18 @@ func Main() {
 		}
 	}
 	code := run(os.Args[1:])
-	if kernel.ProfStats {
-		if tbl, ok := kernel.LookupSyscallTable(abi.Linux, arch.AMD64); ok {
-			kernel.DumpProfStats(os.Stderr, tbl.LookupName)
-		}
-	}
+	dumpProfStats(os.Stderr)
 	pprof.StopCPUProfile()
 	os.Exit(code)
+}
+
+// dumpProfStats writes the GVISOR_PROFSTATS counters so far, if they are on.
+func dumpProfStats(w io.Writer) {
+	if kernel.ProfStats {
+		if tbl, ok := kernel.LookupSyscallTable(abi.Linux, arch.AMD64); ok {
+			kernel.DumpProfStats(w, tbl.LookupName)
+		}
+	}
 }
 
 func usage() {

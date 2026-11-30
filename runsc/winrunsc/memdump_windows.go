@@ -27,7 +27,7 @@ import (
 // in the environment of `runsc run`, `runsc memdump [-free] <id> <prefix>`
 // makes the sandbox write <prefix>.txt (Go runtime, process counters, the
 // committed regions of the process by kind, the memory file) and
-// <prefix>.heap.pprof. -free calls FreeOSMemory after that and writes the
+// <prefix>.heap.pprof, and the GVISOR_PROFSTATS counters if they are on. -free calls FreeOSMemory after that and writes the
 // counters again. Off by default: the op is refused without the variable.
 var memDumpEnabled = os.Getenv("RUNSC_MEM_DUMP") == "1"
 
@@ -61,6 +61,7 @@ func writeMemDump(l *boot.Loader, prefix string, free bool) error {
 	defer w.Close()
 	// Counters first: the heap profile allocates.
 	memCounters(w, l)
+	dumpProfStats(w) // cumulative; consecutive dumps give the counts of what ran between them
 	if h, err := os.Create(prefix + ".heap.pprof"); err == nil {
 		pprof.Lookup("heap").WriteTo(h, 0)
 		h.Close()

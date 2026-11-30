@@ -6,12 +6,13 @@
 #    each of the variants of Win-Flush.
 # Then 3 x cpu.sh (the CPU loop of results 2y).
 # 3. -ProfRuns > 0: the engine restarts (image stays on disk, in-memory caches go) with GVISOR_PROFSTATS=1 and
-#    RUNSC_CPUPROFILE, runs pgstart.sh that often, stops; the counters land in the engine's .err log.
+#    RUNSC_CPUPROFILE, runs pgstart.sh that often with a memdump (memory and counters) after each, stops; the
+#    final counters land in the engine's .err log.
 # 4. The engine restarts once more with GVISOR_PROFSTATS=1 for synctrace.sh (1000 x write + fdatasync in place, the same
 #    with fsync, 1000 appends + fdatasync).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
-  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 3)
+  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7)
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
@@ -73,7 +74,11 @@ function Win-Flush($How = '') {
   Add "${k}_p50" ('{0:N3}' -f $s[99]); Add "${k}_p90" ('{0:N3}' -f $s[179]); Add "${k}_max" ('{0:N3}' -f $s[199])
 }
 
+# memdump after each run: memory and the counters so far (consecutive dumps give each run's counts).
+function Mem-Dump($n) { & $Runsc memdump podman-ci "$Out\mem-$Label-$n" 2>&1 | ForEach-Object { Write-Host "memdump: $_" } }
+$env:RUNSC_MEM_DUMP = '1'   # memdump only acts when called (Mem-Dump)
 try { Engine start } catch { Write-Host "engine start failed: $_"; exit 1 }
+Remove-Item Env:RUNSC_MEM_DUMP
 $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
 $py = 'docker.io/library/python:3.12-slim'
 foreach ($i in $img, $py) {
@@ -81,7 +86,7 @@ foreach ($i in $img, $py) {
   Write-Host ("pull {0}: exit {1}, {2:N0} s" -f $i, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
 }
 At 'runs'
-for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall }
+Mem-Dump main0; for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall; Mem-Dump main$i }
 Flush-All
 for ($i = 1; $i -le $Sets; $i++) {
   At "set$i"; Win-Flush; Run-App fsync; Win-Flush; foreach ($h in "mt", "ds", "mtds", "oc", "ocmt", "ap") { Win-Flush $h }
@@ -90,12 +95,12 @@ At 'cpu'; for ($i = 1; $i -le 3; $i++) { Run-App cpu -image $py }
 Flush-All
 function Profiled($name, $cpu, $body) {
   Engine stop
-  $env:GVISOR_PROFSTATS = '1'; if ($cpu) { $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof" }
+  $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; if ($cpu) { $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof" }
   try { Engine start } catch { Write-Host "profiled engine start failed: $_"; exit 1 }
-  Remove-Item Env:GVISOR_PROFSTATS, Env:RUNSC_CPUPROFILE -ErrorAction SilentlyContinue
+  Remove-Item Env:GVISOR_PROFSTATS, Env:RUNSC_MEM_DUMP, Env:RUNSC_CPUPROFILE -ErrorAction SilentlyContinue
   At $name; $script:pre = "${name}_"; & $body; Flush-All; $script:pre = ''
 }
-if ($ProfRuns -gt 0) { Profiled 'prof' $true { for ($i = 1; $i -le $ProfRuns; $i++) { Run-App pgstart -Wall } } }
+if ($ProfRuns -gt 0) { Profiled 'prof' $true { Mem-Dump 0; for ($i = 1; $i -le $ProfRuns; $i++) { Run-App pgstart -Wall; Mem-Dump $i } } }
 # The host calls behind guest fdatasync and fsync: an engine of its own, so its counters hold little else.
 Profiled 'trace' $false { Run-App synctrace }
 & $podman --url $url volume rm -f pgvol 2>&1 | Out-Null
