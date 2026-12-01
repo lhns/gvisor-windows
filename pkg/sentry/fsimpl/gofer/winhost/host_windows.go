@@ -1125,7 +1125,7 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 	defer func() {
 		switch {
 		case data && !s.HasMtime:
-			fs.noteOwnWrite(id, h)
+			fs.dataChanged(id, h)
 		case changed:
 			fs.noteOwnAttrs(id, h)
 		}
@@ -1206,7 +1206,7 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 	if mode != 0 {
 		return unix.EOPNOTSUPP
 	}
-	h, err := fs.openID(id, fileReadAttributes|fileWriteData|fs.ownNoteAccess())
+	h, err := fs.openID(id, fileReadAttributes|fileWriteData|fileWriteAttributes|fs.ownNoteAccess())
 	if err != nil {
 		return err
 	}
@@ -1219,7 +1219,7 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 		if err := setInfo(h, classEndOfFile, unsafe.Pointer(&want), 8); err != nil {
 			return err
 		}
-		fs.noteOwnWrite(id, h)
+		fs.dataChanged(id, h)
 	}
 	return nil
 }
