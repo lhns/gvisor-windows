@@ -182,7 +182,8 @@ gantt
     Stage 2 first speed measurement :ops_stage2_first_measure, 2026-11-29, 2026-11-29
     Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
     A Stage 2 check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
-    Postgres start judged CPU-corrected :ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
+    Postgres start judged CPU-corrected :crit, ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
+    Postgres start judged raw again :ops_stage2_pg_gate_raw, 2026-12-01, 2026-12-01
     Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
 ```
 

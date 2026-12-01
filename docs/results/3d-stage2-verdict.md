@@ -2,7 +2,27 @@
 
 Verdict: in CI every Stage 2 threshold is met in all three modes except postgres time-to-ready right after an image pull in the rewrite modes (4.66x and 4.45x Linux runsc CPU-corrected, limit 3x), which comes from the pull's pending disk write-back, not from the Sentry; the steady start meets it (2.47x to 2.85x corrected).
 
-Nodes: `ops-stage2-check`, `ops-stage2-pg-gate-corrected`, `ops-stage2-verdict`, `platform-pg-first-run-after-pull`, `platform-engine-hang-after-idle`. Branch `stage2-finish`.
+Nodes: `ops-stage2-check`, `ops-stage2-pg-gate-corrected`, `ops-stage2-pg-gate-raw`, `ops-stage2-verdict`, `platform-pg-first-run-after-pull`, `platform-engine-hang-after-idle`. Branches `stage2-finish` and `stage2-raw` (the raw gate).
+
+## Revised verdict: every row raw (2026-12-01)
+
+Revised verdict: judged raw, as every other row, postgres time-to-ready passes too, so on run 46518102819 every Stage 2 threshold is met in all three modes (0 FAIL); the postgres rows pass only on this runner pair and would fail on the pair of results 3c.
+
+- **The rule.** The owner, through Fable, put postgres time-to-ready back on the raw factor (at most 3x), like every other row. This supersedes the CPU-corrected rule of the same day (below).
+  - The goal asks for the CPU-loop ratio printed beside each factor, not applied to it.
+  - This row is bound by the disk (initdb's flushes, with the CPU at 4 to 7 %), so dividing it by a CPU ratio biases it in either direction.
+  - The CPU loop runs inside the sandbox of each mode, so the correction would also forgive the engine's own CPU overhead.
+  - Taking the better of the two figures was rejected: that picks the statistic after seeing the data.
+  - Both postgres rows stay gated, the first starts after a pull included.
+- **The check.** `stage2-check.py` judges every row raw. It still prints the corrected figure and, for time rows, the Windows and Linux seconds. Re-run on 46518102819's data, nothing measured again, it gives 0 FAIL:
+
+  | postgres time-to-ready (raw, limit 3x) | native | rewrite | rewrite-fxsave |
+  |---|---|---|---|
+  | first starts after the pull (runsc 3.12 s) | 1.41x, 4.41 s | 2.87x, 8.95 s | 2.69x, 8.38 s |
+  | steady (runsc 3.07 s) | 1.40x, 4.29 s | 1.75x, 5.38 s | 1.59x, 4.88 s |
+
+- **This row flips with the Linux runner it draws.** On the pair of results 3c (run 46493300241), Linux runsc started postgres in 1.70 s. There, even the third start of each mode (7.35, 7.04 and 6.89 s) was 4.1x to 4.3x raw, and the median of the first starts was 4.6x to 5.8x. The rewrite modes' 2.87x and 2.69x here also sit close to the limit. So this pass is one draw of the runners, not a margin.
+- The sections below keep the CPU-corrected verdict as it was first written. In them, read "fail" for the postgres rows as superseded by this section.
 
 ## Runs
 
