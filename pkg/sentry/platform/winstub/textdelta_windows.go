@@ -484,11 +484,14 @@ func (as *addressSpace) fullState() *fullState {
 		if as.gcommit > stubasm.FSBig {
 			f.area[stubasm.FSBig] = as.fsGet(stubasm.FSBig, int(as.gcommit-stubasm.FSBig))
 		}
-		for _, r := range as.pins.used() {
-			f.area[r.lo] = as.fsGet(r.lo, int(r.hi-r.lo))
-		}
 	}
 	return f
+}
+
+// checkedArea is the used area that checkDelta compares: without the pinned
+// slots, whose pages are committed slot by slot (fsPinCommit).
+func (as *addressSpace) checkedArea() []rng {
+	return slices.DeleteFunc(as.areaUsed(), func(r rng) bool { return r.lo >= stubasm.FSPin && r.lo < stubasm.FSBig+stubasm.FSBigSize })
 }
 
 // checkDelta reports how d differs from what the state of as differs from b.
@@ -560,7 +563,7 @@ func (as *addressSpace) checkDelta(b *fullState, d *patchSnap) string {
 		return "fsVen differs"
 	}
 	// The used stub area: every byte that differs from before is in the delta.
-	for _, r := range as.areaUsed() {
+	for _, r := range as.checkedArea() {
 		now := as.fsGet(r.lo, int(r.hi-r.lo))
 		want := make([]byte, len(now))
 		known := make([]bool, len(now))
