@@ -3,9 +3,10 @@
 # without an overlay (folder-none, writes go to the folder); erofs-rewrite is erofs in the rewrite fs mode; a -norelease variant turns the idle heap release off. Results and Sentry dumps (runsc memdump) go to -Out.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Variant, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $runsc = "$Root\bin\runsc.exe"
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 $work = "$Root\std\engine"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $img = 'mirror.gcr.io/library/alpine:3.20'
@@ -49,7 +50,7 @@ switch ($Variant) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 try { & "$repo\tools\windows\podman\start-engine.ps1" @ctl } catch { Write-Host "engine start failed: $_"; exit 1 }
 Write-Host "engine answers after $([int]$sw.Elapsed.TotalSeconds) s"
-$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
+$url = Engine-Url $work
 Point 'started'
 $o = & $podman --url $url run --rm $img echo ok 2>&1
 Write-Host "podman run: $o"

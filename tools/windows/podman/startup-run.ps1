@@ -8,12 +8,12 @@
 # Three rounds; "STARTUP" lines (and the counters of the last python3 life) go to -Out\startup-<mode>.txt.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $runsc = "$Root\bin\runsc.exe"
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 New-Item -ItemType Directory -Force $Out | Out-Null
-$env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
-if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+Set-Leg $Mode
 $env:GVISOR_PROFSTATS = '1'
 function Patch([string[]]$errFiles) {
   $ms = 0.0; $n = 0; $all = @()
@@ -28,7 +28,7 @@ function Patch([string[]]$errFiles) {
 function Engine([string]$work) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Quiet | Out-Null } catch { Write-Host "engine start failed: $_"; return $null }
-  $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
+  $url = Engine-Url $work
   $ok = $false
   while ($sw.Elapsed.TotalSeconds -lt 300) {
     & $podman --url $url version *> $null

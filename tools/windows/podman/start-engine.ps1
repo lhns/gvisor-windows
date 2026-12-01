@@ -56,11 +56,10 @@ function Stop-Engine {
 # quotes around it when it has a space or a quote, backslashes before a quote and at the end doubled.
 function Quote-Arg([string]$a) {
   if ($a -and $a -notmatch '[\s"]') { return $a }
-  '"' + ($a -replace '(\*)"', '$1$1\"' -replace '(\+)$', '$1$1') + '"'
+  '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
 
-# The podman client's unix: URL for a socket on the current drive (a drive letter does not survive url parsing).
-function UnixUrl([string]$p) { 'unix://' + ($p -replace '^[A-Za-z]:', '' -replace '\\', '/') }
+. "$here\lib.ps1"   # Unix-Url
 
 function Guest-Path([string]$win) {
   # C:\a\b -> /mnt/c/a/b, as podman machine and WSL do.
@@ -171,7 +170,7 @@ function Start-Engine {
     while ((Get-Date) -lt $deadline) {
       if ($p.HasExited) { throw "runsc exited with $($p.ExitCode); see $logs" }
       $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-      & $Podman --url (UnixUrl $sock) version *> $null
+      & $Podman --url (Unix-Url $sock) version *> $null
       $ErrorActionPreference = $ea
       if ($LASTEXITCODE -eq 0) { Write-Host 'start-engine: engine answers'; Copy-Item (Join-Path $storage 'engine-env.txt') $logs -ErrorAction SilentlyContinue; return }
       Start-Sleep -Seconds 3

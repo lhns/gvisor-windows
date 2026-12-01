@@ -6,6 +6,7 @@
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave', 'default')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [string]$Extra = '')
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # -Extra K=V+K=V: environment for this run. Set here, not through run-as-standard-user -Environment: touching
 # ProcessStartInfo.Environment hands the runner's own environment (its LOCALAPPDATA) to the standard user, and
 # runsc then exits 128 (run 46493300241).
@@ -13,13 +14,12 @@ foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -spli
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
 $Runsc = if ($Label -eq 'v030') { "$Root\v030\runsc.exe" } else { "$Root\bin\runsc.exe" }   # v030: the release asset
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 $work = "$Root\std\apps-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
-if ($Mode -in 'native', 'rewrite', 'rewrite-fxsave') { $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' } }
-if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+if ($Mode -ne 'default') { Set-Leg $Mode }
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
-$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
+$url = Engine-Url $work
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }   # the checkout has CRLF line ends; sh needs LF
 $apps = (Lf "$repo\tools\windows\bench\apps\set.txt") -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ Sc = $a[0]; Img = $a[1]; Extra = @($a | Select-Object -Skip 2) } }
 foreach ($a in $apps) {

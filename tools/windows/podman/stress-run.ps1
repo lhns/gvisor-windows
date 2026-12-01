@@ -11,16 +11,16 @@ param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('n
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Minutes = 140, [int]$Burst = 3, [int]$Idles = 2,
   [int]$IdleMin = 60, [int]$IdleMax = 120, [int]$Timeout = 180, [int]$MaxHangs = 3, [string]$Tripwire = '')
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
 $Runsc = "$Root\bin\runsc.exe"
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 $docker = (Get-Command docker.exe -ErrorAction SilentlyContinue).Source
 $work = "$Root\std\stress-$Label"
 $img = 'mirror.gcr.io/library/alpine:3.20'
 New-Item -ItemType Directory -Force $Out, "$Out\stress-$Label" | Out-Null
-$env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
-if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+Set-Leg $Mode
 # -Tripwire sets WINSTUB_TRIPWIRE here: run-as-standard-user -Environment would hand over the admin's environment.
 if ($Tripwire) { $env:WINSTUB_TRIPWIRE = $Tripwire }
 $env:RUNSC_MEM_DUMP = '1'   # memdump -stacks needs it in the sandbox's environment
@@ -92,7 +92,7 @@ while ((Get-Date) -lt $deadline -and $hangs -lt $MaxHangs) {
   if ($kind -eq 'pull') { $env:RUNSC_HANG_DUMP = "$Out\stress-$Label\engine-c$cycle-600s.txt:600" }
   try { Engine start } catch { Remove-Item Env:RUNSC_HANG_DUMP -ErrorAction SilentlyContinue; Say "cycle $cycle engine start failed: $_"; Engine stop; $fails++; if ($fails -gt 5) { break }; continue }
   Remove-Item Env:RUNSC_HANG_DUMP -ErrorAction SilentlyContinue
-  $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
+  $url = Engine-Url $work
   $first = $true; $ok = $true
   if ($kind -eq 'pull') {
     foreach ($i in $img, 'mirror.gcr.io/library/postgres:16', 'mirror.gcr.io/library/python:3.12-slim') {

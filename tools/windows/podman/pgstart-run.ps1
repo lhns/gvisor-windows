@@ -21,15 +21,15 @@ param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('n
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7,
   [int]$Idle = 0, [int]$ProfFirst = 0, [string]$IdleRelease = '', [int]$TextCacheMB = 0, [int]$TextLightMB = 0)
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
 $Runsc = "$Root\bin\runsc.exe"
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 $work = "$Root\std\pg-$Label"
 $img = 'docker.io/library/postgres:16'
 New-Item -ItemType Directory -Force $Out | Out-Null
-$env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
-if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+Set-Leg $Mode
 if ($IdleRelease) { $env:RUNSC_IDLE_HEAP_RELEASE = $IdleRelease }
 if ($TextCacheMB) { $env:WINSTUB_TEXTCACHE_MB = "$TextCacheMB" }
 if ($TextLightMB) { $env:WINSTUB_TEXTLIGHT_MB = "$TextLightMB" }
@@ -54,7 +54,7 @@ $env:RUNSC_MEM_DUMP = '1'   # memdump only acts when called (Mem-Dump)
 if ($ProfFirst) { $env:GVISOR_PROFSTATS = '1' }
 try { Engine start } catch { Write-Host "engine start failed: $_"; exit 1 }
 Remove-Item Env:RUNSC_MEM_DUMP, Env:GVISOR_PROFSTATS -ErrorAction SilentlyContinue
-$url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
+$url = Engine-Url $work
 $py = 'docker.io/library/python:3.12-slim'
 foreach ($i in $img, $py) {
   $t = Get-Date; & $podman --url $url pull -q $i 2>&1 | Out-Null

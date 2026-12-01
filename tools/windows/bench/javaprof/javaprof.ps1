@@ -8,6 +8,7 @@ param([Parameter(Mandatory)][string]$Runsc, [Parameter(Mandatory)][string]$Image
   [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$Modes, [Parameter(Mandatory)][string]$Steps,
   [string]$CpuProfile = 'javac:base:warm')
 $ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\..\..\ci\leg.ps1"   # Set-Leg
 foreach ($kv in ("$env:JAVAPROF_EXTRA" -split ',' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $mounts = @(
   @{ destination = '/proc'; type = 'proc'; source = 'proc' },
@@ -23,9 +24,7 @@ $devices = @(
   @{ path = '/dev/urandom'; type = 'c'; major = 1; minor = 9; fileMode = 438; uid = 0; gid = 0 })
 $n = 0
 foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
-  Remove-Item Env:WINSTUB_FPMODE -ErrorAction SilentlyContinue
-  $env:WINSTUB_FSMODE = if ($mode -eq 'native') { 'native' } else { 'rewrite' }
-  if ($mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+  Set-Leg $mode
   $od = New-Item -ItemType Directory -Force (Join-Path $Out $mode)
   foreach ($s in ($Steps -split ',')) {
     $name, $variant, $flags = $s -split ':', 3
