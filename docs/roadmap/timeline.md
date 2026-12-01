@@ -121,6 +121,7 @@ gantt
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
     Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-01
+    Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-01
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

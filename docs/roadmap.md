@@ -207,6 +207,7 @@ flowchart TB
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
+| Image layer saved with missing files | ⚠ open | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -229,6 +230,10 @@ flowchart TB
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
 - `platform-engine-hang-after-idle`: Engine stopped answering after idle
+
+**windows-local**
+
+- `fs-layer-missing-files`: Image layer saved with missing files
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -498,7 +503,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
 - [platform - platform](roadmap/tracks/platform.md): 62 nodes (55 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
+- [fs - files](roadmap/tracks/fs.md): 25 nodes (23 done, 1 in progress, 1 next)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

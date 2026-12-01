@@ -3649,3 +3649,21 @@
   overview: false
   plain: 'In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes.'
   notes: 'Seen once (run 46518102819, round rewrite-idle120): the memdump after the wait worked, 0 ended watches, working set 370 MB against a 690 MB peak; no request in the API log after the wait. Done when: the cause is known, or the same rounds repeat without a hang.'
+- id: fs-layer-missing-files
+  title: Image layer saved with missing files
+  track: fs
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-local
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine.'
+  notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete.'
