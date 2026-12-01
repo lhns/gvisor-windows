@@ -34,7 +34,7 @@ jobs:
         run: |
           . ../../../../tools/windows/ci/leg.ps1
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-          $all = 'TestSyscallsFaultsInterrupt','TestExecuteFault','TestUnmapAndRemap','TestUnmapAcrossStubViews','TestNewThreadsAndSpeed','TestForkedAddressSpace','TestWriteExecute','TestFPState','TestSyscallLatency','TestStubStart','TestStubStartExperiment','TestScanDifferential','TestSplitFSAt','TestFSVeneerBranch','TestPinAddr','TestFSBranchWindow','TestPlanPinnedAvail','TestFSPinnedExhausted','TestFSPinnedReplacesCached','TestFSInterruptPinnedAndBranch','TestSplitSyscall','TestInterruptStorm','TestMapNonSectionFile','TestMemoryRelease','TestSplitSyscallAfterUnmap','TestSplitSyscallWX','TestOversubscribed','TestShareReadOnlySection','TestManyThreads','TestVeneerSurvivesNewAddressSpace','TestFSVeneerEncoding','TestScanFS','TestFSVeneerVEX','TestFSInstructions','TestFSInterrupt','TestFSSpeed','TestAVX512State','TestFSInstructionAfterSplit','TestFSReturnIntoWindow','TestFSFaultUnderJump','TestTripwire','TestSeamRedecode','TestTextCache','TestTextRelocate','TestSharedVeneerReclaim','TestTextRelocateOntoAnother','TestRecycle','TestEntryAfterPadding','TestFSDifferential','TestFSDifferentialInterrupt','TestFSSeam','TestFSSeamBinary','TestDecodeBoundaries','TestFSRealWindows','TestTextData','TestTextDataSeams'
+          $all = 'TestSyscallsFaultsInterrupt','TestExecuteFault','TestUnmapAndRemap','TestUnmapAcrossStubViews','TestNewThreadsAndSpeed','TestForkedAddressSpace','TestWriteExecute','TestFPState','TestSyscallLatency','TestStubStart','TestStubStartExperiment','TestScanDifferential','TestSplitFSAt','TestFSVeneerBranch','TestPinAddr','TestFSBranchWindow','TestPlanPinnedAvail','TestFSPinnedExhausted','TestFSPinnedReplacesCached','TestFSInterruptPinnedAndBranch','TestSplitSyscall','TestInterruptStorm','TestMapNonSectionFile','TestMemoryRelease','TestSplitSyscallAfterUnmap','TestOversubscribed','TestShareReadOnlySection','TestManyThreads','TestVeneerSurvivesNewAddressSpace','TestFSVeneerEncoding','TestScanFS','TestFSVeneerVEX','TestFSInstructions','TestFSInterrupt','TestFSSpeed','TestAVX512State','TestFSInstructionAfterSplit','TestFSReturnIntoWindow','TestFSFaultUnderJump','TestTripwire','TestSeamRedecode','TestTextCache','TestTextRelocate','TestSharedVeneerReclaim','TestTextRelocateOntoAnother','TestRecycle','TestEntryAfterPadding','TestFSDifferential','TestFSDifferentialInterrupt','TestFSSeam','TestFSSeamBinary','TestDecodeBoundaries','TestFSRealWindows','TestTextData','TestTextDataSeams'
           $sel = if ($env:ONLY) { $all | Where-Object { $_ -match $env:ONLY } } else { $all }
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
@@ -43,9 +43,12 @@ jobs:
             "##### leg $leg" | Tee-Object -Append -FilePath $log
             foreach ($t in $sel) {
               "===== $t" | Tee-Object -Append -FilePath $log
-              $a = @(("-test.run=^" + $t + [char]36), "-test.v=true", "-test.timeout=3m"); & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Append -FilePath $log
-              "exit: $LASTEXITCODE" | Tee-Object -Append -FilePath $log
-              if ($LASTEXITCODE -ne 0) { $fail = 1 }
+              $a = @(("-test.run=^" + $t + [char]36), "-test.v=true", "-test.timeout=3m"); & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Append -FilePath $log -OutVariable o
+              $rc = $LASTEXITCODE
+              # A name that matches no test runs nothing and exits 0.
+              if ($rc -eq 0 -and ($o -match 'no tests to run')) { "no test $t" | Tee-Object -Append -FilePath $log; $rc = 1 }
+              "exit: $rc" | Tee-Object -Append -FilePath $log
+              if ($rc -ne 0) { $fail = 1 }
             }
           }
           exit $fail
