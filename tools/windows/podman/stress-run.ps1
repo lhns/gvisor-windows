@@ -5,7 +5,7 @@
 # A `run --rm alpine echo ok` that takes longer than -Timeout s is a hang: two `runsc memdump -stacks` dumps
 # (goroutines and the winstub state with each address space's last debug event) 20 s apart, a version call over
 # each transport, then the engine is stopped and the next cycle starts.
-# Lines "STRESS <label> ..." go to -Out\stress-<label>.txt: one per run and a final total.
+# Lines "STRESS <label> ..." go to -Out\stress-<label>.txt: one per run and a final total. Exit 1 on a hang or no run.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Minutes = 140, [int]$Burst = 3, [int]$Idles = 2,
   [int]$IdleMin = 60, [int]$IdleMax = 120, [int]$Timeout = 180, [int]$MaxHangs = 3, [string]$Tripwire = '')
@@ -131,4 +131,6 @@ while ((Get-Date) -lt $deadline -and $hangs -lt $MaxHangs) {
 }
 Say "total runs $runs hangs $hangs idle-runs $idleRuns first-runs $firstRuns cycles $cycle"
 Remove-Item -Recurse -Force "$work\storage" -ErrorAction SilentlyContinue
+# A gate: any hang, or no run at all, fails the job.
+if ($hangs -gt 0 -or $runs -eq 0) { exit 1 }
 exit 0
