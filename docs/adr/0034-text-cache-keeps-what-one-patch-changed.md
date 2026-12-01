@@ -36,6 +36,11 @@
 
 ## Consequences
 - A hit, relocated or not, costs in proportion to the piece. An entry costs its bytes, its section and its own veneers, not a copy of the stub area.
+- Measured in rewrite-fxsave (results 3i):
+  - A large relocation costs 1.2 ms instead of 3.37 ms.
+  - A steady postgres start spends 1.0 to 1.15 s on text instead of 1.83 s.
+  - The engine's working set is 899 MB instead of 1161 MB.
+  - Every entry now holds a section, so the default bound of 128 MB still empties about 4 times per start. 512 MB keeps everything: 0.66 to 0.70 s of text time, at 1.4 GB of working set.
 - The second start after a pull takes the deltas of the first. Later execs within the first start take them too.
 - Every write of the patch state during patching must be journaled. A missed write gives a wrong hit; the delta check in the tests is the guard. A new kind of patch record must also be relocated, as in ADR 0024.
 - Stale absAt records, in shared veneers given up and reused, are no longer moved: only the records a delta adds are.
