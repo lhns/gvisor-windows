@@ -1,0 +1,16 @@
+name: podman-client
+description: The Windows podman client in C:\ci\tools, podman.erofs (restored by podman-image) as C:\ci\podman.erofs, and C:\ci (std, out) writable for the standard CI user.
+inputs:
+  podman-version: {description: "Podman version of the client", required: true}
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
+        Invoke-WebRequest "https://github.com/containers/podman/releases/download/v${{ inputs.podman-version }}/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+        Expand-Archive $t\podman.zip $t\podman
+        Copy-Item podman.erofs C:\ci\podman.erofs
+        # (OI)(CI): folders and files made below C:\ci later inherit it.
+        icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+        if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }

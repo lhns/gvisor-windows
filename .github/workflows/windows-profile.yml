@@ -396,14 +396,11 @@ jobs:
         with: {targets: "runsc"}
       - uses: actions/download-artifact@v4
         with: {name: tmp-mem-rootfs, path: dl}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: Folder root
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           if ('${{ matrix.variant }}' -like 'folder*') {
             New-Item -ItemType Directory -Force C:\ci\rootfs | Out-Null
             tar -xzf dl\rootfs.tar.gz -C C:\ci\rootfs 2>&1 | Select-Object -Last 10
@@ -472,14 +469,11 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Workloads, pull and build, per mode (standard user)
@@ -514,14 +508,11 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-startup.txt
       - name: Start-up split, per mode (standard user)
         if: always()
@@ -599,17 +590,15 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client, root and the v0.3.0 runsc
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The v0.3.0 runsc and the CPU
         shell: pwsh
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out, C:\ci\v030 | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
+          New-Item -ItemType Directory -Force C:\ci\v030 | Out-Null
           gh release download v0.3.0 -R lhns/gvisor-windows -p runsc-windows-amd64.exe -D C:\ci\v030
           Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Apps, per mode (standard user)
@@ -775,14 +764,8 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
-        shell: pwsh
-        run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
       - name: Stress (standard user)
         shell: pwsh
         run: |
@@ -813,14 +796,11 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Postgres start and flushes, per mode (standard user)
