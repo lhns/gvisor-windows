@@ -115,7 +115,7 @@ func (h *handle) sync(ctx context.Context) error {
 
 func (h *handle) syncData(ctx context.Context) error {
 	if h.host != nil { // gvisor-windows
-		return h.host.Sync()
+		return h.host.SyncData()
 	}
 	if h.fd >= 0 {
 		ctx.UninterruptibleSleepStart()

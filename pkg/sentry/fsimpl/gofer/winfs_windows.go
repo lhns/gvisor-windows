@@ -76,6 +76,7 @@ type winHandle struct {
 func (h *winHandle) ReadAt(p []byte, off int64) (int, error)  { return h.host.ReadAt(h.id, p, off) }
 func (h *winHandle) WriteAt(p []byte, off int64) (int, error) { return h.host.WriteAt(h.id, p, off) }
 func (h *winHandle) Sync() error                              { return h.host.Sync(h.id) }
+func (h *winHandle) SyncData() error                          { return h.host.SyncData(h.id) }
 func (h *winHandle) Allocate(mode, offset, length uint64) error {
 	return h.host.Allocate(h.id, uint32(mode), offset, length)
 }

@@ -9,6 +9,7 @@ on:
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
       javaprof_extra: {description: 'javaprof: comma list of K=V environment for runsc.exe (diagnostic WINSTUB_ variables)', default: 'none=1'}
       pg_modes: {description: 'pgstart: comma list of mode[:K=V+K=V] (K=V: -K V of pgstart-run.ps1, e.g. Idle=120, ProfFirst=1), run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
+      speed_runs: {description: 'speed: comma list of mode[:label[:K=V+K=V]], run in this order (K=V: environment of that run)', default: 'native,rewrite,rewrite-fxsave'}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
@@ -484,10 +485,12 @@ jobs:
       - name: Workloads, pull and build, per mode (standard user)
         shell: pwsh
         run: |
-          foreach ($mode in 'native', 'rewrite', 'rewrite-fxsave') {
+          foreach ($r in ('${{ inputs.speed_runs }}' -split ',' | Where-Object { $_ })) {
+            $mode, $label, $extra = $r -split ':', 3
+            if (-not $label) { $label = $mode }
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\speed-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Out','C:\ci\out' `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\speed-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
           }
       - uses: actions/upload-artifact@v4

@@ -3713,7 +3713,11 @@
   kind: feature
   state: in-progress
   outcome: unrated
-  evidence: []
+  evidence:
+  - docs/results/3f-fsync-flush.md
+  - docs/adr/0032-parked-host-handles-and-data-sync-flush.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46654775039
+  - https://github.com/lhns/gvisor-windows/actions/runs/46672299670
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -3725,14 +3729,17 @@
   folded: []
   overview: false
   plain: A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
-  notes: 'Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI.'
+  notes: 'Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. CI, run 46672299670. pgstart: fdatasync 0.50x to 0.91x a plain flush and fsync 1.02x to 1.47x (medians of 10 sets). appspeed check: fdatasync 0.49x to 0.95x and fsync 0.98x to 1.44x, all PASS. Rebased run 46712547626 (61b5678e2): fdatasync 0.45x to 0.88x and fsync 0.86x to 1.38x, all PASS. The data-sync flag alone bought nothing (run 46654775039: 1.05x against 1.02x), because each write still set the time; with parked handles it halves fdatasync. Open: the dev VM after-measurement (coordinator).'
 - id: fs-host-handle-cache
   title: Reuse host file handles
   track: fs
   kind: feature
   state: in-progress
   outcome: unrated
-  evidence: []
+  evidence:
+  - docs/results/3f-fsync-flush.md
+  - docs/adr/0032-parked-host-handles-and-data-sync-flush.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46654775039
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -3743,8 +3750,8 @@
   end: ''
   folded: []
   overview: false
-  plain: Writes, syncs and possibly reads of a host-folder file reuse one parked Windows handle instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
-  notes: 'Branch fsync-flush, ADR 0032. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. Cost: for up to the idle time after a guest write, a Windows program cannot rename the parent folder.'
+  plain: Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
+  notes: 'Branch fsync-flush, ADR 0032, results 3f. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. In CI, host opens behind write + sync fell from 2.1 to about 0.01 per op (synctrace). pgbench -i -s 5 went from 4.32 s to 2.22 s and TPC-B from 485 to 909 tps (run 46654775039). Unpack and small-file writes were unchanged, as only a second use parks a handle. Cost: for up to about 1 s after a file''s second use, a Windows program cannot open it exclusively or replace it by rename (MoveFileEx). Renaming its folder still works, because the handles are opened by ID.'
 - id: platform-patch-cache
   title: Keep patch results across starts
   track: platform
