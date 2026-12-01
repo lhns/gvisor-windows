@@ -30,7 +30,7 @@ flowchart TB
     ops_stage2_verdict[/"✔ Stage 2 verdict in<br/>CI"/]
     ops_stage2_vm_fsync[/"✔ Durable write on the<br/>dev VM"/]
     ops_perf_levers_go{{"✔ Build the speed<br/>levers"}}
-    ops_cleanup_port_code["⛔ Clean up the port's<br/>own code"]
+    ops_cleanup_port_code["▶ Clean up the port's<br/>own code"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -81,7 +81,7 @@ flowchart TB
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure succ
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync unrated
-    class ops_cleanup_port_code blocked
+    class ops_cleanup_port_code inprog
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -112,7 +112,7 @@ flowchart TB
 | `ops-stage2-verdict` | Stage 2 verdict in CI | experiment | windows-ci | done | mixed | 2026-12-01 | 2026-12-01 | ops-stage2-check, ops-stage2-pg-gate-corrected, platform-java-within-10x, platform-pg-first-run-after-pull |  |  | 4.66x and 4.45x Linux runsc CPU-corrected | docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
 | `ops-stage2-vm-fsync` | Durable write on the dev VM | experiment | windows-local | done | unrated | 2026-12-01 | 2026-12-01 | ops-stage2-check |  |  |  | docs/results/3d-stage2-verdict.md |
 | `ops-perf-levers-go` | Build the speed levers | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-vm-fsync |  |  |  | docs/results/3d-stage2-verdict.md |
-| `ops-cleanup-port-code` | Clean up the port's own code | tooling | windows-ci | blocked | unrated | 2026-12-01 |  | fs-fsync-flush-fix |  |  |  |  |
+| `ops-cleanup-port-code` | Clean up the port's own code | tooling | windows-ci | in-progress | unrated | 2026-12-01 |  | fs-fsync-flush-fix |  |  |  |  |
 
 ### Details per node
 

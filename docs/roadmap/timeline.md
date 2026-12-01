@@ -195,7 +195,7 @@ gantt
     Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
-    Clean up the port's own code :ops_cleanup_port_code, 2026-12-01, 2026-12-01
+    Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-01
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
