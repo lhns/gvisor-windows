@@ -477,8 +477,16 @@ func (as *addressSpace) fullState() *fullState {
 		textData: maps.Clone(as.textData), absAt: slices.Clone(as.absAt), relAt: slices.Clone(as.relAt), shared: slices.Clone(as.shared),
 		fsVen: slices.Clone(as.fsVen),
 	}, area: map[uint64][]byte{}}
-	for _, r := range as.areaUsed() {
-		f.area[r.lo] = as.fsGet(r.lo, int(r.hi-r.lo))
+	// The whole stub area and the committed big area: a patch may allocate space
+	// it does not write (a slot it then gives up), which holds what was there.
+	f.area[stubasm.AreaLo] = as.fsGet(stubasm.AreaLo, int(stubasm.AreaHi-stubasm.AreaLo))
+	if as.fbigView != nil {
+		if as.gcommit > stubasm.FSBig {
+			f.area[stubasm.FSBig] = as.fsGet(stubasm.FSBig, int(as.gcommit-stubasm.FSBig))
+		}
+		for _, r := range as.pins.used() {
+			f.area[r.lo] = as.fsGet(r.lo, int(r.hi-r.lo))
+		}
 	}
 	return f
 }
@@ -568,6 +576,9 @@ func (as *addressSpace) checkDelta(b *fullState, d *patchSnap) string {
 			overlay(p.addr, p.b)
 		}
 		for i := range now {
+			if !known[i] && now[i] == 0 {
+				continue // (memory committed by the patch and not written)
+			}
 			if !known[i] || want[i] != now[i] {
 				return fmt.Sprintf("stub area byte %#x is %#x, not what the state before and the delta give", r.lo+uint64(i), now[i])
 			}
