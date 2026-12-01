@@ -45,17 +45,29 @@ func (l *Loader) ReleaseHeapWhenIdle() {
 	if d <= 0 {
 		return
 	}
-	go func() {
-		for {
-			l.k.WaitForIdle(d)
-			var ms runtime.MemStats
-			runtime.ReadMemStats(&ms)
-			if free := ms.HeapIdle - ms.HeapReleased; free >= idleHeapMin {
-				l.freeOSMemory()
-				idleHeapReleases.Add(1)
-				idleHeapReleasedMB.Add(free >> 20)
-			}
-			l.k.WaitForTaskActivity(nil)
+	go idleHeapLoop(func() { l.k.WaitForIdle(d) }, func() bool { return l.k.WaitForTaskActivity(nil) }, freeHeapHeld, l.freeOSMemory)
+}
+
+// freeHeapHeld returns the free heap the runtime holds and has not returned.
+func freeHeapHeld() uint64 {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	return ms.HeapIdle - ms.HeapReleased
+}
+
+// idleHeapLoop releases the free heap (if at least idleHeapMin) each time
+// waitIdle returns, then waits for activity before the next idle period; it ends
+// when waitActivity returns false.
+func idleHeapLoop(waitIdle func(), waitActivity func() bool, held func() uint64, release func()) {
+	for {
+		waitIdle()
+		if free := held(); free >= idleHeapMin {
+			release()
+			idleHeapReleases.Add(1)
+			idleHeapReleasedMB.Add(free >> 20)
 		}
-	}()
+		if !waitActivity() {
+			return
+		}
+	}
 }
