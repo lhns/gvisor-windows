@@ -13,10 +13,12 @@
 # -Idle N: wait N s after the pull before the runs (does the first-run cost follow the time since the pull?);
 # -ProfFirst 1: the first engine runs with GVISOR_PROFSTATS=1, so its memdumps give each run's counters
 # (docs/results/3d-stage2-verdict.md).
+# -IdleRelease S: RUNSC_IDLE_HEAP_RELEASE (0: off). After the runs, 30 s idle, then a memdump -free (idle30: the
+# memory then and the floor; docs/results/3h-idle-memory.md).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7,
-  [int]$Idle = 0, [int]$ProfFirst = 0)
+  [int]$Idle = 0, [int]$ProfFirst = 0, [string]$IdleRelease = '')
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
@@ -27,6 +29,7 @@ $img = 'docker.io/library/postgres:16'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
 if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+if ($IdleRelease) { $env:RUNSC_IDLE_HEAP_RELEASE = $IdleRelease }
 function At($what) { "AT $Label $what $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Tee-Object -Append "$Out\speed-$Label.txt" }
 function Engine($action) { & "$repo\tools\windows\podman\start-engine.ps1" -Action $action -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet }
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }
@@ -57,6 +60,7 @@ foreach ($i in $img, $py) {
 if ($Idle -gt 0) { At 'idle'; Start-Sleep -Seconds $Idle }
 At 'runs'
 Mem-Dump main0; for ($i = 1; $i -le $Runs; $i++) { Run-App pgstart -Wall; Mem-Dump main$i }
+Start-Sleep 30; & $Runsc memdump -free podman-ci "$Out\mem-$Label-idle30" 2>&1 | ForEach-Object { Write-Host "memdump: $_" }
 Flush-All
 for ($i = 1; $i -le $Sets; $i++) {
   At "set$i"; Win-Flush; Run-App fsync; Win-Flush; foreach ($h in "mt", "ds", "mtds", "oc", "ocmt", "ap") { Win-Flush $h }

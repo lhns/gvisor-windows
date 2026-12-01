@@ -7,13 +7,43 @@ package boot
 
 import "testing"
 
-// TestIdleHeapLoop: one release per idle period, and none when little heap is free.
+// TestIdleHeapLoop: one release after two quiet windows, none while busy, none
+// again until a busy window has passed, and none when little heap is free.
 func TestIdleHeapLoop(t *testing.T) {
-	held := []uint64{100 << 20, 1 << 20, 64 << 20}
-	periods, released := 0, 0
-	idleHeapLoop(func() { periods++ }, func() bool { return periods < len(held) },
-		func() uint64 { return held[periods-1] }, func() { released++ })
-	if periods != 3 || released != 2 {
-		t.Fatalf("%d idle periods, %d releases; want 3 and 2", periods, released)
+	const mb = 1 << 20
+	// Per window: bytes allocated in it and the free heap at its end.
+	type w struct{ alloc, free uint64 }
+	ws := []w{
+		{100 * mb, 200 * mb}, // busy
+		{1 * mb, 200 * mb},   // quiet 1
+		{0, 200 * mb},        // quiet 2: release
+		{0, 200 * mb},        // still quiet: no second release
+		{50 * mb, 100 * mb},  // busy
+		{0, 100 * mb},        // quiet 1
+		{0, 100 * mb},        // quiet 2: release
+		{80 * mb, 10 * mb},   // busy
+		{0, 10 * mb},
+		{0, 10 * mb}, // quiet 2 with 10 MB free: none
+	}
+	var i int
+	var allocs uint64
+	sample := func() (uint64, uint64) {
+		if i == 0 {
+			return allocs, 0
+		}
+		return allocs, ws[i-1].free
+	}
+	var releasedAt []int
+	tick := func() bool {
+		if i == len(ws) {
+			return false
+		}
+		allocs += ws[i].alloc
+		i++
+		return true
+	}
+	idleHeapLoop(tick, sample, func() { releasedAt = append(releasedAt, i) }, 5*mb)
+	if len(releasedAt) != 2 || releasedAt[0] != 3 || releasedAt[1] != 7 {
+		t.Fatalf("released after windows %v, want [3 7]", releasedAt)
 	}
 }
