@@ -3753,7 +3753,7 @@
   outcome: dead-end
   evidence:
   - docs/results/3g-patch-cache.md
-  verdict_quote: with an unbounded in-memory cache (no reset, no eviction) a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated, and in rewrite-fxsave a relocation (2.28 ms each) costs as much as a first-time patch of such a text (2.20 ms).
+  verdict_quote: a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated
   headline: ''
   depends_on:
   - ops-perf-levers-go
