@@ -8,7 +8,7 @@
 # Lines "STRESS <label> ..." go to -Out\stress-<label>.txt: one per run and a final total.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Minutes = 140, [int]$Burst = 3, [int]$Idles = 2,
-  [int]$IdleMin = 60, [int]$IdleMax = 120, [int]$Timeout = 180, [int]$MaxHangs = 3)
+  [int]$IdleMin = 60, [int]$IdleMax = 120, [int]$Timeout = 180, [int]$MaxHangs = 3, [string]$Tripwire = '')
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
@@ -20,6 +20,8 @@ $img = 'mirror.gcr.io/library/alpine:3.20'
 New-Item -ItemType Directory -Force $Out, "$Out\stress-$Label" | Out-Null
 $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
 if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+# -Tripwire sets WINSTUB_TRIPWIRE here: run-as-standard-user -Environment would hand over the admin's environment.
+if ($Tripwire) { $env:WINSTUB_TRIPWIRE = $Tripwire }
 $env:RUNSC_MEM_DUMP = '1'   # memdump -stacks needs it in the sandbox's environment
 $log = "$Out\stress-$Label.txt"
 function Say($s) { "STRESS $Label $s" | Tee-Object -Append $log }

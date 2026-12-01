@@ -788,8 +788,7 @@ jobs:
           $label = "${{ matrix.mode }}-tw${{ matrix.tripwire }}"
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-            -Arguments (@('-NoProfile','-File',"$PWD\tools\windows\podman\stress-run.ps1",'-Root','C:\ci','-Mode','${{ matrix.mode }}','-Label',$label,'-Out','C:\ci\out') + $more) `
-            -Environment @{ WINSTUB_TRIPWIRE = '${{ matrix.tripwire }}' } `
+            -Arguments (@('-NoProfile','-File',"$PWD\tools\windows\podman\stress-run.ps1",'-Root','C:\ci','-Mode','${{ matrix.mode }}','-Label',$label,'-Out','C:\ci\out','-Tripwire','${{ matrix.tripwire }}') + $more) `
             -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 10800
           Get-Content C:\ci\out\stress-$label.txt | Select-String 'HANG|total|fail|dump' | ForEach-Object { $_.Line }
           exit 0
