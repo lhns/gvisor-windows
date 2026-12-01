@@ -86,7 +86,11 @@ $kinds = 'pull', 'quick', 'idle', 'quick'
 while ((Get-Date) -lt $deadline -and $hangs -lt $MaxHangs) {
   $kind = $kinds[$cycle % $kinds.Count]; $cycle++
   if ($kind -eq 'pull') { Remove-Item -Recurse -Force "$work\storage" -ErrorAction SilentlyContinue }
-  try { Engine start } catch { Say "cycle $cycle engine start failed: $_"; Engine stop; $fails++; if ($fails -gt 5) { break }; continue }
+  # A pull cycle's engine writes its goroutines and winstub state at 600 s of uptime, hung or not (a hang may
+  # block the control pipe that memdump -stacks uses).
+  if ($kind -eq 'pull') { $env:RUNSC_HANG_DUMP = "$Out\stress-$Label\engine-c$cycle-600s.txt:600" }
+  try { Engine start } catch { Remove-Item Env:RUNSC_HANG_DUMP -ErrorAction SilentlyContinue; Say "cycle $cycle engine start failed: $_"; Engine stop; $fails++; if ($fails -gt 5) { break }; continue }
+  Remove-Item Env:RUNSC_HANG_DUMP -ErrorAction SilentlyContinue
   $url = 'unix://' + ((Get-Content "$work\sock.path") -replace '^[A-Za-z]:', '' -replace '\\', '/')
   $first = $true; $ok = $true
   if ($kind -eq 'pull') {
@@ -95,8 +99,25 @@ while ((Get-Date) -lt $deadline -and $hangs -lt $MaxHangs) {
       Write-Host ("pull {0}: exit {1}, {2:N0} s" -f $i, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
     }
     $idle = Get-Random -Minimum $IdleMin -Maximum ($IdleMax + 1); Start-Sleep -Seconds $idle
-    & $Runsc memdump podman-ci "$Out\stress-$Label\mem-$cycle" 2>&1 | Out-Null
-    $ok = Run-One $cycle $kind $idle $true; $first = $false
+    # The memdump client did not return in both rewrite legs of run 46594934037 (the files were written): it gets a
+    # time limit, and its own goroutines are written after 60 s (RUNSC_HANG_DUMP of the client).
+    $env:RUNSC_HANG_DUMP = "$Out\stress-$Label\memdump-client-c$cycle.txt:60"
+    $m = Timed $Runsc @('memdump', 'podman-ci', "$Out\stress-$Label\mem-$cycle") 120 "mem-$cycle"
+    Remove-Item Env:RUNSC_HANG_DUMP
+    Say ("cycle $cycle memdump exit $($m.exit) secs {0:N1}" -f $m.secs)
+    if ($m.exit -eq 'HANG') {
+      $hangs++; $ok = $false
+      Dump "hang$hangs-memdump-a"
+      $pv = Timed $podman @('--url', $url, 'version') 60 "hang$hangs-podman-version"; Say "hang ${hangs}: podman version over the socket: exit $($pv.exit)"
+      # The engine writes its own goroutines at 600 s of uptime (RUNSC_HANG_DUMP set for pull cycles).
+      $ef = "$Out\stress-$Label\engine-c$cycle-600s.txt"
+      for ($w = 0; $w -lt 70 -and -not (Test-Path $ef); $w++) { Start-Sleep -Seconds 10 }
+      Start-Sleep -Seconds 5
+      Say "hang ${hangs}: engine dump present: $(Test-Path $ef)"
+      foreach ($x in $m, $pv) { if ($x.exit -eq 'HANG') { $x.proc.Kill() } }
+    } else {
+      $ok = Run-One $cycle $kind $idle $true; $first = $false
+    }
   }
   $phases = if ($kind -eq 'idle') { $Idles + 1 } else { 1 }
   for ($phase = 0; $phase -lt $phases -and $ok -and (Get-Date) -lt $deadline; $phase++) {
