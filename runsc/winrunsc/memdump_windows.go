@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/gofer/winhost"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 	susage "gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/runsc/boot"
 	"gvisor.dev/gvisor/runsc/flag"
@@ -26,6 +27,8 @@ import (
 
 // Memory diagnostics (docs/results/1v-engine-memory.md): with RUNSC_MEM_DUMP=1
 // in the environment of `runsc run`, `runsc memdump [-free] <id> <prefix>`
+// (or `runsc memdump -stacks <id> <prefix>`, which writes only <prefix>.stacks.txt:
+// the goroutines and the winstub state, for a hang; docs/results/3e-engine-hang.md)
 // makes the sandbox write <prefix>.txt (Go runtime, process counters, the
 // committed regions of the process by kind, the memory file) and
 // <prefix>.heap.pprof, and the GVISOR_PROFSTATS counters if they are on. -free calls FreeOSMemory after that and writes the
@@ -37,11 +40,12 @@ var started = time.Now()
 func memDumpCmd(args []string) int {
 	fs := flag.NewFlagSet("memdump", flag.ContinueOnError)
 	free := fs.Bool("free", false, "call FreeOSMemory after the dump and write the counters again")
+	stacks := fs.Bool("stacks", false, "write only the goroutines and the winstub state (a hang)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
 		usage()
 		return 2
 	}
-	r, err := call(fs.Arg(0), &request{Op: "memdump", Path: fs.Arg(1), Free: *free})
+	r, err := call(fs.Arg(0), &request{Op: "memdump", Path: fs.Arg(1), Free: *free, Stacks: *stacks})
 	if err != nil {
 		return fatalf("container %q: %v", fs.Arg(0), err)
 	}
@@ -51,9 +55,12 @@ func memDumpCmd(args []string) int {
 	return 0
 }
 
-func writeMemDump(l *boot.Loader, prefix string, free bool) error {
+func writeMemDump(l *boot.Loader, prefix string, free, stacks bool) error {
 	if !memDumpEnabled {
 		return fmt.Errorf("memdump needs RUNSC_MEM_DUMP=1 in the environment of the sandbox")
+	}
+	if stacks {
+		return writeStacks(prefix + ".stacks.txt")
 	}
 	w, err := os.Create(prefix + ".txt")
 	if err != nil {
@@ -72,6 +79,22 @@ func writeMemDump(l *boot.Loader, prefix string, free bool) error {
 		fmt.Fprintln(w, "===== after FreeOSMemory")
 		memCounters(w, l)
 	}
+	return nil
+}
+
+// writeStacks writes the goroutines, then the winstub state. The goroutines are
+// written and synced first: DumpState takes the platform's locks, which a hang may hold.
+func writeStacks(path string) error {
+	w, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	fmt.Fprintf(w, "uptime %.1f s\n", time.Since(started).Seconds())
+	pprof.Lookup("goroutine").WriteTo(w, 2)
+	fmt.Fprintln(w, "===== winstub state")
+	w.Sync()
+	winstub.DumpState(w)
 	return nil
 }
 

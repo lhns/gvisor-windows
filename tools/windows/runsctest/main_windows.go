@@ -115,6 +115,7 @@ func main() {
 		{"gogc", testGoGC},
 		{"bench", testBench},
 		{"forward", testForward},
+		{"ctlpipe", testCtlPipe},
 		{"mounts", func() error { return profileRun("mounts", "cat /proc/self/mountinfo; pwd; ls -la /tmp") }},
 		{"untar-trace", func() error { return profileRun("untar-trace", "mkdir -p /tmp/u && tar -xf /small.tar -C /tmp/u ./pkg0 ./pkg1") }},
 		{"noop", func() error { return profileRun("noop", "/bin/true") }},

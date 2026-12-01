@@ -77,6 +77,7 @@ gantt
     One writable executable view :platform_wx_single_view, 2026-11-30, 2026-11-30
     Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
     Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
+    docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -183,8 +184,7 @@ gantt
     Stage 2 first speed measurement :ops_stage2_first_measure, 2026-11-29, 2026-11-29
     Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
     A Stage 2 check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
-    Postgres start judged CPU-corrected :crit, ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
-    Postgres start judged raw again :ops_stage2_pg_gate_raw, 2026-12-01, 2026-12-01
+    Postgres start judged CPU-corrected :ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
     Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
 ```
 

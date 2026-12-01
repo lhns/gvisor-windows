@@ -34,8 +34,9 @@ type request struct {
 	Cwd    string   `json:"cwd,omitempty"`
 	UID    uint32   `json:"uid,omitempty"`
 	GID    uint32   `json:"gid,omitempty"`
-	Path   string   `json:"path,omitempty"` // memdump: output prefix
-	Free   bool     `json:"free,omitempty"` // memdump: FreeOSMemory after the dump
+	Path   string   `json:"path,omitempty"`   // memdump: output prefix
+	Free   bool     `json:"free,omitempty"`   // memdump: FreeOSMemory after the dump
+	Stacks bool     `json:"stacks,omitempty"` // memdump: goroutines and winstub state only
 }
 
 type response struct {
@@ -419,7 +420,11 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln, err := winio.ListenPipe(`\\.\pipe\`+pipeName(id), &winio.PipeConfig{SecurityDescriptor: sd})
+	// Buffers, as on the create/start control pipe: without them a write completes only once the peer has read
+	// all of it, and a request whose JSON object fills the decoder's first read (65 bytes with the newline) left
+	// the client waiting for its newline to be read while the server waited for the client to read the answer
+	// (the memdump hang, docs/results/3e-engine-hang.md).
+	ln, err := winio.ListenPipe(`\\.\pipe\`+pipeName(id), &winio.PipeConfig{SecurityDescriptor: sd, InputBufferSize: 64 << 10, OutputBufferSize: 64 << 10})
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +451,7 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 					}
 					_ = enc.Encode(&response{OK: true})
 				case "memdump":
-					if err := writeMemDump(l, req.Path, req.Free); err != nil {
+					if err := writeMemDump(l, req.Path, req.Free, req.Stacks); err != nil {
 						_ = enc.Encode(&response{Err: err.Error()})
 						return
 					}
