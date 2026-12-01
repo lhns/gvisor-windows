@@ -182,6 +182,9 @@ type addressSpace struct {
 	hist   [32]byte
 	histOK bool
 	bases  [2]uint64 // of the history's regions (textcache_windows.go)
+	// histNew: the history holds a patch this address space made itself (a miss),
+	// so later lookups miss too (diagnostics: root misses against follow-on misses).
+	histNew bool
 }
 
 func newAddressSpace(p *Platform) *addressSpace {

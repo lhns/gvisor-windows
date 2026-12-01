@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"os"
@@ -30,6 +31,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Patched text is reused across address spaces (docs/results/1r-platform-speed.md).
@@ -79,6 +81,37 @@ type textCache struct {
 	serial     uint64
 	hits       atomic.Uint64 // patches taken from the cache (diagnostics, tests)
 	relocs     atomic.Uint64 // of them relocated (textreloc_windows.go)
+	resets     int           // times the cache started over (diagnostics)
+	evicted    int           // entries seen once that went out (diagnostics)
+}
+
+// TextCacheStats returns the sizes of the patched-text cache (memdump), "" while
+// no address space is live.
+func TextCacheStats() string {
+	var p *Platform
+	liveMu.Lock()
+	for as := range live {
+		p = as.p
+		break
+	}
+	liveMu.Unlock()
+	if p == nil {
+		return ""
+	}
+	c := &p.texts
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, st := 0, 0
+	for _, es := range c.m {
+		for _, e := range es {
+			n++
+			if e.after != nil {
+				st++
+			}
+		}
+	}
+	return fmt.Sprintf("%d entries (%d with a state), state bytes %d MB of %d, seen-once bytes %d MB of %d, %d resets, %d seen-once evicted, %d hits (%d relocated)",
+		n, st, c.bytes>>20, textCacheBytes>>20, c.lightBytes>>20, textLightBytes>>20, c.resets, c.evicted, c.hits.Load(), c.relocs.Load())
 }
 
 // textKey: the history before, the range relative to the base of its region and
@@ -233,6 +266,18 @@ func (as *addressSpace) textLookup(k textKey, content []byte) *textEntry {
 		}
 		c.done(e)
 	}
+	if hit == nil && profkeys.On {
+		switch {
+		case as.histNew:
+			profkeys.Count("winstub text lookup: miss after a miss of this history", 0)
+		case len(es) > 0:
+			profkeys.Count("winstub text lookup: root miss, other bytes under the key", 0)
+		case as.hist == [32]byte{}:
+			profkeys.Count("winstub text lookup: root miss, empty history", 0)
+		default:
+			profkeys.Count("winstub text lookup: root miss, after a history", 0)
+		}
+	}
 	return hit
 }
 
@@ -258,7 +303,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 	c := &as.p.texts
 	if e != nil {
 		// The second patch of these bytes after this history: keep the state.
-		as.hist = e.histAfter
+		as.hist, as.histNew = e.histAfter, false
 		c.mu.Lock()
 		done := e.after != nil || e.dropped // (kept already, at other bases)
 		c.mu.Unlock()
@@ -283,8 +328,13 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 	// The serial names these bytes: an address space only takes this entry after
 	// comparing them, so equal histories mean equal text.
 	as.histMix("tT"[k.region], k.lo, k.hi, c.serial)
+	as.histNew = true
 	e = &textEntry{key: k, orig: orig, histAfter: as.hist, size: len(orig)}
 	if c.bytes > textCacheBytes {
+		c.resets++
+		if profkeys.On {
+			profkeys.Count("winstub text cache: reset (state bytes over the bound)", 0)
+		}
 		for _, es := range c.m {
 			for _, x := range es {
 				if x.dropped = true; x.users == 0 {
@@ -307,6 +357,10 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 			continue // has a state now (counted in c.bytes)
 		}
 		c.lightBytes -= len(x.orig)
+		c.evicted++
+		if profkeys.On {
+			profkeys.Count("winstub text cache: seen-once entry evicted", 0)
+		}
 		x.dropped = true
 		es := c.m[x.key]
 		for i, y := range es {
@@ -449,7 +503,7 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 			return err
 		}
 	}
-	as.hist, as.bases = histAfter, bases
+	as.hist, as.bases, as.histNew = histAfter, bases, false
 	return nil
 }
 
