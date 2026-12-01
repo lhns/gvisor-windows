@@ -3764,7 +3764,7 @@
   folded: []
   overview: false
   plain: Keeping more patched program text, in memory or on disk, does not make a postgres start faster in the rewrite modes, because moving a kept patch to where the program lands costs as much as patching it again.
-  notes: Branch patch-cache keeps only diagnostics (text cache counters, memdump line, bounds from the environment). Runs 46652738334, 46656500667, 46662457946. A disk cache would save at most about 1.4 s summed of the engine's own start and nothing of the first start after a pull. Follow-up worth a node of its own: a cheap relocation (relocSnap).
+  notes: Branch patch-cache keeps only diagnostics (text cache counters, memdump line, bounds from the environment). Runs 46652738334, 46656500667, 46662457946. A disk cache would save at most about 1.4 s summed of the engine's own start and nothing of the first start after a pull. A cheap relocation (relocSnap) would be the follow-up, as a node of its own.
 - id: platform-idle-memory-return
   title: Return memory when idle
   track: platform
