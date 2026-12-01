@@ -488,10 +488,23 @@ func (as *addressSpace) fullState() *fullState {
 	return f
 }
 
-// checkedArea is the used area that checkDelta compares: without the pinned
-// slots, whose pages are committed slot by slot (fsPinCommit).
+// checkedArea is the used area that checkDelta compares, as far as it is
+// committed: without the pinned slots (committed slot by slot, fsPinCommit) and the
+// big area past gcommit (tests set the cursors).
 func (as *addressSpace) checkedArea() []rng {
-	return slices.DeleteFunc(as.areaUsed(), func(r rng) bool { return r.lo >= stubasm.FSPin && r.lo < stubasm.FSBig+stubasm.FSBigSize })
+	var out []rng
+	for _, r := range as.areaUsed() {
+		if r.lo >= stubasm.FSBig {
+			if r.lo >= stubasm.FSPin {
+				continue
+			}
+			r.hi = min(r.hi, as.gcommit)
+		}
+		if r.hi > r.lo {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // checkDelta reports how d differs from what the state of as differs from b.
