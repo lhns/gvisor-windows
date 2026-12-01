@@ -61,12 +61,15 @@ flowchart TB
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
     platform_fxsave_postgres_start>"✔ Slow postgres start<br/>with fxsave"]
     platform_pg_first_run_after_pull[/"✔ Slow first runs<br/>after a pull"/]
+    platform_java_fix_decided{{"✔ Java fix and<br/>tripwire decided"}}
     platform_wx_window_64k["✔ Smaller copy window<br/>for JIT code"]
     platform_wx_single_view["✔ One writable<br/>executable view"]
     platform_java_within_10x[/"✔ Java within ten<br/>times Linux"/]
     platform_tripwire_in_releases["✔ Raw-syscall tripwire<br/>in releases"]
     platform_engine_hang_after_idle>"✔ Engine stopped<br/>answering after idle"]
     platform_docker_run_hang_clean_machine>"⚠ docker run hung<br/>after start"]
+    platform_patch_cache["▶ Keep patch results<br/>across starts"]
+    platform_idle_memory_return["▶ Return memory when<br/>idle"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -129,27 +132,28 @@ flowchart TB
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
     platform_scan_patches_elf_data ~~~ platform_fxsave_postgres_start
     platform_jvm_stack_walk_crash ~~~ platform_pg_first_run_after_pull
-    platform_fxsave_postgres_start ~~~ platform_wx_window_64k
-    platform_pg_first_run_after_pull ~~~ platform_wx_single_view
+    platform_fxsave_postgres_start ~~~ platform_java_fix_decided
+    platform_pg_first_run_after_pull ~~~ platform_wx_window_64k
+    platform_java_fix_decided ~~~ platform_wx_window_64k
     platform_wx_window_64k ~~~ platform_wx_single_view
     platform_wx_single_view ~~~ platform_java_within_10x
     platform_wx_single_view ~~~ platform_tripwire_in_releases
     platform_wx_single_view ~~~ platform_engine_hang_after_idle
     platform_java_within_10x ~~~ platform_docker_run_hang_clean_machine
-    platform_tripwire_in_releases ~~~ platform_64k_mapping_conflicts
-    platform_engine_hang_after_idle ~~~ platform_hardware_acceleration
-    platform_docker_run_hang_clean_machine ~~~ platform_binary_translation_fallback
+    platform_tripwire_in_releases ~~~ platform_patch_cache
+    platform_engine_hang_after_idle ~~~ platform_idle_memory_return
+    platform_docker_run_hang_clean_machine ~~~ platform_64k_mapping_conflicts
+    platform_patch_cache ~~~ platform_hardware_acceleration
+    platform_idle_memory_return ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
+    platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
     platform_exception_stack --> platform_veh_on_guest_stack_unsafe
     platform_exception_stack --> platform_debug_event_cost
     platform_elf_alignment_survey --> platform_syscall_site_survey
-    platform_4k_section_views --> platform_stub_controller
-    platform_tls_register --> platform_stub_controller
-    platform_restricted_stub --> platform_stub_controller
     platform_debug_event_cost --> platform_stub_controller
     platform_syscall_site_survey --> platform_stub_controller
     platform_faults_per_exec --> platform_stub_controller
@@ -169,14 +173,17 @@ flowchart TB
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
     platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
+    platform_java_fix_decided --> platform_wx_window_64k
     platform_wx_window_64k -.-> platform_wx_single_view
     platform_wx_window_64k --> platform_wx_single_view
     platform_jvm_stack_walk_crash --> platform_java_within_10x
     platform_wx_single_view --> platform_java_within_10x
+    platform_java_fix_decided --> platform_tripwire_in_releases
+    platform_windows_engine_memory --> platform_idle_memory_return
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 70,71 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 74,75 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -197,6 +204,8 @@ flowchart TB
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
+    class platform_java_fix_decided decided
+    class platform_patch_cache,platform_idle_memory_return inprog
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -269,6 +278,8 @@ flowchart TB
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | done | successful | 2026-11-30 | 2026-11-30 | platform-java-fix-decided |  |  |  | docs/results/3c-java-fix.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46502353954 |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 |  |  |  |  | docs/results/3e-engine-hang.md; docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819; https://github.com/lhns/gvisor-windows/actions/runs/46624144387; https://github.com/lhns/gvisor-windows/actions/runs/46630975068; https://github.com/lhns/gvisor-windows/actions/runs/46632377841 |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
+| `platform-patch-cache` | Keep patch results across starts | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
+| `platform-idle-memory-return` | Return memory when idle | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go, platform-windows-engine-memory |  |  |  |  |
 
 ### Details per node
 
@@ -337,6 +348,8 @@ flowchart TB
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | the raw-syscall tripwire, now on by default, costs nothing measurable |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise. |  |  |  |  |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers. | Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. Stress gate after the fix: 749 runs in 4 legs, 0 hangs, the 65-byte memdumps answered in 0.1 s. The podman-portable hang is a separate node. |  |  |  |  |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. |  |  |  |  |
+| `platform-patch-cache` | Keep patch results across starts |  |  | In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again. | Branch patch-cache, ADR 0033 first. Postgres first start after a pull is 2.87x (rewrite) and 2.69x (rewrite-fxsave) Linux gVisor against 1.41x native (run 46518102819); the share that is patching is measured first. |  |  |  |  |
+| `platform-idle-memory-return` | Return memory when idle |  |  | When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows. | Branch idle-memory. Low memory on the dev VM stopped several runs on 2026-12-01. Measured with runsc memdump before and after; pgbench and Java must not slow down. |  |  |  |  |
 
 ### Folded items per node
 

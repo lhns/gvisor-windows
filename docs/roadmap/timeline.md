@@ -78,6 +78,8 @@ gantt
     Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
     Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
     docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-01
+    Keep patch results across starts :active, platform_patch_cache, 2026-12-01, 2026-12-01
+    Return memory when idle :active, platform_idle_memory_return, 2026-12-01, 2026-12-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -123,6 +125,9 @@ gantt
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
     Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-01
     Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-01
+    Faster durable writes on host folders :active, fs_fsync_flush_fix, 2026-12-01, 2026-12-01
+    Reuse host file handles :active, fs_host_handle_cache, 2026-12-01, 2026-12-01
+    Unwatched engine store :fs_store_unwatched, 2026-12-01, 2026-12-01
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -186,6 +191,9 @@ gantt
     A Stage 2 check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
     Postgres start judged CPU-corrected :ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
     Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
+    Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
+    Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
+    Clean up the port's own code :ops_cleanup_port_code, 2026-12-01, 2026-12-01
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`

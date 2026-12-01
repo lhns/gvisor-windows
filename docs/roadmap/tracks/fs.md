@@ -9,13 +9,16 @@ Scope: host files, bind mounts, image storage.
 <!-- BEGIN GENERATED: track-fs -->
 ```mermaid
 flowchart TB
+    fs_compat_layer_not_boundary{{"✔ Compatibility layer,<br/>not security boundary"}}
     fs_persistent_image_storage[/"✔ Test persistent<br/>image storage"/]
     fs_windows_directfs["✔ Open Windows files<br/>directly"]
     fs_change_notifications["✔ Windows changes<br/>reach the guest"]
     fs_linux_metadata_on_ntfs["✔ Linux file metadata<br/>on NTFS"]
     fs_handles_do_not_block_users["✔ Files stay editable<br/>on Windows"]
-    fs_root_filesystem_source["✔ Root filesystem from<br/>an erofs image"]
+    fs_persistent_storage_choice{{"✔ Choose the<br/>persistent storage"}}
     fs_safe_save_keeps_metadata>"✔ Editor safe-saves<br/>keep Linux metadata"]
+    fs_rootfs_import{{"✔ Bring container<br/>images onto NTFS"}}
+    fs_root_filesystem_source["✔ Root filesystem from<br/>an erofs image"]
     fs_attribute_cache["✔ Faster stat walks on<br/>host folders"]
     fs_flaky_negative_cache_test>"✔ Flaky negative-cache<br/>test on host folders"]
     fs_standard_user_delete_rights>"✔ Deletes fail for<br/>standard users"]
@@ -31,14 +34,21 @@ flowchart TB
     fs_layers_empty_on_slow_host>"✔ Empty file read<br/>during a replace"]
     fs_host_open_cost[/"⏳ Fewer host opens per<br/>file"/]
     fs_layer_missing_files>"⚠ Image layer saved<br/>with missing files"]
-    fs_persistent_image_storage ~~~ fs_change_notifications
+    fs_fsync_flush_fix["▶ Faster durable<br/>writes on host folders"]
+    fs_host_handle_cache["▶ Reuse host file<br/>handles"]
+    fs_store_unwatched["⛔ Unwatched engine<br/>store"]
+    fs_compat_layer_not_boundary ~~~ fs_windows_directfs
+    fs_persistent_image_storage ~~~ fs_windows_directfs
+    fs_windows_directfs ~~~ fs_change_notifications
     fs_windows_directfs ~~~ fs_linux_metadata_on_ntfs
     fs_windows_directfs ~~~ fs_handles_do_not_block_users
-    fs_change_notifications ~~~ fs_root_filesystem_source
+    fs_change_notifications ~~~ fs_persistent_storage_choice
     fs_linux_metadata_on_ntfs ~~~ fs_safe_save_keeps_metadata
-    fs_handles_do_not_block_users ~~~ fs_attribute_cache
-    fs_root_filesystem_source ~~~ fs_flaky_negative_cache_test
-    fs_safe_save_keeps_metadata ~~~ fs_standard_user_delete_rights
+    fs_handles_do_not_block_users ~~~ fs_rootfs_import
+    fs_persistent_storage_choice ~~~ fs_root_filesystem_source
+    fs_safe_save_keeps_metadata ~~~ fs_attribute_cache
+    fs_rootfs_import ~~~ fs_flaky_negative_cache_test
+    fs_root_filesystem_source ~~~ fs_standard_user_delete_rights
     fs_attribute_cache ~~~ fs_case_sensitivity_without_admin
     fs_flaky_negative_cache_test ~~~ fs_persistent_storage_impl
     fs_standard_user_delete_rights ~~~ fs_unix_sockets_on_host_folders
@@ -51,13 +61,21 @@ flowchart TB
     fs_layer_store_corrupt_after_restart ~~~ fs_layers_empty_on_slow_host
     fs_overlay_upper_on_host_folder ~~~ fs_host_open_cost
     fs_overlay_native_diff ~~~ fs_layer_missing_files
-    fs_layers_empty_on_slow_host ~~~ fs_layer_missing_files
+    fs_layers_empty_on_slow_host ~~~ fs_fsync_flush_fix
+    fs_host_open_cost ~~~ fs_host_handle_cache
+    fs_layer_missing_files ~~~ fs_store_unwatched
+    fs_fsync_flush_fix ~~~ fs_store_unwatched
+    fs_host_handle_cache ~~~ fs_store_unwatched
+    fs_compat_layer_not_boundary --> fs_windows_directfs
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
     fs_windows_directfs --> fs_handles_do_not_block_users
+    fs_windows_directfs --> fs_persistent_storage_choice
     fs_windows_directfs --> fs_root_filesystem_source
+    fs_rootfs_import --> fs_root_filesystem_source
     fs_change_notifications --> fs_attribute_cache
-    fs_windows_directfs --> fs_persistent_storage_impl
+    fs_persistent_storage_choice --> fs_persistent_storage_impl
+    fs_host_handle_cache --> fs_store_unwatched
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -72,11 +90,14 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
+    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import decided
     class fs_persistent_image_storage,fs_attribute_cache mixed
-    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_root_filesystem_source,fs_safe_save_keeps_metadata,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host succ
+    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host succ
     class fs_persistent_storage_impl unrated
     class fs_host_open_cost waiting
     class fs_layer_missing_files finding
+    class fs_fsync_flush_fix,fs_host_handle_cache inprog
+    class fs_store_unwatched blocked
 ```
 <!-- END GENERATED: track-fs -->
 
@@ -110,6 +131,9 @@ flowchart TB
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace | defect | windows-local | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/1p-rewrite-heap.md |
 | `fs-host-open-cost` | Fewer host opens per file | experiment | windows-local | in-progress | unrated | 2026-11-29 |  | workloads-slow-cold-pull |  |  |  | docs/results/2u-host-opens.md; https://github.com/lhns/gvisor-windows/actions/runs/46211298615; https://github.com/lhns/gvisor-windows/actions/runs/46211344760 |
 | `fs-layer-missing-files` | Image layer saved with missing files | defect | windows-local | next | unrated | 2026-12-01 |  |  |  |  |  |  |
+| `fs-fsync-flush-fix` | Faster durable writes on host folders | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
+| `fs-host-handle-cache` | Reuse host file handles | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
+| `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | blocked | unrated | 2026-12-01 |  | ops-perf-levers-go, fs-host-handle-cache |  |  |  |  |
 
 ### Details per node
 
@@ -140,6 +164,9 @@ flowchart TB
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace |  |  | On the slow development VM, aptrename saw an empty layers.json in 2 of 5 runs while another process replaced it, which atomic replace should rule out. | Not reproduced with the final build: aptrename 200 rounds passed 5 of 5 on the VM (rewrite plus fxsave, runsc.exe from ci run 46041024959); the 2 of 5 were on an intermediate build. |  |  |  |  |
 | `fs-host-open-cost` | Fewer host opens per file |  |  | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. | Branch host-opens: create takes its parent from the directory-handle cache and does not read back the stream it wrote; the stream (or the defaults) is remembered by file ID for 200 ms, so a no-op chown or chmod opens nothing; writes and attribute changes record their own-change state through their own handle; refused directory renames are retried for about 0.6 s. Keeping the create handle open for 200 ms (2.3 opens per file) was reverted: Windows programs could not open or replace the file. Counted by TestVFSHostOpensPerOp (windows-fs); podman-windows step times unchanged in CI, as expected at 0.1 ms per open. Fixed when: the cold debian pull and the 4236-file unpack of results 2t are measured on the VM against the original runsc of the same build on the same day. |  | a Defender exclusion on the development VM (no engine starts there) |  |  |
 | `fs-layer-missing-files` | Image layer saved with missing files |  |  | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. | Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. |  |  |  |  |
+| `fs-fsync-flush-fix` | Faster durable writes on host folders |  |  | A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write. | Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. |  |  |  |  |
+| `fs-host-handle-cache` | Reuse host file handles |  |  | Writes, syncs and possibly reads of a host-folder file reuse one parked Windows handle instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename. | Branch fsync-flush, ADR 0032. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. Cost: for up to the idle time after a guest write, a Windows program cannot rename the parent folder. |  |  |  |  |
+| `fs-store-unwatched` | Unwatched engine store |  |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
 
 ### Folded items per node
 
