@@ -3729,7 +3729,7 @@
   folded: []
   overview: false
   plain: A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
-  notes: 'Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. CI, run 46672299670. pgstart: fdatasync 0.50x to 0.91x a plain flush and fsync 1.02x to 1.47x (medians of 10 sets). appspeed check: fdatasync 0.49x to 0.95x and fsync 0.98x to 1.44x, all PASS. The data-sync flag alone bought nothing (run 46654775039: 1.05x against 1.02x), because each write still set the time; with parked handles it halves fdatasync. Open: the dev VM after-measurement (coordinator).'
+  notes: 'Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. CI, run 46672299670. pgstart: fdatasync 0.50x to 0.91x a plain flush and fsync 1.02x to 1.47x (medians of 10 sets). appspeed check: fdatasync 0.49x to 0.95x and fsync 0.98x to 1.44x, all PASS. Rebased run 46712547626 (61b5678e2): fdatasync 0.45x to 0.88x and fsync 0.86x to 1.38x, all PASS. The data-sync flag alone bought nothing (run 46654775039: 1.05x against 1.02x), because each write still set the time; with parked handles it halves fdatasync. Open: the dev VM after-measurement (coordinator).'
 - id: fs-host-handle-cache
   title: Reuse host file handles
   track: fs

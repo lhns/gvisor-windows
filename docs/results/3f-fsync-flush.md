@@ -1,6 +1,6 @@
 # 3f: Faster durable writes on host folders (data-sync flush and parked handles)
 
-Verdict: in CI a container fdatasync now costs 0.5x to 0.95x a plain Windows flush and an fsync 1.0x to 1.5x, within the 2x limit in every mode; host opens behind a write + sync fall from 2.1 to about 0.01; pgbench -i takes half the time and TPC-B runs 1.9 times faster; the dev VM, where the limit was missed, is not yet measured.
+Verdict: in CI a container fdatasync now costs 0.45x to 0.95x a plain Windows flush and an fsync 0.86x to 1.5x, within the 2x limit in every mode; host opens behind a write + sync fall from 2.1 to about 0.01; pgbench -i takes half the time and TPC-B runs 1.9 times faster; the dev VM, where the limit was missed, is not yet measured.
 
 Nodes: `fs-fsync-flush-fix`, `fs-host-handle-cache`. ADR 0032. Branch `fsync-flush`.
 
@@ -57,6 +57,19 @@ Run [46654775039](https://github.com/lhns/gvisor-windows/actions/runs/4665477503
 
 ### pgstart, final commit
 
+Run [46712547626](https://github.com/lhns/gvisor-windows/actions/runs/46712547626) on 61b5678e2, rebased onto windows 754e06332 (idle heap release, ADR 0033). Faster runner disk: the flush took 2.3 ms.
+
+| mode | Windows flush, op median | container fdatasync | container fsync | fdatasync / flush | fsync / flush | synctrace write + fdatasync | write + fsync |
+|---|---|---|---|---|---|---|---|
+| native | 2.38 | 2.45 | 3.72 | 0.92 (0.49 to 2.12) | 1.40 (0.97 to 41.95) | 1.46 | 2.53 |
+| rewrite | 2.27 | 1.25 | 2.49 | 0.51 (0.37 to 0.97) | 1.01 (0.74 to 1.64) | 1.48 | 2.55 |
+| rewrite-fxsave | 2.25 | 1.25 | 2.50 | 0.50 (0.44 to 0.96) | 0.99 (0.89 to 1.43) | 1.48 | 2.64 |
+
+- One native set had a 272 ms op, so its maximum ratio is 41.95x. The median ratios are within the limit.
+- Host calls (synctrace): 24 write and 16 read handles opened; 46 write-time sets; data-sync flush 1.93 ms and full flush 2.45 ms per call.
+
+An earlier run, before the rebase, is below.
+
 Run [46672299670](https://github.com/lhns/gvisor-windows/actions/runs/46672299670) on 9ceaca895, pgstart job: two rounds per mode, five flush sets per round, ratios per set (median, min to max, n=10):
 
 | mode | Windows flush, op median | container fdatasync | container fsync | fdatasync / flush | fsync / flush | synctrace write + fdatasync | write + fsync |
@@ -88,7 +101,26 @@ Run [46672299670](https://github.com/lhns/gvisor-windows/actions/runs/4667229967
 | pg_test_fsync fdatasync (ops/s) | 404 | 864 |
 | pg_test_fsync fsync (ops/s) | 391 | 407 |
 
-**Final commit:** run [46672299670](https://github.com/lhns/gvisor-windows/actions/runs/46672299670), appspeed job, `stage2-check.py`.
+**Final commit, rebased:** run [46712547626](https://github.com/lhns/gvisor-windows/actions/runs/46712547626) on 61b5678e2, appspeed job, `stage2-check.py`. This Windows runner's CPU matched Linux runsc's (CPU loop 0.78x to 0.97x). Every row passes but one.
+- **Flush rows:**
+  - fsync / flush: native 0.86x, rewrite 1.38x, rewrite-fxsave 0.97x;
+  - fdatasync / flush: 0.45x, 0.88x, 0.63x.
+- **pgbench -S:** 187 to 244 % of runsc, PASS.
+- **pgbench -i -s 5:** 1.52 s, 2.04 s and 1.85 s, against 0.99 s in runsc.
+- **TPC-B:** 797, 543 and 765 tps.
+- **FAIL:** postgres time-to-ready right after the pull in rewrite mode, 3.56x (11.25 s against 3.16 s).
+
+**Postgres start right after a pull** (x Linux runsc; limit 3x):
+
+| | native | rewrite | rewrite-fxsave |
+|---|---|---|---|
+| before: recent appspeed on windows (coordinator, another runner) | 3.05x | 3.78x | 3.18x |
+| after: run 46712547626 | 2.90x | 3.56x | 2.48x |
+
+- **The two rows come from different runners and builds.** On one runner, the before and after engines gave rewrite-fxsave 8.88 s and 9.04 s (run 46654775039; first `container start to pg_isready`). So this change does not move the start after a pull: those first starts do not write repeatedly.
+- **The rewrite miss is the first-run-after-pull cost** of node `platform-pg-first-run-after-pull`.
+
+Earlier run, before the rebase: run [46672299670](https://github.com/lhns/gvisor-windows/actions/runs/46672299670), appspeed job, `stage2-check.py`.
 - **The flush rows pass in every mode:**
   - fsync / flush: native 0.99x, rewrite 0.98x, rewrite-fxsave 1.44x;
   - fdatasync / flush: 0.51x, 0.49x, 0.95x.
