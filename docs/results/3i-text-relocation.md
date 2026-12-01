@@ -38,8 +38,7 @@ Text time per start (summed), with the wall time of each start (ProfFirst sessio
 
 ## The after-pull row
 
-- Appspeed's postgres row "first starts after the pull" is the median of the first three starts in a fresh engine, so in practice start 2.
-- In the 3g code, start 2 patches every text a second time and copies the state ("second time (kept)"). Only start 3 takes the cached patch. Natively the second patch and the relocation are cheap, so native's after-pull row is about its steady row.
+- Appspeed's postgres row "first starts after the pull" is the median of the first three starts in a fresh engine, in practice start 2.
 - Native against rewrite, after the pull and steady:
 
   | run | native | rewrite | rewrite-fxsave |
@@ -48,7 +47,17 @@ Text time per start (summed), with the wall time of each start (ProfFirst sessio
   | 46674172531 | 1.66x / 1.57x | 2.03x / 2.07x | 3.05x / 1.78x |
   | 46686869027 | 2.10x / 1.82x | 3.78x / 2.22x | 3.18x / 2.20x |
 
-- Native stays flat: after-pull over steady is 0.99, 1.07 and 1.13. The rewrite modes are at 1.00 to 1.74 (1.67 and 1.41 in the last run).
+- In those runs native looks flat (after-pull over steady 0.99, 1.07, 1.13) and the rewrite modes do not (1.00 to 1.74).
+- The counters say the excess is not patching. They compare start 2 with a steady start (run 6), all keys, summed over threads, ProfFirst session:
+
+  | run, arm | start 2 minus steady, largest keys | text time, start 2 minus steady |
+  |---|---|---|
+  | 46714044598 (before), rewrite-fxsave | `FlushFileBuffers` +3667 ms, `CloseHandle` +349 ms | +102 ms |
+  | 46743777921 (after), rewrite-fxsave | `FlushFileBuffers` +2133 ms, `WriteFile` +1133 ms | +141 ms |
+  | 46743777921 (after), native | creating files (`openat 9p creat`) +969 ms, `FlushFileBuffers` +671 ms | +12 ms |
+
+- The first starts after a pull wait on host file writes and flushes: initdb's, on a disk still busy from the pull. In run 46743777921 native shows it too (start 2: 9.21 s against 5.7 to 7.8 s steady).
+- This node does not move that row. The host flush path belongs to node `fsync-flush` (results 3f).
 
 ## What changed
 
@@ -64,11 +73,11 @@ ADR 0034 (proposed): an entry of the patched-text cache keeps what its patch cha
 - **Accounting.** Each section is counted once (the fix of results 3g, `TestTextCacheBytes`).
 - **Tests.** Every winstub test checks each delta against a full comparison of the state before and after the patch (`deltaCheck` in the harness).
   - `TestTextRelocateBinaries` maps the executable segments of python3, busybox, the loader, libc and libm (CI fetches them from Ubuntu) as an executable and its libraries. It then unmaps and maps the last one again. After every step, the relocated state and all text must equal a fresh patch at the new places, and a hit must write no more stub area than the fresh patch added.
-  - On the old code that last check fails: [46720912245](https://github.com/lhns/gvisor-windows/actions/runs/46720912245), "step 2 (piece 2): the hit wrote 15808 bytes of the stub area, the fresh patch added 2896 (of 15808)". The equality held there.
+  - On the old code that last check fails: [46720912245](https://github.com/lhns/gvisor-windows/actions/runs/46720912245), "step 2 (piece 2): the hit wrote 15808 bytes of the stub area, the fresh patch added 2896 (of 15808)". The states were equal up to that step (step 3 stopped on a test artifact, since fixed).
 
 ## After
 
-Run [46743777921](https://github.com/lhns/gvisor-windows/actions/runs/46743777921), head `464296ec4`. It is another runner than the before run, so the time per patch is compared, and wall time only within one dispatch.
+Run [46743777921](https://github.com/lhns/gvisor-windows/actions/runs/46743777921), head `464296ec4`. It ran on another runner than the before run. So the cost per patch and the summed text time are compared across runs; wall time only within one dispatch, between the 512 MB arm and the default arm.
 
 Per patch, steady start (ProfFirst session, run 6):
 
@@ -90,7 +99,11 @@ Text time per start, summed:
 Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 1828 ms in starts 1 to 3, and 1827 to 1862 ms steady.
 
 - **Steady starts.** Text time fell from 1.83 s to 1.0 to 1.15 s with the default bound. With 512 MB, where nothing is dropped, it fell to 0.66 to 0.70 s. The gap to native's summed text time fell from 1.6 s to 0.8 s (default) and 0.45 s (512 MB).
-- **Start 2.** A delta is kept at the first patch, so the second start after a pull takes the first start's patches. Its text time fell from 1.95 s to 1.15 s (default) and 0.83 s (512 MB). The first start gains too, because its later execs hit: 3.2 s to 2.1 s.
+- **The first starts.** A delta is kept at the first patch. So the second start after a pull takes the first start's patches, and so do later execs within the first start.
+  - Start 2's text time fell from 1.95 s to 1.15 s (default) and 0.83 s (512 MB).
+  - Start 1's fell from 3.2 s to 2.1 s.
+  - Their wall time did not follow, because it is held by host flushes (above).
+- **Native.** Native got slightly worse: 233 to 256 ms of text per steady start, against 187 to 216 ms in results 3g, with 23 resets in 7 starts against 7. Every entry now keeps its section, so the default bound fills sooner.
 - **The default bound still empties the cache, about 4 times per start.** Every entry now keeps its section from the first patch. A postgres start makes about 390 entries of 474 MB. With 512 MB nothing is dropped, but the engine holds more memory (ProfFirst session after start 7):
 
   | arm | working set | Go heap in use | idle 30 s later |
@@ -100,7 +113,7 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
   | rewrite-fxsave, 512 MB | 1432 MB | 1023 MB | 896 MB |
   | rewrite-fxsave before, default (46714044598) | 1161 MB | 420 MB | |
 
-  With the default bound the engine holds less than before: the deltas replaced 2.8 MB states. The default stays at 128 MB. Raising it is a trade of about 0.4 s of summed patch time per postgres start against about 400 MB of working set, and that is the owner's call.
+  With the default bound the engine holds less than before: the deltas replaced 2.8 MB states. The bound undercounts the Go heap, though: the 512 MB arm counted 474 MB while heap in use rose by about 780 MB. The default stays at 128 MB. Raising it is a trade of about 0.4 s of summed patch time per postgres start against about 400 MB of working set, and that is the owner's call.
 - **What a large relocation still costs in rewrite-fxsave** (CPU profile of the 512 MB arm): 1.2 ms against 0.15 ms natively. About half of it is building the relocated maps (`relocSnap`) and copying them into the address space (`applyDelta`), mostly the %fs slot cache. Another 0.12 ms is mapping the text's section. A relocation that writes the moved keys straight into the address space would save the intermediate maps. It is not built here (open point).
 
 ## Gates

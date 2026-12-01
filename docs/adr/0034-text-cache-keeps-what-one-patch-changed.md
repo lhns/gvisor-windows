@@ -14,7 +14,7 @@
   Natively the same relocations cost 0.28 ms each.
 - The cost grows with everything mapped before the piece in its exec, not with the piece.
 - Text time per steady start was 1.83 s in rewrite-fxsave and 0.19 s natively. The wall-time gap between the two modes is about the same (8.3 to 8.9 s against 6.7 to 6.9 s).
-- The first starts after a pull are slower still (13.1 s, 12.7 s, 8.7 s). Start 1 patches everything for the first time. Start 2 patches everything a second time to keep the states. Only start 3 takes them.
+- Of the first starts after a pull, start 1 patches everything for the first time, and start 2 patches everything a second time to keep the states. Only start 3 takes them.
 - Results 3g: with an unbounded cache, a relocation cost as much as a fresh patch. The states, 2.8 MB each, emptied the default-bound cache about 5 times per start.
 - An address space only takes an entry when its history equals the entry's history before the patch (ADR 0022). Its patch state then already equals the state before that patch, moved by the region deltas (ADR 0024). Only what the patch changed is missing.
 
@@ -41,7 +41,7 @@
   - A steady postgres start spends 1.0 to 1.15 s on text instead of 1.83 s.
   - The engine's working set is 899 MB instead of 1161 MB.
   - Every entry now holds a section, so the default bound of 128 MB still empties about 4 times per start. 512 MB keeps everything: 0.66 to 0.70 s of text time, at 1.4 GB of working set.
-- The second start after a pull takes the deltas of the first. Later execs within the first start take them too.
+- The second start after a pull takes the deltas of the first, and so do later execs within the first start. Their wall time is held mostly by host file flushes, not by patching (results 3i).
 - Every write of the patch state during patching must be journaled. A missed write gives a wrong hit; the delta check in the tests is the guard. A new kind of patch record must also be relocated, as in ADR 0024.
 - Stale absAt records, in shared veneers given up and reused, are no longer moved: only the records a delta adds are.
 - `TestTextRelocate`, `TestTextRelocateOntoAnother` and the new `TestTextRelocateBinaries` check that a relocated state and its texts equal a fresh patch at the new places. The new test runs over real binaries, after every step. A cost test checks that a hit writes no more stub area than its own patch did.
