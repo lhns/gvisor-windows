@@ -1,6 +1,6 @@
 # 3g: keeping patch results across starts
 
-Verdict: abandoned. In the rewrite modes, patching is 1.2 to 2.1 s (summed over threads) of every postgres start, and keeping more of it does not make it cheaper: with an unbounded in-memory cache (no reset, no eviction) a steady start still spent the same time (1.13 to 1.33 s against 1.15 to 1.25 s), because about 510 texts per start are relocated and a relocation costs as much as a patch (about 2.1 ms). A cache on disk would hit those texts at other bases too, so it would save only part of the engine's own start (at most about 1.4 s summed) and nothing of the first start after a pull, whose bytes were never seen.
+Verdict: abandoned for postgres starts. In the rewrite modes, patching is 1.2 to 2.1 s (summed over threads) of every postgres start, and keeping more of it does not make it cheaper: with an unbounded in-memory cache (no reset, no eviction) a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated, and in rewrite-fxsave a relocation (2.28 ms each) costs as much as a first-time patch of such a text (2.20 ms). A cache on disk would meet the same relocation for every text that lands elsewhere, and is empty for the first start after a pull; for the engine's own start (71 large texts, 1.2 to 1.5 s summed in rewrite-fxsave, 0.9 s natively) it was not built for its cost and risk, which is the owner's call.
 
 Node: `platform-patch-cache`. Branch `patch-cache`: the diagnostics below are kept, the accounting fix is not.
 
@@ -41,20 +41,28 @@ Run 46662457946, steady starts (runs 3 to 7), per start:
 | rewrite-fxsave, default bounds (with the fix) | 1153 to 1252 ms | 105 to 128 | up to 134 MB, 4 to 5 resets | 272 to 573 MB | 1.05 to 1.20 GB | 3.80 to 3.99 s | 7.5 to 8.2 s |
 | rewrite-fxsave, 4096 MB | 1128 to 1355 ms | 508 to 512 | 1257 to 1284 MB, no reset | 1.16 to 2.10 GB | 2.39 to 2.66 GB | 4.01 to 4.29 s | 7.6 to 7.8 s |
 
-- With nothing dropped, rewrite-fxsave turns about 400 misses per start into relocations and gains nothing: a relocated text costs 2.1 to 2.5 ms (`relocSnap` rebuilds every map of the state and the text gets a fixed-up copy), a first-time patch about 1.8 ms, a same-base hit 0.3 to 0.55 ms. The heap grows by about 1.5 GB.
+- Per class, rewrite-fxsave steady start (restart session, runs 3 to 7 of 46662457946), texts of 64 KiB and up:
+
+  | arm | first time | second time (kept) | relocated | same-base hit |
+  |---|---|---|---|---|
+  | default bounds | 265 at 2.20 ms | 105 at 2.94 ms | 114 at 1.73 ms | 34 at 0.34 ms |
+  | 4096 MB | 0 | 0 | 511 at 2.28 ms | 6 at 0.05 ms |
+
+  Texts under 64 KiB cost 0.1 to 0.3 ms each in either arm (about 100 ms per start). With nothing dropped, every large text is relocated, and the relocation costs as much as patching it (`relocSnap` rebuilds every map of the state and the text gets a fixed-up copy). Same-base hits nearly vanish: an entry keeps the bases of the address space that made it, and execs land at random bases. The heap grows by about 1.5 GB.
+- Natively the same comparison is 148 first-time at 0.57 ms, 71 kept at 0.61 ms and 201 relocated at 0.13 ms against 512 relocated at 0.18 ms: relocation is cheap there, so the native arm gains.
 - Native gains about 80 ms of summed text time per start for 200 MB more heap; the wall time does not show it.
-- The accounting fix alone: a steady start's text time against the engine start's went from 0.27 to 0.22 (native) and stayed at 0.83 to 0.87 (rewrite-fxsave), with up to about 100 MB more heap in the rewrite modes. It is dropped (`patch-cache` head), as it buys nothing measurable and costs memory that lever B wants back.
+- The accounting fix alone: a steady start's text time against the engine start's went from 0.27 to 0.22 (native) and stayed at 0.83 to 0.87 (rewrite-fxsave). The heap in use overlaps between the runs. It is dropped (`patch-cache` head, the fix stays at `6e21efb8c`), as it buys nothing measurable in the rewrite modes.
 
 ## Why a cache on disk was not built
 
 - An entry loaded from disk is a same-base hit only where the text lands at the same place: the engine's static Go programs. Everything in the mmap area and every PIE lands elsewhere in every exec, so it would be a relocation, which in the rewrite modes costs as much as patching.
-- The engine's own start patches 167 texts for 1.3 to 1.6 s summed (rewrite-fxsave; native 0.9 s): the upper bound of what a disk cache could save there, and less in wall time (texts are patched in parallel).
+- The engine's own start patches 71 texts of 64 KiB and up for the first time at 17 to 21 ms each (1.2 to 1.5 s summed in rewrite-fxsave, 0.9 s natively; the engine's start is about 4 s, results 1w). These are mostly the engine's static Go programs, which land at the same address, so a disk cache could turn them into same-base hits (0.1 to 0.3 ms): the upper bound of the saving, less in wall time (texts are patched in parallel). Not built: a correctness-critical serialised state for one engine start; the owner's call.
 - The first start after a pull runs bytes never seen, so a content-keyed cache is empty there. That row's excess over the steady start (about 4 s in 3d) is mostly not patching: the first start's text time is only 0.6 to 1.1 s above a steady start's.
 - The cache is keyed by the history of the address space, which mixes in a process-local serial: a disk format would need a content-addressed history and a serialised patch state (sections, stub area, every map), all correctness-critical.
 
 ## What would pay instead
 
-With the default bounds a steady rewrite-fxsave start patches about 920 texts again (about 1 s) and relocates about 110 (about 0.2 s); keeping every state turns about 400 of those patches into relocations at the same price. So a cheap relocation is what would let a kept state pay: relocating only what a region move changes instead of rebuilding every map, and not copying the whole stub area into each state (which is also what makes the states big). That is a new node, not this one.
+With the default bounds a steady rewrite-fxsave start spends about 0.9 s patching large texts again and 0.2 s relocating; keeping every state turns those patches into relocations at the same price. So a cheap relocation is what would let a kept state pay: relocating only what a region move changes instead of rebuilding every map, and not copying the whole stub area into each state (which is also what makes the states big). That is a new node, not this one.
 
 ## Gates on the branch head (diagnostics only)
 
