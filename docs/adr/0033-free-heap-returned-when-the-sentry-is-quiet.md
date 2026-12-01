@@ -1,6 +1,6 @@
 # 0033. The free heap is returned when the Sentry is quiet
 
-- Status: Proposed (the owner asked for an idle release on 2026-12-01; this trigger, on by default, is for the owner to accept)
+- Status: Accepted (by the owner, 2026-12-01)
 - Date: 2026-12-01
 
 ## Context
