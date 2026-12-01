@@ -439,8 +439,9 @@ func TestTextRelocateBinaries(t *testing.T) {
 			}
 		}
 		got, want := stateAt(t, moved, at), stateAt(t, fresh, at)
+		was := t.Failed()
 		compareStates(t, got, want)
-		if t.Failed() {
+		if t.Failed() && !was {
 			t.Fatalf("step %d (piece %d of %d bytes, unmap %v): the relocated state differs", i, s.p, ps[s.p].n, s.unmap)
 		}
 		if !s.unmap && hit > grew+pageSz {
