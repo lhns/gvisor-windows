@@ -199,7 +199,7 @@ flowchart TB
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Data in mprotected anonymous code patched | ⚠ open | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. |
-| Engine stopped answering after idle | ⚠ open | In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes. |
+| docker run hung after start | ⚠ open | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -228,7 +228,7 @@ flowchart TB
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
-- `platform-engine-hang-after-idle`: Engine stopped answering after idle
+- `platform-docker-run-hang-clean-machine`: docker run hung after start
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -262,7 +262,7 @@ Generated on 2026-12-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 4 done</summary>
+<details><summary><b>Dec 2026</b>: 5 done</summary>
 
 - `ops-stage2-check`: A Stage 2 check that fails (✔ done · unrated). A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.
   - Interleaved in-place flush in appspeed, shared with pgstart (2026-12-01)
@@ -270,6 +270,7 @@ Generated on 2026-12-01.
   - Idle and ProfFirst options of the pgstart rounds (2026-12-01)
 - `ops-stage2-pg-gate-corrected`: Postgres start judged CPU-corrected (✔ done · n/a). The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor.
 - `ops-stage2-verdict`: Stage 2 verdict in CI (✔ done · mixed). In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
+- `platform-engine-hang-after-idle`: Engine stopped answering after idle (✔ fixed). The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers.
 - `platform-pg-first-run-after-pull`: Slow first runs after a pull (✔ done · successful). The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them.
 
 </details>
@@ -494,7 +495,7 @@ Generated on 2026-12-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 62 nodes (55 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 63 nodes (56 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 24 nodes (23 done, 1 in progress)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

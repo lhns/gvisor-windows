@@ -65,7 +65,8 @@ flowchart TB
     platform_wx_single_view["✔ One writable<br/>executable view"]
     platform_java_within_10x[/"✔ Java within ten<br/>times Linux"/]
     platform_tripwire_in_releases["✔ Raw-syscall tripwire<br/>in releases"]
-    platform_engine_hang_after_idle>"⚠ Engine stopped<br/>answering after idle"]
+    platform_engine_hang_after_idle>"✔ Engine stopped<br/>answering after idle"]
+    platform_docker_run_hang_clean_machine>"⚠ docker run hung<br/>after start"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -134,12 +135,12 @@ flowchart TB
     platform_wx_single_view ~~~ platform_java_within_10x
     platform_wx_single_view ~~~ platform_tripwire_in_releases
     platform_wx_single_view ~~~ platform_engine_hang_after_idle
-    platform_java_within_10x ~~~ platform_64k_mapping_conflicts
-    platform_tripwire_in_releases ~~~ platform_hardware_acceleration
-    platform_engine_hang_after_idle ~~~ platform_binary_translation_fallback
+    platform_java_within_10x ~~~ platform_docker_run_hang_clean_machine
+    platform_tripwire_in_releases ~~~ platform_64k_mapping_conflicts
+    platform_engine_hang_after_idle ~~~ platform_hardware_acceleration
+    platform_docker_run_hang_clean_machine ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
-    platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -190,12 +191,12 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks,platform_wx_window_64k dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_engine_hang_after_idle,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -266,7 +267,8 @@ flowchart TB
 | `platform-wx-window-64k` | Smaller copy window for JIT code | feature | windows-ci | done | superseded | 2026-11-30 | 2026-11-30 | platform-java-fix-decided | platform-wx-single-view |  |  | docs/results/3c-java-fix.md; docs/results/3a-java-speed-diagnosis.md |
 | `platform-wx-single-view` | One writable executable view | feature | windows-ci | done | very-successful | 2026-11-30 | 2026-11-30 | platform-wx-window-64k |  |  | native javac 114x to 3.0x | docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; docs/results/3c-java-fix.md; https://github.com/lhns/gvisor-windows/actions/runs/46493300241 |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | done | successful | 2026-11-30 | 2026-11-30 | platform-java-fix-decided |  |  |  | docs/results/3c-java-fix.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46502353954 |
-| `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
+| `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 |  |  |  |  | docs/results/3e-engine-hang.md; docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819; https://github.com/lhns/gvisor-windows/actions/runs/46624144387; https://github.com/lhns/gvisor-windows/actions/runs/46630975068 |
+| `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
 
 ### Details per node
 
@@ -333,7 +335,8 @@ flowchart TB
 | `platform-wx-window-64k` | Smaller copy window for JIT code | This was the interim step; step 3 replaced it in the same branch, so it was not measured on its own here |  | Copy 64 KiB instead of 1 MiB when writable and executable memory is run, so the copy rarely holds the code being written; measured to bring the rewrite modes under 10 times Linux for Java. | Commit 559e6c8e2: 64 KiB default window and a stale W^X fault run again instead of sent to the Sentry. Measured only in results 3a (javac 11.8x native, 5.4x rewrite). Removed with the W^X copies by ADR 0031. |  |  |  |  |
 | `platform-wx-single-view` | One writable executable view | with writable and executable memory mapped as one read-write-execute view (ADR 0031), java -version, javac, jshell and the threads test take 1.5 to 4.3 times as long as Linux runsc in every mode (appspeed, median of 3), down from 10.9 to 114 times, so all are within the 10x limit | native javac 114x to 3.0x | Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch between a writable and an executable copy. | ADR 0031, built in 47cc61425 on branch wx-fix: memory file sections created PAGE_EXECUTE_READWRITE, W^X copies and WINSTUB_WXWINDOW removed. CI green in all three modes (runs 46491560913, 46491571888, 46491579098, 46491592553); Defender accepted it on the CI runners, the dev VM is not tried. |  |  |  |  |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | the raw-syscall tripwire, now on by default, costs nothing measurable |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise. |  |  |  |  |
-| `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes. | Seen once (run 46518102819, round rewrite-idle120): the memdump after the wait worked, 0 ended watches, working set 370 MB against a 690 MB peak; no request in the API log after the wait. Done when: the cause is known, or the same rounds repeat without a hang. |  |  |  |  |
+| `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers. | Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. The podman-portable hang is a separate node. |  |  |  |  |
+| `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. |  |  |  |  |
 
 ### Folded items per node
 

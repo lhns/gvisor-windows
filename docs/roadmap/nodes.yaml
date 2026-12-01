@@ -3610,11 +3610,33 @@
   title: Engine stopped answering after idle
   track: platform
   kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3e-engine-hang.md
+  - docs/results/3d-stage2-verdict.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/46518102819
+  - https://github.com/lhns/gvisor-windows/actions/runs/46624144387
+  - https://github.com/lhns/gvisor-windows/actions/runs/46630975068
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded: []
+  overview: false
+  plain: 'The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers.'
+  notes: 'Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. The podman-portable hang is a separate node.'
+- id: platform-docker-run-hang-clean-machine
+  title: docker run hung after start
+  track: platform
+  kind: defect
   state: next
   outcome: unrated
   evidence:
-  - docs/results/3d-stage2-verdict.md
-  - https://github.com/lhns/gvisor-windows/actions/runs/46518102819
+  - docs/results/3e-engine-hang.md
   verdict_quote: ''
   headline: ''
   depends_on: []
@@ -3624,5 +3646,5 @@
   end: ''
   folded: []
   overview: false
-  plain: 'In one of three rounds that waited 120 s after the pull (rewrite mode), the engine was alive but the next podman run never reached its API, and the round was killed after 40 minutes.'
-  notes: 'Seen once (run 46518102819, round rewrite-idle120): the memdump after the wait worked, 0 ended watches, working set 370 MB against a 690 MB peak; no request in the API log after the wait. Done when: the cause is known, or the same rounds repeat without a hang.'
+  plain: 'Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.'
+  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang.'
