@@ -1,6 +1,6 @@
 # 3f: Faster durable writes on host folders (data-sync flush and parked handles)
 
-Verdict: in CI a container fdatasync now costs 0.45x to 0.95x a plain Windows flush and an fsync 0.86x to 1.5x, within the 2x limit in every mode; host opens behind a write + sync fall from 2.1 to about 0.01; pgbench -i takes half the time and TPC-B runs 1.9 times faster; the dev VM, where the limit was missed, is not yet measured.
+Verdict: in CI a container fdatasync now costs 0.45x to 0.95x a plain Windows flush and an fsync 0.86x to 1.5x, within the 2x limit in every mode; host opens behind a write + sync fall from 2.1 to about 0.01; pgbench -i takes half the time and TPC-B runs 1.9 times faster; on the dev VM, where the limit was missed (2.26x and 2.12x), fdatasync now costs 0.77x and fsync 0.95x a plain Windows flush.
 
 Nodes: `fs-fsync-flush-fix`, `fs-host-handle-cache`. ADR 0032. Branch `fsync-flush`.
 
@@ -24,7 +24,16 @@ Results 3d, "Dev VM: durable write". The build was dev-043e401f (gvisor-windows 
   - opening and closing a handle per write and per flush: 27 to 37 ms.
   - The `mt` rows (write time set) were invalid: Windows PowerShell 5.1 lacks `File.SetLastWriteTimeUtc(SafeFileHandle)`. `winflush.ps1` now sets the time through `SetFileTime`, so the `mt`, `mtds` and `ocmt` rows are valid on the dev VM too.
 
-The dev VM after-measurement is the coordinator's, with a podman-portable build of this branch.
+## After: the dev VM
+
+podman-portable dev-0f277a05 (pin gvisor-windows b42da9ca2, this branch merged), rewrite-fxsave, the same method (`vm-fsync.ps1`: five rounds, each `pg_test_fsync -s 2` between two Windows flush sets, ratio against their mean). Two runs; the first came right after the new version unpacked about 800 MB, so the disk was still busy (plain flush 31-86 ms, against 8-12 ms on 2026-12-01 morning):
+
+| run | plain flush ms | fdatasync / flush, median (min-max) | fsync / flush, median (min-max) |
+|---|---|---|---|
+| 1, right after the unpack | 31-86 | 1.22 (0.47-1.68) | 0.85 (0.53-2.96) |
+| 2, version already unpacked | 17-35 | 0.77 (0.59-6.13) | 0.95 (0.36-3.30) |
+
+Both medians are under the 2x limit in both runs. Single rounds still swing widely on this disk (one round of run 2 at 6.13x and 3.30x, with its flush sets at 34.6 ms), so the median, not a single round, is the figure. Before: 2.26x and 2.12x (results 3d).
 
 ## What changed
 

@@ -127,8 +127,8 @@ gantt
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
     Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-01
     Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-01
-    Faster durable writes on host folders :active, fs_fsync_flush_fix, 2026-12-01, 2026-12-01
-    Reuse host file handles :active, fs_host_handle_cache, 2026-12-01, 2026-12-01
+    Faster durable writes on host folders :fs_fsync_flush_fix, 2026-12-01, 2026-12-01
+    Reuse host file handles :fs_host_handle_cache, 2026-12-01, 2026-12-01
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26

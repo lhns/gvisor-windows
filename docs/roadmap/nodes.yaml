@@ -3711,21 +3711,21 @@
   title: Faster durable writes on host folders
   track: fs
   kind: feature
-  state: in-progress
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - docs/results/3f-fsync-flush.md
   - docs/adr/0032-parked-host-handles-and-data-sync-flush.md
   - https://github.com/lhns/gvisor-windows/actions/runs/46654775039
   - https://github.com/lhns/gvisor-windows/actions/runs/46672299670
-  verdict_quote: ''
-  headline: ''
+  verdict_quote: on the dev VM, where the limit was missed (2.26x and 2.12x), fdatasync now costs 0.77x and fsync 0.95x a plain Windows flush
+  headline: dev VM fdatasync 2.26x -> 0.77x a Windows flush
   depends_on:
   - ops-perf-levers-go
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
   plain: A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
@@ -3734,7 +3734,7 @@
   title: Reuse host file handles
   track: fs
   kind: feature
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3f-fsync-flush.md
@@ -3747,7 +3747,7 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
   plain: Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
