@@ -21,10 +21,25 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
 jobs:
+  elfs:
+    # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
+    runs-on: ubuntu-latest
+    steps:
+      - name: ELF files
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq busybox-static
+          mkdir elfs
+          for f in /lib/x86_64-linux-gnu/libc.so.6 /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/libm.so.6 /bin/busybox "$(readlink -f /usr/bin/python3)"; do cp -L "$f" elfs/; done
+          ls -l elfs
+      - uses: actions/upload-artifact@v4
+        with: {name: tmp-platform-elfs, path: elfs, retention-days: 1}
   platform:
+    needs: elfs
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: tmp-platform-elfs, path: C:/elfs}
       - uses: ./.github/actions/winbin
         with: {prebuilt: "${{ inputs.prebuilt }}", targets: winstub}
       - name: Tests
@@ -33,6 +48,10 @@ jobs:
         env: {WINSTUB_DEBUG: "1"}
         run: |
           . ../../../../tools/windows/ci/leg.ps1
+          # python3 first: the executable of TestTextRelocateBinaries; the rest are its libraries.
+          $py = Get-ChildItem C:/elfs -Filter 'python3*' | Select-Object -First 1
+          $env:WINSTUB_RELOC_BINARIES = (@($py.FullName) + (Get-ChildItem C:/elfs | Where-Object { $_.Name -ne $py.Name } | ForEach-Object { $_.FullName })) -join ' '
+          "reloc binaries: $env:WINSTUB_RELOC_BINARIES"
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
           $all = 'TestSyscallsFaultsInterrupt','TestExecuteFault','TestUnmapAndRemap','TestUnmapAcrossStubViews','TestNewThreadsAndSpeed','TestForkedAddressSpace','TestWriteExecute','TestFPState','TestSyscallLatency','TestStubStart','TestStubStartExperiment','TestScanDifferential','TestSplitFSAt','TestFSVeneerBranch','TestPinAddr','TestFSBranchWindow','TestPlanPinnedAvail','TestFSPinnedExhausted','TestFSPinnedReplacesCached','TestFSInterruptPinnedAndBranch','TestSplitSyscall','TestInterruptStorm','TestMapNonSectionFile','TestMemoryRelease','TestSplitSyscallAfterUnmap','TestOversubscribed','TestShareReadOnlySection','TestManyThreads','TestVeneerSurvivesNewAddressSpace','TestFSVeneerEncoding','TestScanFS','TestFSVeneerVEX','TestFSInstructions','TestFSInterrupt','TestFSSpeed','TestAVX512State','TestFSInstructionAfterSplit','TestFSReturnIntoWindow','TestFSFaultUnderJump','TestTripwire','TestSeamRedecode','TestTextCache','TestTextCacheBytes','TestTextRelocate','TestTextRelocateBinaries','TestSharedVeneerReclaim','TestTextRelocateOntoAnother','TestRecycle','TestEntryAfterPadding','TestFSDifferential','TestFSDifferentialInterrupt','TestFSSeam','TestFSSeamBinary','TestDecodeBoundaries','TestFSRealWindows','TestTextData','TestTextDataSeams'
           $sel = if ($env:ONLY) { $all | Where-Object { $_ -match $env:ONLY } } else { $all }

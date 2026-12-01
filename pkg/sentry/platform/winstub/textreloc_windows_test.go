@@ -18,12 +18,17 @@ package winstub
 
 import (
 	"bytes"
+	"debug/elf"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
 // relocPiece is position-independent code of relocMinLen bytes: an imm site, a
@@ -313,4 +318,152 @@ func TestTextRelocateOntoAnother(t *testing.T) {
 			t.Fatalf("piece at %#x: syscall %d rdi %d, want 501 77", base, nr, ac.StateData().Regs.Rdi)
 		}
 	}
+}
+
+// relocBinaries returns the executable segments of the ELF files in
+// WINSTUB_RELOC_BINARIES (CI fetches libc, the dynamic loader, libm, busybox and
+// python3; every one must be there), zero padded to whole pages.
+func relocBinaries(t *testing.T) [][]byte {
+	var out [][]byte
+	for _, f := range strings.Fields(os.Getenv("WINSTUB_RELOC_BINARIES")) {
+		e, err := elf.Open(f)
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, p := range e.Progs {
+			if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+				continue
+			}
+			b := make([]byte, (p.Filesz+pageSz-1)&^(pageSz-1))
+			if _, err := p.ReadAt(b[:p.Filesz], 0); err != nil {
+				t.Fatalf("%s: %v", f, err)
+			}
+			out = append(out, b)
+		}
+		e.Close()
+	}
+	if len(out) == 0 {
+		t.Skip("WINSTUB_RELOC_BINARIES names no ELF files")
+	}
+	return out
+}
+
+// TestTextRelocateBinaries: the texts of real programs, the first in the low region
+// (an executable) and the rest in the high one (libraries), then the last one unmapped
+// and mapped again, are mapped in two address spaces at one set of bases and then in a
+// third at other bases, where every piece is a relocated hit. After every step its
+// state and all its text must equal a fresh patch at the new places (cache off), and
+// a hit must not write more of the stub area than the fresh patch of that step added:
+// a hit applies what its patch changed, not the whole state (ADR 0034).
+func TestTextRelocateBinaries(t *testing.T) {
+	texts := relocBinaries(t)
+	h := newHarness(t)
+	type piece struct {
+		fr  memmap.FileRange
+		off uint64 // from the region's base
+		r   int
+		n   uint64
+	}
+	var ps []piece
+	var hiOff uint64
+	for i, b := range texts {
+		p := piece{fr: h.pages(b, len(b)/pageSz), n: uint64(len(b))}
+		if i > 0 {
+			p.r, p.off = 1, hiOff
+			hiOff += (p.n + 2<<20) &^ (1<<20 - 1)
+		}
+		ps = append(ps, p)
+	}
+	const (
+		lo0, hi0 = 0x1000_0000, 0x5000_1230_0000
+		lo1, hi1 = 0x1234_5000, 0x5000_2b00_0000
+	)
+	// The steps: map each piece, then unmap the last and map it again.
+	type step struct {
+		p     int
+		unmap bool
+	}
+	var steps []step
+	for i := range ps {
+		steps = append(steps, step{p: i})
+	}
+	last := len(ps) - 1
+	steps = append(steps, step{p: last, unmap: true}, step{p: last})
+	addr := func(p piece, lo, hi uint64) uint64 {
+		if p.r == 0 {
+			return lo + p.off
+		}
+		return hi + p.off
+	}
+	do := func(mm *testMM, s step, lo, hi uint64) {
+		t.Helper()
+		p := ps[s.p]
+		if s.unmap {
+			mm.as.Unmap(hostarch.Addr(addr(p, lo, hi)), p.n)
+			return
+		}
+		h.mapAt(mm, addr(p, lo, hi), p.fr, rx)
+	}
+	for k := 0; k < 2; k++ {
+		mm := h.newMM()
+		for _, s := range steps {
+			do(mm, s, lo0, hi0)
+		}
+	}
+	areaBytes := func(mm *testMM) uint64 {
+		as := mm.as.(*addressSpace)
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		n := uint64(0)
+		for _, r := range as.areaUsed() {
+			n += r.hi - r.lo
+		}
+		return n
+	}
+	moved, fresh := h.newMM(), h.newMM()
+	mapped := map[int]bool{}
+	for i, s := range steps {
+		relocs, hit := h.p.texts.relocs.Load(), h.p.texts.areaHit.Load()
+		do(moved, s, lo1, hi1)
+		if n := h.p.texts.relocs.Load() - relocs; !s.unmap && n != 1 {
+			t.Fatalf("step %d (piece %d): %d relocated patches, want 1", i, s.p, n)
+		}
+		hit = h.p.texts.areaHit.Load() - hit
+		textCacheOn = false
+		before := areaBytes(fresh)
+		do(fresh, s, lo1, hi1)
+		grew := areaBytes(fresh) - before
+		textCacheOn = true
+		mapped[s.p] = !s.unmap
+		var at []rng
+		for j, p := range ps {
+			if mapped[j] {
+				a := addr(p, lo1, hi1)
+				at = append(at, rng{a, a + p.n})
+			}
+		}
+		got, want := stateAt(t, moved, at), stateAt(t, fresh, at)
+		compareStates(t, got, want)
+		if t.Failed() {
+			t.Fatalf("step %d (piece %d of %d bytes, unmap %v): the relocated state differs", i, s.p, ps[s.p].n, s.unmap)
+		}
+		if !s.unmap && hit > grew+pageSz {
+			t.Errorf("step %d (piece %d): the hit wrote %d bytes of the stub area, the fresh patch added %d (of %d)", i, s.p, hit, grew, areaBytes(fresh))
+		}
+	}
+}
+
+// stateAt is stateOf with whole pieces.
+func stateAt(t *testing.T, mm *testMM, at []rng) patchState {
+	t.Helper()
+	s := stateOf(t, mm)
+	as := mm.as.(*addressSpace)
+	for _, r := range at {
+		b, ok := as.readStub(r.lo, int(r.hi-r.lo))
+		if !ok {
+			t.Fatalf("cannot read the text at %#x", r.lo)
+		}
+		s.text = append(s.text, b)
+	}
+	return s
 }

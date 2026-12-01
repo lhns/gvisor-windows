@@ -85,6 +85,7 @@ type textCache struct {
 	relocs     atomic.Uint64 // of them relocated (textreloc_windows.go)
 	resets     int           // times the cache started over (diagnostics)
 	evicted    int           // entries seen once that went out (diagnostics)
+	areaHit    atomic.Uint64 // stub-area bytes hits wrote (tests)
 }
 
 // TextCacheStats returns the sizes of the patched-text cache (memdump), "" while
@@ -517,6 +518,9 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 			return errors.New("commit of the pinned %fs slots failed")
 		}
 		as.fsPut(a.addr, a.b) // (the stub area or the big area, by address)
+	}
+	for _, a := range s.area {
+		as.p.texts.areaHit.Add(uint64(len(a.b)))
 	}
 	if profkeys.On {
 		t1 := qpc()
