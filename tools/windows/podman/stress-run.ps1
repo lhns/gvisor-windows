@@ -5,7 +5,8 @@
 # A `run --rm alpine echo ok` that takes longer than -Timeout s is a hang: two `runsc memdump -stacks` dumps
 # (goroutines and the winstub state with each address space's last debug event) 20 s apart, a version call over
 # each transport, then the engine is stopped and the next cycle starts.
-# Lines "STRESS <label> ..." go to -Out\stress-<label>.txt: one per run and a final total. Exit 1 on a hang or no run.
+# Lines "STRESS <label> ..." go to -Out\stress-<label>.txt: one per run and a final total. Exit 1 on a hang or when no
+# run gave ok.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Minutes = 140, [int]$Burst = 3, [int]$Idles = 2,
   [int]$IdleMin = 60, [int]$IdleMax = 120, [int]$Timeout = 180, [int]$MaxHangs = 3, [string]$Tripwire = '')
@@ -47,7 +48,7 @@ function Dump($tag) {
 }
 
 $deadline = (Get-Date).AddMinutes($Minutes)
-$runs = 0; $hangs = 0; $idleRuns = 0; $firstRuns = 0; $cycle = 0; $fails = 0
+$runs = 0; $okRuns = 0; $hangs = 0; $idleRuns = 0; $firstRuns = 0; $cycle = 0; $fails = 0
 # One run of the alpine container; $before: the idle wait before it, $first: the engine's first run.
 function Run-One($cycle, $kind, $before, $first) {
   $script:runs++
@@ -64,7 +65,7 @@ function Run-One($cycle, $kind, $before, $first) {
   if ($first) { $script:firstRuns++ }
   $res = if ($r.exit -eq 'HANG') { 'HANG' } elseif ($r.exit -eq 0 -and $r.out -match '\bok\b') { 'ok' } else { "fail($($r.exit))" }
   Say ("run $($script:runs) cycle $cycle $kind client $cl first $first idle-before $before secs {0:N1} $res" -f $r.secs)
-  if ($res -ne 'ok') { Write-Host "  output: $($r.out)" }
+  if ($res -eq 'ok') { $script:okRuns++ } else { Write-Host "  output: $($r.out)" }
   if ($res -ne 'HANG') { return $true }
   $script:hangs++; $h = $script:hangs
   # The first dump counts: DumpState suspends every stub thread for a moment.
@@ -129,8 +130,8 @@ while ((Get-Date) -lt $deadline -and $hangs -lt $MaxHangs) {
   }
   Engine stop
 }
-Say "total runs $runs hangs $hangs idle-runs $idleRuns first-runs $firstRuns cycles $cycle"
+Say "total runs $runs ok $okRuns hangs $hangs idle-runs $idleRuns first-runs $firstRuns cycles $cycle engine-start-failures $fails"
 Remove-Item -Recurse -Force "$work\storage" -ErrorAction SilentlyContinue
-# A gate: any hang, or no run at all, fails the job.
-if ($hangs -gt 0 -or $runs -eq 0) { exit 1 }
+# A gate: any hang, or no run that gave ok (runs that all fail fast would hide a hang), fails the job.
+if ($hangs -gt 0 -or $okRuns -eq 0) { exit 1 }
 exit 0
