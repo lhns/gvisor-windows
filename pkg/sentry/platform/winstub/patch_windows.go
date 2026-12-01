@@ -167,6 +167,7 @@ type siteInfo struct {
 // areaWrite writes into the low stub area (trap table, veneers).
 func (as *addressSpace) areaWrite(addr uint64, b []byte) {
 	copy(unsafe.Slice((*byte)(unsafe.Add(as.areaView, addr-stubasm.AreaLo)), len(b)), b)
+	as.jotArea(addr, len(b))
 }
 
 // patchCode rewrites every syscall instruction in code (the bytes that will be
@@ -221,6 +222,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if unsure {
 			code[site.off], code[site.off+1] = 0x0F, 0x0B
 			as.ud2Sites[base+uint64(site.off)] = true
+			as.jot(mUD2, base+uint64(site.off))
 			st.ud2++
 			continue
 		}
@@ -232,6 +234,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		}
 		code[site.off], code[site.off+1] = 0x0F, 0x0B
 		as.ud2Sites[base+uint64(site.off)] = true
+		as.jot(mUD2, base+uint64(site.off))
 		st.ud2++
 		debugf("ud2 site %#x", base+uint64(site.off))
 	}
@@ -298,6 +301,7 @@ func (as *addressSpace) patchImm(code []byte, base uint64, list []ins, s int, tg
 		as.areaWrite(entry, e)
 		as.areaWrite(stubasm.TrapPtrs+8*idx, binary.LittleEndian.AppendUint64(nil, entry))
 		as.siteCache[a] = siteInfo{sysno, entry}
+		as.jot(mSite, a)
 	}
 	j := []byte{0xFF, 0x24, 0x25}
 	j = binary.LittleEndian.AppendUint32(j, uint32(stubasm.TrapPtrs+8*idx))
@@ -309,6 +313,7 @@ func (as *addressSpace) patchImm(code []byte, base uint64, list []ins, s int, tg
 	// back by 2 (to the syscall instruction, now the middle of the jump): send it to
 	// the table entry instead, which re-enters the trampoline with the number.
 	as.restartAt[a] = entry
+	as.jot(mRestart, a)
 	debugf("imm site %#x: syscall %d via entry %#x", a, sysno, entry)
 	cl.add(pv.off, x.off+x.n)
 	st.imm++
@@ -484,6 +489,7 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 	// A restarted syscall re-enters the trampoline from the veneer; the registers
 	// before the syscall (rax in particular) are restored by the Sentry.
 	as.restartAt[postAddr-2] = va + uint64(len(pre))
+	as.jot(mRestart, postAddr-2)
 	cl.add(list[bestA].off, list[bestA].off+bestL)
 	st.reloc++
 	return true

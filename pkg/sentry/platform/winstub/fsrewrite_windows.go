@@ -119,6 +119,8 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	}
 	as.fsUD2[base+uint64(x.off)] = append([]byte(nil), code[x.off:x.off+x.n]...)
 	as.fsWhy[base+uint64(x.off)] = why
+	as.jot(mFSUD2, base+uint64(x.off))
+	as.jot(mFSWhy, base+uint64(x.off))
 	code[x.off], code[x.off+1] = 0x0F, 0x0B
 	cl.add(x.off, x.off+x.n)
 	st.fsUD2++
@@ -177,6 +179,9 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 			as.absAt = append(as.absAt, absRec{entry + uint64(o), regionOf(w0)})
 		}
 		as.fsCache[key] = slot
+		if as.jr != nil {
+			as.jr.fsKeys = append(as.jr.fsKeys, key)
+		}
 		vi := &fsVenInfo{lo: entry, hi: entry + uint64(len(v.code)), w0: w0, v: v, jlen: 7}
 		if minLen == 5 {
 			vi.jlen = 5
@@ -185,6 +190,9 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		as.fsVen = append(as.fsVen, nil)
 		copy(as.fsVen[i+1:], as.fsVen[i:])
 		as.fsVen[i] = vi
+		if as.jr != nil {
+			as.jr.fsVen = append(as.jr.fsVen, vi)
+		}
 		v.code = nil
 	}
 	var j []byte
@@ -207,6 +215,7 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 	for _, bd := range v.bnd {
 		if bd.o != 0 && bd.o < v.winLen {
 			as.restartAt[w0+uint64(bd.o)] = entry + uint64(bd.v)
+			as.jot(mRestart, w0+uint64(bd.o))
 		}
 	}
 	return true
@@ -502,6 +511,7 @@ func (as *addressSpace) fsAlloc(n uint64) uint64 {
 func (as *addressSpace) fsPut(va uint64, b []byte) {
 	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
 		copy(unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), len(b)), b)
+		as.jotArea(va, len(b))
 		return
 	}
 	as.areaWrite(va, b)

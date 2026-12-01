@@ -25,8 +25,8 @@ import (
 )
 
 // TestTextCache: the text of TestSeamRedecode's first case, mapped upper piece first in
-// several address spaces of one platform. The first two patch it themselves (the
-// second keeps the state), the later ones take the cached patch, including the reseam
+// several address spaces of one platform. The first patches it itself (and keeps what
+// the patch changed), the later ones take the cached patch, including the reseam
 // the lower piece makes in the upper one. Every address space must run the syscalls,
 // and a cached section patched in place (reseam) must be copied first: a space that
 // maps only the upper piece gets it as it was before the reseam.

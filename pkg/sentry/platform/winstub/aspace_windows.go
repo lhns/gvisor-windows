@@ -146,10 +146,10 @@ type addressSpace struct {
 	privs     []*privSection
 	edges     map[uint64]edge
 	// What relocating the patch state must change (textreloc_windows.go).
-	absAt   []absRec
-	relAt   []relRec
-	shared  []sharedRec
-	inPlace bool // text was patched again in place (fixHead): the state is not relocated
+	absAt  []absRec
+	relAt  []relRec
+	shared []sharedRec
+	jr     *journal // what the patch in progress changes (textdelta_windows.go)
 	// The shared veneers as holds (veneers_windows.go): every one it got, until
 	// it is released, whether its site is still mapped or not.
 	vheld map[*sharedVen]bool
@@ -600,88 +600,96 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		rel := relData(lo, hi, data)
 		k.data = dataKey(rel)
 		e := as.textLookup(k, content)
-		hadState := false
+		refused := ""
 		if e != nil {
 			defer as.p.texts.done(e)
 			as.p.texts.mu.Lock()
 			snap, bases := e.after, e.bases
 			as.p.texts.mu.Unlock()
-			hadState = snap != nil
 			want := as.basesWith(k, lo)
-			if snap != nil && bases == want {
-				err := as.applySnap(snap, e.histAfter, bases)
+			n, why, moved := snap, "", bases != want
+			if moved {
+				// Made at other places: move it there (textreloc_windows.go).
+				n, why = nil, "relocation off"
+				if textRelocOn {
+					var d [2]uint64
+					why = ""
+					for r := range d {
+						if (bases[r] == 0) != (want[r] == 0) {
+							why = "regions differ"
+						}
+						d[r] = want[r] - bases[r]
+					}
+					if why == "" {
+						n, why = as.relocSnap(snap, d)
+					}
+				}
+			}
+			if n != nil {
+				err := as.applyDelta(n, e.histAfter, want)
 				textBufs.Put(buf)
 				as.p.texts.hits.Add(1)
+				what := "cached patch"
+				if moved {
+					as.p.texts.relocs.Add(1)
+					what = "relocated patch"
+				}
 				if profkeys.On {
-					profkeys.Count("winstub text: cached patch"+sizeClass(lo, hi), qpc()-t0)
+					profkeys.Count("winstub text: "+what+sizeClass(lo, hi), qpc()-t0)
 				}
 				if traceOn {
-					Trace("text %#x-%#x: cached patch %.3fms (err %v)", lo, hi, float64(qpc()-t0)/1e6, err)
+					Trace("text %#x-%#x: %s (bases %#x, %#x from %#x, %#x) %.3fms (err %v)", lo, hi, what, want[0], want[1], bases[0], bases[1], float64(qpc()-t0)/1e6, err)
 				}
 				return err
 			}
-			// Made at other places: move it there (textreloc_windows.go).
-			if snap != nil && textRelocOn && hi-lo >= relocMinLen {
-				var d [2]uint64
-				why := ""
-				for r := range d {
-					if (bases[r] == 0) != (want[r] == 0) {
-						why = "regions differ"
-					}
-					d[r] = want[r] - bases[r]
-				}
-				var n *patchSnap
-				if why == "" {
-					n, why = as.relocSnap(snap, d)
-				}
-				if n != nil {
-					t1 := qpc()
-					err := as.applySnap(n, e.histAfter, want)
-					if profkeys.On {
-						profkeys.Count("winstub reloc: relocSnap", t1-t0)
-						profkeys.Count("winstub reloc: applySnap", qpc()-t1)
-					}
-					textBufs.Put(buf)
-					as.p.texts.hits.Add(1)
-					as.p.texts.relocs.Add(1)
-					if profkeys.On {
-						profkeys.Count("winstub text: relocated patch"+sizeClass(lo, hi), qpc()-t0)
-					}
-					if traceOn {
-						Trace("text %#x-%#x: relocated patch (by %#x, %#x) %.3fms (err %v)", lo, hi, d[0], d[1], float64(qpc()-t0)/1e6, err)
-					}
-					return err
-				}
-				if profkeys.On {
-					profkeys.Count("winstub text: relocation refused, "+why, 0)
-				}
+			// Patched here, the state may differ from the relocated one: the
+			// history goes on as this address space's own (textStore).
+			refused = why
+			if profkeys.On {
+				profkeys.Count("winstub text: relocation refused, "+why, 0)
 			}
 		}
+		journal := textCacheOn && as.histOK
 		var orig []byte
-		if e == nil && textCacheOn && as.histOK {
+		if journal {
 			orig = append([]byte(nil), content...)
+			as.startJournal()
 		}
 		t1 := qpc()
 		st := as.patchText(content, lo, hi, rel)
 		t2 := qpc()
 		debugf("text %#x-%#x: %+v (fs veneers: %d of %d bytes)", lo, hi, st, as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
 		ps, err := as.newPrivate(content)
+		if err == nil {
+			v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}
+			if err = as.mapView(v); err != nil {
+				as.unrefPriv(ps)
+			} else {
+				as.jotViews(v)
+			}
+		}
+		if journal {
+			d, size, why := as.endJournal()
+			if err != nil {
+				if d != nil {
+					d.release()
+				}
+				as.histOK = false
+				return err
+			}
+			if d == nil && profkeys.On {
+				profkeys.Count("winstub text: no delta kept, "+why, 0)
+			}
+			as.textStore(k, lo, orig, d, size)
+		}
 		if err != nil {
 			return err
 		}
-		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}
-		if err := as.mapView(v); err != nil {
-			as.unrefPriv(ps)
-			return err
-		}
-		as.textStore(k, lo, orig, e)
 		if profkeys.On {
 			why := "winstub text: patched, first time"
-			if e != nil && hadState {
-				why = "winstub text: patched, cached at other bases"
-			} else if e != nil {
-				why = "winstub text: patched, second time (kept)"
-			} else if !textCacheOn || !as.histOK {
+			if refused != "" {
+				why = "winstub text: patched, relocation refused"
+			} else if !journal {
 				why = "winstub text: patched, cache off"
 			}
 			profkeys.Count(why+sizeClass(lo, hi), qpc()-t0)
@@ -890,6 +898,12 @@ const (
 func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) siteStats {
 	saved := maskData(content, 0, data)
 	defer unmaskData(content, 0, data, saved)
+	as.jot(mTextData, lo)
+	as.jot(mHeads, lo)
+	as.jot(mTails, hi)
+	as.jot(mTailExact, hi)
+	as.jot(mEdges, lo)
+	as.jot(mEdges, hi)
 	if data != nil {
 		as.textData[lo] = data
 	} else {
@@ -940,6 +954,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) sit
 	if splitBytes != nil {
 		buf[stop] = 0xCC
 		as.fsSplit[bufBase+uint64(stop)] = splitBytes
+		as.jot(mFSSplit, bufBase+uint64(stop))
 		debugf("%%fs instruction split at the end of %#x: starts at %#x", hi, bufBase+uint64(stop))
 	}
 	if len(pre) > 0 {
@@ -960,6 +975,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) sit
 	if head && lowE.tail0f {
 		content[0] = 0x0B
 		as.ud2Sites[lo-1] = true
+		as.jot(mUD2, lo-1)
 	}
 	lowE.head05 = head
 	highE.tail0f = scan.tail0f
@@ -973,9 +989,12 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) sit
 		}
 	}
 	if scan.tail0f && highE.head05 {
-		as.inPlace = true // (fixHead patches in place what the relocation records do not describe)
+		if as.jr != nil {
+			as.jr.inPlace = true // (fixHead patches in place what the relocation records do not describe)
+		}
 		if as.fixHead(hi) {
 			as.ud2Sites[hi-1] = true
+			as.jot(mUD2, hi-1)
 			highE.head05 = false
 			as.edges[hi] = highE
 		}
@@ -1003,6 +1022,7 @@ type edge struct{ tail0f, head05 bool }
 // whether that byte was handled. The caller holds as.mu.
 func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle bool) bool {
 	delete(as.heads, lo)
+	as.jot(mHeads, lo)
 	n := len(orig)
 	// The real boundaries and the guessed ones, as offsets in the piece.
 	real := map[int]bool{}
@@ -1085,6 +1105,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	as.purgeSites(lo, lo+uint64(end))
 	if data != nil {
 		as.textData[lo] = data // (the piece stays)
+		as.jot(mTextData, lo)
 	}
 	buf := append(append([]byte(nil), tail...), orig...)
 	zone := 0
@@ -1102,6 +1123,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	if straddle {
 		fix[0] = 0x0B
 		as.ud2Sites[lo-1] = true
+		as.jot(mUD2, lo-1)
 	}
 	if err := as.writeText(v, lo, fix); err != nil {
 		debugf("reseam %#x: %v", lo, err)
@@ -1135,6 +1157,7 @@ func (as *addressSpace) fixHead(a uint64) bool {
 		debugf("fixHead: %v", err)
 		return false
 	}
+	as.jotViews(v)
 	off := v.off
 	base := off &^ 0xFFFF
 	n := off - base + uint64(len(buf))
@@ -1158,6 +1181,7 @@ func (as *addressSpace) writeText(v *view, addr uint64, b []byte) error {
 	if err := as.ownPriv(v); err != nil {
 		return err
 	}
+	as.jotViews(v)
 	off := v.off + (addr - v.lo)
 	base := off &^ 0xFFFF
 	m, err := call(pMapViewOfFile, v.priv.h, fileMapWrite, uintptr(base>>32), uintptr(base&0xFFFFFFFF), uintptr(off-base+uint64(len(b))))
@@ -1214,50 +1238,75 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 	for k := range as.restartAt {
 		if k >= lo && k < hi {
 			delete(as.restartAt, k)
+			as.jot(mRestart, k)
 		}
 	}
 	for k := range as.ud2Sites {
 		if k >= lo && k < hi {
 			delete(as.ud2Sites, k)
+			as.jot(mUD2, k)
 		}
 	}
 	for k := range as.fsUD2 {
 		if k >= lo && k < hi {
 			delete(as.fsUD2, k)
 			delete(as.fsWhy, k)
+			as.jot(mFSUD2, k)
+			as.jot(mFSWhy, k)
 			delete(as.fsHits, k)
 		}
 	}
 	for k := range as.fsSplit {
 		if k >= lo && k < hi {
 			delete(as.fsSplit, k)
+			as.jot(mFSSplit, k)
 		}
 	}
 	for k := range as.tails {
 		if k > lo && k <= hi {
 			delete(as.tails, k)
 			delete(as.tailExact, k)
+			as.jot(mTails, k)
+			as.jot(mTailExact, k)
 		}
 	}
 	for k := range as.heads {
 		if k >= lo && k < hi {
 			delete(as.heads, k)
+			as.jot(mHeads, k)
 		}
 	}
 	for k := range as.textData {
 		if k >= lo && k < hi {
 			delete(as.textData, k)
+			as.jot(mTextData, k)
 		}
 	}
-	as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return r.at >= lo && r.at < hi })
-	as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool { return r.w0 >= lo && r.w0 < hi })
+	i := 0
+	as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool {
+		i++
+		if r.at >= lo && r.at < hi {
+			as.jotGone(false, i-1, r.at)
+			return true
+		}
+		return false
+	})
+	i = 0
+	as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool {
+		i++
+		if r.w0 >= lo && r.w0 < hi {
+			as.jotGone(true, i-1, r.w0)
+			return true
+		}
+		return false
+	})
 	return n != len(as.restartAt)+len(as.ud2Sites)+len(as.fsUD2)+len(as.fsSplit)+len(as.tails)+len(as.heads)+len(as.textData)
 }
 
 // sizeClass names the size class of a text piece in the counters: relocation
-// applies from relocMinLen up.
+// (bigText) once applied only to large pieces.
 func sizeClass(lo, hi uint64) string {
-	if hi-lo >= relocMinLen {
+	if hi-lo >= bigText {
 		return ", 64 KiB and up"
 	}
 	return ", under 64 KiB"

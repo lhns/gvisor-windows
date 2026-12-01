@@ -31,7 +31,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
-// relocPiece is position-independent code of relocMinLen bytes: an imm site, a
+// relocPiece is position-independent code of bigText bytes: an imm site, a
 // site whose syscall returns into the text, one that returns into a shared veneer,
 // and (rewrite mode) %fs instructions whose windows displace a rip-relative load,
 // need a pinned slot, or end in a jcc.
@@ -67,7 +67,7 @@ func relocPiece(nr byte) (code []byte, noPost, withPost, imm int) {
 	imm = len(a.b)
 	a.emit(0xb8, 39, 0, 0, 0, 0x0f, 0x05) // mov eax,39; syscall
 	code = a.b
-	for len(code) < relocMinLen {
+	for len(code) < bigText {
 		code = append(code, 0x90)
 	}
 	return code, noPost, withPost, imm
@@ -107,7 +107,7 @@ func stateOf(t *testing.T, mm *testMM, pieces ...uint64) patchState {
 		fsUD2: as.fsUD2, tails: as.tails, heads: as.heads, edges: as.edges,
 		relAt: slices.Clone(as.relAt), absAt: slices.Clone(as.absAt)}
 	for _, lo := range pieces {
-		b, ok := as.readStub(lo, relocMinLen)
+		b, ok := as.readStub(lo, bigText)
 		if !ok {
 			t.Fatalf("cannot read the text at %#x", lo)
 		}
@@ -142,7 +142,7 @@ func TestTextRelocate(t *testing.T) {
 	h := newHarness(t)
 	codeLo, noPost, withPost, imm := relocPiece(41)
 	codeHi, _, _, _ := relocPiece(42)
-	frLo, frHi := h.pages(codeLo, relocMinLen/pageSz), h.pages(codeHi, relocMinLen/pageSz)
+	frLo, frHi := h.pages(codeLo, bigText/pageSz), h.pages(codeHi, bigText/pageSz)
 	const (
 		lo0, hi0 = 0x1000_0000, 0x5000_1230_0000
 		lo1, hi1 = 0x1234_5000, 0x5000_2b00_0000 // the new places: other deltas per region
@@ -209,16 +209,11 @@ func TestTextRelocate(t *testing.T) {
 		t.Fatalf("child: syscall %d rdi %d, want 501 77", nr, ac2.StateData().Regs.Rdi)
 	}
 
-	// A state with text patched again in place (fixHead) is not relocated.
-	other := h.newMM()
-	place(other, lo0, hi0)
-	oas := other.as.(*addressSpace)
+	// A delta of a patch that patched text again in place (fixHead) is not relocated.
+	oas := moved.as.(*addressSpace)
 	oas.mu.Lock()
-	snap, _ := oas.snapshot()
-	snap.inPlace = true
-	n, why := oas.relocSnap(snap, [2]uint64{lo1 - lo0, hi1 - hi0})
+	n, why := oas.relocSnap(&patchSnap{inPlace: true}, [2]uint64{lo1 - lo0, hi1 - hi0})
 	oas.mu.Unlock()
-	snap.release()
 	if n != nil || why != "text patched again in place" {
 		t.Fatalf("a state patched in place was relocated (%q)", why)
 	}
@@ -281,7 +276,7 @@ func compareStates(t *testing.T, got, want patchState) {
 func TestTextRelocateOntoAnother(t *testing.T) {
 	h := newHarness(t)
 	code, _, withPost, _ := relocPiece(41)
-	fr := h.pages(code, relocMinLen/pageSz)
+	fr := h.pages(code, bigText/pageSz)
 	const lo, dd = 0x1000_0000, 0x10_0000
 	place := func(mm *testMM, base uint64) {
 		t.Helper()
@@ -354,7 +349,8 @@ func relocBinaries(t *testing.T) [][]byte {
 // third at other bases, where every piece is a relocated hit. After every step its
 // state and all its text must equal a fresh patch at the new places (cache off), and
 // a hit must not write more of the stub area than the fresh patch of that step added:
-// a hit applies what its patch changed, not the whole state (ADR 0034).
+// a hit applies what its patch changed, not the whole state (ADR 0034). (The harness
+// checks every delta against a full comparison.)
 func TestTextRelocateBinaries(t *testing.T) {
 	texts := relocBinaries(t)
 	h := newHarness(t)

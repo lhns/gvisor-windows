@@ -23,7 +23,6 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Relocating a cached patch state (ADR 0024, docs/results/1t-pie-cache.md).
@@ -50,9 +49,9 @@ import (
 // textRelocOn can be turned off (WINSTUB_TEXTRELOC=0) to compare.
 var textRelocOn = os.Getenv("WINSTUB_TEXTRELOC") != "0"
 
-// relocMinLen: a smaller piece is patched rather than relocated (relocating copies
-// the whole state, patching it costs little).
-const relocMinLen = 64 << 10
+// bigText is the size from which the counters count a piece as large (relocating
+// once copied the whole state, so only large pieces were relocated; results 3g).
+const bigText = 64 << 10
 
 // absRec is an 8-byte field at at in the stub area that holds a guest address of
 // the code in region.
@@ -97,9 +96,9 @@ func isStub(a uint64) bool {
 	return a >= stubasm.AreaLo && a < stubasm.AreaHi || a >= stubasm.FSBig && a < stubasm.FSBig+stubasm.FSBigSize
 }
 
-// relocSnap returns s moved by d (per region), or nil and why not. The caller holds
-// as.mu; nothing of as changes but the shared veneers it holds (those of the new
-// sites, which applying the result needs).
+// relocSnap returns the delta s moved by d (per region), or nil and why not. The
+// caller holds as.mu; nothing of as changes but the shared veneers it holds (those of
+// the new sites, which applying the result needs).
 func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string) {
 	if s.inPlace {
 		return nil, "text patched again in place"
@@ -150,16 +149,26 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		shared[i].post = ra(shared[i].post)
 	}
 
-	var t0 int64
-	if profkeys.On {
-		t0 = qpc()
-	}
 	n := &patchSnap{
 		nsites: s.nsites, vcur: s.vcur, fcur: s.fcur, ftop: s.ftop, gcur: s.gcur, gcommit: s.gcommit, pins: s.pins,
 		siteCache: make(map[uint64]siteInfo, len(s.siteCache)), restartAt: make(map[uint64]uint64, len(s.restartAt)),
 		ud2Sites: rekey(s.ud2Sites, ra), tailExact: rekey(s.tailExact, ra), fsCache: make(map[fsKey]uint64, len(s.fsCache)),
 		fsUD2: rekey(s.fsUD2, ra), fsSplit: rekey(s.fsSplit, ra), tails: rekey(s.tails, ra), heads: rekey(s.heads, ra),
 		fsWhy: rekey(s.fsWhy, ra), edges: rekey(s.edges, ra), textData: rekey(s.textData, ra), shared: shared, inPlace: s.inPlace,
+	}
+	for m, keys := range s.gone {
+		for _, k := range keys {
+			n.gone[m] = append(n.gone[m], ra(k))
+		}
+	}
+	for _, k := range s.goneFS {
+		n.goneFS = append(n.goneFS, fsKey{ra(k.addr), k.h})
+	}
+	for _, a := range s.goneRel {
+		n.goneRel = append(n.goneRel, ra(a))
+	}
+	for _, w := range s.goneShared {
+		n.goneShared = append(n.goneShared, w+d[regionOf(w)])
 	}
 	for k, v := range s.siteCache {
 		n.siteCache[ra(k)] = v
@@ -185,15 +194,8 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		n.relAt[i] = relRec{ra(r.at), ra(r.target)}
 	}
 
-	if profkeys.On {
-		t1 := qpc()
-		profkeys.Count("winstub reloc: maps", t1-t0)
-		t0 = t1
-		defer func() { profkeys.Count("winstub reloc: area and texts", qpc()-t0) }()
-	}
-
 	// The stub area: guest addresses first (at the old places), then the moved
-	// shared veneers (one piece each, snapshot) with their own address and the
+	// shared veneers (one piece each, endJournal) with their own address and the
 	// pointers to them.
 	n.area = make([]areaPiece, len(s.area))
 	for i, a := range s.area {
@@ -256,14 +258,17 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		}
 	}
 
-	// The text: moved views, and the rel32 fields set again in a copy.
+	// The text: moved views, and the rel32 fields set again in a copy: those of the
+	// delta and those of as (of a piece the patch wrote again, reseam).
+	rels := slices.DeleteFunc(slices.Clone(as.relAt), func(r relRec) bool { return slices.Contains(n.goneRel, r.at) })
+	rels = append(rels, n.relAt...)
 	n.texts = make([]textView, len(s.texts))
 	for i, t := range s.texts {
 		dd := d[regionOf(t.lo)]
 		t.lo, t.hi = t.lo+dd, t.hi+dd
 		if dd != 0 {
 			t.delta = dd
-			for _, r := range n.relAt {
+			for _, r := range rels {
 				if r.at >= t.lo && r.at+4 <= t.hi {
 					v := int64(r.target) - int64(r.at+4)
 					if v != int64(int32(v)) {

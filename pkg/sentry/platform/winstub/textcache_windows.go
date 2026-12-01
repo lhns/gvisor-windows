@@ -22,8 +22,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -45,11 +43,12 @@ import (
 // hash of that history.
 //
 // So the result of a patch is cached under (history before, address range), with the
-// original bytes for an exact comparison and a copy of the whole patch state after it,
-// including the sections that hold the patched text. A later address space with the
-// same history that maps the same bytes at the same range takes the state and maps
-// the sections instead of copying, scanning and patching again. Sections are shared
-// read-only; a later in-place patch (reseam, fixHead) copies one first (ownPriv).
+// original bytes for an exact comparison and what the patch changed in the patch
+// state (ADR 0034), including the sections that hold the patched text. A later
+// address space with the same history that maps the same bytes at the same range
+// applies that change and maps the sections instead of copying, scanning and
+// patching again. Sections are shared read-only; a later in-place patch (reseam,
+// fixHead) copies one first (ownPriv).
 //
 // Addresses in the history are relative to the first text mapped in their region
 // (below 4 GiB: executables; above: the mmap area with the interpreter, the
@@ -63,29 +62,20 @@ import (
 // textCacheOn can be turned off (WINSTUB_TEXTCACHE=0) to compare.
 var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 
-// textCacheBytes bounds what the cache keeps of the entries with a state (original
-// bytes, sections and state); past it, it starts over. textLightBytes bounds the
-// bytes of the entries seen once (an exec of a PIE or of a dynamic binary lands at
-// a random address and is seen once only); the oldest go first.
-// WINSTUB_TEXTCACHE_MB and WINSTUB_TEXTLIGHT_MB change them (measurements,
+// textCacheBytes bounds what the cache keeps (original bytes, sections and
+// deltas); past it, it starts over. WINSTUB_TEXTCACHE_MB changes it (measurements,
 // docs/results/3g-patch-cache.md).
-var (
-	textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 128) << 20
-	textLightBytes = envInt("WINSTUB_TEXTLIGHT_MB", 32) << 20
-)
+var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 128) << 20
 
 type textCache struct {
-	mu         sync.Mutex
-	m          map[textKey][]*textEntry
-	bytes      int
-	light      []*textEntry // entries without a state, oldest first (some may have one by now)
-	lightBytes int
-	serial     uint64
-	hits       atomic.Uint64 // patches taken from the cache (diagnostics, tests)
-	relocs     atomic.Uint64 // of them relocated (textreloc_windows.go)
-	resets     int           // times the cache started over (diagnostics)
-	evicted    int           // entries seen once that went out (diagnostics)
-	areaHit    atomic.Uint64 // stub-area bytes hits wrote (tests)
+	mu      sync.Mutex
+	m       map[textKey][]*textEntry
+	bytes   int
+	serial  uint64
+	hits    atomic.Uint64 // patches taken from the cache (diagnostics, tests)
+	relocs  atomic.Uint64 // of them relocated (textreloc_windows.go)
+	resets  int           // times the cache started over (diagnostics)
+	areaHit atomic.Uint64 // stub-area bytes hits wrote (tests)
 }
 
 // TextCacheStats returns the sizes of the patched-text cache (memdump), "" while
@@ -113,8 +103,8 @@ func TextCacheStats() string {
 			}
 		}
 	}
-	return fmt.Sprintf("%d entries (%d with a state), state bytes %d MB of %d, seen-once bytes %d MB of %d, %d resets, %d seen-once evicted, %d hits (%d relocated)",
-		n, st, c.bytes>>20, textCacheBytes>>20, c.lightBytes>>20, textLightBytes>>20, c.resets, c.evicted, c.hits.Load(), c.relocs.Load())
+	return fmt.Sprintf("%d entries (%d with a delta), %d MB of %d, %d resets, %d hits (%d relocated)",
+		n, st, c.bytes>>20, textCacheBytes>>20, c.resets, c.hits.Load(), c.relocs.Load())
 }
 
 // textKey: the history before, the range relative to the base of its region and
@@ -134,21 +124,20 @@ func regionOf(a uint64) int {
 	return 1
 }
 
-// textEntry is one patch of orig after a history. The state after it (after) is
-// kept only once a second address space has patched the same: text mapped once,
-// such as the vDSO at its random address, costs just its bytes.
+// textEntry is one patch of orig after a history: what it changed in the patch
+// state (after, nil if that could not be described), made at bases.
 type textEntry struct {
 	key       textKey
 	orig      []byte
-	after     *patchSnap // nil until the second patch
+	after     *patchSnap
 	histAfter [32]byte
-	bases     [2]uint64 // of the address space whose state after is, 0 for a region without text
+	bases     [2]uint64 // of the address space that patched, 0 for a region without text
 	size      int
 	users     int  // address spaces using it now (textLookup to done)
 	dropped   bool // out of the cache: the last user releases it
 }
 
-// textView is a text view of a snapshot: the entry holds a handle of its section.
+// textView is a text view of a delta: the entry holds a handle of its section.
 type textView struct {
 	lo, hi, off uint64
 	sec         uintptr // the entry's own handle
@@ -169,51 +158,60 @@ type areaPiece struct {
 	b    []byte
 }
 
-// patchSnap is the patch state of an address space.
+// patchSnap is what one patch changed in the patch state of an address space
+// (textdelta_windows.go): the cursors after it, the map entries it set and the
+// keys it deleted (gone), the stub area it wrote, the records it added to the lists
+// and removed from them, and the text views it mapped or wrote.
 type patchSnap struct {
-	nsites                             int
-	vcur, fcur, ftop, gcur, gcommit    uint64
-	pins                               fsPins
-	siteCache                          map[uint64]siteInfo
-	restartAt                          map[uint64]uint64
-	ud2Sites, tailExact                map[uint64]bool
-	fsCache                            map[fsKey]uint64
-	fsVen                              []*fsVenInfo
-	fsUD2, fsSplit, tails, heads       map[uint64][]byte
-	textData                           map[uint64][]rng
-	fsWhy                              map[uint64]string
-	edges                              map[uint64]edge
-	area                               []areaPiece
-	texts                              []textView
-	absAt                              []absRec
-	relAt                              []relRec
-	shared                             []sharedRec
-	inPlace                            bool
-	veneers                            *veneerRegistry // holds the veneers of shared (a cached state)
+	nsites                          int
+	vcur, fcur, ftop, gcur, gcommit uint64
+	pins                            fsPins
+	siteCache                       map[uint64]siteInfo
+	restartAt                       map[uint64]uint64
+	ud2Sites, tailExact             map[uint64]bool
+	fsCache                         map[fsKey]uint64
+	fsVen                           []*fsVenInfo
+	fsUD2, fsSplit, tails, heads    map[uint64][]byte
+	textData                        map[uint64][]rng
+	fsWhy                           map[uint64]string
+	edges                           map[uint64]edge
+	gone                            [nMaps][]uint64
+	goneFS                          []fsKey
+	area                            []areaPiece
+	texts                           []textView
+	absAt                           []absRec
+	relAt                           []relRec
+	shared                          []sharedRec
+	goneRel, goneShared             []uint64        // relAt (at) and shared veneers (w0) removed
+	inPlace                         bool            // the patch ran fixHead: not relocated
+	veneers                         *veneerRegistry // holds the veneers of shared
 }
 
 // textKeyFor returns the key of a patch of [lo,hi) now. A range across the two
-// regions is not relative to one base: the bases go into the history (pinBases).
-// The caller holds as.mu.
+// regions is not relative to one base, and a patch of a low piece out of rel32
+// reach of the stub area or a high piece within it depends on the place (ADR 0024):
+// the bases go into the history (pinBases). The caller holds as.mu.
 func (as *addressSpace) textKeyFor(lo, hi uint64) textKey {
 	r := regionOf(lo)
-	if regionOf(hi-1) != r {
-		as.pinBases()
-	}
 	base := as.bases[r]
 	if base == 0 {
 		base = lo // (the first text of the region: textStore sets it)
 	}
+	if regionOf(hi-1) != r || r == 0 && !nearAll(lo, hi) || r == 1 && !farAll(lo, hi) {
+		b := as.bases
+		b[r] = base
+		as.pinBases(b)
+	}
 	return textKey{hist: as.hist, region: r, lo: lo - base, hi: hi - base}
 }
 
-// pinBases makes the history from now on depend on where the regions are: for
+// pinBases makes the history from now on depend on where the regions are (b): for
 // operations that do not move with them.
-func (as *addressSpace) pinBases() {
+func (as *addressSpace) pinBases(b [2]uint64) {
 	if traceOn {
-		Trace("text history: bases %#x %#x pinned", as.bases[0], as.bases[1])
+		Trace("text history: bases %#x %#x pinned", b[0], b[1])
 	}
-	as.histMix('B', as.bases[0], as.bases[1], 0)
+	as.histMix('B', b[0], b[1], 0)
 }
 
 // histUnmap records an unmap of [lo,hi) that touched text: each region's part
@@ -293,42 +291,20 @@ func (c *textCache) done(e *textEntry) {
 	}
 }
 
-// textStore records the patch just made of orig under k (textKeyFor before the
-// patch) at [lo,hi), and moves the history of as past it. e is the entry textLookup
-// found, or nil (orig is then a copy of the original bytes). The caller holds as.mu.
-func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntry) {
+// textStore records the patch just made of orig (a copy of the original bytes)
+// under k (textKeyFor before the patch) at [lo,hi), with its delta d (nil if it
+// could not be described) of size bytes, and moves the history of as past it. The
+// caller holds as.mu.
+func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSnap, size int) {
 	if !textCacheOn || !as.histOK {
+		if d != nil {
+			d.release()
+		}
 		return
 	}
-	if as.bases[k.region] == 0 {
-		as.bases[k.region] = lo
-	}
+	bases := as.basesWith(k, lo)
+	as.bases = bases
 	c := &as.p.texts
-	if e != nil {
-		// The second patch of these bytes after this history: keep the state.
-		as.hist, as.histNew = e.histAfter, false
-		c.mu.Lock()
-		done := e.after != nil || e.dropped // (kept already, at other bases)
-		c.mu.Unlock()
-		if done {
-			return
-		}
-		t0 := qpc()
-		snap, size := as.snapshot()
-		if profkeys.On {
-			profkeys.Count("winstub snap: snapshot", qpc()-t0)
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if e.after != nil || e.dropped {
-			snap.release() // another address space was first
-			return
-		}
-		e.after, e.bases, e.size = snap, as.bases, e.size+size
-		c.lightBytes -= len(e.orig)
-		c.bytes += e.size
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.serial++
@@ -336,11 +312,14 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 	// comparing them, so equal histories mean equal text.
 	as.histMix("tT"[k.region], k.lo, k.hi, c.serial)
 	as.histNew = true
-	e = &textEntry{key: k, orig: orig, histAfter: as.hist, size: len(orig)}
+	if d == nil {
+		return // (nothing to take: the history is this address space's own from here)
+	}
+	e := &textEntry{key: k, orig: orig, after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
 	if c.bytes > textCacheBytes {
 		c.resets++
 		if profkeys.On {
-			profkeys.Count("winstub text cache: reset (state bytes over the bound)", 0)
+			profkeys.Count("winstub text cache: reset (bytes over the bound)", 0)
 		}
 		for _, es := range c.m {
 			for _, x := range es {
@@ -349,39 +328,13 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 				}
 			}
 		}
-		c.m, c.bytes, c.light, c.lightBytes = nil, 0, nil, 0
+		c.m, c.bytes = nil, 0
 	}
 	if c.m == nil {
 		c.m = map[textKey][]*textEntry{}
 	}
 	c.m[e.key] = append(c.m[e.key], e)
-	c.light = append(c.light, e)
-	c.lightBytes += len(orig)
-	for c.lightBytes > textLightBytes && len(c.light) > 0 {
-		x := c.light[0]
-		c.light = c.light[1:]
-		if x.after != nil || x.dropped {
-			continue // has a state now (counted in c.bytes)
-		}
-		c.lightBytes -= len(x.orig)
-		c.evicted++
-		if profkeys.On {
-			profkeys.Count("winstub text cache: seen-once entry evicted", 0)
-		}
-		x.dropped = true
-		es := c.m[x.key]
-		for i, y := range es {
-			if y == x {
-				es = append(es[:i:i], es[i+1:]...)
-				break
-			}
-		}
-		if len(es) == 0 {
-			delete(c.m, x.key)
-		} else {
-			c.m[x.key] = es
-		}
-	}
+	c.bytes += e.size
 }
 
 func (e *textEntry) release() {
@@ -397,52 +350,6 @@ func (s *patchSnap) release() {
 	if s.veneers != nil {
 		s.veneers.releaseSnap(s.shared)
 	}
-}
-
-// snapshot copies the patch state of as. Every private text section becomes shared
-// with the cache. The caller holds as.mu.
-func (as *addressSpace) snapshot() (*patchSnap, int) {
-	s := &patchSnap{
-		nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, gcommit: as.gcommit, pins: as.pins,
-		siteCache: maps.Clone(as.siteCache), restartAt: maps.Clone(as.restartAt), ud2Sites: maps.Clone(as.ud2Sites),
-		tailExact: maps.Clone(as.tailExact), fsCache: maps.Clone(as.fsCache), fsVen: append([]*fsVenInfo(nil), as.fsVen...),
-		fsUD2: maps.Clone(as.fsUD2), fsSplit: maps.Clone(as.fsSplit), tails: maps.Clone(as.tails), heads: maps.Clone(as.heads),
-		fsWhy: maps.Clone(as.fsWhy), edges: maps.Clone(as.edges), textData: maps.Clone(as.textData),
-		absAt: slices.Clone(as.absAt), relAt: slices.Clone(as.relAt), shared: slices.Clone(as.shared), inPlace: as.inPlace,
-		veneers: &as.p.veneers,
-	}
-	s.veneers.holdSnap(s.shared)
-	size := 0
-	for _, r := range as.areaUsed() {
-		b := make([]byte, r.hi-r.lo)
-		if r.lo >= stubasm.FSBig {
-			copy(b, unsafe.Slice((*byte)(unsafe.Add(as.fbigView, r.lo-stubasm.FSBig)), len(b)))
-		} else {
-			copy(b, unsafe.Slice((*byte)(unsafe.Add(as.areaView, r.lo-stubasm.AreaLo)), len(b)))
-		}
-		s.area = append(s.area, areaPiece{r.lo, b})
-		size += len(b)
-	}
-	for _, v := range as.views {
-		if !v.isText() {
-			continue
-		}
-		p := v.priv
-		// A section is counted once, by the snapshot that first shares it: the
-		// later snapshots of a history hold the same sections. Counting every view
-		// of every snapshot grew with the square of the texts of a program, and
-		// the bound then emptied the cache about once per container start.
-		if !p.shared {
-			size += int(p.size)
-		}
-		p.shared = true
-		s.texts = append(s.texts, textView{lo: v.lo, hi: v.hi, off: v.off, sec: dupInto(^uintptr(0), p.h), size: p.size, id: p.id})
-	}
-	// The maps are copies on the Go heap (an estimate per entry).
-	size += 64 * (len(s.siteCache) + len(s.restartAt) + len(s.ud2Sites) + len(s.tailExact) + len(s.fsCache) +
-		len(s.fsVen) + len(s.fsUD2) + len(s.fsSplit) + len(s.tails) + len(s.heads) + len(s.textData) + len(s.fsWhy) +
-		len(s.edges) + len(s.absAt) + len(s.relAt) + len(s.shared))
-	return s, size
 }
 
 // areaUsed returns the parts of the stub area and the big %fs veneer area that
@@ -482,29 +389,8 @@ func (as *addressSpace) basesWith(k textKey, lo uint64) [2]uint64 {
 	return b
 }
 
-// applySnap makes s, the patch state after a history that continues the one of
-// as up to histAfter, at bases, the state of as and maps its text views. The caller
-// holds as.mu.
-func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uint64) error {
-	var t0 int64
-	if profkeys.On {
-		t0 = qpc()
-	}
-	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
-	as.siteCache, as.restartAt, as.ud2Sites = maps.Clone(s.siteCache), maps.Clone(s.restartAt), maps.Clone(s.ud2Sites)
-	as.tailExact, as.fsCache, as.fsVen = maps.Clone(s.tailExact), maps.Clone(s.fsCache), append([]*fsVenInfo(nil), s.fsVen...)
-	as.fsUD2, as.fsSplit, as.tails, as.heads = maps.Clone(s.fsUD2), maps.Clone(s.fsSplit), maps.Clone(s.tails), maps.Clone(s.heads)
-	as.fsWhy, as.edges, as.textData = maps.Clone(s.fsWhy), maps.Clone(s.edges), maps.Clone(s.textData)
-	if as.textData == nil {
-		as.textData = map[uint64][]rng{}
-	}
-	as.absAt, as.relAt, as.shared, as.inPlace = slices.Clone(s.absAt), slices.Clone(s.relAt), slices.Clone(s.shared), s.inPlace
-	as.holdVeneers(s.shared)
-	if profkeys.On {
-		t1 := qpc()
-		profkeys.Count("winstub snap apply: maps", t1-t0)
-		t0 = t1
-	}
+// applyArea commits and writes the stub area of s. The caller holds as.mu.
+func (as *addressSpace) applyArea(s *patchSnap) error {
 	for as.fbigView != nil && as.gcommit < s.gcommit {
 		if _, err := windows.VirtualAlloc(uintptr(as.fbigView)+uintptr(as.gcommit-stubasm.FSBig), uintptr(stubasm.FSBigChunk), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
 			as.histOK = false
@@ -519,41 +405,6 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 		}
 		as.fsPut(a.addr, a.b) // (the stub area or the big area, by address)
 	}
-	for _, a := range s.area {
-		as.p.texts.areaHit.Add(uint64(len(a.b)))
-	}
-	if profkeys.On {
-		t1 := qpc()
-		profkeys.Count("winstub snap apply: area", t1-t0)
-		t0 = t1
-		n := 0
-		for _, a := range s.area {
-			n += len(a.b)
-		}
-		profkeys.Count("winstub snap size: area bytes (as ns)", int64(n))
-		profkeys.Count("winstub snap size: map entries (as ns)", int64(len(s.siteCache)+len(s.restartAt)+len(s.ud2Sites)+len(s.tailExact)+len(s.fsCache)+
-			len(s.fsVen)+len(s.fsUD2)+len(s.fsSplit)+len(s.tails)+len(s.heads)+len(s.textData)+len(s.fsWhy)+len(s.edges)+len(s.absAt)+len(s.relAt)+len(s.shared)))
-		profkeys.Count("winstub snap size: texts (as ns)", int64(len(s.texts)))
-		defer func() { profkeys.Count("winstub snap apply: texts", qpc()-t0) }()
-	}
-	for _, t := range s.texts {
-		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
-			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
-			continue // the same section already (or the same relocated copy of it)
-		}
-		if profkeys.On {
-			if t.fix != nil {
-				profkeys.Count("winstub snap apply: text replaced, fixed copy (bytes as ns)", int64(t.size))
-			} else {
-				profkeys.Count("winstub snap apply: text replaced, shared (bytes as ns)", int64(t.size))
-			}
-		}
-		if err := as.replaceText(t); err != nil {
-			as.histOK = false
-			return err
-		}
-	}
-	as.hist, as.bases, as.histNew = histAfter, bases, false
 	return nil
 }
 

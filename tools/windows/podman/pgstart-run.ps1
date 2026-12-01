@@ -15,11 +15,11 @@
 # (docs/results/3d-stage2-verdict.md).
 # -IdleRelease S: RUNSC_IDLE_HEAP_RELEASE (0: off). After the runs, 30 s idle, then a memdump -free (idle30: the
 # memory then and the floor; docs/results/3h-idle-memory.md).
-# -TextCacheMB, -TextLightMB: the bounds of the patched-text cache (docs/results/3g-patch-cache.md).
+# -TextCacheMB: the bound of the patched-text cache (docs/results/3g-patch-cache.md).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7,
-  [int]$Idle = 0, [int]$ProfFirst = 0, [string]$IdleRelease = '', [int]$TextCacheMB = 0, [int]$TextLightMB = 0)
+  [int]$Idle = 0, [int]$ProfFirst = 0, [string]$IdleRelease = '', [int]$TextCacheMB = 0)
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -32,7 +32,6 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 Set-Leg $Mode
 if ($IdleRelease) { $env:RUNSC_IDLE_HEAP_RELEASE = $IdleRelease }
 if ($TextCacheMB) { $env:WINSTUB_TEXTCACHE_MB = "$TextCacheMB" }
-if ($TextLightMB) { $env:WINSTUB_TEXTLIGHT_MB = "$TextLightMB" }
 function At($what) { "AT $Label $what $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Tee-Object -Append "$Out\speed-$Label.txt" }
 function Engine($action) { & "$repo\tools\windows\podman\start-engine.ps1" -Action $action -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet }
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }
