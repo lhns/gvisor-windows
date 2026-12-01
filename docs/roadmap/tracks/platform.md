@@ -68,8 +68,10 @@ flowchart TB
     platform_tripwire_in_releases["✔ Raw-syscall tripwire<br/>in releases"]
     platform_engine_hang_after_idle>"✔ Engine stopped<br/>answering after idle"]
     platform_docker_run_hang_clean_machine>"⚠ docker run hung<br/>after start"]
-    platform_patch_cache["▶ Keep patch results<br/>across starts"]
+    platform_patch_cache["✖ Keep patch results<br/>across starts"]
     platform_idle_memory_return["✔ Return memory when<br/>idle"]
+    platform_cheap_text_relocation["○ Cheaper re-placing<br/>of patched code"]
+    platform_engine_start_patch_cache["⏸ Engine start patch<br/>state on disk"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -142,12 +144,12 @@ flowchart TB
     platform_java_within_10x ~~~ platform_docker_run_hang_clean_machine
     platform_tripwire_in_releases ~~~ platform_patch_cache
     platform_engine_hang_after_idle ~~~ platform_idle_memory_return
-    platform_docker_run_hang_clean_machine ~~~ platform_64k_mapping_conflicts
-    platform_patch_cache ~~~ platform_hardware_acceleration
-    platform_idle_memory_return ~~~ platform_binary_translation_fallback
+    platform_docker_run_hang_clean_machine ~~~ platform_cheap_text_relocation
+    platform_patch_cache ~~~ platform_engine_start_patch_cache
+    platform_idle_memory_return ~~~ platform_64k_mapping_conflicts
+    platform_cheap_text_relocation ~~~ platform_hardware_acceleration
+    platform_engine_start_patch_cache ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
-    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
-    platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -180,6 +182,7 @@ flowchart TB
     platform_wx_single_view --> platform_java_within_10x
     platform_java_fix_decided --> platform_tripwire_in_releases
     platform_windows_engine_memory --> platform_idle_memory_return
+    platform_patch_cache --> platform_engine_start_patch_cache
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
@@ -200,13 +203,13 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
-    class platform_zpoline_hooks,platform_wx_window_64k dead
+    class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
-    class platform_patch_cache inprog
-    class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_cheap_text_relocation next
+    class platform_engine_start_patch_cache,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -278,8 +281,10 @@ flowchart TB
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | done | successful | 2026-11-30 | 2026-11-30 | platform-java-fix-decided |  |  |  | docs/results/3c-java-fix.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46502353954 |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 |  |  |  |  | docs/results/3e-engine-hang.md; docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819; https://github.com/lhns/gvisor-windows/actions/runs/46624144387; https://github.com/lhns/gvisor-windows/actions/runs/46630975068; https://github.com/lhns/gvisor-windows/actions/runs/46632377841 |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
-| `platform-patch-cache` | Keep patch results across starts | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
+| `platform-patch-cache` | Keep patch results across starts | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go |  |  |  | docs/results/3g-patch-cache.md |
 | `platform-idle-memory-return` | Return memory when idle | feature | windows-ci | done | successful | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, platform-windows-engine-memory |  |  |  | docs/results/3h-idle-memory.md; docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md |
+| `platform-cheap-text-relocation` | Cheaper re-placing of patched code | feature | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3g-patch-cache.md |
+| `platform-engine-start-patch-cache` | Engine start patch state on disk | feature | windows-ci | parked | unrated | 2026-12-01 |  | platform-patch-cache |  |  |  | docs/results/3g-patch-cache.md |
 
 ### Details per node
 
@@ -348,8 +353,10 @@ flowchart TB
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | the raw-syscall tripwire, now on by default, costs nothing measurable |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise. |  |  |  |  |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers. | Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. Stress gate after the fix: 749 runs in 4 legs, 0 hangs, the 65-byte memdumps answered in 0.1 s. The podman-portable hang is a separate node. |  |  |  |  |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. |  |  |  |  |
-| `platform-patch-cache` | Keep patch results across starts |  |  | In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again. | Branch patch-cache, ADR 0033 first. Postgres first start after a pull is 2.87x (rewrite) and 2.69x (rewrite-fxsave) Linux gVisor against 1.41x native (run 46518102819); the share that is patching is measured first. |  |  |  |  |
+| `platform-patch-cache` | Keep patch results across starts | a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated |  | Keeping more patched program text, in memory or on disk, does not make a postgres start faster in the rewrite modes, because moving a kept patch to where the program lands costs as much as patching it again. | Branch patch-cache keeps only diagnostics (text cache counters, memdump line, bounds from the environment). Runs 46652738334, 46656500667, 46662457946. A disk cache for the engine's own start (1.2 to 1.5 s summed in rewrite-fxsave) was not built; the owner's call. A cheap relocation (relocSnap) would be the follow-up, as a node of its own. |  |  |  |  |
 | `platform-idle-memory-return` | Return memory when idle | in the same engine, release off, 1008 to 625 MB working set in rewrite-fxsave, 627 to 482 MB natively; with the release on, 511 and 544 MB |  | When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes. | Branch idle-memory, ADR 0033 (Proposed). The kernel-idle trigger never fired (guest timers wake it several times a second), so allocation rate is the trigger. stage2-check failed on the after-pull postgres row in the rewrite modes in both appspeed runs, release on and off alike; done stands if the coordinator accepts that. Open, the first container after a release, the live heap of the patching caches and the memory file's committed extents. |  |  |  |  |
+| `platform-cheap-text-relocation` | Cheaper re-placing of patched code |  |  | In the rewrite modes, re-placing a patched program text at a new address costs as much as patching it fresh (about 2.3 ms against 0.13 to 0.18 ms natively); making that step cheap is the largest patch cost left in a postgres start. | About 510 texts per start at 2.28 ms, roughly 1.2 s of a 5.4 s steady start in rewrite-fxsave (results 3g). First: profile what the rewrite path does per text that native does not, confirm the summed time shows in wall time, and split the postgres start right after a pull native against rewrite. A contained fix is built; a new mechanism comes with an ADR draft first. Test: a re-placed text is byte-identical to a fresh patch at the new base, over real binaries. Re-apply the cache accounting fix (6e21efb8c) here. |  |  |  |  |
+| `platform-engine-start-patch-cache` | Engine start patch state on disk |  |  | The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave. | Parked 2026-12-01: in no goal row, and the saved state is large and correctness-critical. Re-measure after the cheaper re-placing. |  |  |  |  |
 
 ### Folded items per node
 

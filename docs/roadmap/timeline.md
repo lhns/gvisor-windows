@@ -78,8 +78,10 @@ gantt
     Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
     Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
     docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-01
-    Keep patch results across starts :active, platform_patch_cache, 2026-12-01, 2026-12-01
+    Keep patch results across starts :crit, platform_patch_cache, 2026-12-01, 2026-12-01
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
+    Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-01
+    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -127,7 +129,7 @@ gantt
     Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-01
     Faster durable writes on host folders :active, fs_fsync_flush_fix, 2026-12-01, 2026-12-01
     Reuse host file handles :active, fs_host_handle_cache, 2026-12-01, 2026-12-01
-    Unwatched engine store :fs_store_unwatched, 2026-12-01, 2026-12-01
+    Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

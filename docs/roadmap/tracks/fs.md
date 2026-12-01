@@ -36,7 +36,7 @@ flowchart TB
     fs_layer_missing_files>"⚠ Image layer saved<br/>with missing files"]
     fs_fsync_flush_fix["▶ Faster durable<br/>writes on host folders"]
     fs_host_handle_cache["▶ Reuse host file<br/>handles"]
-    fs_store_unwatched["⛔ Unwatched engine<br/>store"]
+    fs_store_unwatched["✖ Unwatched engine<br/>store"]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
     fs_persistent_image_storage ~~~ fs_windows_directfs
     fs_windows_directfs ~~~ fs_change_notifications
@@ -97,7 +97,7 @@ flowchart TB
     class fs_host_open_cost waiting
     class fs_layer_missing_files finding
     class fs_fsync_flush_fix,fs_host_handle_cache inprog
-    class fs_store_unwatched blocked
+    class fs_store_unwatched dead
 ```
 <!-- END GENERATED: track-fs -->
 
@@ -133,7 +133,7 @@ flowchart TB
 | `fs-layer-missing-files` | Image layer saved with missing files | defect | windows-local | next | unrated | 2026-12-01 |  |  |  |  |  |  |
 | `fs-fsync-flush-fix` | Faster durable writes on host folders | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
 | `fs-host-handle-cache` | Reuse host file handles | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
-| `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | blocked | unrated | 2026-12-01 |  | ops-perf-levers-go, fs-host-handle-cache |  |  |  |  |
+| `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, fs-host-handle-cache |  |  |  | docs/results/3g-patch-cache.md |
 
 ### Details per node
 
@@ -166,7 +166,7 @@ flowchart TB
 | `fs-layer-missing-files` | Image layer saved with missing files |  |  | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. | Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. |  |  |  |  |
 | `fs-fsync-flush-fix` | Faster durable writes on host folders |  |  | A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write. | Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. |  |  |  |  |
 | `fs-host-handle-cache` | Reuse host file handles |  |  | Writes, syncs and possibly reads of a host-folder file reuse one parked Windows handle instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename. | Branch fsync-flush, ADR 0032. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. Cost: for up to the idle time after a guest write, a Windows program cannot rename the parent folder. |  |  |  |  |
-| `fs-store-unwatched` | Unwatched engine store |  |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
+| `fs-store-unwatched` | Unwatched engine store | mounting the engine's store without the watch would save at most about 1.4% of a postgres start, so it is not built |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
 
 ### Folded items per node
 

@@ -3749,21 +3749,22 @@
   title: Keep patch results across starts
   track: platform
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: abandoned
+  outcome: dead-end
+  evidence:
+  - docs/results/3g-patch-cache.md
+  verdict_quote: a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated
   headline: ''
   depends_on:
   - ops-perf-levers-go
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
-  plain: In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again.
-  notes: Branch patch-cache, ADR 0033 first. Postgres first start after a pull is 2.87x (rewrite) and 2.69x (rewrite-fxsave) Linux gVisor against 1.41x native (run 46518102819); the share that is patching is measured first.
+  plain: Keeping more patched program text, in memory or on disk, does not make a postgres start faster in the rewrite modes, because moving a kept patch to where the program lands costs as much as patching it again.
+  notes: Branch patch-cache keeps only diagnostics (text cache counters, memdump line, bounds from the environment). Runs 46652738334, 46656500667, 46662457946. A disk cache for the engine's own start (1.2 to 1.5 s summed in rewrite-fxsave) was not built; the owner's call. A cheap relocation (relocSnap) would be the follow-up, as a node of its own.
 - id: platform-idle-memory-return
   title: Return memory when idle
   track: platform
@@ -3790,10 +3791,11 @@
   title: Unwatched engine store
   track: fs
   kind: feature
-  state: blocked
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: abandoned
+  outcome: dead-end
+  evidence:
+  - docs/results/3g-patch-cache.md
+  verdict_quote: mounting the engine's store without the watch would save at most about 1.4% of a postgres start, so it is not built
   headline: ''
   depends_on:
   - ops-perf-levers-go
@@ -3801,7 +3803,7 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
   plain: The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching.
@@ -3825,3 +3827,42 @@
   overview: false
   plain: 'A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication.'
   notes: 'Plan from Fable, 2026-12-01: three reviewer areas with disjoint files (platform and mm; winhost and gofer; winrunsc, tools, tests, workflows); findings sorted by the coordinator, applied on branch cleanup with a failing CI test first for each bug fix; before the release only bugs and code changed since v0.3.0. Starts after fsync-flush is merged.'
+- id: platform-cheap-text-relocation
+  title: Cheaper re-placing of patched code
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3g-patch-cache.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: In the rewrite modes, re-placing a patched program text at a new address costs as much as patching it fresh (about 2.3 ms against 0.13 to 0.18 ms natively); making that step cheap is the largest patch cost left in a postgres start.
+  notes: 'About 510 texts per start at 2.28 ms, roughly 1.2 s of a 5.4 s steady start in rewrite-fxsave (results 3g). First: profile what the rewrite path does per text that native does not, confirm the summed time shows in wall time, and split the postgres start right after a pull native against rewrite. A contained fix is built; a new mechanism comes with an ADR draft first. Test: a re-placed text is byte-identical to a fresh patch at the new base, over real binaries. Re-apply the cache accounting fix (6e21efb8c) here.'
+- id: platform-engine-start-patch-cache
+  title: Engine start patch state on disk
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/results/3g-patch-cache.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-patch-cache
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave.
+  notes: 'Parked 2026-12-01: in no goal row, and the saved state is large and correctness-critical. Re-measure after the cheaper re-placing.'

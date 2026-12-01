@@ -106,6 +106,9 @@ func memCounters(w io.Writer, l *boot.Loader) {
 	fmt.Fprintf(w, "winhost watch: %d overflows, %d ended (last: %q)\n", ov, ends, last)
 	n, rel := boot.IdleHeapReleases()
 	fmt.Fprintf(w, "idle heap release: %d times, %d MB free heap returned\n", n, rel)
+	if s := winstub.TextCacheStats(); s != "" {
+		fmt.Fprintf(w, "winstub text cache: %s\n", s)
+	}
 
 	var pmc processMemoryCountersEx
 	pmc.cb = uint32(unsafe.Sizeof(pmc))
