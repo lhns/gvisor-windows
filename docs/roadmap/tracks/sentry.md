@@ -28,7 +28,7 @@ flowchart TB
     sentry_sh_wait_status_flake>"✔ Flaky shell wait<br/>status test"]
     sentry_foreign_arch_containers["○ Foreign-architecture<br/>containers"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
-    sentry_go_fault_recovery ~~~ sentry_unix_shim
+    sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
     sentry_windows_build ~~~ sentry_fault_recovery
@@ -48,7 +48,6 @@ flowchart TB
     sentry_host_io_under_locks ~~~ sentry_event_loop_iocp
     sentry_sh_wait_status_flake ~~~ sentry_event_loop_iocp
     sentry_foreign_arch_containers ~~~ sentry_event_loop_iocp
-    sentry_go_fault_recovery --> sentry_unix_shim
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery

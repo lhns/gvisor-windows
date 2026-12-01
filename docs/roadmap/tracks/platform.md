@@ -61,6 +61,7 @@ flowchart TB
     platform_jvm_stack_walk_crash>"✔ The JVM crashes<br/>walking thread stacks"]
     platform_fxsave_postgres_start>"✔ Slow postgres start<br/>with fxsave"]
     platform_pg_first_run_after_pull[/"✔ Slow first runs<br/>after a pull"/]
+    platform_java_fix_decided{{"✔ Java fix and<br/>tripwire decided"}}
     platform_wx_window_64k["✔ Smaller copy window<br/>for JIT code"]
     platform_wx_single_view["✔ One writable<br/>executable view"]
     platform_java_within_10x[/"✔ Java within ten<br/>times Linux"/]
@@ -131,8 +132,9 @@ flowchart TB
     platform_scan_patches_elf_data ~~~ platform_jvm_stack_walk_crash
     platform_scan_patches_elf_data ~~~ platform_fxsave_postgres_start
     platform_jvm_stack_walk_crash ~~~ platform_pg_first_run_after_pull
-    platform_fxsave_postgres_start ~~~ platform_wx_window_64k
-    platform_pg_first_run_after_pull ~~~ platform_wx_single_view
+    platform_fxsave_postgres_start ~~~ platform_java_fix_decided
+    platform_pg_first_run_after_pull ~~~ platform_wx_window_64k
+    platform_java_fix_decided ~~~ platform_wx_window_64k
     platform_wx_window_64k ~~~ platform_wx_single_view
     platform_wx_single_view ~~~ platform_java_within_10x
     platform_wx_single_view ~~~ platform_tripwire_in_releases
@@ -152,9 +154,6 @@ flowchart TB
     platform_exception_stack --> platform_veh_on_guest_stack_unsafe
     platform_exception_stack --> platform_debug_event_cost
     platform_elf_alignment_survey --> platform_syscall_site_survey
-    platform_4k_section_views --> platform_stub_controller
-    platform_tls_register --> platform_stub_controller
-    platform_restricted_stub --> platform_stub_controller
     platform_debug_event_cost --> platform_stub_controller
     platform_syscall_site_survey --> platform_stub_controller
     platform_faults_per_exec --> platform_stub_controller
@@ -174,15 +173,17 @@ flowchart TB
     platform_windows_engine_memory --> platform_windows_streaming_text_decode
     platform_scan_patches_elf_data --> platform_jvm_stack_walk_crash
     platform_fxsave_postgres_start --> platform_pg_first_run_after_pull
+    platform_java_fix_decided --> platform_wx_window_64k
     platform_wx_window_64k -.-> platform_wx_single_view
     platform_wx_window_64k --> platform_wx_single_view
     platform_jvm_stack_walk_crash --> platform_java_within_10x
     platform_wx_single_view --> platform_java_within_10x
+    platform_java_fix_decided --> platform_tripwire_in_releases
     platform_windows_engine_memory --> platform_idle_memory_return
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 73,74 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 74,75 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -203,6 +204,7 @@ flowchart TB
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
+    class platform_java_fix_decided decided
     class platform_patch_cache,platform_idle_memory_return inprog
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
