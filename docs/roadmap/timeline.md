@@ -79,7 +79,7 @@ gantt
     Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
     docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-01
     Keep patch results across starts :active, platform_patch_cache, 2026-12-01, 2026-12-01
-    Return memory when idle :active, platform_idle_memory_return, 2026-12-01, 2026-12-01
+    Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

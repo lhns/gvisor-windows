@@ -3768,10 +3768,12 @@
   title: Return memory when idle
   track: platform
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/3h-idle-memory.md
+  - docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md
+  verdict_quote: returning the free heap once the Sentry has allocated under 1 MB/s for two 5 s windows brings the engine, 30 s after seven postgres starts, from 1.01 to 0.51 GB of working set in rewrite-fxsave and from 0.63 to 0.54 GB natively
   headline: ''
   depends_on:
   - ops-perf-levers-go
@@ -3779,11 +3781,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
-  plain: When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows.
-  notes: Branch idle-memory. Low memory on the dev VM stopped several runs on 2026-12-01. Measured with runsc memdump before and after; pgbench and Java must not slow down.
+  plain: When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows, which halves its memory after a burst of container starts.
+  notes: Branch idle-memory, ADR 0033. The kernel-idle trigger never fired (guest timers wake it several times a second); allocation rate is the trigger. Left open, live heap of the patching caches and the memory file's committed extents.
 - id: fs-store-unwatched
   title: Unwatched engine store
   track: fs

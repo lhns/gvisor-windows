@@ -69,7 +69,7 @@ flowchart TB
     platform_engine_hang_after_idle>"✔ Engine stopped<br/>answering after idle"]
     platform_docker_run_hang_clean_machine>"⚠ docker run hung<br/>after start"]
     platform_patch_cache["▶ Keep patch results<br/>across starts"]
-    platform_idle_memory_return["▶ Return memory when<br/>idle"]
+    platform_idle_memory_return["✔ Return memory when<br/>idle"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -198,14 +198,14 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth mixed
     class platform_zpoline_hooks,platform_wx_window_64k dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
-    class platform_patch_cache,platform_idle_memory_return inprog
+    class platform_patch_cache inprog
     class platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
 ```
 <!-- END GENERATED: track-platform -->
@@ -279,7 +279,7 @@ flowchart TB
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 |  |  |  |  | docs/results/3e-engine-hang.md; docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819; https://github.com/lhns/gvisor-windows/actions/runs/46624144387; https://github.com/lhns/gvisor-windows/actions/runs/46630975068; https://github.com/lhns/gvisor-windows/actions/runs/46632377841 |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
 | `platform-patch-cache` | Keep patch results across starts | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go |  |  |  |  |
-| `platform-idle-memory-return` | Return memory when idle | feature | windows-ci | in-progress | unrated | 2026-12-01 |  | ops-perf-levers-go, platform-windows-engine-memory |  |  |  |  |
+| `platform-idle-memory-return` | Return memory when idle | feature | windows-ci | done | successful | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, platform-windows-engine-memory |  |  |  | docs/results/3h-idle-memory.md; docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md |
 
 ### Details per node
 
@@ -349,7 +349,7 @@ flowchart TB
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers. | Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. Stress gate after the fix: 749 runs in 4 legs, 0 hangs, the 65-byte memdumps answered in 0.1 s. The podman-portable hang is a separate node. |  |  |  |  |
 | `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. |  |  |  |  |
 | `platform-patch-cache` | Keep patch results across starts |  |  | In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again. | Branch patch-cache, ADR 0033 first. Postgres first start after a pull is 2.87x (rewrite) and 2.69x (rewrite-fxsave) Linux gVisor against 1.41x native (run 46518102819); the share that is patching is measured first. |  |  |  |  |
-| `platform-idle-memory-return` | Return memory when idle |  |  | When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows. | Branch idle-memory. Low memory on the dev VM stopped several runs on 2026-12-01. Measured with runsc memdump before and after; pgbench and Java must not slow down. |  |  |  |  |
+| `platform-idle-memory-return` | Return memory when idle | returning the free heap once the Sentry has allocated under 1 MB/s for two 5 s windows brings the engine, 30 s after seven postgres starts, from 1.01 to 0.51 GB of working set in rewrite-fxsave and from 0.63 to 0.54 GB natively |  | When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows, which halves its memory after a burst of container starts. | Branch idle-memory, ADR 0033. The kernel-idle trigger never fired (guest timers wake it several times a second); allocation rate is the trigger. Left open, live heap of the patching caches and the memory file's committed extents. |  |  |  |  |
 
 ### Folded items per node
 
