@@ -39,8 +39,18 @@ jobs:
         if: always()
         shell: bash
         run: |
-          (cd pkg/sentry/fsimpl/gofer && C:/ci/bin/gofer.test.exe -test.count=20 -test.timeout=600s -test.run 'TestVFSNegativeCacheAndQuickChange|TestVFSWindowsChangesReachGuest' 2>&1 | tail -20)
-          (cd pkg/sentry/fsimpl/gofer/winhost && C:/ci/bin/winhost.test.exe -test.count=10 -test.timeout=600s -test.run 'TestWatch' 2>&1 | tail -20)
+          set +e
+          (cd pkg/sentry/fsimpl/gofer && C:/ci/bin/gofer.test.exe -test.count=20 -test.v -test.timeout=600s -test.run 'TestVFSNegativeCacheAndQuickChange|TestVFSWindowsChangesReachGuest') > repeat-gofer.log 2>&1
+          rc1=$?
+          (cd pkg/sentry/fsimpl/gofer/winhost && C:/ci/bin/winhost.test.exe -test.count=10 -test.v -test.timeout=600s -test.run 'TestWatch') > repeat-winhost.log 2>&1
+          rc2=$?
+          # Which tests failed, and how often each passed.
+          for f in repeat-gofer.log repeat-winhost.log; do
+            echo "== $f: exit $([ $f = repeat-gofer.log ] && echo $rc1 || echo $rc2)"
+            grep -E "^\s*--- FAIL|_test.go:[0-9]+:|^(FAIL|ok|panic)" $f | head -60
+            grep -E "^--- PASS" $f | awk '{print $3}' | sort | uniq -c
+          done
+          [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]
   directfs-user:
     runs-on: windows-latest
     steps:
