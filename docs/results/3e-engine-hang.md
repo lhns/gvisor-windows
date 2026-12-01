@@ -76,7 +76,35 @@ None of them costs anything unless it is called or its variable is set.
 
 ## Gates on the fix
 
-PENDING
+The code is at `05c97b9e8` in every gate run. Later commits change only the stress script, its workflow job and docs.
+
+| Gate | Run | Result |
+|---|---|---|
+| `windows-runsc`, whole suite with `ctlpipe` | [46631927831](https://github.com/lhns/gvisor-windows/actions/runs/46631927831) | success |
+| `windows-sentry-guests` | [46631920556](https://github.com/lhns/gvisor-windows/actions/runs/46631920556) | success |
+| `podman-windows`, modes native, rewrite, rewrite-fxsave | [46631933098](https://github.com/lhns/gvisor-windows/actions/runs/46631933098) | success |
+| `windows-platform` | [46631914889](https://github.com/lhns/gvisor-windows/actions/runs/46631914889) | failure: `TestFSRealWindows/text_0x300000000`, 3 of 371 cases differ |
+| `windows-platform`, `only=^TestFSRealWindows$`, on `windows` (`c93120c4e`) | [46633799697](https://github.com/lhns/gvisor-windows/actions/runs/46633799697) | success |
+| `windows-platform`, `only=^TestFSRealWindows$`, on `engine-hang` | [46633806073](https://github.com/lhns/gvisor-windows/actions/runs/46633806073) | success |
+| `windows-platform`, whole suite again | [46635217901](https://github.com/lhns/gvisor-windows/actions/runs/46635217901) | success |
+| `windows-profile` stress, `Minutes=60`, a hang fails the job (`84c801ecc`) | [46632377841](https://github.com/lhns/gvisor-windows/actions/runs/46632377841) | success, 0 hangs |
+
+The `TestFSRealWindows` failure was cases 170 to 172:
+- The code was `mov $-0x66b680,%rdx; lea 0x28(%rax),%rdi; mov %rdi,%fs:(%rdx)`, from real Windows code windows with the text at 0x300000000.
+- Rewrite mode got signal 11 where native ran to the end.
+
+It did not come back in the three runs after it, on either branch. The %fs rewriting it tests is not touched here, so it is counted as a flake.
+
+The stress gate ran 60 minutes per leg, 749 runs in all, with no hang:
+
+| Leg | Runs | After an idle wait | First of an engine | Cycles | Memdumps |
+|---|---|---|---|---|---|
+| native, tripwire off | 191 | 31 | 41 | 41 | 11 |
+| native, tripwire on | 187 | 30 | 39 | 39 | 10 |
+| rewrite, tripwire off | 187 | 30 | 39 | 40 | 10 |
+| rewrite, tripwire on | 184 | 29 | 39 | 39 | 10 |
+
+Every leg sent the 65-byte memdump requests that had hung before: `mem-1` in the rewrite legs and `mem-13` in the native legs. Each was answered in 0.1 s.
 
 ## Changes
 
