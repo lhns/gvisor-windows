@@ -118,4 +118,18 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
 
 ## Gates
 
+- **Fail first.** `TestTextRelocateBinaries` on the old code: [46720912245](https://github.com/lhns/gvisor-windows/actions/runs/46720912245) (cost check fails, see above).
+- **On `464296ec4`.** All green:
+  - `windows-platform` [46743770508](https://github.com/lhns/gvisor-windows/actions/runs/46743770508) (all tests, three legs, every delta checked);
+  - `windows-sentry-guests` [46745850757](https://github.com/lhns/gvisor-windows/actions/runs/46745850757);
+  - `windows-runsc` [46745788740](https://github.com/lhns/gvisor-windows/actions/runs/46745788740);
+  - `podman-windows` (native, rewrite, rewrite-fxsave) [46745809627](https://github.com/lhns/gvisor-windows/actions/runs/46745809627).
+- **Reseam step.** The reseam step of `TestTextRelocateBinaries` and the fix of the removal check, on `ea4f58c65`: [46767358461](https://github.com/lhns/gvisor-windows/actions/runs/46767358461) (`only=TestTextRelocate`, three legs).
+- **appspeed, run 46743777921 (head `464296ec4`).** `stage2-check.py` gives 4 FAIL, all postgres rows, native among them. The Windows runner was slow: its CPU loop was 1.61x (native), 1.90x (rewrite) and 1.86x (rewrite-fxsave) Linux runsc's, against 0.55x to 1.07x in the earlier runs.
+
+  | postgres time-to-ready, x Linux runsc (raw / CPU-corrected) | native | rewrite | rewrite-fxsave |
+  |---|---|---|---|
+  | first starts after the pull | 3.04x / 1.88x FAIL | 4.72x / 2.49x FAIL | 3.00x / 1.61x |
+  | steady | 2.51x / 1.56x | 3.11x / 1.64x FAIL | 3.13x / 1.68x FAIL |
+
 PENDING
