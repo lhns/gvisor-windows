@@ -24,6 +24,8 @@ import (
 	"slices"
 	"sort"
 	"sync/atomic"
+
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 )
 
 // What one patch changed (ADR 0034).
@@ -153,6 +155,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	s.shared = slices.Clone(as.shared[len(as.shared)-ns:])
 	s.goneRel, s.goneShared = slices.Clone(j.relGone), slices.Clone(j.shGone)
 	s.fsVen = slices.Clone(j.fsVen)
+	sort.SliceStable(s.fsVen, func(a, b int) bool { return s.fsVen[a].lo < s.fsVen[b].lo })
 	take := func(m int, k uint64) {
 		var ok bool
 		switch m {
@@ -244,9 +247,12 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	in := func(l []rng, a uint64, n uint64) bool {
 		return slices.ContainsFunc(l, func(r rng) bool { return a < r.hi && r.lo < a+n })
 	}
+	inOld := func(a, n uint64) bool { // (shared veneers live in their own part of the area)
+		return a < veneerTop && a+n > stubasm.VeneersShared && in(old, a, n)
+	}
 	for _, r := range mergeRanges(j.area) {
 		for _, x := range subtractRanges(r, own) {
-			if in(old, x.lo, x.hi-x.lo) {
+			if inOld(x.lo, x.hi-x.lo) {
 				return nil, 0, "a shared veneer of the state before written"
 			}
 			s.area = append(s.area, areaPiece{x.lo, as.fsGet(x.lo, int(x.hi-x.lo))})
@@ -269,17 +275,17 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		}
 	}
 	for _, r := range s.relAt {
-		if isStub(r.target) && in(old, r.target, 1) {
+		if inOld(r.target, 1) {
 			return nil, 0, "a jump into a shared veneer of the state before"
 		}
 	}
 	for k, v := range s.restartAt {
-		if isStub(k) && in(old, k, 1) || isStub(v) && in(old, v, 1) {
+		if inOld(k, 1) || inOld(v, 1) {
 			return nil, 0, "a restart address in a shared veneer of the state before"
 		}
 	}
 	for _, vi := range s.fsVen {
-		if in(old, vi.lo, vi.hi-vi.lo) {
+		if inOld(vi.lo, vi.hi-vi.lo) {
 			return nil, 0, "an %fs veneer in a shared veneer of the state before"
 		}
 	}
@@ -414,9 +420,18 @@ func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]ui
 	maps.Copy(as.textData, s.textData)
 	maps.Copy(as.fsWhy, s.fsWhy)
 	maps.Copy(as.edges, s.edges)
-	for _, vi := range s.fsVen {
-		i := sort.Search(len(as.fsVen), func(i int) bool { return as.fsVen[i].lo > vi.lo })
-		as.fsVen = slices.Insert(as.fsVen, i, vi)
+	if len(s.fsVen) > 0 {
+		// Both sorted by address (endJournal sorts the delta's): merge.
+		m := make([]*fsVenInfo, 0, len(as.fsVen)+len(s.fsVen))
+		i := 0
+		for _, vi := range s.fsVen {
+			for i < len(as.fsVen) && as.fsVen[i].lo <= vi.lo {
+				m = append(m, as.fsVen[i])
+				i++
+			}
+			m = append(m, vi)
+		}
+		as.fsVen = append(m, as.fsVen[i:]...)
 	}
 	as.absAt = append(as.absAt, s.absAt...)
 	if len(s.goneRel) > 0 {
