@@ -1,6 +1,6 @@
 # 3i: cheap re-placing of patched text
 
-Verdict: PENDING
+Verdict: mixed. In the rewrite modes a relocated patch of a large text now costs 1.2 ms instead of 3.37 ms, and a steady postgres start spends 1.0 to 1.15 s on patching instead of 1.83 s (0.66 to 0.70 s with a 512 MB bound, at about 500 MB more working set). The first starts after a pull are held by host flushes, not patching, and do not move.
 
 Node: `platform-cheap-text-relocation`. Branch `text-reloc`. ADR 0034 (proposed).
 
