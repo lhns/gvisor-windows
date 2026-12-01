@@ -1,6 +1,6 @@
 # 0032. Host file handles are parked for a second, and fdatasync flushes data only
 
-- Status: Accepted (owner, 2026-12-01: build both the flush fix and a handle cache)
+- Status: Accepted (owner, 2026-12-01: build both the flush fix and a handle cache; the replace-by-rename cost below accepted after the CI results)
 - Date: 2026-12-01
 
 ## Context
