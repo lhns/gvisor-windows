@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Changes the backend makes itself show up in the directory-change stream and
@@ -149,4 +150,45 @@ func (fs *FS) isSelfSig(id ID, cur sig) bool {
 	defer o.mu.Unlock()
 	s, ok := o.sigs[id]
 	return ok && s == cur
+}
+
+// noteOwnWrite records, through h and before it is closed, the state a change
+// of the file's data left it in: noteSelf without an open of its own. NTFS
+// stamps the write time of a written handle when it is closed, which would
+// not match the record, but not a time set through the handle
+// (TestOwnWriteTimeKept): the time is set to now first.
+func (fs *FS) noteOwnWrite(id ID, h windows.Handle) {
+	if !fs.watching.Load() {
+		return
+	}
+	var t0 int64
+	if profkeys.On {
+		t0 = profkeys.Now()
+	}
+	bi := fileBasicInfo{LastWriteTime: unixNsToFt(time.Now().UnixNano())}
+	_ = setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi)))
+	if profkeys.On {
+		hostCall("set LastWriteTime (noteOwnWrite)", t0)
+		t0 = profkeys.Now()
+	}
+	fs.noteSelfHandle(id, h)
+	if profkeys.On {
+		hostCall("query basic + standard info (noteOwnWrite)", t0)
+	}
+}
+
+// ownNoteAccess is the access a writer's handle needs for noteOwnWrite.
+func (fs *FS) ownNoteAccess() uint32 {
+	if fs.watching.Load() {
+		return fileReadAttributes | fileWriteAttributes
+	}
+	return 0
+}
+
+// noteOwnAttrs is noteSelf through h after a change of only the metadata
+// stream or the times (closing such a handle does not move the write time).
+func (fs *FS) noteOwnAttrs(id ID, h windows.Handle) {
+	if fs.watching.Load() {
+		fs.noteSelfHandle(id, h)
+	}
 }
