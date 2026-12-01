@@ -55,3 +55,9 @@ Run 46662457946, steady starts (runs 3 to 7), per start:
 ## What would pay instead
 
 With the default bounds a steady rewrite-fxsave start patches about 920 texts again (about 1 s) and relocates about 110 (about 0.2 s); keeping every state turns about 400 of those patches into relocations at the same price. So a cheap relocation is what would let a kept state pay: relocating only what a region move changes instead of rebuilding every map, and not copying the whole stub area into each state (which is also what makes the states big). That is a new node, not this one.
+
+## Gates on the branch head (diagnostics only)
+
+- `windows-platform` 46669267092, `windows-sentry-guests` 46669308990, `windows-runsc` 46669357076, `podman-windows` (native, rewrite, rewrite-fxsave) 46669423990: all green on `30a22373d` (the code of the head).
+- appspeed [46674219701](https://github.com/lhns/gvisor-windows/actions/runs/46674219701): `stage2-check.py` 0 FAIL. CPU-loop ratio over Linux runsc 0.85x (native), 1.05x (rewrite), 1.07x (rewrite-fxsave). Postgres time-to-ready raw: first starts after the pull 2.08x, 2.51x, 2.78x; steady 2.11x, 2.49x, 2.47x.
+- The accounting fix (dropped) was green too on `6e21efb8c`: 46658569165, 46658613327, 46658675673, 46658712104.
