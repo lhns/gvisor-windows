@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
 // TestTextCache: the text of TestSeamRedecode's first case, mapped upper piece first in
@@ -84,5 +85,38 @@ func TestTextCache(t *testing.T) {
 	}
 	if b := upper(mms[0]); !bytes.Equal(b, after) {
 		t.Fatalf("the space that patched itself has % x, the one with the cached patch % x", b, after)
+	}
+}
+
+// TestTextCacheBytes: a program of n texts, mapped in two address spaces (the
+// second keeps a state after each text), costs the cache about its bytes once per
+// text and once per section. Every state holds all sections of its address space
+// so far; counting them in each state made the cost grow with n*n and emptied the
+// cache about once per container start (docs/results/3g-patch-cache.md).
+func TestTextCacheBytes(t *testing.T) {
+	const n = 16
+	h := newHarness(t)
+	var frs []memmap.FileRange
+	for i := 0; i < n; i++ {
+		b := make([]byte, pageSz)
+		for j := range b {
+			b[j] = 0x90
+		}
+		copy(b, []byte{0xb8, byte(i), 0, 0, 0, 0x0f, 0x05})
+		frs = append(frs, h.pages(b, 1))
+	}
+	for k := 0; k < 2; k++ {
+		mm := h.newMM()
+		for i, fr := range frs {
+			h.mapAt(mm, textBase+uint64(2*i)*pageSz, fr, rx)
+		}
+	}
+	c := &h.p.texts
+	c.mu.Lock()
+	got := c.bytes
+	c.mu.Unlock()
+	// The original bytes and the section of each text, the stub area and the maps.
+	if limit := 4 * n * pageSz; got > limit {
+		t.Fatalf("the cache counts %d bytes for %d texts of a page, want at most %d", got, n, limit)
 	}
 }
