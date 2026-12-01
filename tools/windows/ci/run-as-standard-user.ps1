@@ -85,13 +85,18 @@ try {
 
   $exe, $argv = $Program, $Arguments
   if ($Environment.Count) {
-    # A pwsh sets the variables and starts the program (its exit code is pwsh's); the script goes encoded, so no
-    # quoting applies to it.
+    # A pwsh script sets the variables and starts the program (its exit code is pwsh's). It goes in a file, not
+    # -EncodedCommand: CreateProcessWithLogonW refuses a command line over 1024 characters.
     $q = { param($v) "'" + ([string]$v -replace "'", "''") + "'" }
     $script = (@($Environment.Keys | ForEach-Object { "Set-Item -LiteralPath (`"Env:`" + $(& $q $_)) -Value $(& $q $Environment[$_])" }) +
       "& $(& $q $Program) $(@($Arguments | ForEach-Object { & $q $_ }) -join ' ')" + 'exit $LASTEXITCODE') -join "`n"
+    $wrapDir = Join-Path $env:SystemDrive "run-as-$UserName-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $wrapDir | Out-Null
+    $wrap = Join-Path $wrapDir 'env.ps1'
+    Set-Content -LiteralPath $wrap -Value $script -Encoding utf8
+    Grant $wrapDir 'RX'
     $exe = (Get-Process -Id $PID).Path
-    $argv = @('-NoProfile', '-NonInteractive', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script)))
+    $argv = @('-NoProfile', '-NonInteractive', '-File', $wrap)
   }
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
@@ -141,5 +146,6 @@ try {
 finally {
   # The user's profile folder is left to the runner; it is thrown away anyway.
   Remove-LocalUser -Name $UserName -ErrorAction SilentlyContinue
+  if ($wrapDir) { Remove-Item -Recurse -Force -LiteralPath $wrapDir -ErrorAction SilentlyContinue }
 }
 exit $exit
