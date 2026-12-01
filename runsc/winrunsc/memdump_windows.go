@@ -104,6 +104,8 @@ func memCounters(w io.Writer, l *boot.Loader) {
 	fmt.Fprintf(w, "uptime %.1f s, %d goroutines, GOGC=%q GOMEMLIMIT=%q\n", time.Since(started).Seconds(), runtime.NumGoroutine(), os.Getenv("GOGC"), os.Getenv("GOMEMLIMIT"))
 	ov, ends, last := winhost.WatchStats()
 	fmt.Fprintf(w, "winhost watch: %d overflows, %d ended (last: %q)\n", ov, ends, last)
+	n, rel := boot.IdleHeapReleases()
+	fmt.Fprintf(w, "idle heap release: %d times, %d MB free heap returned\n", n, rel)
 
 	var pmc processMemoryCountersEx
 	pmc.cb = uint32(unsafe.Sizeof(pmc))

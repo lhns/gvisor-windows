@@ -1,6 +1,6 @@
-# Memory of the Podman engine at three points (host counters, then a Sentry dump; the idle dump also frees the heap) (started, after the first container, idle 30 s), as the standard CI user
+# Memory of the Podman engine at five points (host counters, then a Sentry dump; the last dump also frees the heap) (started, after the first container, idle 30 s, after a container of execs and files, idle 20 s after it), as the standard CI user
 # (docs/results/1v-engine-memory.md). Root: erofs image (erofs), unpacked folder with the memory overlay (folder) or
-# without an overlay (folder-none, writes go to the folder); erofs-rewrite is erofs in the rewrite fs mode. Results and Sentry dumps (runsc memdump) go to -Out.
+# without an overlay (folder-none, writes go to the folder); erofs-rewrite is erofs in the rewrite fs mode; a -norelease variant turns the idle heap release off. Results and Sentry dumps (runsc memdump) go to -Out.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Variant, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -40,6 +40,8 @@ $ctl = @{ Runsc = $runsc; Work = $work; Name = 'ci'; Podman = $podman; Quiet = $
 switch ($Variant) {
   'erofs' { $ctl.Image = "$Root\podman.erofs" }
   'erofs-rewrite' { $ctl.Image = "$Root\podman.erofs"; $env:WINSTUB_FSMODE = 'rewrite' }
+  'erofs-norelease' { $ctl.Image = "$Root\podman.erofs"; $env:RUNSC_IDLE_HEAP_RELEASE = '0' }
+  'erofs-rewrite-norelease' { $ctl.Image = "$Root\podman.erofs"; $env:WINSTUB_FSMODE = 'rewrite'; $env:RUNSC_IDLE_HEAP_RELEASE = '0' }
   'folder' { $ctl.Rootfs = "$Root\rootfs" }
   'folder-none' { $ctl.Rootfs = "$Root\rootfs"; $env:RUNSC_EXTRA_FLAGS = '--overlay2=none' }
   default { throw "unknown variant $Variant" }
@@ -54,7 +56,13 @@ Write-Host "podman run: $o"
 Point 'first-container'
 & $podman --url $url run --rm $img sh -c 'head -8 /proc/meminfo' 2>&1 | Write-Host
 Start-Sleep 30
-Point 'idle30' -Free
+Point 'idle30'
+# Work that grows the Sentry heap (execs, files), then idle: the idle release (runsc/boot/idleheap_windows.go,
+# results 3h) should have returned the free heap by idle20; -free there gives the floor.
+& $podman --url $url run --rm $img sh -c 'i=0; while [ $i -lt 1500 ]; do /bin/true; i=$((i+1)); done; mkdir /t; i=0; while [ $i -lt 5000 ]; do echo x > /t/$i; i=$((i+1)); done; ls /t | wc -l' 2>&1 | Write-Host
+Point 'after-work'
+Start-Sleep 20
+Point 'idle20' -Free
 Start-Sleep ([math]::Max(0, 165 - $sw.Elapsed.TotalSeconds))   # let the stack dump happen
 & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci
 exit 0

@@ -3768,10 +3768,12 @@
   title: Return memory when idle
   track: platform
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/3h-idle-memory.md
+  - docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md
+  verdict_quote: in the same engine, release off, 1008 to 625 MB working set in rewrite-fxsave, 627 to 482 MB natively; with the release on, 511 and 544 MB
   headline: ''
   depends_on:
   - ops-perf-levers-go
@@ -3779,11 +3781,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-01'
   folded: []
   overview: false
-  plain: When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows.
-  notes: Branch idle-memory. Low memory on the dev VM stopped several runs on 2026-12-01. Measured with runsc memdump before and after; pgbench and Java must not slow down.
+  plain: When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes.
+  notes: Branch idle-memory, ADR 0033 (Proposed). The kernel-idle trigger never fired (guest timers wake it several times a second), so allocation rate is the trigger. stage2-check failed on the after-pull postgres row in the rewrite modes in both appspeed runs, release on and off alike; done stands if the coordinator accepts that. Open, the first container after a release, the live heap of the patching caches and the memory file's committed extents.
 - id: fs-store-unwatched
   title: Unwatched engine store
   track: fs
