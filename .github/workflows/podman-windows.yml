@@ -109,6 +109,8 @@ jobs:
           $bad = @($must | Where-Object { $t -notmatch "(?m)^STEP $_ PASS" })
           # The Java check (results 2x) is required when it runs.
           if ('${{ inputs.java }}' -eq 'true' -and $t -notmatch '(?m)^JAVA PASS') { $bad += 'java' }
+          # The overlay store must use the kernel's native diff (docs/results/2s-overlay-default.md; ci-run.ps1).
+          if ($t -match '(?m)^NATIVEDIFF FAIL') { $bad += 'native-overlay-diff' }
           if ($bad) { "required steps failed: $bad"; exit 1 }
       - name: Summary
         if: always()

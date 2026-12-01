@@ -53,7 +53,11 @@ if ($nativeDiffFail) { Write-Host 'native overlay diff is not true' }
 & "$repo\test\e2e\podman-acceptance\run.ps1" -Podman $podman -Docker $docker -PodmanUrl $purl -Pipe podman-ci -ShareDir "$work\share" `
   -Only $steps -EngineCtl $ctl -TtyDrive "$Root\bin\ttydrive.exe" -ResultsDir "$work\results"
 $rc = $LASTEXITCODE
-if ($rc -eq 0 -and $nativeDiffFail) { $rc = 1 }
+if ($nativeDiffFail) {
+  # (the acceptance step does not fail the job; the required-steps gate reads steps.txt)
+  if ($rc -eq 0) { $rc = 1 }
+  "NATIVEDIFF FAIL: $graph" | Tee-Object -Append "$work\results\steps.txt"
+}
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
 # Java (results 2w, 2x): java -version, javac, threads, GC pressure and jshell in the JDK image (java-check.sh).
 # The script goes in base64 on the command line; the output must hold every line of java-check.expected.
