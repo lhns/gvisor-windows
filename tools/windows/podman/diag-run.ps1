@@ -1,19 +1,19 @@
 # Diagnostics: start the engine (with RUNSC_EXTRA_FLAGS, e.g. --strace), run containers of the debian image.
 param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Continue'
-if ($env:DIAG_ASPOOL) { $env:GVISOR_ASPOOL = $env:DIAG_ASPOOL }
-$env:GVISOR_ASPOOL = '0'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
+$env:GVISOR_ASPOOL = if ($env:DIAG_ASPOOL) { $env:DIAG_ASPOOL } else { '0' }
 $env:RUNSC_EXTRA_FLAGS = if ($env:DIAG_RUNSC_FLAGS) { $env:DIAG_RUNSC_FLAGS } else { '--strace --strace-syscalls=link,linkat,symlink,symlinkat,rename,renameat,renameat2,unlink,unlinkat,readlink,readlinkat,mkdir,mkdirat,lchown,fchownat,chown' }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $work = "$Root\std"; New-Item -ItemType Directory -Force $work, "$work\results" | Out-Null
-$podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
+$podman = Find-Podman $Root
 $log = "$work\results\diag.log"
 function P { & $podman @args 2>&1 | Tee-Object -Append $log }
 try {
   & "$repo\tools\windows\podman\start-engine.ps1" -Action start -Runsc "$Root\bin\runsc.exe" -Work "$work\engine" -Image "$Root\podman.erofs" -Name ci -Podman $podman
 } catch { "engine start failed: $_" | Tee-Object -Append $log }
 $sock = Get-Content "$work\engine\sock.path"
-$env:CONTAINER_HOST = 'unix://' + ($sock -replace '^[A-Za-z]:', '' -replace '\\', '/')
+$env:CONTAINER_HOST = Unix-Url $sock
 "url $env:CONTAINER_HOST sock '$sock'" | Tee-Object -Append $log
 P pull mirror.gcr.io/library/alpine:3.20
 P pull mirror.gcr.io/library/debian:12-slim

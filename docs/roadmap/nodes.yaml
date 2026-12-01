@@ -3648,7 +3648,7 @@
   folded: []
   overview: false
   plain: 'Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.'
-  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang.'
+  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable''s own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang.'
 - id: fs-layer-missing-files
   title: Image layer saved with missing files
   track: fs
@@ -3819,7 +3819,7 @@
   title: Clean up the port's own code
   track: ops
   kind: tooling
-  state: blocked
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''

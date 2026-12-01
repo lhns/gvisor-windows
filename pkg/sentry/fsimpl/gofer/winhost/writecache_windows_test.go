@@ -317,3 +317,41 @@ func TestWriteCacheTimeAppliedWhileBusy(t *testing.T) {
 		t.Errorf("Windows mtime %v after %v of writes, first write %v", mt, time.Since(start), first)
 	}
 }
+
+// A truncate or an allocate after writes through a parked handle keeps its own
+// write time: the parked handle's pending time, older, is not applied over it
+// when the handle expires.
+func TestWriteCacheSizeChangeTime(t *testing.T) {
+	ops := map[string]func(*FS, ID) error{
+		"truncate": func(fs *FS, id ID) error { return fs.Truncate(id, 1) },
+		"allocate": func(fs *FS, id ID) error { return fs.Allocate(id, 0, 0, 1<<16) },
+	}
+	for name, op := range ops {
+		for _, watch := range []bool{false, true} {
+			fs, dir := newFS(t, Options{})
+			if watch {
+				if err := fs.Watch(func(Change) {}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := mustCreate(t, fs, fs.Root(), "f", Spec{Mode: 0o644})
+			for _, s := range []string{"one", "two", "333"} { // the third leaves its time pending
+				if _, err := fs.WriteAt(a.ID, []byte(s), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			t1 := time.Now()
+			if err := op(fs, a.ID); err != nil {
+				t.Fatal(err)
+			}
+			expire(t, fs)
+			if mt := winMtime(t, filepath.Join(dir, "f")); mt.Before(t1.Add(-time.Millisecond)) {
+				t.Errorf("%s, watch %v: Windows mtime %v after expiry, before the %s at %v", name, watch, mt, name, t1)
+			}
+			if st, err := fs.Stat(a.ID); err != nil || st.Mtime < t1.Add(-time.Millisecond).UnixNano() {
+				t.Errorf("%s, watch %v: Stat mtime %v (err %v) after expiry, before the %s at %v", name, watch, time.Unix(0, st.Mtime), err, name, t1)
+			}
+		}
+	}
+}

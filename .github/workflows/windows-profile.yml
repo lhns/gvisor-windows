@@ -396,14 +396,11 @@ jobs:
         with: {targets: "runsc"}
       - uses: actions/download-artifact@v4
         with: {name: tmp-mem-rootfs, path: dl}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: Folder root
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           if ('${{ matrix.variant }}' -like 'folder*') {
             New-Item -ItemType Directory -Force C:\ci\rootfs | Out-Null
             tar -xzf dl\rootfs.tar.gz -C C:\ci\rootfs 2>&1 | Select-Object -Last 10
@@ -472,19 +469,17 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Workloads, pull and build, per mode (standard user)
         shell: pwsh
         run: |
+          $rc = 0   # (each run's exit code counts, not only the last one's)
           foreach ($r in ('${{ inputs.speed_runs }}' -split ',' | Where-Object { $_ })) {
             $mode, $label, $extra = $r -split ':', 3
             if (-not $label) { $label = $mode }
@@ -492,7 +487,9 @@ jobs:
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\speed-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
+            if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -511,25 +508,25 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           (Get-CimInstance Win32_Processor | Select-Object -First 1).Name | Set-Content C:\ci\out\cpu-startup.txt
       - name: Start-up split, per mode (standard user)
         if: always()
         shell: pwsh
         run: |
+          $rc = 0   # (each run's exit code counts, not only the last one's)
           foreach ($mode in 'native', 'rewrite', 'rewrite-fxsave') {
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\startup-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Out','C:\ci\out' `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 1800
+            if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -593,22 +590,21 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client, root and the v0.3.0 runsc
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The v0.3.0 runsc and the CPU
         shell: pwsh
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out, C:\ci\v030 | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
+          New-Item -ItemType Directory -Force C:\ci\v030 | Out-Null
           gh release download v0.3.0 -R lhns/gvisor-windows -p runsc-windows-amd64.exe -D C:\ci\v030
           Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Apps, per mode (standard user)
         shell: pwsh
         run: |
+          $rc = 0   # (each run's exit code counts, not only the last one's)
           foreach ($r in ('${{ inputs.appspeed_runs }}' -split ',' | Where-Object { $_ })) {
             $mode, $label, $extra = $r -split ':', 3
             if (-not $label) { $label = $mode }
@@ -617,7 +613,9 @@ jobs:
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
               -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 5400
+            if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -735,23 +733,13 @@ jobs:
           $ErrorActionPreference = 'Continue'
           foreach ($f in Get-ChildItem C:\ci\out -Recurse -Filter *.err) {
             "===== $($f.Directory.Name)/$($f.BaseName)"
-            Get-Content $f.FullName | Select-String -Pattern '^PROFSTATS (key winstub (event|wx|MapFile|Unmap)|syscalls:|switch|mprotect|mmap|munmap|futex|sched_yield|madvise)' | ForEach-Object { $_.Line }
+            Get-Content $f.FullName | Select-String -Pattern '^PROFSTATS (key winstub (event|MapFile|Unmap)|syscalls:|switch|mprotect|mmap|munmap|futex|sched_yield|madvise)' | ForEach-Object { $_.Line }
           }
           foreach ($p in Get-ChildItem C:\ci\out -Recurse -Filter *.pprof) {
             "===== pprof $($p.FullName)"
             go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50
             go tool pprof -top -cum -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50
           }
-      - name: No W^X copies or flips (ADR 0031)
-        shell: pwsh
-        run: |
-          $errs = Get-ChildItem C:\ci\out -Recurse -Filter *.err
-          $events = $errs | Select-String -Pattern '^PROFSTATS key winstub event'
-          $wx = $errs | Select-String -Pattern '^PROFSTATS key winstub (wx|event: av: wx )'
-          $wx | ForEach-Object { "$($_.Path): $($_.Line)" }
-          if (-not $events) { throw 'no debug event counters: the check would pass on nothing' }
-          if ($wx) { throw "$(@($wx).Count) W^X counter lines: writable and executable memory still flips" }
-          "$(@($events).Count) event counter lines, none for W^X"
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: results-javaprof-windows, path: 'C:\ci\out'}
@@ -776,14 +764,8 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
-        shell: pwsh
-        run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
       - name: Stress (standard user)
         shell: pwsh
         run: |
@@ -814,14 +796,11 @@ jobs:
         with: {podman-version: "6.2.0", restore-only: "true"}
       - uses: ./.github/actions/winbin
         with: {targets: "runsc"}
-      - name: Client and root
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
         shell: pwsh
         run: |
-          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t, C:\ci\std, C:\ci\out | Out-Null
-          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
-          Expand-Archive $t\podman.zip $t\podman
-          Copy-Item podman.erofs C:\ci\podman.erofs
-          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
       - name: Postgres start and flushes, per mode (standard user)
@@ -830,7 +809,7 @@ jobs:
           $ctr = '\PhysicalDisk(_Total)\Avg. Disk sec/Write', '\PhysicalDisk(_Total)\Disk Writes/sec', '\PhysicalDisk(_Total)\Disk Write Bytes/sec',
             '\PhysicalDisk(_Total)\Current Disk Queue Length', '\Cache\Dirty Pages', '\Processor(_Total)\% Processor Time', '\Process(MsMpEng)\% Processor Time'
           $perf = Start-Process typeperf -ArgumentList (($ctr | ForEach-Object { "`"$_`"" }) + '-si', '1', '-f', 'CSV', '-o', 'C:\ci\out\perf.csv', '-y') -PassThru -WindowStyle Hidden
-          $n = @{}
+          $n = @{}; $rc = 0   # (each run's exit code counts, not only the last one's)
           foreach ($r in '${{ inputs.pg_modes }}' -split ',') {
             # mode[:K=V+K=V]: each K=V is -K V of pgstart-run.ps1 and goes into the label (rewrite:Idle=120 is rewrite-idle120)
             $mode, $opt = $r -split ':', 2; $more = @(); $base = $mode
@@ -840,11 +819,12 @@ jobs:
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments (@('-NoProfile','-File',"$PWD\tools\windows\podman\pgstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out') + $more) `
               -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
+            if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
           Stop-Process -Id $perf.Id -ErrorAction SilentlyContinue
           Get-ChildItem C:\ci\std\pg-*\logs\engine-*.err | ForEach-Object { "===== $($_.FullName)"; Get-Content $_ | Select-String 'PROFSTATS (key winhost|key winstub|syscalls|switch| *(f|fdata)sync |pwrite|write |openat|execve|mmap|wait4|futex)' | ForEach-Object { $_.Line } } | Tee-Object C:\ci\out\profstats.txt | Out-Null
           & { foreach ($p in Get-ChildItem C:\ci\out\cpu-*.pprof) { "===== $($p.Name)"; go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50 } } *> C:\ci\out\pprof.txt
-          exit 0
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:

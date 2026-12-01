@@ -222,7 +222,7 @@ flowchart TB
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Stage 2 verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
-| Clean up the port's own code | ⛔ blocked | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
+| Clean up the port's own code | ▶ in progress | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -243,7 +243,9 @@ flowchart TB
 ## Running
 
 <!-- BEGIN GENERATED: running -->
-_None._
+**windows-ci**
+
+- `ops-cleanup-port-code`: Clean up the port's own code
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -517,5 +519,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 23 nodes (21 done, 1 next, 1 blocked)
+- [ops - operations](roadmap/tracks/ops.md): 23 nodes (21 done, 1 in progress, 1 next)
 <!-- END GENERATED: tracks -->

@@ -310,7 +310,8 @@ func (fs *FS) pendingWrite(id ID) int64 {
 	return 0
 }
 
-// cancelPending forgets a pending write time of id: the guest set the times.
+// cancelPending forgets a pending write time of id: the guest set the times,
+// or a change through another handle set a newer one (dataChanged).
 func (fs *FS) cancelPending(id ID) {
 	c := &fs.wcache
 	c.mu.Lock()
@@ -320,6 +321,20 @@ func (fs *FS) cancelPending(id ID) {
 		fs.removeIfEmpty(k, e)
 	}
 	c.mu.Unlock()
+}
+
+// dataChanged records a change of id's data made through h, a handle of its
+// own (a truncate or an allocate): the write time is set to now through h, and
+// a parked handle's pending time, older, is dropped, else the evictor would
+// later move the time back to it.
+func (fs *FS) dataChanged(id ID, h windows.Handle) {
+	fs.cancelPending(id)
+	if fs.watching.Load() {
+		fs.noteOwnWrite(id, h) // (sets the time too)
+		return
+	}
+	bi := fileBasicInfo{LastWriteTime: unixNsToFt(time.Now().UnixNano())}
+	_ = setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi)))
 }
 
 // dropWrites closes the parked handles of id, write and read, applying its

@@ -130,6 +130,16 @@ func main() {
 			want[n] = true
 		}
 	}
+	for n := range want { // (an unknown name would run nothing and pass)
+		known := false
+		for _, t := range tests {
+			known = known || t.name == n
+		}
+		if !known {
+			fmt.Fprintf(os.Stderr, "runsctest: unknown test %q\n", n)
+			os.Exit(2)
+		}
+	}
 	failed := 0
 	for _, t := range tests {
 		if (len(want) > 0 && !want[t.name]) || (len(want) == 0 && (t.name == "erofs" || t.name == "hostfs" || t.name == "case" || t.name == "strace" || t.name == "restart" || t.name == "aptrename" || t.name == "mountkeep" || t.name == "devnull" || t.name == "ovlsub" || t.name == "ovlopaque" || t.name == "lifecycle" || t.name == "bench" || t.name == "noop" || t.name == "mounts" || t.name == "untar-trace" || t.name == "untar" || t.name == "forkexec" || t.name == "sockfs" || t.name == "fsstress" || t.name == "cfr" || t.name == "debian" || t.name == "gogc" || t.name == "siglat")) {

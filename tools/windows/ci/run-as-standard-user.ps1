@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
   Runs a program as a freshly created standard (non-admin) local user on a
@@ -14,6 +15,11 @@
   finished program here: the standard user cannot see the runner's Go cache
   or toolchain.
 
+  The program gets the user's own environment (its profile, LOCALAPPDATA,
+  USERNAME). -Environment adds variables through a pwsh that sets them and
+  starts the program: setting ProcessStartInfo.Environment would hand the
+  runner's (admin) environment to the user's process.
+
 .EXAMPLE
   go test -c -o C:\ci\bin\net.test.exe ./pkg/tcpip/winnat
   pwsh tools/windows/ci/run-as-standard-user.ps1 -GrantPath C:\ci\bin `
@@ -25,7 +31,7 @@
 .PARAMETER WorkingDirectory  Defaults to the program's folder.
 .PARAMETER GrantPath    Folders the user may read and execute.
 .PARAMETER WritablePath Folders the user may also write to.
-.PARAMETER Environment  Extra environment variables for the program.
+.PARAMETER Environment  Extra environment variables for the program (set by a pwsh in between).
 .PARAMETER TimeoutSeconds  The program is killed after this long (exit 124).
 .PARAMETER UserName     Name of the temporary user.
 #>
@@ -77,11 +83,25 @@ try {
   foreach ($p in $WritablePath) { Grant $p 'M' }
   Grant $WorkingDirectory 'RX'
 
+  $exe, $argv = $Program, $Arguments
+  if ($Environment.Count) {
+    # A pwsh script sets the variables and starts the program (its exit code is pwsh's). It goes in a file, not
+    # -EncodedCommand: CreateProcessWithLogonW refuses a command line over 1024 characters.
+    $q = { param($v) "'" + ([string]$v -replace "'", "''") + "'" }
+    $script = (@($Environment.Keys | ForEach-Object { "Set-Item -LiteralPath (`"Env:`" + $(& $q $_)) -Value $(& $q $Environment[$_])" }) +
+      "& $(& $q $Program) $(@($Arguments | ForEach-Object { & $q $_ }) -join ' ')" + 'exit $LASTEXITCODE') -join "`n"
+    $wrapDir = Join-Path $env:SystemDrive "run-as-$UserName-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $wrapDir | Out-Null
+    $wrap = Join-Path $wrapDir 'env.ps1'
+    Set-Content -LiteralPath $wrap -Value $script -Encoding utf8
+    Grant $wrapDir 'RX'
+    $exe = (Get-Process -Id $PID).Path
+    $argv = @('-NoProfile', '-NonInteractive', '-File', $wrap)
+  }
   $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = $Program
-  $psi.Arguments = ($Arguments | ForEach-Object {
-      if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
-    }) -join ' '
+  $psi.FileName = $exe
+  # ArgumentList quotes each argument for the program's command line (backslashes before quotes and at the end included).
+  foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
   $psi.WorkingDirectory = $WorkingDirectory
   $psi.UseShellExecute = $false
   $psi.RedirectStandardOutput = $true
@@ -89,10 +109,11 @@ try {
   $psi.UserName = $UserName
   $psi.Domain = $env:COMPUTERNAME
   $psi.Password = $secure
+  # Leave $psi.Environment alone: reading it copies this (admin) process's environment into the user's process.
   $psi.LoadUserProfile = $true
-  foreach ($k in $Environment.Keys) { $psi.Environment[$k] = [string]$Environment[$k] }
 
-  Write-Host "run-as-standard-user: $UserName runs $Program $($psi.Arguments)"
+  $envNote = if ($Environment.Count) { " with $(@($Environment.Keys | ForEach-Object { "$_=$($Environment[$_])" }) -join ' ')" } else { '' }
+  Write-Host "run-as-standard-user: $UserName runs $Program $($Arguments -join ' ')$envNote"
   $proc = New-Object System.Diagnostics.Process
   $proc.StartInfo = $psi
   # Relay output as it arrives (queued: event handlers run on other threads).
@@ -125,5 +146,6 @@ try {
 finally {
   # The user's profile folder is left to the runner; it is thrown away anyway.
   Remove-LocalUser -Name $UserName -ErrorAction SilentlyContinue
+  if ($wrapDir) { Remove-Item -Recurse -Force -LiteralPath $wrapDir -ErrorAction SilentlyContinue }
 }
 exit $exit
