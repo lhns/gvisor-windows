@@ -67,9 +67,11 @@ var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 // bytes, sections and state); past it, it starts over. textLightBytes bounds the
 // bytes of the entries seen once (an exec of a PIE or of a dynamic binary lands at
 // a random address and is seen once only); the oldest go first.
-const (
-	textCacheBytes = 128 << 20
-	textLightBytes = 32 << 20
+// WINSTUB_TEXTCACHE_MB and WINSTUB_TEXTLIGHT_MB change them (measurements,
+// docs/results/3g-patch-cache.md).
+var (
+	textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 128) << 20
+	textLightBytes = envInt("WINSTUB_TEXTLIGHT_MB", 32) << 20
 )
 
 type textCache struct {

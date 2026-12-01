@@ -13,10 +13,11 @@
 # -Idle N: wait N s after the pull before the runs (does the first-run cost follow the time since the pull?);
 # -ProfFirst 1: the first engine runs with GVISOR_PROFSTATS=1, so its memdumps give each run's counters
 # (docs/results/3d-stage2-verdict.md).
+# -TextCacheMB, -TextLightMB: the bounds of the patched-text cache (docs/results/3g-patch-cache.md).
 # Lines "SPEED <label> <name> <v>..." go to -Out\speed-<label>.txt; "AT <label> <what> <utc time>" mark each step.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][string]$Out, [string]$Label = '', [int]$Runs = 7, [int]$Sets = 5, [int]$Warm = 20, [int]$ProfRuns = 7,
-  [int]$Idle = 0, [int]$ProfFirst = 0)
+  [int]$Idle = 0, [int]$ProfFirst = 0, [int]$TextCacheMB = 0, [int]$TextLightMB = 0)
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
@@ -27,6 +28,8 @@ $img = 'docker.io/library/postgres:16'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
 if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
+if ($TextCacheMB) { $env:WINSTUB_TEXTCACHE_MB = "$TextCacheMB" }
+if ($TextLightMB) { $env:WINSTUB_TEXTLIGHT_MB = "$TextLightMB" }
 function At($what) { "AT $Label $what $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Tee-Object -Append "$Out\speed-$Label.txt" }
 function Engine($action) { & "$repo\tools\windows\podman\start-engine.ps1" -Action $action -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet }
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }

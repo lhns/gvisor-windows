@@ -613,7 +613,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 				textBufs.Put(buf)
 				as.p.texts.hits.Add(1)
 				if profkeys.On {
-					profkeys.Count("winstub text: cached patch", qpc()-t0)
+					profkeys.Count("winstub text: cached patch"+sizeClass(lo, hi), qpc()-t0)
 				}
 				if traceOn {
 					Trace("text %#x-%#x: cached patch %.3fms (err %v)", lo, hi, float64(qpc()-t0)/1e6, err)
@@ -640,7 +640,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 					as.p.texts.hits.Add(1)
 					as.p.texts.relocs.Add(1)
 					if profkeys.On {
-						profkeys.Count("winstub text: relocated patch", qpc()-t0)
+						profkeys.Count("winstub text: relocated patch"+sizeClass(lo, hi), qpc()-t0)
 					}
 					if traceOn {
 						Trace("text %#x-%#x: relocated patch (by %#x, %#x) %.3fms (err %v)", lo, hi, d[0], d[1], float64(qpc()-t0)/1e6, err)
@@ -679,7 +679,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 			} else if !textCacheOn || !as.histOK {
 				why = "winstub text: patched, cache off"
 			}
-			profkeys.Count(why, qpc()-t0)
+			profkeys.Count(why+sizeClass(lo, hi), qpc()-t0)
 		}
 		if traceOn {
 			Trace("text %#x-%#x: patch %.3fms (scan %.3fms) section and cache %.3fms %+v", lo, hi, float64(t2-t1)/1e6, float64(as.lastScanNS)/1e6, float64(qpc()-t2)/1e6, st)
@@ -1247,4 +1247,13 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 	as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return r.at >= lo && r.at < hi })
 	as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool { return r.w0 >= lo && r.w0 < hi })
 	return n != len(as.restartAt)+len(as.ud2Sites)+len(as.fsUD2)+len(as.fsSplit)+len(as.tails)+len(as.heads)+len(as.textData)
+}
+
+// sizeClass names the size class of a text piece in the counters: relocation
+// applies from relocMinLen up.
+func sizeClass(lo, hi uint64) string {
+	if hi-lo >= relocMinLen {
+		return ", 64 KiB and up"
+	}
+	return ", under 64 KiB"
 }
