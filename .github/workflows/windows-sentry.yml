@@ -51,6 +51,10 @@ jobs:
           grep -E "^([[:space:]]*--- (FAIL|SKIP|PASS)|FAIL|ok|PASS|panic|fatal)" pgalloc.log | head -60
           echo "top-level: $(grep -cE "^--- PASS" pgalloc.log) passed, $(grep -cE "^--- FAIL" pgalloc.log) failed, $(grep -cE "^--- SKIP" pgalloc.log) skipped"
           exit $rc
+      - name: Tests of the idle heap release (runsc/boot)
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run 'TestIdleHeapLoop' ./runsc/boot/
       - name: Init of each package alone
         if: always()
         shell: bash
