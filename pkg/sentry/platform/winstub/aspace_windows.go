@@ -635,7 +635,12 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 					n, why = as.relocSnap(snap, d)
 				}
 				if n != nil {
+					t1 := qpc()
 					err := as.applySnap(n, e.histAfter, want)
+					if profkeys.On {
+						profkeys.Count("winstub reloc: relocSnap", t1-t0)
+						profkeys.Count("winstub reloc: applySnap", qpc()-t1)
+					}
 					textBufs.Put(buf)
 					as.p.texts.hits.Add(1)
 					as.p.texts.relocs.Add(1)

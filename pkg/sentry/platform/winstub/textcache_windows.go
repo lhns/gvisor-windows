@@ -312,7 +312,11 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, e *textEntr
 		if done {
 			return
 		}
+		t0 := qpc()
 		snap, size := as.snapshot()
+		if profkeys.On {
+			profkeys.Count("winstub snap: snapshot", qpc()-t0)
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if e.after != nil || e.dropped {
@@ -481,6 +485,10 @@ func (as *addressSpace) basesWith(k textKey, lo uint64) [2]uint64 {
 // as up to histAfter, at bases, the state of as and maps its text views. The caller
 // holds as.mu.
 func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uint64) error {
+	var t0 int64
+	if profkeys.On {
+		t0 = qpc()
+	}
 	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
 	as.siteCache, as.restartAt, as.ud2Sites = maps.Clone(s.siteCache), maps.Clone(s.restartAt), maps.Clone(s.ud2Sites)
 	as.tailExact, as.fsCache, as.fsVen = maps.Clone(s.tailExact), maps.Clone(s.fsCache), append([]*fsVenInfo(nil), s.fsVen...)
@@ -491,6 +499,11 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 	}
 	as.absAt, as.relAt, as.shared, as.inPlace = slices.Clone(s.absAt), slices.Clone(s.relAt), slices.Clone(s.shared), s.inPlace
 	as.holdVeneers(s.shared)
+	if profkeys.On {
+		t1 := qpc()
+		profkeys.Count("winstub snap apply: maps", t1-t0)
+		t0 = t1
+	}
 	for as.fbigView != nil && as.gcommit < s.gcommit {
 		if _, err := windows.VirtualAlloc(uintptr(as.fbigView)+uintptr(as.gcommit-stubasm.FSBig), uintptr(stubasm.FSBigChunk), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
 			as.histOK = false
@@ -505,10 +518,31 @@ func (as *addressSpace) applySnap(s *patchSnap, histAfter [32]byte, bases [2]uin
 		}
 		as.fsPut(a.addr, a.b) // (the stub area or the big area, by address)
 	}
+	if profkeys.On {
+		t1 := qpc()
+		profkeys.Count("winstub snap apply: area", t1-t0)
+		t0 = t1
+		n := 0
+		for _, a := range s.area {
+			n += len(a.b)
+		}
+		profkeys.Count("winstub snap size: area bytes (as ns)", int64(n))
+		profkeys.Count("winstub snap size: map entries (as ns)", int64(len(s.siteCache)+len(s.restartAt)+len(s.ud2Sites)+len(s.tailExact)+len(s.fsCache)+
+			len(s.fsVen)+len(s.fsUD2)+len(s.fsSplit)+len(s.tails)+len(s.heads)+len(s.textData)+len(s.fsWhy)+len(s.edges)+len(s.absAt)+len(s.relAt)+len(s.shared)))
+		profkeys.Count("winstub snap size: texts (as ns)", int64(len(s.texts)))
+		defer func() { profkeys.Count("winstub snap apply: texts", qpc()-t0) }()
+	}
 	for _, t := range s.texts {
 		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
 			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
 			continue // the same section already (or the same relocated copy of it)
+		}
+		if profkeys.On {
+			if t.fix != nil {
+				profkeys.Count("winstub snap apply: text replaced, fixed copy (bytes as ns)", int64(t.size))
+			} else {
+				profkeys.Count("winstub snap apply: text replaced, shared (bytes as ns)", int64(t.size))
+			}
 		}
 		if err := as.replaceText(t); err != nil {
 			as.histOK = false

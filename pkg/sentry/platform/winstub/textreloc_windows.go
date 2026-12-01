@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Relocating a cached patch state (ADR 0024, docs/results/1t-pie-cache.md).
@@ -149,6 +150,10 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		shared[i].post = ra(shared[i].post)
 	}
 
+	var t0 int64
+	if profkeys.On {
+		t0 = qpc()
+	}
 	n := &patchSnap{
 		nsites: s.nsites, vcur: s.vcur, fcur: s.fcur, ftop: s.ftop, gcur: s.gcur, gcommit: s.gcommit, pins: s.pins,
 		siteCache: make(map[uint64]siteInfo, len(s.siteCache)), restartAt: make(map[uint64]uint64, len(s.restartAt)),
@@ -178,6 +183,13 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 	n.relAt = make([]relRec, len(s.relAt))
 	for i, r := range s.relAt {
 		n.relAt[i] = relRec{ra(r.at), ra(r.target)}
+	}
+
+	if profkeys.On {
+		t1 := qpc()
+		profkeys.Count("winstub reloc: maps", t1-t0)
+		t0 = t1
+		defer func() { profkeys.Count("winstub reloc: area and texts", qpc()-t0) }()
 	}
 
 	// The stub area: guest addresses first (at the old places), then the moved
