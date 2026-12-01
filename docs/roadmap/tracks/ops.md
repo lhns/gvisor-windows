@@ -19,6 +19,8 @@ flowchart TB
     ops_stage2_first_measure[/"✔ Stage 2 first speed<br/>measurement"/]
     ops_stage2_check["✔ A Stage 2 check that<br/>fails"]
     ops_stage2_verdict[/"✔ Stage 2 verdict in<br/>CI"/]
+    ops_stage2_vm_fsync[/"✔ Durable write on the<br/>dev VM"/]
+    ops_cleanup_port_code["⛔ Clean up the port's<br/>own code"]
     ops_windows_ci_standard_user ~~~ ops_portable_packaging
     ops_syscall_tests_on_windows ~~~ ops_ci_build_once
     ops_upstream_merges ~~~ ops_perf_baseline_table
@@ -28,10 +30,13 @@ flowchart TB
     ops_app_speed_table ~~~ ops_stage2_first_measure
     ops_stage2_first_measure ~~~ ops_stage2_check
     ops_stage2_check ~~~ ops_stage2_verdict
+    ops_stage2_check ~~~ ops_stage2_vm_fsync
+    ops_stage2_check ~~~ ops_cleanup_port_code
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
     ops_stage2_first_measure --> ops_stage2_check
     ops_stage2_check --> ops_stage2_verdict
+    ops_stage2_check --> ops_stage2_vm_fsync
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -48,7 +53,8 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure succ
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
-    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check unrated
+    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync unrated
+    class ops_cleanup_port_code blocked
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -77,6 +83,9 @@ flowchart TB
 | `ops-stage2-check` | A Stage 2 check that fails | tooling | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 | ops-stage2-thresholds |  |  |  | docs/results/3d-stage2-verdict.md; tools/windows/bench/stage2-check.py |
 | `ops-stage2-pg-gate-corrected` | Postgres start judged CPU-corrected | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-thresholds |  |  |  | docs/results/3d-stage2-verdict.md |
 | `ops-stage2-verdict` | Stage 2 verdict in CI | experiment | windows-ci | done | mixed | 2026-12-01 | 2026-12-01 | ops-stage2-check, ops-stage2-pg-gate-corrected, platform-java-within-10x, platform-pg-first-run-after-pull |  |  | 4.66x and 4.45x Linux runsc CPU-corrected | docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819 |
+| `ops-stage2-vm-fsync` | Durable write on the dev VM | experiment | windows-local | done | unrated | 2026-12-01 | 2026-12-01 | ops-stage2-check |  |  |  | docs/results/3d-stage2-verdict.md |
+| `ops-perf-levers-go` | Build the speed levers | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-vm-fsync |  |  |  | docs/results/3d-stage2-verdict.md |
+| `ops-cleanup-port-code` | Clean up the port's own code | tooling | windows-ci | blocked | unrated | 2026-12-01 |  | fs-fsync-flush-fix |  |  |  |  |
 
 ### Details per node
 
@@ -102,6 +111,9 @@ flowchart TB
 | `ops-stage2-check` | A Stage 2 check that fails |  |  | A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss. | The limits sit in one block at the top of tools/windows/bench/stage2-check.py, with a reference to results 2y; a missing value is a fail. The appspeed fsync is now measured as in pgstart: each pg_test_fsync run between two Windows flush sets, ratio against their mean. |  |  |  |  |
 | `ops-stage2-pg-gate-corrected` | Postgres start judged CPU-corrected |  |  | The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor. | Both figures are printed. The extra rows of the check (fdatasync, the small-program javac, the threads test program) stay. |  |  |  |  |
 | `ops-stage2-verdict` | Stage 2 verdict in CI | in CI every Stage 2 threshold is met in all three modes except postgres time-to-ready right after an image pull in the rewrite modes (4.66x and 4.45x Linux runsc CPU-corrected, limit 3x) | 4.66x and 4.45x Linux runsc CPU-corrected | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. | Steady start 2.47x to 2.85x corrected; fsync 1.01x to 1.50x a Windows flush; Java 1.0x to 2.9x raw; pgbench at least 244 % of runsc. The Windows CPU was the faster one (CPU-loop ratio 0.57x to 0.62x), so the correction raised the postgres factors. Unmeasured: the dev VM, run separately by the coordinator. |  |  |  |  |
+| `ops-stage2-vm-fsync` | Durable write on the dev VM |  |  | On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x. | Build dev-043e401f (gvisor-windows 45b330f1a), rewrite-fxsave, pg_test_fsync -s 2 on a volume, median of 5 rounds, each between two Windows flush sets (plain flush 8.6 to 12.5 ms). Host-call counters (GVISOR_PROFSTATS) for one run: FlushFileBuffers 16.1 ms per call, open by ID 0.34 ms, close 0.11 ms, write-time set 0.06 ms, WriteFile 0.12 ms. So the gap is inside the flush, likely because every write sets the write time and each flush then also commits that metadata change. |  |  |  |  |
+| `ops-perf-levers-go` | Build the speed levers |  |  | The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store. | Decided 2026-12-01 after the dev VM fsync measurement; Fable (the advisor) gives the designs. A Defender exclusion stays the owner's own A/B and is not built. |  |  |  |  |
+| `ops-cleanup-port-code` | Clean up the port's own code |  |  | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. | Plan from Fable, 2026-12-01: three reviewer areas with disjoint files (platform and mm; winhost and gofer; winrunsc, tools, tests, workflows); findings sorted by the coordinator, applied on branch cleanup with a failing CI test first for each bug fix; before the release only bugs and code changed since v0.3.0. Starts after fsync-flush is merged. |  |  |  |  |
 
 ### Folded items per node
 

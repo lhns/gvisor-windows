@@ -200,6 +200,8 @@ flowchart TB
 | Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Data in mprotected anonymous code patched | ⚠ open | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. |
 | docker run hung after start | ⚠ open | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. |
+| Keep patch results across starts | ▶ in progress | In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again. |
+| Return memory when idle | ▶ in progress | When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -208,6 +210,9 @@ flowchart TB
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Image layer saved with missing files | ⚠ open | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. |
+| Faster durable writes on host folders | ▶ in progress | A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write. |
+| Reuse host file handles | ▶ in progress | Writes, syncs and possibly reads of a host-folder file reuse one parked Windows handle instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename. |
+| Unwatched engine store | ⛔ blocked | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -220,6 +225,7 @@ flowchart TB
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Stage 2 verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
+| Clean up the port's own code | ⛔ blocked | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -239,7 +245,12 @@ flowchart TB
 ## Running
 
 <!-- BEGIN GENERATED: running -->
-_None._
+**windows-ci**
+
+- `fs-fsync-flush-fix`: Faster durable writes on host folders
+- `fs-host-handle-cache`: Reuse host file handles
+- `platform-patch-cache`: Keep patch results across starts
+- `platform-idle-memory-return`: Return memory when idle
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -267,14 +278,16 @@ Generated on 2026-12-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 5 done</summary>
+<details><summary><b>Dec 2026</b>: 7 done</summary>
 
+- `ops-perf-levers-go`: Build the speed levers (✔ done · n/a). The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store.
 - `ops-stage2-check`: A Stage 2 check that fails (✔ done · unrated). A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.
   - Interleaved in-place flush in appspeed, shared with pgstart (2026-12-01)
   - Steady postgres start row in appspeed (2026-12-01)
   - Idle and ProfFirst options of the pgstart rounds (2026-12-01)
 - `ops-stage2-pg-gate-corrected`: Postgres start judged CPU-corrected (✔ done · n/a). The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor.
 - `ops-stage2-verdict`: Stage 2 verdict in CI (✔ done · mixed). In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
+- `ops-stage2-vm-fsync`: Durable write on the dev VM (✔ done · unrated). On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x.
 - `platform-engine-hang-after-idle`: Engine stopped answering after idle (✔ fixed). The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers.
 - `platform-pg-first-run-after-pull`: Slow first runs after a pull (✔ done · successful). The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them.
 
@@ -500,11 +513,11 @@ Generated on 2026-12-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 6 nodes (6 done)
-- [platform - platform](roadmap/tracks/platform.md): 63 nodes (56 done, 1 in progress, 2 next, 3 parked, 1 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 65 nodes (56 done, 3 in progress, 2 next, 3 parked, 1 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 25 nodes (23 done, 1 in progress, 1 next)
+- [fs - files](roadmap/tracks/fs.md): 28 nodes (23 done, 3 in progress, 1 next, 1 blocked)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 20 nodes (19 done, 1 next)
+- [ops - operations](roadmap/tracks/ops.md): 23 nodes (21 done, 1 next, 1 blocked)
 <!-- END GENERATED: tracks -->

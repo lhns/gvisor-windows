@@ -3667,3 +3667,159 @@
   overview: false
   plain: 'On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine.'
   notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete.'
+- id: ops-stage2-vm-fsync
+  title: Durable write on the dev VM
+  track: ops
+  kind: experiment
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-check
+  replaced_by: []
+  lane: windows-local
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded: []
+  overview: false
+  plain: On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x.
+  notes: 'Build dev-043e401f (gvisor-windows 45b330f1a), rewrite-fxsave, pg_test_fsync -s 2 on a volume, median of 5 rounds, each between two Windows flush sets (plain flush 8.6 to 12.5 ms). Host-call counters (GVISOR_PROFSTATS) for one run: FlushFileBuffers 16.1 ms per call, open by ID 0.34 ms, close 0.11 ms, write-time set 0.06 ms, WriteFile 0.12 ms. So the gap is inside the flush, likely because every write sets the write time and each flush then also commits that metadata change.'
+- id: ops-perf-levers-go
+  title: Build the speed levers
+  track: ops
+  kind: owner-decision
+  state: done
+  outcome: n/a
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-vm-fsync
+  replaced_by: []
+  lane: owner
+  start: '2026-12-01'
+  end: '2026-12-01'
+  folded: []
+  overview: false
+  plain: 'The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store.'
+  notes: Decided 2026-12-01 after the dev VM fsync measurement; Fable (the advisor) gives the designs. A Defender exclusion stays the owner's own A/B and is not built.
+- id: fs-fsync-flush-fix
+  title: Faster durable writes on host folders
+  track: fs
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-perf-levers-go
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
+  notes: 'Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI.'
+- id: fs-host-handle-cache
+  title: Reuse host file handles
+  track: fs
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-perf-levers-go
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: Writes, syncs and possibly reads of a host-folder file reuse one parked Windows handle instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
+  notes: 'Branch fsync-flush, ADR 0032. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. Cost: for up to the idle time after a guest write, a Windows program cannot rename the parent folder.'
+- id: platform-patch-cache
+  title: Keep patch results across starts
+  track: platform
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-perf-levers-go
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: In the rewrite modes, the patched syscall sites of a program are kept on disk, checked against the original bytes when loaded, and reused after an engine restart instead of being found again.
+  notes: Branch patch-cache, ADR 0033 first. Postgres first start after a pull is 2.87x (rewrite) and 2.69x (rewrite-fxsave) Linux gVisor against 1.41x native (run 46518102819); the share that is patching is measured first.
+- id: platform-idle-memory-return
+  title: Return memory when idle
+  track: platform
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-perf-levers-go
+  - platform-windows-engine-memory
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: When the engine has been idle for a while, it gives free Go heap and unused memory-file pages back to Windows.
+  notes: Branch idle-memory. Low memory on the dev VM stopped several runs on 2026-12-01. Measured with runsc memdump before and after; pgbench and Java must not slow down.
+- id: fs-store-unwatched
+  title: Unwatched engine store
+  track: fs
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-perf-levers-go
+  - fs-host-handle-cache
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching.
+  notes: 'Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today.'
+- id: ops-cleanup-port-code
+  title: Clean up the port's own code
+  track: ops
+  kind: tooling
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-fsync-flush-fix
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication.'
+  notes: 'Plan from Fable, 2026-12-01: three reviewer areas with disjoint files (platform and mm; winhost and gofer; winrunsc, tools, tests, workflows); findings sorted by the coordinator, applied on branch cleanup with a failing CI test first for each bug fix; before the release only bugs and code changed since v0.3.0. Starts after fsync-flush is merged.'

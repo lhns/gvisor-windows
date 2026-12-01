@@ -137,3 +137,21 @@ The fifth round (`rewrite`, `Idle=120`) did not finish. After the wait, the memd
 - `tools/windows/bench/apps-table.py`: per-run flush ratios, the steady row, and a main guard so the check can import it.
 - `tools/windows/bench/stage2-check.py` and its step in `appspeed-table`; `table.md` and `check.md` upload even on FAIL.
 - `tools/windows/podman/pgstart-run.ps1` (`-Idle`, `-ProfFirst`), the `pg_modes` syntax in windows-profile, and `pgstart-table.py` rows for the extra labels.
+
+## Dev VM: durable write (2026-12-01)
+
+Verdict: on the dev VM one container fsync costs 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, above the 2x limit; the gap is inside the host flush, not in opening files.
+
+Build dev-043e401f (gvisor-windows 45b330f1a), rewrite-fxsave, `pg_test_fsync -s 2` in postgres:16 on a volume, five rounds, each between two Windows flush sets (`winflush.ps1`), ratio against their mean:
+
+| round | flush ms | fdatasync ms | fsync ms | fdatasync / flush | fsync / flush |
+|---|---|---|---|---|---|
+| 1 | 12.5 | 24.2 | 19.2 | 1.94 | 1.54 |
+| 2 | 11.3 | 25.5 | 24.0 | 2.26 | 2.12 |
+| 3 | 8.6 | 25.4 | 24.1 | 2.94 | 2.79 |
+| 4 | 9.1 | 17.8 | 16.9 | 1.97 | 1.86 |
+| 5 | 8.8 | 25.4 | 37.2 | 2.90 | 4.24 |
+
+Host-call counters (`GVISOR_PROFSTATS`, one run, deltas of two memdumps): FlushFileBuffers 1783 calls, 16.1 ms each; open by ID 6745, 0.34 ms; CloseHandle 0.11 ms; WriteFile 0.12 ms; write-time set (noteOwnWrite) 0.06 ms. The same disk from PowerShell: plain flush 7.5-18 ms, data-only flush (`NtFlushBuffersFileEx`, FLUSH_FLAGS_FILE_DATA_SYNC_ONLY) 7-8 ms. Likely cause: each write sets the write time, so each flush also commits a metadata change.
+
+The owner decided to build the data-only flush for fdatasync, no write-time set per write, and a cache of host write handles together (ADR 0032, results 3f), then the further speed levers: patch results kept across starts, idle memory returned, an unwatched engine store.
