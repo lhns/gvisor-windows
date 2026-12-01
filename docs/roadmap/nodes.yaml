@@ -3773,7 +3773,7 @@
   evidence:
   - docs/results/3h-idle-memory.md
   - docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md
-  verdict_quote: returning the free heap once the Sentry has allocated under 1 MB/s for two 5 s windows brings the engine, 30 s after seven postgres starts, from 1.01 to 0.51 GB of working set in rewrite-fxsave and from 0.63 to 0.54 GB natively
+  verdict_quote: in the same engine, release off, 1008 to 625 MB working set in rewrite-fxsave, 627 to 482 MB natively; with the release on, 511 and 544 MB
   headline: ''
   depends_on:
   - ops-perf-levers-go
@@ -3784,8 +3784,8 @@
   end: '2026-12-01'
   folded: []
   overview: false
-  plain: When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows, which halves its memory after a burst of container starts.
-  notes: Branch idle-memory, ADR 0033. The kernel-idle trigger never fired (guest timers wake it several times a second); allocation rate is the trigger. Left open, live heap of the patching caches and the memory file's committed extents.
+  plain: When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes.
+  notes: Branch idle-memory, ADR 0033 (Proposed). The kernel-idle trigger never fired (guest timers wake it several times a second), so allocation rate is the trigger. stage2-check failed on the after-pull postgres row in the rewrite modes in both appspeed runs, release on and off alike; done stands if the coordinator accepts that. Open, the first container after a release, the live heap of the patching caches and the memory file's committed extents.
 - id: fs-store-unwatched
   title: Unwatched engine store
   track: fs

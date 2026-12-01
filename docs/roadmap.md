@@ -287,7 +287,7 @@ Generated on 2026-12-01.
 - `ops-stage2-verdict`: Stage 2 verdict in CI (✔ done · mixed). In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
 - `ops-stage2-vm-fsync`: Durable write on the dev VM (✔ done · unrated). On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x.
 - `platform-engine-hang-after-idle`: Engine stopped answering after idle (✔ fixed). The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers.
-- `platform-idle-memory-return`: Return memory when idle (✔ done · successful). When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows, which halves its memory after a burst of container starts.
+- `platform-idle-memory-return`: Return memory when idle (✔ done · successful). When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes.
 - `platform-pg-first-run-after-pull`: Slow first runs after a pull (✔ done · successful). The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them.
 
 </details>

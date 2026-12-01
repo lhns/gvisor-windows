@@ -1,6 +1,6 @@
 # 3h: returning the free heap when the engine is quiet
 
-Verdict: returning the free heap once the Sentry has allocated under 1 MB/s for two 5 s windows brings the engine, 30 s after seven postgres starts, from 1.01 to 0.51 GB of working set in rewrite-fxsave and from 0.63 to 0.54 GB natively (to 0.31 to 0.33 GB from 0.44 to 0.48 GB after a small container), with no slower postgres start, fsync or app row; what remains is live heap (the patching caches) and the memory file, not free heap.
+Verdict: returning the free heap once the Sentry has allocated under 1 MB/s for two 5 s windows takes an engine 30 s after seven postgres starts to the floor a forced release reaches (in the same engine, release off, 1008 to 625 MB working set in rewrite-fxsave, 627 to 482 MB natively; with the release on, 511 and 544 MB), and after a small container to 0.31 to 0.33 GB instead of 0.44 to 0.48 GB. No pgstart, fsync or app row moved beyond run-to-run spread, but `stage2-check.py` failed in both appspeed runs (1 and 2 FAIL), all on postgres time-to-ready right after the pull in the rewrite modes, which also exceeded 3x with the release off; no measured row ran right after a release, so that case is open.
 
 Node: `platform-idle-memory-return`. Branch `idle-memory`, ADR 0033.
 
@@ -61,7 +61,8 @@ Two appspeed runs on the branch, with the release on (labels native, rewrite, re
 | javac of Check.java (s) | 1.94, 1.82 | 1.78, 1.85 | 1.16, 1.26 | 1.18, 1.17 | 1.07, 0.94 |
 | jshell -q (s) | 3.51, 3.02 | 2.94, 3.64 | 2.45, 2.32 | 2.10, 2.30 | 1.97, 1.76 |
 
-- No row moves with the release beyond the spread between the two runs, in either direction.
+- No row moves with the release beyond the spread between the two runs, in either direction. A third sample without the release: on `patch-cache` (no release code), run 46674219701 gave rewrite-fxsave 9.04 s on the after-pull row (2.78x over 3.25 s).
+- No measured row followed a release: pgstart showed 0 releases between its runs, both pgstart arms took a `memdump -free` before the fsync sets, and appspeed prints no release count. The one point after a release is mem-run's work container (idle30 to after-work: 6.4 and 8.7 s with the release, 7.1 and 15.2 s without, on different runners). The cost of the first container after a quiet period is open.
 - `stage2-check.py` gave 1 FAIL and 2 FAIL, all on postgres time-to-ready right after the pull in the rewrite modes: rewrite-fxsave 3.05x (9.92 s over 3.25 s, CPU-loop ratio 0.64x) in the first run; rewrite 3.78x and rewrite-fxsave 3.18x over a Linux runsc of 2.39 s in the second. The release-off arm of the same row was 2.26x and 3.70x. This is the row of results 3d that flips with the runner pair and with the pull's write-back, not an effect of the release: a release needs 10 s without allocation, and the first start follows the pull at once. Every other row passed in both runs.
 
 ## What is left

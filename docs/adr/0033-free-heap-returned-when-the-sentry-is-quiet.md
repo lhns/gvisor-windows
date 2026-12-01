@@ -1,6 +1,6 @@
 # 0033. The free heap is returned when the Sentry is quiet
 
-- Status: Accepted (owner, 2026-12-01: build the idle release)
+- Status: Proposed (the owner asked for an idle release on 2026-12-01; this trigger, on by default, is for the owner to accept)
 - Date: 2026-12-01
 
 ## Context
@@ -15,6 +15,6 @@
 
 ## Consequences
 - An engine returns its free heap 10 to 15 s after the last container work. After seven postgres starts the working set 30 s later was 0.51 GB instead of 1.01 GB (rewrite-fxsave), and 0.54 instead of 0.63 GB natively; after the alpine workload, 0.31 to 0.33 GB instead of 0.44 to 0.48 GB.
-- The heap that a later burst needs is faulted in again. pgstart, fsync and two appspeed runs showed no difference beyond run-to-run spread with the release off (results 3h), because a release happens only after 10 s of quiet, not between back-to-back container starts.
+- The heap that a later burst needs is faulted in again. pgstart, fsync and two appspeed runs showed no difference beyond run-to-run spread with the release off (results 3h), but none of their rows ran right after a release (back-to-back starts never give 10 s of quiet), so the cost of the first container after a quiet period is not measured.
 - Work that is busy without allocating in the Sentry (a guest CPU loop, a guest blocked on the disk) counts as quiet: such a period gets one release, and then none until the Sentry is busy again.
 - What the release cannot return is the live heap (the scan and patched-text caches, dentries: 160 to 400 MB after the pg starts) and the memory file's committed extents (200 to 260 MB for about 110 MB in use). Those are separate levers.
