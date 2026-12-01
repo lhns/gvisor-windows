@@ -421,10 +421,20 @@ func (as *addressSpace) snapshot() (*patchSnap, int) {
 			continue
 		}
 		p := v.priv
+		// A section is counted once, by the snapshot that first shares it: the
+		// later snapshots of a history hold the same sections. Counting every view
+		// of every snapshot grew with the square of the texts of a program, and
+		// the bound then emptied the cache about once per container start.
+		if !p.shared {
+			size += int(p.size)
+		}
 		p.shared = true
 		s.texts = append(s.texts, textView{lo: v.lo, hi: v.hi, off: v.off, sec: dupInto(^uintptr(0), p.h), size: p.size, id: p.id})
-		size += int(v.hi - v.lo)
 	}
+	// The maps are copies on the Go heap (an estimate per entry).
+	size += 64 * (len(s.siteCache) + len(s.restartAt) + len(s.ud2Sites) + len(s.tailExact) + len(s.fsCache) +
+		len(s.fsVen) + len(s.fsUD2) + len(s.fsSplit) + len(s.tails) + len(s.heads) + len(s.textData) + len(s.fsWhy) +
+		len(s.edges) + len(s.absAt) + len(s.relAt) + len(s.shared))
 	return s, size
 }
 
