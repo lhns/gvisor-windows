@@ -1282,20 +1282,20 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 			as.jot(mTextData, k)
 		}
 	}
-	i := 0
+	i, old := 0, as.jrOld(false)
 	as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool {
 		i++
 		if r.at >= lo && r.at < hi {
-			as.jotGone(false, i-1, r.at)
+			as.jotGone(false, i-1 >= old, r.at)
 			return true
 		}
 		return false
 	})
-	i = 0
+	i, old = 0, as.jrOld(true)
 	as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool {
 		i++
 		if r.w0 >= lo && r.w0 < hi {
-			as.jotGone(true, i-1, r.w0)
+			as.jotGone(true, i-1 >= old, r.w0)
 			return true
 		}
 		return false

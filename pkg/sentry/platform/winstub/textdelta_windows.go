@@ -84,21 +84,34 @@ func (as *addressSpace) jot(m int, k uint64) {
 	}
 }
 
-// jotGone records a record removed from relAt or shared (at index i of the list
-// before the removal began). One the patch added itself cannot be described.
-func (as *addressSpace) jotGone(shared bool, i int, k uint64) {
+// jrOld returns how many records at the start of relAt (shared: of the shared
+// veneers) are from before the patch, before a removal pass over the list.
+func (as *addressSpace) jrOld(shared bool) int {
+	j := as.jr
+	if j == nil {
+		return 0
+	}
+	if shared {
+		return j.shLen - len(j.shGone)
+	}
+	return j.relLen - len(j.relGone)
+}
+
+// jotGone records a record removed from relAt or shared; added: the patch added
+// it itself, which a delta cannot describe.
+func (as *addressSpace) jotGone(shared, added bool, k uint64) {
 	j := as.jr
 	if j == nil {
 		return
 	}
-	l, n := &j.relGone, j.relLen
-	if shared {
-		l, n = &j.shGone, j.shLen
-	}
-	if i >= n-len(*l) {
+	if added {
 		j.bad = "a record added and removed in one patch"
 	}
-	*l = append(*l, k)
+	if shared {
+		j.shGone = append(j.shGone, k)
+	} else {
+		j.relGone = append(j.relGone, k)
+	}
 }
 
 func (as *addressSpace) jotArea(lo uint64, n int) {

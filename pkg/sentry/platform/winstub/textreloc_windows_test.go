@@ -344,8 +344,8 @@ func relocBinaries(t *testing.T) [][]byte {
 }
 
 // TestTextRelocateBinaries: the texts of real programs, the first in the low region
-// (an executable) and the rest in the high one (libraries), then the last one unmapped
-// and mapped again, are mapped in two address spaces at one set of bases and then in a
+// (an executable) and the rest in the high one (libraries), two of them in halves
+// that meet (upper half first), then the last one unmapped and mapped again, are mapped in two address spaces at one set of bases and then in a
 // third at other bases, where every piece is a relocated hit. After every step its
 // state and all its text must equal a fresh patch at the new places (cache off), and
 // a hit must not write more of the stub area than the fresh patch of that step added:
@@ -360,15 +360,31 @@ func TestTextRelocateBinaries(t *testing.T) {
 		r   int
 		n   uint64
 	}
+	// The executable and the largest library are mapped as two adjacent halves,
+	// the upper one first: the lower one then decodes the seam again (reseam) and
+	// patches the upper one in place.
+	big := 1
+	for i := range texts {
+		if i > 0 && len(texts[i]) > len(texts[big]) {
+			big = i
+		}
+	}
 	var ps []piece
 	var hiOff uint64
 	for i, b := range texts {
-		p := piece{fr: h.pages(b, len(b)/pageSz), n: uint64(len(b))}
+		r, off := 0, uint64(0)
 		if i > 0 {
-			p.r, p.off = 1, hiOff
-			hiOff += (p.n + 2<<20) &^ (1<<20 - 1)
+			r, off = 1, hiOff
+			hiOff += (uint64(len(b)) + 2<<20) &^ (1<<20 - 1)
 		}
-		ps = append(ps, p)
+		if i != 0 && i != big {
+			ps = append(ps, piece{fr: h.pages(b, len(b)/pageSz), off: off, r: r, n: uint64(len(b))})
+			continue
+		}
+		mid := len(b) / 2 &^ (pageSz - 1)
+		ps = append(ps,
+			piece{fr: h.pages(b[mid:], (len(b)-mid)/pageSz), off: off + uint64(mid), r: r, n: uint64(len(b) - mid)},
+			piece{fr: h.pages(b[:mid], mid/pageSz), off: off, r: r, n: uint64(mid)})
 	}
 	const (
 		lo0, hi0 = 0x1000_0000, 0x5000_1230_0000
