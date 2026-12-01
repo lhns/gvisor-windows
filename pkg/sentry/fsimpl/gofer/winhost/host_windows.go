@@ -12,9 +12,9 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
-	"golang.org/x/sys/windows"
 )
 
 // Options configure a mount.
@@ -48,7 +48,7 @@ type FS struct {
 
 	watcher  *watcher
 	watching atomic.Bool
-	ntfs     bool // file IDs are NTFS index numbers
+	ntfs     bool  // file IDs are NTFS index numbers
 	caseErr  error // why the root could not be made case sensitive, if asked
 	dirs     dirCache
 	metas    metaCache
@@ -56,6 +56,8 @@ type FS struct {
 	recheck  map[string]bool
 
 	shadow shadowState // metadata kept across replacements and own-change marks
+
+	wcache writeCache // write handles kept open (writecache_windows.go)
 }
 
 type pin struct {
@@ -109,6 +111,7 @@ func Open(path string, opts Options) (*FS, error) {
 	fs.ntfs = isNTFS(h)
 	fs.loadIndex()
 	fs.startIndexFlusher()
+	fs.startWriteEvictor()
 	if opts.CaseSensitive {
 		// Only works on an empty directory, and needs no administrator: write
 		// attributes on a folder of the user's own is enough.
@@ -124,6 +127,7 @@ func Open(path string, opts Options) (*FS, error) {
 
 // Close releases the root handle and pins.
 func (fs *FS) Close() {
+	fs.closeWrites()
 	fs.dirs.flush()
 	fs.stopWatch()
 	fs.stopIndexFlusher()
@@ -297,6 +301,9 @@ func (fs *FS) Unpin(id ID) {
 	// file the guest wrote can take milliseconds with a filter driver)
 	if h != 0 {
 		windows.CloseHandle(h)
+		// Parked handles would keep a file that Windows deleted reachable by
+		// ID, as the pin did.
+		fs.dropWrites(id)
 	}
 }
 
@@ -384,6 +391,11 @@ func (fs *FS) attrWith(h windows.Handle, meta func(windows.Handle) *Metadata) (A
 	}
 	if isDir && a.Nlink < 2 {
 		a.Nlink = 2
+	}
+	if p := fs.pendingWrite(a.ID); p > a.Mtime {
+		// A write through a parked handle whose time is not applied yet.
+		a.Mtime = p
+		a.Ctime = max(a.Ctime, p)
 	}
 	return a, m, nil
 }
@@ -781,6 +793,11 @@ func (fs *FS) Unlink(dir ID, name string, rmdir bool) error {
 		return err
 	}
 	defer windows.CloseHandle(h)
+	if fs.hasParked() {
+		if a, _, err := fs.attrWith(h, noMeta); err == nil {
+			fs.dropWrites(a.ID)
+		}
+	}
 	return setDisposition(h)
 }
 
@@ -828,6 +845,9 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		return err
 	}
 	srcDir := src.Mode&SIFMT == SIFDIR
+	if !srcDir {
+		fs.dropWrites(src.ID)
+	}
 
 	targetFile := false
 	// Check the target for the errors rename(2) defines; Windows reports
@@ -847,6 +867,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		dstDir := ta.Mode&SIFMT == SIFDIR
 		targetFile = !dstDir
 		if targetFile && flags&RenameNoReplace == 0 {
+			fs.dropWrites(ta.ID) // (a handle by ID prevents the replace)
 			fs.pinByName(ta.ID)
 		}
 		switch {
@@ -893,6 +914,7 @@ func (fs *FS) Rename(oldDir ID, oldName string, newDir ID, newName string, flags
 		// replaced: delete it first (POSIX delete works while it is held) and
 		// rename into the free name. Not atomic.
 		log.Infof("winhost: rename %q -> %q: replacing refused (%v), deleting the target first (not atomic)", oldName, newName, err)
+		renameReplaceFallbacks.Add(1)
 		if uerr := fs.Unlink(newDir, newName, false); uerr == nil {
 			err = renameHandle(sh, full, false)
 		} else {
@@ -908,6 +930,10 @@ var dirRenameBackoff = []time.Duration{10 * time.Millisecond, 30 * time.Millisec
 
 // dirRenameRetries counts the new tries of refused directory renames (tests).
 var dirRenameRetries atomic.Uint64
+
+// renameReplaceFallbacks counts replacing renames that fell back to deleting
+// the target first (tests).
+var renameReplaceFallbacks atomic.Uint64
 
 // NT information classes of a rename (FILE_INFORMATION_CLASS).
 const (
@@ -1137,6 +1163,9 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		if s.HasMtime {
 			bi.LastWriteTime = unixNsToFt(s.Mtime)
 		}
+		if s.HasMtime {
+			fs.cancelPending(id) // (a parked handle must not apply an older write's time)
+		}
 		if err := setInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))); err != nil {
 			return err
 		}
@@ -1195,13 +1224,14 @@ func (fs *FS) Allocate(id ID, mode uint32, off, length uint64) error {
 	return nil
 }
 
-// ReadAt reads from a regular file through a short-lived handle.
+// ReadAt reads from a regular file through a parked or new handle.
 func (fs *FS) ReadAt(id ID, p []byte, off int64) (int, error) {
-	h, err := fs.openID(id, fileReadData)
+	w, err := fs.openRead(id)
 	if err != nil {
 		return 0, err
 	}
-	defer fs.closeID(id, h)
+	defer fs.closeWrite(w)
+	h := w.h
 	total := 0
 	for len(p) > 0 {
 		chunk := p
@@ -1227,13 +1257,14 @@ func (fs *FS) ReadAt(id ID, p []byte, off int64) (int, error) {
 	return total, nil
 }
 
-// WriteAt writes to a regular file through a short-lived handle.
+// WriteAt writes to a regular file through a parked or new handle
+// (writecache_windows.go).
 func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
-	h, err := fs.openID(id, fileWriteData|fs.ownNoteAccess())
+	w, err := fs.openWrite(id)
 	if err != nil {
 		return 0, err
 	}
-	defer fs.closeID(id, h)
+	defer fs.closeWrite(w)
 	total := 0
 	for len(p) > 0 {
 		chunk := p
@@ -1246,13 +1277,13 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		if profkeys.On {
 			t0 = profkeys.Now()
 		}
-		err := windows.WriteFile(h, chunk, &n, &ov)
+		err := windows.WriteFile(w.h, chunk, &n, &ov)
 		if profkeys.On {
 			hostCall("WriteFile (WriteAt)", t0)
 		}
 		if err != nil {
 			if total+int(n) > 0 {
-				fs.noteOwnWrite(id, h)
+				fs.wrote(w)
 			}
 			return total, toErrno(err)
 		}
@@ -1260,22 +1291,43 @@ func (fs *FS) WriteAt(id ID, p []byte, off int64) (int, error) {
 		p = p[n:]
 		off += int64(n)
 	}
-	fs.noteOwnWrite(id, h)
+	fs.wrote(w)
 	return total, nil
 }
 
-// Sync flushes a file to disk.
-func (fs *FS) Sync(id ID) error {
-	h, err := fs.openID(id, fileWriteData)
+// Sync flushes a file's data and metadata to disk (fsync).
+func (fs *FS) Sync(id ID) error { return fs.sync(id, false) }
+
+// SyncData flushes a file's data, and the metadata needed to read it back, to
+// disk (fdatasync).
+func (fs *FS) SyncData(id ID) error { return fs.sync(id, true) }
+
+func (fs *FS) sync(id ID, dataOnly bool) error {
+	w, err := fs.openWrite(id)
 	if err != nil {
 		// A read-only file has nothing to flush.
 		return nil
 	}
-	defer fs.closeID(id, h)
+	defer fs.closeWrite(w)
+	if dataOnly && fs.ntfs {
+		var t0 int64
+		if profkeys.On {
+			t0 = profkeys.Now()
+		}
+		if ok, err := flushDataSync(w.h); ok {
+			if profkeys.On {
+				hostCall("NtFlushBuffersFileEx data-sync (SyncData)", t0)
+			}
+			return err
+		}
+	}
+	// A pending write time is not applied here (setting it before the flush
+	// showed no gain, results 3f, and makes the flush commit metadata); the
+	// evictor applies it within writeIdle.
 	if profkeys.On {
 		defer hostCall("FlushFileBuffers (Sync)", profkeys.Now())
 	}
-	return toErrno(windows.FlushFileBuffers(h))
+	return toErrno(windows.FlushFileBuffers(w.h))
 }
 
 // Statfs describes the volume of the mount.
@@ -1324,4 +1376,3 @@ func (fs *FS) IsCaseSensitive(dir ID) (bool, error) {
 	}
 	return flags&1 != 0, nil
 }
-

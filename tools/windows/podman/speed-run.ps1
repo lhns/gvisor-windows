@@ -2,12 +2,16 @@
 # runsc.exe (erofs root) in the given fs mode and runs the workloads of tools/windows/bench/speed-inner.sh, an image
 # pull and a small apt build through it, three times each (the Linux twin is tools/windows/bench/speed-driver.sh).
 # Writes "SPEED <mode> <name> <v1> <v2> <v3>" lines to -Out\speed-<mode>.txt; a failed command counts as "fail".
-param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode, [Parameter(Mandatory)][string]$Out,
+  [string]$Label = '', [string]$Extra = '')
 $ErrorActionPreference = 'Continue'
+# -Label names the run in the output (default the mode); -Extra K=V+K=V: environment of this run (as apps-run.ps1).
+if (-not $Label) { $Label = $Mode }
+foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $runsc = "$Root\bin\runsc.exe"
 $podman = (Get-ChildItem "$Root\tools" -Recurse -Filter podman.exe | Select-Object -First 1).FullName
-$work = "$Root\std\engine-$Mode"
+$work = "$Root\std\engine-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:WINSTUB_FSMODE = if ($Mode -eq 'native') { 'native' } else { 'rewrite' }
 if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
@@ -35,6 +39,6 @@ for ($i = 1; $i -le 3; $i++) {
   Add 'build' $(if ($rc -eq 0) { '{0:N2}' -f ((Get-Date) - $t).TotalSeconds } else { 'fail' })
   & $podman --url $url rmi -f speed-build 2>&1 | Out-Null
 }
-foreach ($k in $vals.Keys) { "SPEED $Mode $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Mode.txt" }
+foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Label.txt" }
 & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci | Out-Null
 exit 0

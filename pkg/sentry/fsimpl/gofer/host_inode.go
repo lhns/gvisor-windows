@@ -97,5 +97,6 @@ type hostHandle interface {
 	ReadAt(p []byte, off int64) (int, error)
 	WriteAt(p []byte, off int64) (int, error)
 	Sync() error
+	SyncData() error
 	Allocate(mode, offset, length uint64) error
 }

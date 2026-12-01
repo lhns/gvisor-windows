@@ -18,6 +18,9 @@ public static class PgFlush {
   [StructLayout(LayoutKind.Sequential)] struct Iosb { public IntPtr Status; public IntPtr Info; }
   [DllImport("ntdll.dll")] static extern int NtFlushBuffersFileEx(IntPtr h, uint flags, IntPtr p, uint n, out Iosb io);
   public static int DataSync(Microsoft.Win32.SafeHandles.SafeFileHandle h) { Iosb io; return NtFlushBuffersFileEx(h.DangerousGetHandle(), 4, IntPtr.Zero, 0, out io); }
+  // SetFileTime, as File.SetLastWriteTimeUtc(SafeFileHandle) is missing from Windows PowerShell 5.1.
+  [DllImport("kernel32.dll")] static extern bool SetFileTime(IntPtr h, IntPtr c, IntPtr a, ref long w);
+  public static void SetMtime(Microsoft.Win32.SafeHandles.SafeFileHandle h) { long ft = DateTime.UtcNow.ToFileTimeUtc(); SetFileTime(h.DangerousGetHandle(), IntPtr.Zero, IntPtr.Zero, ref ft); }
 }
 '@
 }
@@ -29,12 +32,12 @@ function Win-Flush($How = '') {
     $sw.Restart()
     if ($oc) {  # as winhost: a handle of its own for the write and for the flush
       $w = [IO.FileStream]::new($p, 'Open', 'ReadWrite', 'ReadWrite', 1); $w.Write($buf, 0, 8192); $w.Flush()
-      if ($mt) { [IO.File]::SetLastWriteTimeUtc($w.SafeFileHandle, [DateTime]::UtcNow) }; $w.Dispose()
+      if ($mt) { [PgFlush]::SetMtime($w.SafeFileHandle) }; $w.Dispose()
       $w = [IO.FileStream]::new($p, 'Open', 'ReadWrite', 'ReadWrite', 1); $w.Flush($true); $w.Dispose()
       $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }; continue
     }
     if (-not $ap) { $fs.Position = 0 }; $fs.Write($buf, 0, 8192); $fs.Flush()
-    if ($mt) { [IO.File]::SetLastWriteTimeUtc($fs.SafeFileHandle, [DateTime]::UtcNow) }
+    if ($mt) { [PgFlush]::SetMtime($fs.SafeFileHandle) }
     if ($ds) { $r = [PgFlush]::DataSync($fs.SafeFileHandle); if ($r -ne 0) { $st = $r } } else { $fs.Flush($true) }
     $sw.Stop(); if ($n -ge 0) { $ms[$n] = $sw.Elapsed.TotalMilliseconds }
   }
