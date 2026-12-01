@@ -24,7 +24,7 @@ if ($Mode -eq 'rewrite-fxsave') { $env:WINSTUB_FPMODE = 'fxsave' }
 if ($Tripwire) { $env:WINSTUB_TRIPWIRE = $Tripwire }
 $env:RUNSC_MEM_DUMP = '1'   # memdump -stacks needs it in the sandbox's environment
 $log = "$Out\stress-$Label.txt"
-function Say($s) { "STRESS $Label $s" | Tee-Object -Append $log }
+function Say($s) { "STRESS $Label $s" | Tee-Object -Append $log | Out-Host }   # (not function output: Run-One returns a bool)
 function Engine($action) { & "$repo\tools\windows\podman\start-engine.ps1" -Action $action -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet }
 "WINSTUB_TRIPWIRE=$env:WINSTUB_TRIPWIRE mode $Mode docker $docker" | Tee-Object -Append $log
 
