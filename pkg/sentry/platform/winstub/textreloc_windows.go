@@ -134,12 +134,15 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		moves = append(moves, move{sh.va, sh.va + sh.vlen, v.va})
 		shared[i].w0, shared[i].va, shared[i].v = sh.w0+dd, v.va, v
 	}
+	// (A delta of libc moves hundreds of veneers and maps thousands of stub
+	// addresses: search the moves, which never overlap.)
+	slices.SortStableFunc(moves, func(x, y move) int { return cmpU64(x.lo, y.lo) })
 	ra := func(a uint64) uint64 {
 		if isStub(a) {
-			for _, m := range moves {
-				if a >= m.lo && a < m.hi {
-					return a - m.lo + m.to
-				}
+			i, _ := slices.BinarySearchFunc(moves, a+1, func(m move, t uint64) int { return cmpU64(m.lo, t) })
+			if i > 0 && a < moves[i-1].hi {
+				m := moves[i-1]
+				return a - m.lo + m.to
 			}
 			return a
 		}
@@ -201,9 +204,12 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 	for i, a := range s.area {
 		n.area[i] = areaPiece{a.addr, slices.Clone(a.b)}
 	}
+	// The pieces by their address before any moves (endJournal sorts them).
+	byAddr := slices.Clone(n.area)
 	field := func(at uint64, size int) []byte {
-		for _, a := range n.area {
-			if at >= a.addr && at+uint64(size) <= a.addr+uint64(len(a.b)) {
+		i, _ := slices.BinarySearchFunc(byAddr, at+1, func(p areaPiece, t uint64) int { return cmpU64(p.addr, t) })
+		if i > 0 {
+			if a := byAddr[i-1]; at+uint64(size) <= a.addr+uint64(len(a.b)) {
 				return a.b[at-a.addr : at-a.addr+uint64(size)]
 			}
 		}
@@ -220,20 +226,22 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 	}
 	// A moved veneer may land where another one of the state was (two sites with
 	// the same bytes the region's delta apart): find every piece before moving any.
+	type pieceKey struct{ addr, n uint64 }
+	pieces := map[pieceKey][]int{}
+	for j, a := range n.area {
+		k := pieceKey{a.addr, uint64(len(a.b))}
+		pieces[k] = append(pieces[k], j)
+	}
 	idx := make([]int, len(s.shared))
 	for i, sh := range s.shared {
 		idx[i] = -1
 		if d[regionOf(sh.w0)] == 0 {
 			continue
 		}
-		taken := func(j int) bool { return slices.Contains(idx[:i], j) }
-		for j, a := range n.area {
-			if a.addr == sh.va && uint64(len(a.b)) == sh.vlen && !taken(j) {
-				idx[i] = j
-				break
-			}
-		}
-		if idx[i] < 0 {
+		k := pieceKey{sh.va, sh.vlen}
+		if l := pieces[k]; len(l) > 0 {
+			idx[i], pieces[k] = l[0], l[1:]
+		} else {
 			return nil, "shared veneer outside the stub area kept"
 		}
 	}

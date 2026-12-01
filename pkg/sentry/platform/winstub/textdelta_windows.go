@@ -235,12 +235,14 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	// The stub area: the ranges written, merged, without the veneers shared veneers
 	// added (one piece each: relocation moves them), and those pieces.
 	var own []rng
+	ownVA := map[uint64]bool{}
 	for _, sh := range s.shared {
 		own = append(own, rng{sh.va, sh.va + sh.vlen})
+		ownVA[sh.va] = true
 	}
 	var old []rng // the shared veneers of the state before
 	for _, sh := range as.shared[:len(as.shared)-ns] {
-		if !slices.ContainsFunc(own, func(r rng) bool { return r.lo == sh.va }) {
+		if !ownVA[sh.va] {
 			old = append(old, rng{sh.va, sh.va + sh.vlen})
 		}
 	}
@@ -251,7 +253,11 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		return a < veneerTop && a+n > stubasm.VeneersShared && in(old, a, n)
 	}
 	for _, r := range mergeRanges(j.area) {
-		for _, x := range subtractRanges(r, own) {
+		parts := []rng{r}
+		if r.lo < veneerTop && r.hi > stubasm.VeneersShared {
+			parts = subtractRanges(r, own) // (shared veneers live in their own part of the area)
+		}
+		for _, x := range parts {
 			if inOld(x.lo, x.hi-x.lo) {
 				return nil, 0, "a shared veneer of the state before written"
 			}
@@ -261,8 +267,10 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	for _, r := range own {
 		s.area = append(s.area, areaPiece{r.lo, as.fsGet(r.lo, int(r.hi-r.lo))})
 	}
+	slices.SortStableFunc(s.area, func(x, y areaPiece) int { return cmpU64(x.addr, y.addr) })
 	inArea := func(a, n uint64) bool {
-		return slices.ContainsFunc(s.area, func(p areaPiece) bool { return a >= p.addr && a+n <= p.addr+uint64(len(p.b)) })
+		i, _ := slices.BinarySearchFunc(s.area, a+1, func(p areaPiece, t uint64) int { return cmpU64(p.addr, t) })
+		return i > 0 && a+n <= s.area[i-1].addr+uint64(len(s.area[i-1].b))
 	}
 	for _, a := range s.absAt {
 		if !inArea(a.at, 8) {
@@ -316,6 +324,15 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		}
 	}
 	return s, size, ""
+}
+
+func cmpU64(a, b uint64) int {
+	if a < b {
+		return -1
+	} else if a > b {
+		return 1
+	}
+	return 0
 }
 
 // entries counts the map entries of s, deleted ones included.
