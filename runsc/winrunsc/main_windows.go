@@ -200,6 +200,7 @@ func runCmd(args []string) int {
 	if err := l.RunInProcess(); err != nil {
 		return fatalf("starting the container: %v", err)
 	}
+	l.ReleaseHeapWhenIdle()
 	if pf != nil {
 		if err := pf.start(); err != nil {
 			return fatalf("%v", err)
