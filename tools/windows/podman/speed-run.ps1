@@ -34,9 +34,9 @@ for ($i = 1; $i -le 3; $i++) {
   if ($rc -ne 0 -or $got -ne 5) { Write-Host "workloads: exit $rc, $got of 5 results"; foreach ($n in 'forkexec_1000', 'files_create', 'files_stat', 'files_delete', 'cpu_loop') { if (@($vals[$n]).Count -lt $i) { Add $n 'fail' } } }
   & $podman --url $url rmi -f $deb 2>&1 | Out-Null
   $t = Get-Date; & $podman --url $url pull -q $deb 2>&1 | Out-Null; $rc = $LASTEXITCODE
-  Add 'pull' $(if ($rc -eq 0) { '{0:N2}' -f ((Get-Date) - $t).TotalSeconds } else { 'fail' })
+  Add 'pull' $(if ($rc -eq 0) { ((Get-Date) - $t).TotalSeconds.ToString('F2', [cultureinfo]::InvariantCulture) } else { 'fail' })
   $t = Get-Date; & $podman --url $url build -q --no-cache -t speed-build $cf 2>&1 | Select-Object -Last 3 | Write-Host; $rc = $LASTEXITCODE
-  Add 'build' $(if ($rc -eq 0) { '{0:N2}' -f ((Get-Date) - $t).TotalSeconds } else { 'fail' })
+  Add 'build' $(if ($rc -eq 0) { ((Get-Date) - $t).TotalSeconds.ToString('F2', [cultureinfo]::InvariantCulture) } else { 'fail' })
   & $podman --url $url rmi -f speed-build 2>&1 | Out-Null
 }
 foreach ($k in $vals.Keys) { "SPEED $Label $k $($vals[$k] -join ' ')" | Tee-Object -Append "$Out\speed-$Label.txt" }

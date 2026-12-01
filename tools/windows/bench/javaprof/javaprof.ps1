@@ -55,7 +55,7 @@ foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
     $wall = ((Get-Date) - $t).TotalSeconds
     $r = Select-String -Path (Join-Path $od "$tag.out") -Pattern '^RESULT \S+ (.*)$' | Select-Object -First 1
     $v = if ($r) { $r.Matches[0].Groups[1].Value } else { 'fail' }
-    "JP $mode $s $v wall=$('{0:N1}' -f $wall)" | Tee-Object -Append (Join-Path $Out 'jp-windows.txt')
+    "JP $mode $s $v wall=$($wall.ToString('F1', [cultureinfo]::InvariantCulture))" | Tee-Object -Append (Join-Path $Out 'jp-windows.txt')
     Select-String -Path (Join-Path $od "$tag.out") -Pattern '^(OUT|NOTE)' | ForEach-Object { "  $($_.Line)" }
     Remove-Item -Recurse -Force $bundle -ErrorAction SilentlyContinue
   }

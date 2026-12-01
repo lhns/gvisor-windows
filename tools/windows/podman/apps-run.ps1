@@ -36,7 +36,7 @@ foreach ($a in $apps) {
   for ($i = 1; $i -le 3; $i++) {
     $ex = $a.Extra; $fl = $a.Sc -eq 'fsync'; if ($fl) { Win-Flush }; $t = Get-Date
     $o = & $podman --url $url run --rm @ex -e "APP_SH=$b64" $a.Img sh -c 'printf %s $APP_SH | base64 -d | sh' 2>&1
-    Add "$($a.Sc)_wall" ('{0:N2}' -f ((Get-Date) - $t).TotalSeconds)
+    Add "$($a.Sc)_wall" (((Get-Date) - $t).TotalSeconds.ToString('F2', [cultureinfo]::InvariantCulture))
     foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$($a.Sc)] $l" } }
     if ($fl) { Win-Flush }
   }

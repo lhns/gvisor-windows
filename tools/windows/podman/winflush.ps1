@@ -44,6 +44,6 @@ function Win-Flush($How = '') {
   $fs.Dispose(); Remove-Item $p -Force
   if ($st -ne 0) { Write-Host ("flush {0}: NTSTATUS 0x{1:x8}" -f $How, $st); Add "${k}_status" ('0x{0:x8}' -f $st) }
   $s = $ms | Sort-Object
-  Add "${k}_ms" ('{0:N3}' -f (($ms | Measure-Object -Sum).Sum / 200))
-  Add "${k}_p50" ('{0:N3}' -f $s[99]); Add "${k}_p90" ('{0:N3}' -f $s[179]); Add "${k}_max" ('{0:N3}' -f $s[199])
+  Add "${k}_ms" (([double](($ms | Measure-Object -Sum).Sum / 200)).ToString('F3', [cultureinfo]::InvariantCulture))
+  Add "${k}_p50" (([double]$s[99]).ToString('F3', [cultureinfo]::InvariantCulture)); Add "${k}_p90" (([double]$s[179]).ToString('F3', [cultureinfo]::InvariantCulture)); Add "${k}_max" (([double]$s[199]).ToString('F3', [cultureinfo]::InvariantCulture))
 }

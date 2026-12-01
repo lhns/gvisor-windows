@@ -56,8 +56,8 @@ function OneShot([string]$work, [string]$tag, [string]$cmd) {
   [pscustomobject]@{ Wall = $wall; Patch = (Patch @($err)) }
 }
 $med = { param($xs) $s = @($xs | Sort-Object); $s[[int]($s.Count / 2)] }
-$f2 = { param($x) '{0:N2}' -f $x }
-$f0 = { param($x) '{0:N0}' -f $x }
+$f2 = { param($x) ([double]$x).ToString('F2', [cultureinfo]::InvariantCulture) }
+$f0 = { param($x) ([double]$x).ToString('F0', [cultureinfo]::InvariantCulture) }
 $Eng = @(); $V = @{ true = @(); py1 = @(); py2 = @() }
 $cmds = @{ true = '/bin/true'; py1 = 'python3 -c pass'; py2 = 'python3 -c pass; python3 -c pass' }
 for ($i = 1; $i -le 3; $i++) {
