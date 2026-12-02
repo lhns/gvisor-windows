@@ -114,11 +114,12 @@ func TestCPUJob(t *testing.T) {
 	t.Logf("assigning the process to an unrelated job, below a parent job: %v", windows.AssignProcessToJobObject(other.(*cpuJob).h, h))
 }
 
-// A process that is in a job and no other one (a stub outside any Sentry job)
-// cannot be put into an unrelated job: why a stub that joined a group is not
-// recycled.
+// A process in a job cannot be put into an unrelated job that has processes
+// (an empty one is nested below its own, so it is not a barrier): why a stub that
+// joined a group is not recycled, and why the Sentry refuses a second group
+// itself.
 func TestCPUJobUnrelated(t *testing.T) {
-	h := startHelper(t)
+	h1, h2 := startHelper(t), startHelper(t)
 	p := &Platform{}
 	a, err := p.NewCPUGroup()
 	if err != nil {
@@ -130,13 +131,16 @@ func TestCPUJobUnrelated(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	if err := windows.AssignProcessToJobObject(a.(*cpuJob).h, h); err != nil {
+	if err := windows.AssignProcessToJobObject(a.(*cpuJob).h, h1); err != nil {
 		t.Skipf("cannot put the process into a job: %v", err)
 	}
-	err = windows.AssignProcessToJobObject(b.(*cpuJob).h, h)
-	t.Logf("assigning the process to an unrelated job: %v", err)
+	if err := windows.AssignProcessToJobObject(b.(*cpuJob).h, h2); err != nil {
+		t.Skipf("cannot put the process into a job: %v", err)
+	}
+	err = windows.AssignProcessToJobObject(b.(*cpuJob).h, h1)
+	t.Logf("assigning a process to an unrelated job that has a process: %v", err)
 	if err == nil {
-		t.Error("assigning a process to an unrelated job succeeded")
+		t.Error("assigning a process to an unrelated job with processes succeeded")
 	}
 }
 
