@@ -1179,10 +1179,15 @@ const dataWindow = 128
 
 // badInsn reports whether a decoded instruction (or a byte that decodes as none)
 // is one that compiled user code practically never holds: a byte invalid in 64-bit
-// mode, port I/O, cli/sti, iret, far calls, jumps and returns, xlat, enter.
+// mode, port I/O, cli/sti, iret, far calls, jumps and returns, xlat, enter, and
+// `add %al,(%rax)` (00 00: the zero words of a table of small numbers, as in
+// ChaCha20's constants next to its "expand 32-byte k").
 // int3, hlt, ud2 and nops are padding and do not count.
-func badInsn(x ins, ok bool) bool {
+func badInsn(code []byte, x ins, ok bool) bool {
 	if !ok {
+		return true
+	}
+	if x.n == 2 && x.op == x86asm.ADD && code[x.off] == 0 && code[x.off+1] == 0 {
 		return true
 	}
 	switch x.op {
@@ -1203,7 +1208,7 @@ func badBefore(code []byte, from, to int) (bad int) {
 		if !ok && off+15 > len(code) {
 			break
 		}
-		if badInsn(x, ok) {
+		if badInsn(code, x, ok) {
 			bad++
 		}
 		off = next

@@ -123,6 +123,19 @@ func TestLooksLikeData(t *testing.T) {
 	if looksLikeData(buf, 64, len(buf), 64+5, 64+7) {
 		t.Error("the syscall at the start of the range looks like data")
 	}
+	// ChaCha20's constants in Alpine's libcrypto: zero words, then ASCII text with a
+	// byte sequence that decodes as an %fs instruction (and %dh,%fs:(%rbx)), no
+	// instruction that is invalid; the zero words alone make it data.
+	var cc []byte
+	for i := 0; i < 40; i++ {
+		cc = append(cc, 0x10, 0, 0, 0)
+	}
+	site := len(cc) + 5 // the 'd' of "expand"
+	cc = append(cc, "expand 32-byte k\x00ChaCha20 for x86_64, CRYPTOGAMS by <appro@openssl.org>\x00"...)
+	cc = append(cc, bytes.Repeat([]byte{0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}, 12)...)
+	if !looksLikeData(cc, 0, len(cc), site, site+3) {
+		t.Error("ChaCha20's constants do not look like data")
+	}
 	// Random bytes around the sites: data. (99.7% of the offsets for the first
 	// 150 KB of OpenSSL's P-256 table in the measurements with capstone; this
 	// decoder must come close.)
