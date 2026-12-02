@@ -455,7 +455,8 @@ func mountSetAttr(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.
 	usernsFD := hostarch.ByteOrder.Uint64(buf[24:])
 
 	t.Debugf("mount_setattr: set %#x clr %#x propagation %#x userns_fd %d", set, clr, propagation, usernsFD)
-	if (set|clr)&^uint64(mountSetAttrValidAttrs) != 0 || usernsFD != 0 {
+	// Clearing NOSYMFOLLOW is a no-op: no mount has it. crun does it on every remount.
+	if set&^uint64(mountSetAttrValidAttrs) != 0 || clr&^uint64(mountSetAttrValidAttrs|linux.MOUNT_ATTR_NOSYMFOLLOW) != 0 || usernsFD != 0 {
 		return 0, nil, linuxerr.EINVAL
 	}
 	// The atime type is a value in a field: clearing it must clear all of it,

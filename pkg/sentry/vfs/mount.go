@@ -983,9 +983,6 @@ func (vfs *VirtualFilesystem) SetMountAttrAt(ctx context.Context, creds *auth.Cr
 	if !creds.HasCapabilityIn(linux.CAP_SYS_ADMIN, mnt.ns.Owner) {
 		return linuxerr.EPERM
 	}
-	if attr.Propagation != 0 && !inNS {
-		return linuxerr.EINVAL
-	}
 	targets := []*Mount{mnt}
 	if recursive {
 		targets = mnt.submountsLocked()
