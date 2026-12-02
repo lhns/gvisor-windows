@@ -103,14 +103,41 @@ var stubReserve = [2]psMemoryReserve{
 	{0x8000_0000, uintptr(stubasm.ReserveMax) - 0x8000_0000},
 }
 
-// createStubReserved creates the stub suspended and debugged by the calling
-// thread (as CreateProcess with DEBUG_ONLY_THIS_PROCESS does), with stubReserve
-// reserved and then released again.
+// stubProc is the created stub: handles of the process and its main thread.
+type stubProc struct {
+	Process, Thread     uintptr
+	ProcessId, ThreadId uint32
+}
+
+// createStub creates a stub process, suspended and debugged by the calling
+// thread. It is the one place stubs are created: the sandbox work (branch
+// security-boundary) puts its token, job, mitigation and child-process policy
+// here too; for the reserved path they become PS attributes (PsAttributeToken
+// 2, PsAttributeMitigationOptions 16, PsAttributeJobList 19,
+// PsAttributeChildProcessPolicy 20) passed as extra.
 //
 // Preconditions: the calling thread is locked to its OS thread and is the
 // debugger of the stub (the debug loop).
-func createStubReserved(path string) (syscall.ProcessInformation, error) {
+func (p *Platform) createStub() (stubProc, error) {
+	if reserveCreate {
+		return createStubReserved(p.stubPath, nil)
+	}
+	cl, _ := syscall.UTF16PtrFromString(`"` + p.stubPath + `"`)
+	var si syscall.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi syscall.ProcessInformation
+	const createSuspended, debugOnlyThis, noWindow = 0x4, 0x2, 0x08000000
+	if err := syscall.CreateProcess(nil, cl, nil, nil, false, createSuspended|debugOnlyThis|noWindow, nil, nil, &si, &pi); err != nil {
+		return stubProc{}, fmt.Errorf("CreateProcess: %w", err)
+	}
+	return stubProc{uintptr(pi.Process), uintptr(pi.Thread), pi.ProcessId, pi.ThreadId}, nil
+}
+
+// createStubReserved creates the stub as createStub does (as CreateProcess with
+// DEBUG_ONLY_THIS_PROCESS would), with stubReserve reserved and then released
+// again, and the attributes in extra added.
+func createStubReserved(path string, extra []psAttribute) (stubProc, error) {
+	var pi stubProc
 	if r, _, _ := pDbgUiConnectToDbg.Call(); r != 0 {
 		return pi, fmt.Errorf("DbgUiConnectToDbg: %#x", r)
 	}
@@ -138,20 +165,24 @@ func createStubReserved(path string) (syscall.ProcessInformation, error) {
 	defer pRtlDestroyProcParams.Call(params)
 	var createInfo [psCreateInfoSize / 8]uint64
 	createInfo[0] = psCreateInfoSize
-	var attrs struct {
-		total uintptr
-		a     [3]psAttribute
+	a := append([]psAttribute{
+		{attribute: psAttrImageName, size: uintptr(ntImg.length), value: uintptr(unsafe.Pointer(ntImg.buffer))},
+		{attribute: psAttrDebugObject, size: unsafe.Sizeof(dbg), value: dbg},
+		{attribute: psAttrMemoryReserve, size: unsafe.Sizeof(stubReserve), value: uintptr(unsafe.Pointer(&stubReserve[0]))},
+	}, extra...)
+	// PS_ATTRIBUTE_LIST: its total length in bytes, then the attributes.
+	attrs := make([]uintptr, 1+4*len(a))
+	attrs[0] = uintptr(len(attrs)) * unsafe.Sizeof(uintptr(0))
+	for i, x := range a {
+		copy(attrs[1+4*i:], []uintptr{x.attribute, x.size, x.value, x.retLen})
 	}
-	attrs.a[0] = psAttribute{attribute: psAttrImageName, size: uintptr(ntImg.length), value: uintptr(unsafe.Pointer(ntImg.buffer))}
-	attrs.a[1] = psAttribute{attribute: psAttrDebugObject, size: unsafe.Sizeof(dbg), value: dbg}
-	attrs.a[2] = psAttribute{attribute: psAttrMemoryReserve, size: unsafe.Sizeof(stubReserve), value: uintptr(unsafe.Pointer(&stubReserve[0]))}
-	attrs.total = unsafe.Sizeof(attrs)
 	var hp, ht uintptr
 	r, _, _ := pNtCreateUserProcess.Call(uintptr(unsafe.Pointer(&hp)), uintptr(unsafe.Pointer(&ht)), processAllAccess, threadAllAccess, 0, 0,
-		processCreateNoDebugInherit, threadCreateSuspended, params, uintptr(unsafe.Pointer(&createInfo[0])), uintptr(unsafe.Pointer(&attrs)))
+		processCreateNoDebugInherit, threadCreateSuspended, params, uintptr(unsafe.Pointer(&createInfo[0])), uintptr(unsafe.Pointer(&attrs[0])))
 	runtime.KeepAlive(img)
 	runtime.KeepAlive(cmd)
 	runtime.KeepAlive(ntImg)
+	runtime.KeepAlive(attrs)
 	if r != 0 {
 		return pi, fmt.Errorf("NtCreateUserProcess: %#x", r)
 	}
@@ -173,6 +204,5 @@ func createStubReserved(path string) (syscall.ProcessInformation, error) {
 	}
 	pid, _, _ := pGetProcessID.Call(hp)
 	tid, _, _ := pGetThreadID.Call(ht)
-	pi.Process, pi.Thread, pi.ProcessId, pi.ThreadId = syscall.Handle(hp), syscall.Handle(ht), uint32(pid), uint32(tid)
-	return pi, nil
+	return stubProc{hp, ht, uint32(pid), uint32(tid)}, nil
 }

@@ -363,20 +363,11 @@ func (as *addressSpace) mapSys(lo, size uint64, sec uintptr, secOff uint64, prot
 }
 
 func (as *addressSpace) start() error {
-	cl, _ := syscall.UTF16PtrFromString(`"` + as.p.stubPath + `"`)
-	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi syscall.ProcessInformation
-	const createSuspended, debugOnlyThis, noWindow = 0x4, 0x2, 0x08000000
-	if reserveCreate {
-		var err error
-		if pi, err = createStubReserved(as.p.stubPath); err != nil {
-			return err
-		}
-	} else if err := syscall.CreateProcess(nil, cl, nil, nil, false, createSuspended|debugOnlyThis|noWindow, nil, nil, &si, &pi); err != nil {
-		return fmt.Errorf("CreateProcess: %w", err)
+	pi, err := as.p.createStub()
+	if err != nil {
+		return err
 	}
-	as.h, as.hMain, as.wpid = uintptr(pi.Process), uintptr(pi.Thread), pi.ProcessId
+	as.h, as.hMain, as.wpid = pi.Process, pi.Thread, pi.ProcessId
 	fail := func(err error) error {
 		pTerminateProcess.Call(as.h, 1)
 		return err
@@ -411,7 +402,6 @@ func (as *addressSpace) start() error {
 		}
 		return s, ptr(b), nil
 	}
-	var err error
 	if as.areaSec, as.areaView, err = section(stubasm.AreaHi-stubasm.AreaLo, false); err != nil {
 		return fail(fmt.Errorf("stub area: %w", err))
 	}
