@@ -50,6 +50,7 @@ jobs:
           gcc -nostdlib -static -no-pie -o out/hello_asm $G/hello.S
           gcc -nostdlib -static -no-pie -o out/bench_asm $G/bench.S
           gcc -nostdlib -static -no-pie -o out/getpid_asm $G/getpid.S
+          gcc -nostdlib -static -no-pie -o out/fscall_asm $G/fscall.S
           docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all'
           (cd $G/gohello && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/hello_go .)
           (cd $G/gospin && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/gospin_go .)
@@ -100,6 +101,8 @@ jobs:
             @{n='bench_asm'; out="bench done${nl}"; code=0},
             @{n='getpid_asm'; out="bench done${nl}"; code=0},
             @{n='hello_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
+            @{n='fscall_asm'; out="fscall ok${nl}"; code=0},
+            @{n='fscall_asm_ud2'; img='fscall_asm'; fsud2=$true; out="fscall ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
@@ -149,7 +152,8 @@ jobs:
               $a = @("-code=$($c.code)", "-timeout=120s")
               if (-not $c.noout) { $a += "-check", "-out=$($c.out)" }
               if ($c.flags) { $a += $c.flags }
-              if ($c.tar) { $a += "-tar=out/rootfs.tar"; $a += $c.a } else { $a += "out/$($c.n)" }
+              if ($c.tar) { $a += "-tar=out/rootfs.tar"; $a += $c.a } elseif ($c.img) { $a += "out/$($c.img)" } else { $a += "out/$($c.n)" }
+              $env:WINSTUB_FSUD2 = if ($c.fsud2) { '1' } else { '' } # every %fs instruction through the debugger
               $pass = 0
               for ($it = 0; $it -lt [int]$env:ITER; $it++) {
                 "===== $($c.n)" | Tee-Object -Append -FilePath guests-$leg.txt
