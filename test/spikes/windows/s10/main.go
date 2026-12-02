@@ -216,6 +216,11 @@ func main() {
 	dir, _ := os.MkdirTemp("", "s10")
 	const debugFlags = 0x4 | 0x2 | 0x08000000 // as winstub: suspended, debugged, no window
 	const bottomUp, highEntropy = 1 << 16, 1 << 20
+	if len(os.Args) > 1 {
+		os.WriteFile(filepath.Join(dir, "stub0.exe"), stubPE(0x8100, 0x23, 0x7100_0000_0000, 0x2000), 0o755)
+		ntVariants(filepath.Join(dir, "stub0.exe"))
+		return
+	}
 	for i, v := range []struct {
 		name       string
 		chars      uint16 // DllCharacteristics
