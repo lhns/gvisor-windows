@@ -269,7 +269,7 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	userUSec := cs.UserTime.Microseconds()
 	sysUSec := cs.SysTime.Microseconds()
 	nrPeriods, nrThrottled, throttledUSec := cstat.cc.throttleStats()
-	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\nnr_job_stuck %d\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec, cstat.cc.c.nrJobStuck.Load(), cstat.cc.c.jobError())
+	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\nnr_job_stuck %d\njob_error %q\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec, cstat.cc.c.nrJobStuck.Load(), cstat.cc.c.jobError())
 	return nil
 }
 
