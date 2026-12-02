@@ -120,6 +120,8 @@ jobs:
           Get-Content C:\ci\std\results\java.txt -ErrorAction SilentlyContinue
           ./tools/windows/ci/summary.ps1 -Title 'podman-windows ${{ matrix.mode }} run ${{ matrix.run }}' -Code C:\ci\std\results\steps.txt -Tail 40
           Get-ChildItem C:\ci\std\engine\logs -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          # %fs veneer high-water marks (ADR 0035 shrinks the low area): the last ones logged
+          Get-ChildItem C:\ci\std\engine\logs -ErrorAction SilentlyContinue | Select-String -Pattern 'veneers: \w+ area high-water' | Select-Object -Last 6 | ForEach-Object { "VENEERS $($_.Line)" }
       - name: Defender state (behaviour monitoring blocked the stub on the dev VM, ADR 0026)
         if: always()
         continue-on-error: true
