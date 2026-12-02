@@ -63,6 +63,48 @@ type file struct {
 	phnum uint64
 	segs  []seg
 	exec  []Range // file ranges of the executable PT_LOAD segments
+	ehdr  []byte  // the ELF header
+
+	sh      []byte // the section header table (shdrs)
+	shState int
+}
+
+// Analyze returns what Ranges and FSUnsure return for r, reading the headers once.
+func Analyze(r io.ReaderAt, size int64) (data, unsure []Range) {
+	f := &file{r: r, size: uint64(size)}
+	if !f.readHeaders() {
+		return nil, nil
+	}
+	return f.dataRanges(), f.fsUnsure()
+}
+
+// States of the section header table (file.shdrs).
+const (
+	shNone = iota + 1 // the file has none
+	shBad             // it is unusable
+	shOK
+)
+
+// shdrs returns the section header table and its state, read once.
+func (f *file) shdrs() ([]byte, int) {
+	if f.shState != 0 {
+		return f.sh, f.shState
+	}
+	le := binary.LittleEndian
+	shoff, shnum := le.Uint64(f.ehdr[40:]), uint64(le.Uint16(f.ehdr[60:]))
+	switch {
+	case shoff == 0 || shnum == 0:
+		f.shState = shNone
+	case shnum > maxShnum || le.Uint16(f.ehdr[58:]) != shentSize:
+		f.shState = shBad
+	default:
+		if f.sh = f.read(shoff, shnum*shentSize); f.sh == nil {
+			f.shState = shBad
+		} else {
+			f.shState = shOK
+		}
+	}
+	return f.sh, f.shState
 }
 
 // Ranges returns the sorted, disjoint file ranges of the executable PT_LOAD
@@ -75,6 +117,10 @@ func Ranges(r io.ReaderAt, size int64) []Range {
 	if !f.readHeaders() {
 		return nil
 	}
+	return f.dataRanges()
+}
+
+func (f *file) dataRanges() []Range {
 	data, code, ok := f.fromSections()
 	if !ok {
 		data, ok = f.fromDynamic()
@@ -117,6 +163,7 @@ func (f *file) readHeaders() bool {
 		return false
 	}
 	le := binary.LittleEndian
+	f.ehdr = h
 	f.entry = le.Uint64(h[24:])
 	f.phoff = le.Uint64(h[32:])
 	f.phnum = uint64(le.Uint16(h[56:]))
@@ -138,7 +185,7 @@ func (f *file) readHeaders() bool {
 			f.exec = append(f.exec, Range{s.off, s.off + s.filesz})
 		}
 	}
-	f.exec = merge(f.exec)
+	f.exec = clip(merge(f.exec), []Range{{0, f.size}})
 	return len(f.exec) != 0
 }
 
@@ -162,16 +209,12 @@ func (f *file) headers() []Range {
 // data and the executable sections as code; ok is false without usable section
 // headers.
 func (f *file) fromSections() (data, code []Range, ok bool) {
-	h := f.read(0, ehdrSize)
 	le := binary.LittleEndian
-	shoff, shnum := le.Uint64(h[40:]), uint64(le.Uint16(h[60:]))
-	if shoff == 0 || shnum == 0 || shnum > maxShnum || le.Uint16(h[58:]) != shentSize {
+	sh, state := f.shdrs()
+	if state != shOK || le.Uint32(sh[4:]) != shtNull {
 		return nil, nil, false
 	}
-	sh := f.read(shoff, shnum*shentSize)
-	if sh == nil || le.Uint32(sh[4:]) != shtNull {
-		return nil, nil, false
-	}
+	shnum := uint64(len(sh) / shentSize)
 	data = f.headers()
 	for i := uint64(1); i < shnum; i++ {
 		s := sh[i*shentSize:]

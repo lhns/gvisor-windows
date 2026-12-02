@@ -77,21 +77,12 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	if rel > -(1<<31)+(1<<20) && rel < (1<<31)-(1<<20) {
 		lens = []int{5, 7} // (7 if the veneer ends up out of rel32 reach after all)
 	}
-	if cl.inNoFS(x.off, x.off+x.n) {
-		// Possibly a table: not a byte of it changes. A real instruction faults
-		// and the debugger runs it (fsFault).
-		st.fsLeft++
-		if profkeys.On {
-			profkeys.Count("winstub %fs site: left, outside the file's FDEs", 0)
-		}
-		return
-	}
 	why := "start of a range"
 	switch {
 	case fsForceUD2:
 		why = "WINSTUB_FSUD2"
 	case !unsure:
-		free := func(lo, hi int) bool { return !cl.taken(lo, hi) && !cl.inNoFS(lo, hi) }
+		free := func(lo, hi int) bool { return !cl.taken(lo, hi) }
 		for _, minLen := range lens {
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, free)
 			var pins uint8

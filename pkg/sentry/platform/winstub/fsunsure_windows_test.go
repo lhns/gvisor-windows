@@ -19,6 +19,7 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -73,6 +74,9 @@ func ehELF(mod func(b []byte)) []byte {
 	le.PutUint32(b[0x508:], 1)
 	le.PutUint32(b[0x50c:], rel32(0x200-0x500))
 	le.PutUint32(b[0x510:], rel32(0x414-0x500))
+	for i := 0x2c0; i < 0x300; i++ {
+		b[i] = 0x48 // not padding: elfdata drops gaps of nothing but padding
+	}
 	names := "\x00.text\x00.eh_frame\x00.eh_frame_hdr\x00.shstrtab\x00"
 	copy(b[0x600:], names)
 	sh := func(i int, name, typ uint32, flags, off, sz uint64) {
@@ -135,75 +139,214 @@ func TestFSUnsure(t *testing.T) {
 	}
 }
 
-// TestFSUnsureSites: in the code that no FDE covers the bytes that decode as an
-// %fs instruction, or as a syscall without a mov of a number before it, stay as
-// they are (a table), and so does a real %fs instruction, which runs unpatched in
-// native mode and through the debugger when it faults in rewrite mode. The code
-// before it is patched as usual.
-func TestFSUnsureSites(t *testing.T) {
-	h := newHarness(t)
-	mm := h.newMM()
-	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+// unsurePage is a page of text for the tests of the code/data rule: covered code
+// at 0 (an %fs load into rdi, syscall 39, a jump to 0x700), a table of random bytes
+// at 0x100-0x600 in the unsure range [0x100,0x800), with an %fs load, a
+// `mov $60,%eax; syscall`, a bare syscall and a short %fs load embedded (they look
+// like data around them, see makeTable), nops, then real code in the unsure range
+// at 0x700: an %fs load into rsi, syscall 500 and a fault at 0x800000.
+type unsurePage struct {
+	page []byte
+	tab  []byte // the table
+}
+
+const (
+	unsureLo, unsureHi = 0x100, 0x800
+	tabOff, tabLen     = 0x100, 0x500
+)
+
+func newUnsurePage(t *testing.T) unsurePage {
+	t.Helper()
 	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax
+	tab := makeTable(t, tabLen, []tableEmbed{
+		{0x100, embFSLoad, 0, len(embFSLoad)},
+		{0x200, embMovSyscall, 5, 2},
+		{0x300, embSyscall, 0, 2},
+		{0x400, embFSShort, 0, len(embFSShort)},
+	})
 	page := bytes.Repeat([]byte{0xcc}, pageSz)
-	// The covered code: an %fs load into rdi, a syscall, a jump to the unsure part;
-	// at 0x80 a syscall and a fault, where the unsure part jumps back.
 	o := copy(page, fsLoad)
 	o += copy(page[o:], []byte{0x48, 0x89, 0xc7})              // mov rdi,rax
 	o += copy(page[o:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05}) // syscall 39
 	page[o] = 0xe9
-	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x140-(o+5)))
-	o = 0x80
+	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x700-(o+5)))
+	copy(page[tabOff:], tab)
+	copy(page[tabOff+tabLen:unsureHi], bytes.Repeat([]byte{0x90}, unsureHi-tabOff-tabLen))
+	o = 0x700
+	o += copy(page[o:], fsLoad)
+	o += copy(page[o:], []byte{0x48, 0x89, 0xc6})                               // mov rsi,rax
 	o += copy(page[o:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})                // syscall 500
 	o += copy(page[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
-	// The table: bytes that decode as %fs instructions and as a syscall.
-	o = 0x100
-	o += copy(page[o:], bytes.Repeat([]byte{0x64, 0x8b, 0x00, 0x90}, 4))
-	o += copy(page[o:], []byte{0x90, 0x90, 0x90, 0x7d, 0x1f, 0x0f, 0x05})
-	o += copy(page[o:], fsLoad)
-	copy(page[o:], []byte{0x64, 0x48, 0x8b, 0x00, 0x64, 0x8b, 0x00})
-	// The real code after it: an %fs load, back to 0x80.
-	o = 0x140
-	o += copy(page[o:], fsLoad)
-	o += copy(page[o:], []byte{0x48, 0x89, 0xc6}) // mov rsi,rax
-	page[o] = 0xe9
-	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x80-(o+5)))
-	orig := append([]byte(nil), page...)
-	fr := h.pages(page, 1)
-	unsure := []hostarch.AddrRange{{Start: textBase + 0x100, End: textBase + 0x200}}
-	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, nil, unsure); err != nil {
-		t.Fatalf("MapFileText: %v", err)
-	}
-	b, ok := mm.as.(*addressSpace).readStub(textBase, pageSz)
-	if !ok {
-		t.Fatal("cannot read the text")
-	}
-	if !bytes.Equal(b[0x100:0x200], orig[0x100:0x200]) {
-		t.Errorf("the unsure range changed:\n% x\nwant\n% x", b[0x100:0x200], orig[0x100:0x200])
-	}
-	if bytes.Equal(b[0x80:0x87], orig[0x80:0x87]) {
-		t.Errorf("the syscall in the covered code is not patched: % x", b[0x80:0x87])
-	}
-	if h.p.fsRewrite && bytes.Equal(b[:len(fsLoad)], orig[:len(fsLoad)]) {
-		t.Errorf("the %%fs load in the covered code is not patched: % x", b[:len(fsLoad)])
-	}
+	return unsurePage{page, tab}
+}
+
+// run executes the page from its start: the syscalls 39 and 500 and the fault, with
+// the %fs loads of the covered and of the unsure code returning the TLS value.
+func (u unsurePage) run(h *harness, mm *testMM) {
+	h.t.Helper()
 	c := h.p.NewContext(pkgcontext.Background())
 	defer c.Release()
 	ac := newAC(textBase, 0)
 	ac.StateData().Regs.Fs_base = tlsBase
 	for _, want := range []uint64{39, 500} {
 		if nr := h.syscall(c, mm, ac); nr != want {
-			t.Fatalf("syscall %d, want %d", nr, want)
+			h.t.Fatalf("syscall %d, want %d", nr, want)
 		}
 	}
 	if got := ac.StateData().Regs.Rdi; got != 0x1111 {
-		t.Fatalf("%%fs:0x28 in the covered code = %#x, want 0x1111", got)
+		h.t.Fatalf("%%fs:0x28 in the covered code = %#x, want 0x1111", got)
 	}
 	if got := ac.StateData().Regs.Rsi; got != 0x1111 {
-		t.Fatalf("%%fs:0x28 in the unsure range = %#x, want 0x1111", got)
+		h.t.Fatalf("%%fs:0x28 in the unsure range = %#x, want 0x1111", got)
 	}
 	res := h.sw(c, mm, ac)
 	if res.err != platform.ErrContextSignal || res.si.Addr() != 0x800000 {
-		t.Fatalf("got %v (si %+v), want the fault at 0x800000", res.err, res.si)
+		h.t.Fatalf("got %v (si %+v), want the fault at 0x800000", res.err, res.si)
 	}
+}
+
+// mapUnsure maps the page with its unsure range, or without, and returns the text.
+func (u unsurePage) mapUnsure(h *harness, mm *testMM, with bool) []byte {
+	h.t.Helper()
+	var unsure []hostarch.AddrRange
+	if with {
+		unsure = []hostarch.AddrRange{{Start: textBase + unsureLo, End: textBase + unsureHi}}
+	}
+	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(u.page, 1), rx, false, nil, unsure); err != nil {
+		h.t.Fatalf("MapFileText: %v", err)
+	}
+	b, ok := mm.as.(*addressSpace).readStub(textBase, pageSz)
+	if !ok {
+		h.t.Fatal("cannot read the text")
+	}
+	return b
+}
+
+// TestFSUnsureSites: in the code that no FDE covers, a table of random bytes with
+// bytes that decode as syscall and %fs instructions stays as it is in every mode,
+// while the real syscall and %fs instruction next to it (no bad bytes around them)
+// are patched and run, as is the covered code.
+func TestFSUnsureSites(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	u := newUnsurePage(t)
+	b := u.mapUnsure(h, mm, true)
+	if !bytes.Equal(b[tabOff:tabOff+tabLen], u.tab) {
+		t.Errorf("the table changed:\n% x\nwant\n% x", b[tabOff:tabOff+tabLen], u.tab)
+	}
+	if bytes.Equal(b[0x1c:0x23], u.page[0x1c:0x23]) {
+		t.Errorf("the syscall in the covered code is not patched: % x", b[0x1c:0x23])
+	}
+	if bytes.Equal(b[0x70c:0x713], u.page[0x70c:0x713]) {
+		t.Errorf("the syscall in the unsure range's code is not patched: % x", b[0x70c:0x713])
+	}
+	if h.p.fsRewrite && (bytes.Equal(b[:9], u.page[:9]) || bytes.Equal(b[0x700:0x709], u.page[0x700:0x709])) {
+		t.Errorf("an %%fs load in code is not patched: % x ... % x", b[:9], b[0x700:0x709])
+	}
+	u.run(h, mm)
+}
+
+// TestFSUnsureCache: the same bytes mapped with and without the unsure range are
+// patched differently, and each result comes back from the text cache.
+func TestFSUnsureCache(t *testing.T) {
+	h := newHarness(t)
+	u := newUnsurePage(t)
+	for i, with := range []bool{true, false, true, false, true} {
+		b := u.mapUnsure(h, h.newMM(), with)
+		same := bytes.Equal(b[tabOff:tabOff+tabLen], u.tab)
+		if same != with {
+			t.Fatalf("mapping %d (unsure range %v): the table is unchanged: %v", i, with, same)
+		}
+	}
+}
+
+// TestFSUnsureSeams: a table across three pages mapped one page at a time, the
+// highest first (reseam and fixHead repatch the seams, with the unsure range of
+// each piece) stays as it is. The embedded sites are away from the seams: a site
+// within 128 bytes of the end of its piece has no look at what is beyond it and
+// counts as code.
+func TestFSUnsureSeams(t *testing.T) {
+	const size = 0x2e00 // the table: [0x100,0x2f00)
+	tab := makeTable(t, size, []tableEmbed{
+		{0x400, embMovSyscall, 5, 2},
+		{0x1700, embFSLoad, 0, len(embFSLoad)},
+		{0x2400, embSyscall, 0, 2},
+	})
+	text := make([]byte, 3*pageSz)
+	copy(text, []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05}) // real code: syscall 39
+	copy(text[0x100:], tab)
+	text[0x2f00] = 0xc3
+	h := newHarness(t)
+	check := func(mm *testMM, lo int, what string) {
+		t.Helper()
+		b, ok := mm.as.(*addressSpace).readStub(textBase+uint64(lo), 3*pageSz-lo)
+		if !ok {
+			t.Fatalf("%s: cannot read the text", what)
+		}
+		from := max(0x100, lo)
+		if !bytes.Equal(b[from-lo:0x2f00-lo], text[from:0x2f00]) {
+			t.Fatalf("%s: the table changed", what)
+		}
+	}
+	for i := 0; i < 2; i++ { // (the second space takes the patches from the cache)
+		mm := h.newMM()
+		for p := 2; p >= 0; p-- {
+			lo, hi := max(0x100, p*pageSz), min(0x2f00, (p+1)*pageSz)
+			unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
+			if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure); err != nil {
+				t.Fatalf("MapFileText(page %d): %v", p, err)
+			}
+			check(mm, p*pageSz, fmt.Sprintf("space %d after mapping page %d", i, p))
+		}
+		b, _ := mm.as.(*addressSpace).readStub(textBase, 7)
+		if bytes.Equal(b, text[:7]) {
+			t.Errorf("space %d: the syscall of the real code at 0 is not patched", i)
+		}
+	}
+}
+
+// TestFSUnsureFault: an %fs instruction in a table-like range runs through the
+// debugger in rewrite mode (the base is zero there), also after the piece lost its
+// first page (the range is looked up by the piece's new start).
+func TestFSUnsureFault(t *testing.T) {
+	const size = 0x700 // the table: [0x1100,0x1800) of two pages
+	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}
+	// After the load: mov rdi,rax and a jump to code outside the range.
+	emb := append(append([]byte(nil), fsLoad...), 0x48, 0x89, 0xc7, 0xe9)
+	end := pageSz + 0x100 + 0x300 + len(emb) + 4
+	emb = binary.LittleEndian.AppendUint32(emb, uint32(pageSz+0x1c00-end))
+	tab := makeTable(t, size, []tableEmbed{{0x300, emb, 0, len(fsLoad)}})
+	h := newHarness(t)
+	text := make([]byte, 2*pageSz)
+	copy(text[pageSz+0x100:], tab)
+	o := pageSz + 0x1c00 // syscall 39, a fault
+	o += copy(text[o:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05})
+	copy(text[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
+	fr := h.pages(text, 2)
+	mm := h.newMM()
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	unsure := []hostarch.AddrRange{{Start: textBase + pageSz + 0x100, End: textBase + pageSz + 0x800}}
+	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, nil, unsure); err != nil {
+		t.Fatalf("MapFileText: %v", err)
+	}
+	run := func(what string) {
+		t.Helper()
+		c := h.p.NewContext(pkgcontext.Background())
+		defer c.Release()
+		ac := newAC(textBase+pageSz+0x100+0x300, 0)
+		ac.StateData().Regs.Fs_base = tlsBase
+		if nr := h.syscall(c, mm, ac); nr != 39 {
+			t.Fatalf("%s: syscall %d, want 39", what, nr)
+		}
+		if got := ac.StateData().Regs.Rdi; got != 0x1111 {
+			t.Fatalf("%s: %%fs:0x28 = %#x, want 0x1111", what, got)
+		}
+		if res := h.sw(c, mm, ac); res.err != platform.ErrContextSignal || res.si.Addr() != 0x800000 {
+			t.Fatalf("%s: got %v (si %+v), want the fault at 0x800000", what, res.err, res.si)
+		}
+	}
+	run("whole piece")
+	mm.as.Unmap(textBase, pageSz)
+	run("after the unmap of the first page")
 }

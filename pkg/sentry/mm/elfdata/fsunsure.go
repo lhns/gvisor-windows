@@ -17,35 +17,75 @@ package elfdata
 import (
 	"encoding/binary"
 	"io"
+	"math"
 	"sort"
+	"sync"
+	"sync/atomic"
+
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 const (
-	maxFDEs      = 1 << 20
-	maxCIE       = 4096
-	maxReadBytes = 64 << 20
-	chunkSize    = 64 << 10
+	maxFDEs   = 1 << 20
+	maxCIE    = 4096
+	chunkSize = 64 << 10
+
+	// maxReadBytes bounds what FSUnsure reads of one file (in whole chunks).
+	maxReadBytes = 4 << 20
+
+	// minGap is the length under which an unsure range is dropped: the gaps
+	// between functions that are alignment padding and no table.
+	minGap = 16
 
 	// DW_EH_PE encodings.
 	peUdata4        = 0x03
 	peDatarelSdata4 = 0x3b
 )
 
+// refusals counts, by reason, the files for which FSUnsure found nothing because
+// it did not understand them (every byte is then code, as before the rule).
+var refusals sync.Map // string -> *atomic.Int64
+
+// RefusalCount returns how many times FSUnsure refused a file for why.
+func RefusalCount(why string) int64 {
+	if c, ok := refusals.Load(why); ok {
+		return c.(*atomic.Int64).Load()
+	}
+	return 0
+}
+
+// no counts a refusal and returns nil.
+func no(why string) []Range {
+	c, _ := refusals.LoadOrStore(why, new(atomic.Int64))
+	c.(*atomic.Int64).Add(1)
+	if profkeys.On {
+		profkeys.Count("elfdata: FDE rule off: "+why, 0)
+	}
+	return nil
+}
+
 // FSUnsure returns the sorted, disjoint file ranges of the executable code of the
 // ELF file r (of size bytes) that no FDE of its .eh_frame covers, or nil. A
 // compiler puts constant tables (OpenSSL's P-256 and ChaCha20 ones) in .text
-// where no function's unwind information reaches, and bytes there that happen to
-// decode as %fs instructions must not be rewritten (gvisor-windows, rewrite
-// mode). The FDEs are found through PT_GNU_EH_FRAME's binary search table.
+// where no function's unwind information reaches; the platform patches the
+// bytes there that decode as syscall or %fs instructions only when the bytes
+// around them look like code (gvisor-windows). The FDEs are found through
+// PT_GNU_EH_FRAME's binary search table. Gaps under 16 bytes and gaps of padding
+// only are left out.
 //
 // Everything that is not understood returns nil (the platform then treats every
-// byte as code, as before): no PT_GNU_EH_FRAME, an unusual encoding, a Go binary
-// (no FDEs, its %fs sites must all be patched), FDEs over less than half the code.
+// byte as code, as before) and is counted (RefusalCount): no PT_GNU_EH_FRAME, an
+// unusual encoding, a Go binary (no FDEs, its %fs sites must all be patched),
+// FDEs over less than half the code, more than 4 MiB to read.
 func FSUnsure(r io.ReaderAt, size int64) []Range {
 	f := &file{r: r, size: uint64(size)}
 	if !f.readHeaders() {
 		return nil
 	}
+	return f.fsUnsure()
+}
+
+func (f *file) fsUnsure() []Range {
 	var hdr *seg
 	for i := range f.segs {
 		if f.segs[i].typ == ptEHFrame {
@@ -53,16 +93,20 @@ func FSUnsure(r io.ReaderAt, size int64) []Range {
 			break
 		}
 	}
-	if hdr == nil || hdr.filesz < 12 || f.goSections() {
-		return nil
+	if hdr == nil || hdr.filesz < 12 {
+		return no("no eh_frame_hdr")
+	}
+	if f.goSections() {
+		return no("go binary")
 	}
 	code := f.exec
 	if _, c, ok := f.fromSections(); ok {
 		code = merge(c)
 	}
-	cov := f.fdeRanges(hdr)
+	c := &chunks{f: f, m: map[uint64][]byte{}}
+	cov, why := f.fdeRanges(hdr, c)
 	if cov == nil {
-		return nil
+		return no(why)
 	}
 	var total, covered uint64
 	for _, c := range code {
@@ -72,25 +116,28 @@ func FSUnsure(r io.ReaderAt, size int64) []Range {
 		covered += c.End - c.Start
 	}
 	if covered*2 < total {
-		return nil
+		return no("coverage under half")
 	}
-	return subtract(code, cov)
+	out, ok := c.dropPadding(subtract(code, cov))
+	if !ok {
+		return no("read cap")
+	}
+	return out
 }
 
 // goSections reports whether the file has Go's sections; also true when the
 // section names cannot be read.
 func (f *file) goSections() bool {
-	h := f.read(0, ehdrSize)
-	le := binary.LittleEndian
-	shoff, shnum, strndx := le.Uint64(h[40:]), uint64(le.Uint16(h[60:])), uint64(le.Uint16(h[62:]))
-	if shoff == 0 || shnum == 0 {
+	sh, state := f.shdrs()
+	switch state {
+	case shNone:
 		return false
-	}
-	if shnum > maxShnum || le.Uint16(h[58:]) != shentSize || strndx >= shnum {
+	case shBad:
 		return true
 	}
-	sh := f.read(shoff, shnum*shentSize)
-	if sh == nil {
+	le := binary.LittleEndian
+	shnum, strndx := uint64(len(sh)/shentSize), uint64(le.Uint16(f.ehdr[62:]))
+	if strndx >= shnum {
 		return true
 	}
 	s := sh[strndx*shentSize:]
@@ -122,69 +169,78 @@ func (f *file) goSections() bool {
 }
 
 // fdeRanges returns the merged file ranges of the code that the FDEs listed in the
-// .eh_frame_hdr segment hdr cover, nil when anything is unusual.
-func (f *file) fdeRanges(hdr *seg) []Range {
+// .eh_frame_hdr segment hdr cover; nil and the reason when anything is unusual.
+func (f *file) fdeRanges(hdr *seg, c *chunks) ([]Range, string) {
 	le := binary.LittleEndian
 	h := f.read(hdr.off, 4)
-	if h == nil || h[0] != 1 || h[2] != peUdata4 || h[3] != peDatarelSdata4 {
-		return nil
+	if h == nil || h[0] != 1 {
+		return nil, "eh_frame_hdr version"
+	}
+	if h[2] != peUdata4 || h[3] != peDatarelSdata4 {
+		return nil, "eh_frame_hdr encoding"
 	}
 	// The .eh_frame pointer is not used: only its size matters.
 	ptrLen := encSize(h[1] & 0x0f)
 	if h[1] == 0xff || ptrLen != 4 && ptrLen != 8 {
-		return nil
+		return nil, "eh_frame_hdr pointer encoding"
 	}
 	if hdr.filesz < 8+ptrLen {
-		return nil
+		return nil, "eh_frame_hdr truncated"
 	}
 	cb := f.read(hdr.off+4+ptrLen, 4)
 	if cb == nil {
-		return nil
+		return nil, "eh_frame_hdr truncated"
 	}
 	count := uint64(le.Uint32(cb))
-	if count == 0 || count > maxFDEs || hdr.filesz < 8+ptrLen+count*8 {
-		return nil
+	if count == 0 {
+		return nil, "no FDE"
 	}
-	table := f.read(hdr.off+8+ptrLen, count*8)
+	// (the table must lie in the segment and in the file)
+	if count > maxFDEs || hdr.filesz < 8+ptrLen+count*8 || hdr.off+8+ptrLen+count*8 > f.size {
+		return nil, "FDE table too large or truncated"
+	}
+	table := c.get(hdr.off+8+ptrLen, count*8)
 	if table == nil {
-		return nil
+		return nil, "read cap"
 	}
-	c := &chunks{f: f, m: map[uint64][]byte{}}
 	cies := map[uint64]byte{}
 	var cov []Range
 	for i := uint64(0); i < count; i++ {
 		begin := int64(hdr.vaddr) + int64(int32(le.Uint32(table[i*8:])))
 		fdeVA := int64(hdr.vaddr) + int64(int32(le.Uint32(table[i*8+4:])))
 		if begin < 0 || fdeVA < 0 {
-			return nil
+			return nil, "FDE address"
 		}
 		fdeOff, ok := f.offsetOf(uint64(fdeVA))
 		if !ok {
-			return nil
+			return nil, "FDE outside the segments"
 		}
 		b := c.get(fdeOff, 8)
 		if b == nil {
-			return nil
+			return nil, "read cap"
 		}
 		length, ciePtr := uint64(le.Uint32(b)), uint64(le.Uint32(b[4:]))
-		if length == 0xffffffff || ciePtr == 0 || ciePtr > fdeOff+4 {
-			return nil
+		if length == 0xffffffff {
+			return nil, "64-bit FDE"
+		}
+		if ciePtr == 0 || ciePtr > fdeOff+4 {
+			return nil, "CIE pointer"
 		}
 		cieOff := fdeOff + 4 - ciePtr
 		enc, seen := cies[cieOff]
 		if !seen {
 			if enc, ok = c.cie(cieOff); !ok {
-				return nil
+				return nil, "CIE"
 			}
 			cies[cieOff] = enc
 		}
 		sz := encSize(enc & 0x0f)
 		if enc&0x80 != 0 || enc&0x70 != 0 && enc&0x70 != 0x10 || sz != 4 && sz != 8 || length < 4+2*sz {
-			return nil
+			return nil, "FDE pointer encoding"
 		}
 		v := c.get(fdeOff+8, 2*sz)
 		if v == nil {
-			return nil
+			return nil, "read cap"
 		}
 		var pc, n int64
 		if sz == 4 {
@@ -198,22 +254,26 @@ func (f *file) fdeRanges(hdr *seg) []Range {
 		if enc&0x70 == 0x10 {
 			pc += fdeVA + 8
 		}
-		if pc != begin || n < 0 || n > 1<<32 {
-			return nil
+		if pc != begin || n < 0 || n > 1<<32 || begin > math.MaxInt64-n {
+			return nil, "FDE does not match the table"
 		}
 		if n == 0 {
 			continue
 		}
 		o, ok := f.offsetOf(uint64(begin))
 		if !ok {
-			return nil
+			return nil, "FDE code outside the segments"
 		}
 		if e, ok := f.offsetOf(uint64(begin + n - 1)); !ok || e != o+uint64(n-1) {
-			return nil
+			return nil, "FDE code outside the segments"
 		}
 		cov = append(cov, Range{o, o + uint64(n)})
 	}
-	return merge(cov)
+	cov = merge(cov)
+	if cov == nil {
+		return nil, "no FDE"
+	}
+	return cov, ""
 }
 
 // encSize is the size of a DW_EH_PE value format, 0 if it has none that is fixed.
@@ -229,7 +289,8 @@ func encSize(format byte) uint64 {
 	return 0
 }
 
-// chunks reads the file in blocks, for the many small reads of the FDEs.
+// chunks reads the file in blocks, for the many small reads of the FDEs, up to
+// maxReadBytes.
 type chunks struct {
 	f     *file
 	m     map[uint64][]byte
@@ -261,6 +322,43 @@ func (c *chunks) get(off, n uint64) []byte {
 		o = e
 	}
 	return out
+}
+
+// padding is the set of bytes that make up alignment padding: zeros, nops (0x90 and
+// the multi-byte forms 66 0f 1f /0, 66 2e 0f 1f ..., with their prefixes and
+// operands) and int3.
+var padding = func() (p [256]bool) {
+	for _, b := range []byte{0x00, 0x90, 0xcc, 0x66, 0x0f, 0x1f, 0x2e, 0x40, 0x44, 0x80, 0x84} {
+		p[b] = true
+	}
+	return
+}()
+
+// dropPadding returns the ranges rs without those under minGap bytes and those
+// that are padding only. ok is false when the reads exceed the cap.
+func (c *chunks) dropPadding(rs []Range) (out []Range, ok bool) {
+	for _, r := range rs {
+		if r.End-r.Start < minGap {
+			continue
+		}
+		pad := true
+		for o := r.Start; pad && o < r.End; o += 64 {
+			b := c.get(o, min(64, r.End-o))
+			if b == nil {
+				return nil, false
+			}
+			for _, x := range b {
+				if !padding[x] {
+					pad = false
+					break
+				}
+			}
+		}
+		if !pad {
+			out = append(out, r)
+		}
+	}
+	return out, true
 }
 
 // cie parses the CIE at off and returns the FDE pointer encoding of its 'R'

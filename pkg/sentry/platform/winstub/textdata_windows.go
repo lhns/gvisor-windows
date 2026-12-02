@@ -36,11 +36,12 @@ import (
 // (reseam, fixHead).
 //
 // A piece also has "unsure" ranges: code that no FDE of the file covers, where a
-// constant table may sit (OpenSSL's, in .text). They are scanned and patched as
-// code, except that an %fs or syscall instruction that starts there is left as it
-// is (patchFS, patchCode), in every mode: rewriting a table's bytes that happen to
-// decode as one breaks it. A real %fs instruction faults (the base is zero) and
-// the debugger runs it (fsFault); a real syscall there is not supported.
+// constant table may sit (OpenSSL's, in .text) and also real code does (musl, glibc's
+// clone3 child). An %fs or syscall instruction that starts there is patched as
+// anywhere else unless the bytes around it look like data (looksLikeData); then it is
+// left as it is and no window covers it, in every mode. A real %fs instruction there
+// faults (the base is zero) and the debugger runs it (fsFault); a real syscall dies on
+// the tripwire. A patch window never crosses the border of an unsure range.
 
 // textInfo is what as.textData keeps of a piece: its data and unsure ranges
 // (offsets in the piece).

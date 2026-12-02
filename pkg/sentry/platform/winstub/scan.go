@@ -1174,6 +1174,64 @@ func step(code []byte, off int) (x ins, next int, ok bool) {
 	return x, off + inst.Len, true
 }
 
+// dataWindow is how far around a site looksLikeData looks.
+const dataWindow = 128
+
+// badInsn reports whether a decoded instruction (or a byte that decodes as none)
+// is one that compiled user code practically never holds: a byte invalid in 64-bit
+// mode, port I/O, cli/sti, iret, far calls, jumps and returns, xlat, enter.
+// int3, hlt, ud2 and nops are padding and do not count.
+func badInsn(x ins, ok bool) bool {
+	if !ok {
+		return true
+	}
+	switch x.op {
+	case x86asm.IN, x86asm.OUT, x86asm.INSB, x86asm.INSW, x86asm.INSD, x86asm.OUTSB, x86asm.OUTSW, x86asm.OUTSD,
+		x86asm.CLI, x86asm.STI, x86asm.IRET, x86asm.IRETD, x86asm.IRETQ,
+		x86asm.LCALL, x86asm.LJMP, x86asm.LRET, x86asm.XLATB, x86asm.ENTER:
+		return true
+	}
+	return false
+}
+
+// badBefore counts the bad instructions that start in [from,to), decoding linearly
+// from from. A byte that fails to decode only counts if a whole instruction would
+// have fitted in the buffer (code is the whole buffer: the end of it says nothing).
+func badBefore(code []byte, from, to int) (bad int) {
+	for off := from; off < to; {
+		x, next, ok := step(code, off)
+		if !ok && off+15 > len(code) {
+			break
+		}
+		if badInsn(x, ok) {
+			bad++
+		}
+		off = next
+	}
+	return bad
+}
+
+// looksLikeData reports whether the bytes around the site [siteOff,siteEnd) look
+// like a data table (OpenSSL's P-256 table in .text) rather than code: at least 2
+// bad instructions (badInsn) in the decoded 128 bytes before it and 2 in those
+// after it. The neighbourhood is clipped to [lo,hi), the range of code no FDE
+// covers that holds the site, and to the buffer. Real code has none on at least one
+// side (measured over every uncovered syscall of musl's and Debian's libc: 506 sites),
+// random bytes have 2 on both sides at 99.7% of the offsets. Where the range
+// reaches into another piece of the mapping, a side with fewer instructions has
+// fewer bad ones and the site counts as code: wrongly patching a table byte is the
+// risk the test is there to avoid, but unpatched real code dies on the tripwire.
+func looksLikeData(code []byte, lo, hi, siteOff, siteEnd int) bool {
+	lo, hi = max(lo, 0), min(hi, len(code))
+	if siteOff < lo || siteEnd > hi || siteOff >= siteEnd {
+		return false
+	}
+	if badBefore(code, max(lo, siteOff-dataWindow), siteOff) < 2 {
+		return false
+	}
+	return badBefore(code, siteEnd, min(hi, siteEnd+dataWindow)) >= 2
+}
+
 // decodeRange decodes code linearly from from to end (instructions that start
 // before end), skipping bytes that do not decode.
 func decodeRange(code []byte, from, end int, list []ins) []ins {

@@ -20,7 +20,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/maphash"
+	"math"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -41,8 +43,8 @@ type siteStats struct {
 	fs       int // %fs instructions rewritten into veneers
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
-	fsLeft   int // %fs instructions left as they are, in code no FDE covers (claims.noFS)
-	sysLeft  int // syscall instructions left as they are there (no mov of a number before)
+	fsLeft   int // %fs instructions left as they are: data-like bytes in code no FDE covers (looksLikeData)
+	sysLeft  int // syscall instructions left as they are, likewise
 }
 
 // claims records the byte ranges (offsets in the scanned code) patches have
@@ -50,19 +52,38 @@ type siteStats struct {
 type claims struct {
 	l     []rng
 	fixed []rng // bytes that must stay as they are (checked in full)
-	noFS  []rng // code that may be data (no FDE covers it): no %fs instruction in it is rewritten and no %fs window overlaps it; a syscall there only gets patchImm
+	noFS  []rng // code no FDE covers, where a table may sit (sorted, disjoint; a large library has thousands)
+
+	// The window of a patch must stay inside [zlo,zhi): the unsure range that holds
+	// the site, or for a site in covered code the gap between unsure ranges, so that
+	// no patch rewrites bytes of a table. Set per site by setZone.
+	zlo, zhi int
 }
 
-// inNoFS reports whether [lo,hi) overlaps the noFS ranges (sorted and disjoint;
-// a large library has thousands, one per gap between functions).
-func (c *claims) inNoFS(lo, hi int) bool {
-	i := sort.Search(len(c.noFS), func(i int) bool { return int(c.noFS[i].hi) > lo })
-	return i < len(c.noFS) && int(c.noFS[i].lo) < hi
+// setZone sets the zone of a site starting at off and reports whether it is in
+// an unsure range.
+func (c *claims) setZone(off int) bool {
+	i := sort.Search(len(c.noFS), func(i int) bool { return int(c.noFS[i].hi) > off })
+	c.zlo, c.zhi = 0, math.MaxInt
+	if i < len(c.noFS) && int(c.noFS[i].lo) <= off {
+		c.zlo, c.zhi = int(c.noFS[i].lo), int(c.noFS[i].hi)
+		return true
+	}
+	if i < len(c.noFS) {
+		c.zhi = int(c.noFS[i].lo)
+	}
+	if i > 0 {
+		c.zlo = int(c.noFS[i-1].hi)
+	}
+	return false
 }
 
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
 
 func (c *claims) taken(lo, hi int) bool {
+	if lo < c.zlo || hi > c.zhi {
+		return true
+	}
 	for _, f := range c.fixed {
 		if int(f.lo) < hi && lo < int(f.hi) {
 			return true
@@ -209,18 +230,50 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	scan := as.p.scans.scan(code, from, as.p.fsRewrite)
 	as.lastScanNS = qpc() - t0
 	st.pairs = scan.pairs
-	cl := claims{fixed: keep, noFS: noFS}
+	cl := claims{fixed: keep, noFS: noFS, zhi: math.MaxInt}
 	if skip > 0 {
 		cl.add(0, skip) // context bytes of the range below: decoded, never patched
 	}
 	if stop < len(code) {
 		cl.add(stop, len(code)) // an instruction that continues in the next piece (splitFSAt)
 	}
+	// Sites in the unsure ranges (no FDE covers them: OpenSSL's tables sit there)
+	// whose surroundings look like data stay as they are, in every mode, and no
+	// window covers them (they join keep). A real %fs instruction there faults and
+	// the debugger runs it (fsFault); a real syscall dies on the tripwire. The
+	// others are patched like any site, with windows inside their unsure range.
+	ownFixed := false
+	for i := range scan.sites {
+		site := &scan.sites[i]
+		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || !cl.setZone(site.off) {
+			continue
+		}
+		n := 2
+		if site.fs {
+			n = site.win[site.s].n
+		}
+		if !looksLikeData(code, cl.zlo, cl.zhi, site.off, site.off+n) {
+			continue
+		}
+		if !ownFixed {
+			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
+		}
+		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
+		if site.fs {
+			st.fsLeft++
+		} else {
+			st.sysLeft++
+		}
+		if profkeys.On {
+			profkeys.Count("winstub site: left, data-like bytes outside the file's FDEs", 0)
+		}
+	}
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) {
 			continue
 		}
+		cl.setZone(site.off)
 		win, tgt := site.win[:site.n], site.tgt[:site.n]
 		// A range may begin in the middle of an instruction (the text is mapped
 		// in pieces); the decoder needs a few instructions to find the real
@@ -228,23 +281,6 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		unsure := site.off < skip+zone
 		if site.fs {
 			as.patchFS(code, base, site, &cl, &st, unsure)
-			continue
-		}
-		// A syscall in code no FDE covers may be a table (OpenSSL 3.3's P-256 table
-		// has one) or real (glibc's clone3 ends its CFI before `mov $435,%eax;
-		// syscall`). Only the real form is patched there: a mov of a syscall number
-		// into eax right before it, rewritten in place (patchImm). Anything else stays
-		// as it is; were it real, it would run as an NT call and the tripwire would end
-		// the process (results 3n).
-		if cl.inNoFS(site.off, site.off+2) {
-			if s := site.s; !unsure && s > 0 && win[s-1].op == x86asm.MOV && immSysno(code, win[s-1]) < 1024 && as.patchImm(code, base, win, s, tgt, &cl, &st) {
-				st.syscalls++
-				continue
-			}
-			st.sysLeft++
-			if profkeys.On {
-				profkeys.Count("winstub syscall site: left, outside the file's FDEs", 0)
-			}
 			continue
 		}
 		st.syscalls++
@@ -277,19 +313,6 @@ func (as *addressSpace) newSlot() (idx uint64, ok bool) {
 	idx = uint64(as.nsites)
 	as.nsites++
 	return idx, true
-}
-
-// immSysno returns the number a `mov $imm,%eax` or `mov $imm,%rax` (the forms
-// patchImm takes) loads, or 1<<32 for anything else.
-func immSysno(code []byte, pv ins) uint64 {
-	pc := code[pv.off : pv.off+pv.n]
-	switch {
-	case pv.n == 5 && pc[0] == 0xB8:
-		return uint64(binary.LittleEndian.Uint32(pc[1:]))
-	case pv.n == 7 && pc[0] == 0x48 && pc[1] == 0xC7 && pc[2] == 0xC0:
-		return uint64(binary.LittleEndian.Uint32(pc[3:]))
-	}
-	return 1 << 32
 }
 
 func (as *addressSpace) patchImm(code []byte, base uint64, list []ins, s int, tgt []bool, cl *claims, st *siteStats) bool {
