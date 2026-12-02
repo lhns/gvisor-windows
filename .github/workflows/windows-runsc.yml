@@ -14,8 +14,12 @@ on:
     inputs:
       only: {description: 'runsctest cases to run, e.g. erofs,hostfs (default: the whole suite)', default: ''}
       legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave (default all)', default: ''}
+      runsc_ref: {description: 'build runsc.exe from this commit instead (bisecting with this branch tests)', default: ''}
+      env: {description: 'comma list of NAME=value for runsc (runsctest -env)', default: ''}
+      kat_cap: {description: 'openssl: OPENSSL_ia32cap for the guest', default: ''}
+      kat_iters: {description: 'openssl: rounds', default: '20'}
 concurrency:
-  group: windows-runsc-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || 'solo') }}
+  group: windows-runsc-${{ github.ref }}-${{ inputs.group || (inputs.prebuilt && 'ci' || 'solo') }}-${{ inputs.runsc_ref }}-${{ inputs.env }}-${{ inputs.kat_cap }}
   cancel-in-progress: true
 jobs:
   guests:
@@ -54,6 +58,7 @@ jobs:
           ls -l out/dbin
           file out/*
           ! ldd out/busybox
+          sh test/guests/build-openssl.sh out
           # The same rootfs as an erofs image, applets as symlinks.
           r=$(mktemp -d); mkdir -p $r/bin $r/etc $r/proc $r/dev $r/tmp
           cp out/hello $r/bin/hello; cp out/busybox $r/bin/busybox
@@ -99,6 +104,13 @@ jobs:
         shell: pwsh
       - uses: ./.github/actions/winbin
         with: {prebuilt: "${{ inputs.prebuilt }}", targets: "runsc,runsctest"}
+      - name: runsc from another commit
+        if: inputs.runsc_ref != ''
+        shell: pwsh
+        run: |
+          git fetch -q origin ${{ inputs.runsc_ref }}
+          git worktree add -f C:\ci\other FETCH_HEAD
+          Push-Location C:\ci\other; $env:CGO_ENABLED = '0'; go build -p 2 -o C:\ci\bin\runsc.exe ./runsc; if ($LASTEXITCODE) { exit 1 }; git log --oneline -1; Pop-Location
       - name: Rootfs folder
         shell: pwsh
         run: |
@@ -106,8 +118,9 @@ jobs:
           $r = 'C:\ci\work\rootfs'
           foreach ($d in 'bin','etc','proc','dev','tmp','www') { New-Item -ItemType Directory -Force "$r\$d" | Out-Null }
           Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; Copy-Item guests\avx512 "$r\bin\avx512"; Copy-Item guests\halfclose "$r\bin\halfclose"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
-          foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm','stat','readlink','cp') { Copy-Item guests\busybox "$r\bin\$a" }
+          foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm','stat','readlink','cp','grep','tr') { Copy-Item guests\busybox "$r\bin\$a" }
           Copy-Item guests\rootfs.erofs C:\ci\work\rootfs.erofs
+          Copy-Item -Recurse guests\ossl "$r\ossl"
           Copy-Item guests\bench.sh "$r\bench.sh"; Copy-Item guests\small.tar "$r\small.tar"
           [IO.File]::WriteAllText("$r\etc\hostname", "ciguest`n")
           [IO.File]::WriteAllText("$r\www\index.html", "hello-from-guest`n")
@@ -164,6 +177,16 @@ jobs:
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-avx512','-only','avx512')) `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 300
+      - id: openssl
+        name: Alpine OpenSSL known answers and loopback TLS, 20 rounds (results 3m)
+        if: inputs.only == ''
+        shell: pwsh
+        run: |
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program C:\ci\bin\runsctest.exe `
+            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-openssl','-only','openssl','-timeout','600s','-kat-iters','${{ inputs.kat_iters || '20' }}','-kat-cap','${{ inputs.kat_cap }}','-env','${{ inputs.env }}')) `
+            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 900
       - id: debian
         name: debian loader from the root folder
         if: inputs.only == ''
@@ -225,7 +248,7 @@ jobs:
           $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
-            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std','-only','${{ inputs.only }}')) `
+            -Arguments ($wargs + @('-runsc','C:\ciinunsc.exe','-rootfs','C:\ci\workootfs','-work','C:\ci\work\std','-only','${{ inputs.only }}','-timeout','600s','-kat-iters','${{ inputs.kat_iters || '20' }}','-kat-cap','${{ inputs.kat_cap }}','-env','${{ inputs.env }}')) `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 1500
       - name: Summary
         if: always()
@@ -246,3 +269,4 @@ jobs:
             C:\ci\work\std-lifecycle\logs
             C:\ci\work\std-lifecycle\lifecycle-root
             C:\ci\work\std-bench\logs
+            C:\ci\work\std-openssl\logs

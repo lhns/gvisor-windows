@@ -48,6 +48,9 @@ var (
 	fsLog    = flag.Bool("fslog", false, "WINSTUB_FSLOG=1 for runsc (threads moved out of %fs veneers, in stderr)")
 	fsUD2    = flag.Bool("fsud2", false, "WINSTUB_FSUD2=1 for runsc (every %fs instruction through the debugger)")
 	fpMode   = flag.String("fpmode", "", "WINSTUB_FPMODE for runsc (fxsave)")
+	envList  = flag.String("env", "", "comma list of NAME=value for runsc (diagnostic knobs such as WINSTUB_TEXTCACHE=0)")
+	katIters = flag.Int("kat-iters", 20, "openssl: rounds of the known-answer checks")
+	katCap   = flag.String("kat-cap", "", "openssl: OPENSSL_ia32cap for the guest (masks CPU features)")
 )
 
 type result struct {
@@ -73,6 +76,11 @@ func main() {
 	}
 	if *fpMode != "" {
 		os.Setenv("WINSTUB_FPMODE", *fpMode)
+	}
+	for _, kv := range strings.Split(*envList, ",") {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			os.Setenv(k, v)
+		}
 	}
 	if *rootfs == "" || *workDir == "" {
 		fmt.Fprintln(os.Stderr, "usage: runsctest -rootfs dir -work dir [-runsc exe] [-only names]")
@@ -112,6 +120,7 @@ func main() {
 		{"siglat", testSiglat},
 		{"logstall", testLogStall},
 		{"debian", testDebian},
+		{"openssl", testOpenSSL},
 		{"gogc", testGoGC},
 		{"bench", testBench},
 		{"forward", testForward},
@@ -144,7 +153,7 @@ func main() {
 	}
 	failed := 0
 	for _, t := range tests {
-		if (len(want) > 0 && !want[t.name]) || (len(want) == 0 && (t.name == "erofs" || t.name == "hostfs" || t.name == "case" || t.name == "strace" || t.name == "restart" || t.name == "aptrename" || t.name == "mountkeep" || t.name == "devnull" || t.name == "ovlsub" || t.name == "ovlopaque" || t.name == "lifecycle" || t.name == "bench" || t.name == "noop" || t.name == "mounts" || t.name == "untar-trace" || t.name == "untar" || t.name == "forkexec" || t.name == "sockfs" || t.name == "fsstress" || t.name == "cfr" || t.name == "debian" || t.name == "gogc" || t.name == "siglat")) {
+		if (len(want) > 0 && !want[t.name]) || (len(want) == 0 && (t.name == "erofs" || t.name == "hostfs" || t.name == "case" || t.name == "strace" || t.name == "restart" || t.name == "aptrename" || t.name == "mountkeep" || t.name == "devnull" || t.name == "ovlsub" || t.name == "ovlopaque" || t.name == "lifecycle" || t.name == "bench" || t.name == "noop" || t.name == "mounts" || t.name == "untar-trace" || t.name == "untar" || t.name == "forkexec" || t.name == "sockfs" || t.name == "fsstress" || t.name == "cfr" || t.name == "debian" || t.name == "openssl" || t.name == "gogc" || t.name == "siglat")) {
 			continue
 		}
 		start := time.Now()
@@ -986,6 +995,39 @@ func failedLines(out string) string {
 		}
 	}
 	return strings.Join(f, "; ")
+}
+
+// testOpenSSL runs Alpine's OpenSSL known-answer checks (test/guests/openssl-kat.sh) for
+// -kat-iters rounds and compares every round with the answers recorded on Linux: TLS
+// failed in the rewrite modes (results 3m).
+func testOpenSSL() error {
+	want, err := os.ReadFile(filepath.Join(*rootfs, "ossl", "expected.txt"))
+	if err != nil {
+		return err
+	}
+	r, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", fmt.Sprint(*katIters), *katCap}, nil)
+	if err != nil {
+		return err
+	}
+	exp := strings.Split(strings.TrimRight(strings.ReplaceAll(string(want), "\r", ""), "\n"), "\n")
+	got := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
+	bad := 0
+	for i := 0; i < *katIters*len(exp); i++ {
+		g := ""
+		if i < len(got) {
+			g = got[i]
+		}
+		if e := exp[i%len(exp)]; g != e {
+			if bad++; bad <= 40 {
+				fmt.Printf("openssl round %d: got %q, want %q\n", i/len(exp)+1, g, e)
+			}
+		}
+	}
+	if bad > 0 || r.code != 0 {
+		return fmt.Errorf("%d of %d lines wrong, exit %d; stderr %q", bad, *katIters*len(exp), r.code, tail(r.stderr, 2000))
+	}
+	fmt.Printf("openssl: %d rounds of %d checks match\n", *katIters, len(exp))
+	return nil
 }
 
 // testDebian runs Debian 12's dynamic loader and echo from the root folder (a lower layer of the

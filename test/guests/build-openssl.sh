@@ -1,0 +1,26 @@
+#!/bin/sh
+# Alpine's OpenSSL for the openssl guest check (runsctest openssl, results 3m), run on
+# the Linux runner: ld-musl, libcrypto, libssl, openssl, fixed keys and data, and the
+# answers of one round of openssl-kat.sh. Usage: build-openssl.sh OUTDIR
+set -e
+O=$1/ossl; mkdir -p $O
+cp test/guests/openssl-kat.sh $O/kat.sh
+docker run --rm -v "$(cd $O && pwd):/k" alpine:3.22 sh -ec '
+  apk add -q openssl
+  for f in /lib/ld-musl-x86_64.so.1 $(ldd /usr/bin/openssl | grep -o "/[^ ]*\.so[^ ]*"); do cp -L $f /k/; done
+  cp /usr/bin/openssl /etc/ssl/openssl.cnf /k/
+  cd /k
+  head -c 1048576 /dev/urandom >data
+  for c in x25519 p256 p384; do
+    case $c in x25519) a="-algorithm X25519";; p256) a="-algorithm EC -pkeyopt ec_paramgen_curve:P-256";; p384) a="-algorithm EC -pkeyopt ec_paramgen_curve:P-384";; esac
+    for s in a b; do openssl genpkey $a -out $c-$s.pem; openssl pkey -in $c-$s.pem -pubout -out $c-$s.pub; done
+  done
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out rsa.pem
+  openssl pkey -in rsa.pem -pubout -out rsa.pub
+  openssl dgst -sha256 -sign rsa.pem -out rsa.sig data
+  openssl dgst -sha256 -sign p256-a.pem -out ecdsa.sig data
+  openssl req -new -x509 -key rsa.pem -subj /CN=kat -days 36500 -out cert.pem
+  sh /k/kat.sh /k 1 >/k/expected.txt
+  cat /k/expected.txt
+  ls -l /k
+'
