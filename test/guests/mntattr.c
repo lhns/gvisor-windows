@@ -61,7 +61,7 @@ int main(void) {
   CHECK(r == 0, "move_mount: %s", strerror(errno));
   struct statfs sf;
   CHECK(statfs("/ma/sub", &sf) == 0, "statfs");
-  CHECK((sf.f_flags & (ST_NOSUID | ST_NODEV | ST_NOEXEC)) == (ST_NOSUID | ST_NODEV | ST_NOEXEC), "f_flags %lx", (long)sf.f_flags);
+  CHECK((sf.f_flags & (MS_NOSUID | MS_NODEV | MS_NOEXEC)) == (MS_NOSUID | MS_NODEV | MS_NOEXEC), "f_flags %lx", (long)sf.f_flags);
 
   // Path: read-only, then writable again.
   r = msa(AT_FDCWD, "/ma", 0, A_RDONLY, 0, sizeof(struct attr));
