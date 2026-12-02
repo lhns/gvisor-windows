@@ -1,4 +1,4 @@
-# 0038. NTFS junctions in a host folder are symlinks, with targets the guest resolves itself
+# 0039. NTFS junctions in a host folder are symlinks, with targets the guest resolves itself
 
 - Status: Accepted
 - Date: 2026-12-02

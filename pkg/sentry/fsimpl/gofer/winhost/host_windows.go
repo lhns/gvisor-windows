@@ -751,7 +751,7 @@ func readReparseLink(h windows.Handle) (reparseLink, bool) {
 }
 
 // readNativeLink reads the target of an NTFS symlink or junction as a Linux
-// path (ADR 0038): inside this folder a relative path from the link's own
+// path (ADR 0039): inside this folder a relative path from the link's own
 // directory, else an absolute one the guest cannot resolve to the host.
 func (fs *FS) readNativeLink(h windows.Handle) (string, bool) {
 	rl, ok := readReparseLink(h)
@@ -919,7 +919,7 @@ func (fs *FS) Unlink(dir ID, name string, rmdir bool) error {
 	if err == unix.EISDIR && !rmdir {
 		// A junction or directory symlink is a directory to NTFS: open it
 		// without the file-only option, and as a link only (the reparse
-		// point is deleted, never the target's contents; ADR 0038).
+		// point is deleted, never the target's contents; ADR 0039).
 		if lh, lerr := openChild(dh, name, deleteAccess|fileReadAttributes|fileWriteAttributes, 0); lerr == nil {
 			if fs.isNativeLink(lh) {
 				h, err = lh, nil

@@ -50,7 +50,7 @@ const (
 	attrDirectory    = 0x10
 	attrReparse      = 0x400
 	reparseTagSymlnk = 0xA000000C
-	// An NTFS junction (and a volume mount point): shown as a symlink (ADR 0038).
+	// An NTFS junction (and a volume mount point): shown as a symlink (ADR 0039).
 	reparseTagMountPoint = 0xA0000003
 )
 
