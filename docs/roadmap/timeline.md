@@ -86,6 +86,7 @@ gantt
     Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-02
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
     A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-02
+    Calls through %fs memory run unrewritten :active, platform_fs_indirect_branch, 2026-12-02, 2026-12-02
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

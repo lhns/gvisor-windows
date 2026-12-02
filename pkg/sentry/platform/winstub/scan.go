@@ -636,11 +636,14 @@ func regNum(r x86asm.Reg) int {
 // rewritten: the byte-level parse agrees with the decoder's memory operand.
 func rewritableFS(in x86asm.Inst, b []byte) bool {
 	switch in.Op {
-	case x86asm.CALL, x86asm.LCALL, x86asm.JMP, x86asm.LJMP, x86asm.RET, x86asm.LRET, x86asm.XLATB:
+	case x86asm.LCALL, x86asm.LJMP, x86asm.RET, x86asm.LRET, x86asm.XLATB:
 		return false
 	}
 	r, ok := parseFS(b)
 	if !ok {
+		return false
+	}
+	if (in.Op == x86asm.CALL || in.Op == x86asm.JMP) && r.branch() == 0 {
 		return false
 	}
 	for _, a := range in.Args {
@@ -695,6 +698,16 @@ func (r *fsRaw) byteReg() bool {
 		return r.opc[0] == 0x0F && (r.opc[1] == 0xB0 || r.opc[1] == 0xC0)
 	}
 	return false
+}
+
+// branch returns 2 for a near `call *%fs:mem` (ff /2), 4 for a near `jmp
+// *%fs:mem` (ff /4), 0 for anything else. Its veneer loads the target and
+// branches with the guest's registers and return address (buildFSVeneer).
+func (r *fsRaw) branch() byte {
+	if len(r.vex) == 0 && len(r.pre) == 0 && len(r.tail) == 0 && len(r.opc) == 1 && r.opc[0] == 0xFF && (r.reg == 2 || r.reg == 4) {
+		return r.reg
+	}
+	return 0
 }
 
 // implicitRegs returns the registers among rax, rcx and rdx (bits 0 to 2) that the
@@ -874,8 +887,8 @@ func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bo
 			break
 		}
 		for ib := s; ib < len(list) && ib <= s+3; ib++ {
-			if ib > s && !contig(ib) {
-				break
+			if ib > s && (!contig(ib) || list[s].op == x86asm.CALL || list[s].op == x86asm.JMP) {
+				break // (a call returns to the original bytes after it; nothing follows a jmp)
 			}
 			l := list[ib].off + list[ib].n - list[ia].off
 			if l < minLen || l >= best {
@@ -933,6 +946,21 @@ type fsBound struct {
 //
 // A thread stopped inside it is moved back to the start of the %fs instruction
 // (or, once that instruction has completed, forward past it) and r1 restored.
+//
+// A near call or jmp through %fs memory (branch 2 or 4) ends its window and
+// becomes
+//
+//	mov %r1,%gs:save
+//	mov %gs:fsbase,%r1
+//	[lea (%r1,%base),%r1]
+//	mov [%r1+...],%r1           ; the target
+//	xchg %r1,%gs:save           ; r1 back, the slot holds the target
+//	push ret(%rip)              ; call: the guest's return address
+//	jmp *%gs:save
+//	ret: .quad the guest address after the call
+//
+// A thread stopped in it before the jmp is reported at the instruction, r1
+// restored up to the xchg and rsp raised again after the push (unwind).
 type fsVeneer struct {
 	code    []byte
 	bnd     []fsBound // every displaced instruction and the %fs one, in code order
@@ -948,6 +976,8 @@ type fsVeneer struct {
 	// its target, w0+takenO; a thread stopped there is reported at the target.
 	takenV uint32
 	takenO int64
+	branch byte   // 2 call, 4 jmp, 0 neither (fsRaw.branch)
+	jmpAt  uint32 // branch: code offset of the final jmp (after the push of a call)
 }
 
 // buildFSVeneer builds the veneer for the window list[a..b] of code, which is
@@ -1029,6 +1059,34 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 		}
 		rex := byte(0x48) | byte(r1>>3)<<2 | byte(si>>3)<<1 | byte(sb>>3)
 		c = append(c, rex, 0x8D, 0x40|byte(r1&7)<<3|4, byte(si&7)<<3|byte(sb&7), 0)
+	}
+	if v.branch = raw.branch(); v.branch != 0 {
+		if b != s {
+			return nil, false
+		}
+		load := raw
+		load.opc, load.reg, load.rex = []byte{0x8B}, byte(r1&7), 0x48|byte(r1>>3)<<2
+		c = append(c, load.emit(r1)...)
+		v.restore = uint32(len(c))
+		c = append(c, 0x65, 0x48|byte(r1>>3)<<2, 0x87, byte(r1&7)<<3|4, 0x25) // xchg %r1,%gs:save
+		c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
+		v.rlen = uint32(len(c)) - v.restore
+		lit := -1
+		if v.branch == 2 {
+			c = append(c, 0xFF, 0x35) // push ret(%rip)
+			lit = len(c)
+			c = append(c, 0, 0, 0, 0)
+		}
+		v.jmpAt = uint32(len(c))
+		c = append(c, 0x65, 0xFF, 0x24, 0x25) // jmp *%gs:save
+		c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
+		if lit >= 0 {
+			binary.LittleEndian.PutUint32(c[lit:], uint32(len(c)-(lit+4)))
+			v.abs = append(v.abs, uint32(len(c)))
+			c = binary.LittleEndian.AppendUint64(c, base+uint64(list[s].off+list[s].n))
+		}
+		v.code = c
+		return v, true
 	}
 	c = append(c, raw.emit(r1)...)
 	v.restore = uint32(len(c))
