@@ -5,7 +5,7 @@
 # Exit code = number of failed steps. A failed step never stops the run.
 1	engine-reachable	podman version + podman info reach the engine (client and server version present)
 2	pull	pull alpine and debian
-3	run-exit-code	run --rm alpine echo ok; a container exiting 42 returns 42
+3	run-exit-code	run --rm alpine echo ok; a container exiting 42 returns 42; Windows: alpine resolves a name (wget)
 4	interactive-tty	run -it with a pty: tty is /dev/pts, input delivered, Ctrl-C (SIGINT) delivered
 5	build-apt	build a Containerfile with RUN apt-get install (network, many small files, fork/exec); Windows: a dangling symlink owned by 1000:1000 survives save and load
 6	bind-mount	-v SHARE:/w: write/rename/delete visible on the client host and host changes visible in the container
