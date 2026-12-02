@@ -6,7 +6,7 @@
 D=$1; N=$2
 [ -n "$3" ] && export OPENSSL_ia32cap=$3
 export OPENSSL_CONF=$D/openssl.cnf
-o() { $D/ld-musl-x86_64.so.1 --library-path $D $D/openssl "$@"; }
+o() { timeout 60 $D/ld-musl-x86_64.so.1 --library-path $D $D/openssl "$@"; }
 h() { sha256sum | cut -c1-16; }
 K=000102030405060708090a0b0c0d0e0f
 round() {
@@ -33,7 +33,7 @@ round() {
   for s in tls1_3:TLS_AES_128_GCM_SHA256 tls1_3:TLS_AES_256_GCM_SHA384 tls1_3:TLS_CHACHA20_POLY1305_SHA256 tls1_2:ECDHE-RSA-AES128-GCM-SHA256 tls1_2:ECDHE-RSA-AES256-SHA384; do
     v=${s%%:*}; c=${s#*:}
     if [ $v = tls1_3 ]; then cs="-ciphersuites $c"; else cs="-cipher $c"; fi
-    o s_server -accept 127.0.0.1:4433 -cert $D/cert.pem -key $D/rsa.pem -naccept 1 -quiet </dev/null >/tmp/srv 2>&1 &
+    timeout 30 $D/ld-musl-x86_64.so.1 --library-path $D $D/openssl s_server -accept 127.0.0.1:4433 -cert $D/cert.pem -key $D/rsa.pem -naccept 1 -quiet </dev/null >/tmp/srv 2>&1 &
     i=0; until o s_client -connect 127.0.0.1:4433 -$v $cs -brief </dev/null >/tmp/cli 2>&1 || [ $i -ge 20 ]; do
       grep -q -i refused /tmp/cli || break; i=$((i+1)); sleep 0.2
     done
@@ -42,4 +42,4 @@ round() {
   done
 }
 i=0
-while [ $i -lt $N ]; do round; i=$((i+1)); done
+while [ $i -lt $N ]; do echo "round $((i+1)) $(cat /proc/uptime)" >&2; round; i=$((i+1)); done

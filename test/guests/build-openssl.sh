@@ -1,5 +1,5 @@
 #!/bin/sh
-# Alpine's OpenSSL for the openssl guest check (runsctest openssl, results 3m), run on
+# Alpine's OpenSSL for the openssl guest check (runsctest openssl, results 3n), run on
 # the Linux runner: ld-musl, libcrypto, libssl, openssl, fixed keys and data, and the
 # answers of one round of openssl-kat.sh. Usage: build-openssl.sh OUTDIR
 set -e

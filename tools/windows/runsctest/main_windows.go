@@ -999,7 +999,7 @@ func failedLines(out string) string {
 
 // testOpenSSL runs Alpine's OpenSSL known-answer checks (test/guests/openssl-kat.sh) for
 // -kat-iters rounds and compares every round with the answers recorded on Linux: TLS
-// failed in the rewrite modes (results 3m).
+// failed in the rewrite modes (results 3n).
 func testOpenSSL() error {
 	want, err := os.ReadFile(filepath.Join(*rootfs, "ossl", "expected.txt"))
 	if err != nil {
@@ -1007,7 +1007,7 @@ func testOpenSSL() error {
 	}
 	r, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", fmt.Sprint(*katIters), *katCap}, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%v; stdout so far:\n%s\nstderr so far:\n%s", err, tail(r.stdout, 6000), tail(r.stderr, 4000))
 	}
 	exp := strings.Split(strings.TrimRight(strings.ReplaceAll(string(want), "\r", ""), "\n"), "\n")
 	got := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
