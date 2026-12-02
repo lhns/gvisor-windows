@@ -2339,8 +2339,16 @@ func (d *dentry) listXattr(ctx context.Context, size uint64) ([]string, error) {
 	return names, nil
 }
 
+// isPOSIXACL says whether name is one of the POSIX ACL xattrs. Remote files
+// never carry an ACL the sandbox applies, so reading or removing one reports
+// ENODATA, as Linux does for a file without an ACL (crun reads the default
+// ACL of volume directories), while setting one stays refused.
+func isPOSIXACL(name string) bool {
+	return name == linux.XATTR_NAME_POSIX_ACL_ACCESS || name == linux.XATTR_NAME_POSIX_ACL_DEFAULT
+}
+
 func (d *dentry) getXattr(ctx context.Context, creds *auth.Credentials, opts *vfs.GetXattrOptions) (string, error) {
-	if d.inode.isSynthetic() {
+	if d.inode.isSynthetic() || isPOSIXACL(opts.Name) {
 		return "", linuxerr.ENODATA
 	}
 	d.inode.metadataMu.Lock()
@@ -2390,6 +2398,9 @@ func (d *dentry) setXattr(ctx context.Context, creds *auth.Credentials, opts *vf
 func (d *dentry) removeXattr(ctx context.Context, creds *auth.Credentials, name string) error {
 	if d.inode.isSynthetic() {
 		return linuxerr.EPERM
+	}
+	if isPOSIXACL(name) {
+		return linuxerr.ENODATA
 	}
 	d.inode.metadataMu.Lock()
 	defer d.inode.metadataMu.Unlock()
