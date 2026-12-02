@@ -1483,6 +1483,7 @@ func (f *MemoryFile) releaseLocked(fr memmap.FileRange, huge bool) {
 		f.decommitOrManuallyZero(fr)
 		f.mu.Lock()
 		f.unfreeSmall.RemoveFullRange(fr)
+		f.hostReleaseFree(fr)
 		return
 	}
 

@@ -392,3 +392,37 @@ func (f *MemoryFile) Sections(fr memmap.FileRange) []SectionRange {
 	})
 	return srs
 }
+
+// hostReleaseFree closes the sections of the extents at the two ends of fr
+// (just released) that no page uses any more. The releaser frees waste in
+// passes, and decommit closes only extents a pass covers entirely: an extent
+// split between two passes (or shared with pages freed later) would otherwise
+// keep its section, and its commit charge, with nothing in it. Pages are
+// allocated under f.mu, so none is taken in a free extent meanwhile.
+// Preconditions: f.mu is held.
+func (f *MemoryFile) hostReleaseFree(fr memmap.FileRange) {
+	if !f.host.enabled {
+		return
+	}
+	first, last := fr.Start&^uint64(extentMask), (fr.End-1)&^uint64(extentMask)
+	exts := []uint64{first}
+	if last != first {
+		exts = append(exts, last)
+	}
+	for _, ext := range exts {
+		efr := memmap.FileRange{Start: ext, End: ext + extentSize}
+		if !f.unfreeSmall.IsEmptyRange(efr) {
+			continue
+		}
+		f.forEachChunk(efr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
+			if chunk.huge || chunk.ext == nil {
+				return true
+			}
+			x := chunk.ext
+			x.mu.Lock()
+			x.releaseExtent(chunk.mapping, (chunkFR.Start&chunkMask)>>extentShift)
+			x.mu.Unlock()
+			return true
+		})
+	}
+}

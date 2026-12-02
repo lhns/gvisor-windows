@@ -203,3 +203,37 @@ func TestWindowsEvictedCacheReturnsSections(t *testing.T) {
 		t.Errorf("%d extents released after the last page, want %d", got, n)
 	}
 }
+
+// TestWindowsExtentFreedInTwoPasses: an extent whose pages are freed in two
+// separate releases (the cache is evicted segment by segment while the
+// releaser runs) still goes back to Windows once the last page is free.
+func TestWindowsExtentFreedInTwoPasses(t *testing.T) {
+	f := newTestMemoryFile(t)
+	var halves [2]memmap.FileRange
+	for i := range halves {
+		fr, err := f.Allocate(extentSize/2, AllocOpts{Kind: usage.PageCache, Mode: AllocateAndWritePopulate})
+		if err != nil {
+			t.Fatalf("Allocate: %v", err)
+		}
+		fillRange(t, f, fr, 0xee)
+		halves[i] = fr
+	}
+	if halves[0].Start>>extentShift != halves[1].Start>>extentShift {
+		t.Skipf("the halves %v and %v are not in one extent", halves[0], halves[1])
+	}
+	released := ExtentsReleased()
+	f.DecRef(halves[0])
+	if !f.WaitForRelease(30 * time.Second) {
+		t.Fatal("the releaser did not finish within 30 s")
+	}
+	if got := ExtentsReleased() - released; got != 0 {
+		t.Fatalf("%d extents released with half of one still in use", got)
+	}
+	f.DecRef(halves[1])
+	if !f.WaitForRelease(30 * time.Second) {
+		t.Fatal("the releaser did not finish within 30 s")
+	}
+	if got := ExtentsReleased() - released; got != 1 {
+		t.Errorf("%d extents released after the second half, want 1", got)
+	}
+}

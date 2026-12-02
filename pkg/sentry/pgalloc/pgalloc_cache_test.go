@@ -94,11 +94,21 @@ func TestPageCacheMaxStartsEvictions(t *testing.T) {
 
 	add(1) // past it
 	deadline := time.Now().Add(10 * time.Second)
-	for f.PageCacheBytes() != 0 {
+	for {
+		u.mu.Lock()
+		n := u.evicts
+		u.mu.Unlock()
+		if n > 0 {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("page cache is %d bytes 10 s after passing the bound", f.PageCacheBytes())
+			t.Fatalf("no eviction 10 s after passing the bound (page cache %d bytes)", f.PageCacheBytes())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	f.WaitForEvictions()
+	// (The eviction may run before the page that crossed the bound is registered.)
+	if got := f.PageCacheBytes(); got > pg {
+		t.Errorf("page cache is %d bytes after the eviction, want at most one page", got)
+	}
 }
