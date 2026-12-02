@@ -7,6 +7,8 @@ on:
     branches: [windows]
     paths: ["test/spikes/windows/**", ".github/workflows/windows-spikes.yml"]
   workflow_dispatch:
+    inputs:
+      only: {description: "one spike to run, e.g. s10 (default s1-s8)", default: ""}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -16,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spike: [s1, s2, s3, s4, s5, s7, s8]
+        spike: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["s1","s2","s3","s4","s5","s7","s8"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
