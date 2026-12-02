@@ -42,7 +42,7 @@ type siteStats struct {
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
 	fsLeft   int // %fs instructions left as they are, in code no FDE covers (claims.noFS)
-	sysLeft  int // syscall instructions left as they are, likewise
+	sysLeft  int // syscall instructions left as they are there (no mov of a number before)
 }
 
 // claims records the byte ranges (offsets in the scanned code) patches have
@@ -50,7 +50,7 @@ type siteStats struct {
 type claims struct {
 	l     []rng
 	fixed []rng // bytes that must stay as they are (checked in full)
-	noFS  []rng // code that may be data (no FDE covers it): no %fs or syscall instruction in it is rewritten and no window overlaps it
+	noFS  []rng // code that may be data (no FDE covers it): no %fs instruction in it is rewritten and no %fs window overlaps it; a syscall there only gets patchImm
 }
 
 // inNoFS reports whether [lo,hi) overlaps the noFS ranges (sorted and disjoint;
@@ -63,9 +63,6 @@ func (c *claims) inNoFS(lo, hi int) bool {
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
 
 func (c *claims) taken(lo, hi int) bool {
-	if c.inNoFS(lo, hi) {
-		return true
-	}
 	for _, f := range c.fixed {
 		if int(f.lo) < hi && lo < int(f.hi) {
 			return true
@@ -233,10 +230,17 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 			as.patchFS(code, base, site, &cl, &st, unsure)
 			continue
 		}
-		// A syscall instruction in code no FDE covers is left as it is, whatever the
-		// mode: it is most likely a table. A real one runs as an NT call and the
-		// tripwire ends the process (the accepted failure).
+		// A syscall in code no FDE covers may be a table (OpenSSL 3.3's P-256 table
+		// has one) or real (glibc's clone3 ends its CFI before `mov $435,%eax;
+		// syscall`). Only the real form is patched there: a mov of a syscall number
+		// into eax right before it, rewritten in place (patchImm). Anything else stays
+		// as it is; were it real, it would run as an NT call and the tripwire would end
+		// the process (results 3n).
 		if cl.inNoFS(site.off, site.off+2) {
+			if s := site.s; !unsure && s > 0 && win[s-1].op == x86asm.MOV && immSysno(code, win[s-1]) < 1024 && as.patchImm(code, base, win, s, tgt, &cl, &st) {
+				st.syscalls++
+				continue
+			}
 			st.sysLeft++
 			if profkeys.On {
 				profkeys.Count("winstub syscall site: left, outside the file's FDEs", 0)
@@ -273,6 +277,19 @@ func (as *addressSpace) newSlot() (idx uint64, ok bool) {
 	idx = uint64(as.nsites)
 	as.nsites++
 	return idx, true
+}
+
+// immSysno returns the number a `mov $imm,%eax` or `mov $imm,%rax` (the forms
+// patchImm takes) loads, or 1<<32 for anything else.
+func immSysno(code []byte, pv ins) uint64 {
+	pc := code[pv.off : pv.off+pv.n]
+	switch {
+	case pv.n == 5 && pc[0] == 0xB8:
+		return uint64(binary.LittleEndian.Uint32(pc[1:]))
+	case pv.n == 7 && pc[0] == 0x48 && pc[1] == 0xC7 && pc[2] == 0xC0:
+		return uint64(binary.LittleEndian.Uint32(pc[3:]))
+	}
+	return 1 << 32
 }
 
 func (as *addressSpace) patchImm(code []byte, base uint64, list []ins, s int, tgt []bool, cl *claims, st *siteStats) bool {

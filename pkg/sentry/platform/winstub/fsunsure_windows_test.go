@@ -135,9 +135,9 @@ func TestFSUnsure(t *testing.T) {
 	}
 }
 
-// TestFSUnsureSites: in the code that no FDE covers, in every mode, the bytes
-// that decode as a syscall or (in rewrite mode) an %fs instruction stay as they
-// are (a table), and so does a real %fs instruction, which runs unpatched in
+// TestFSUnsureSites: in the code that no FDE covers the bytes that decode as an
+// %fs instruction, or as a syscall without a mov of a number before it, stay as
+// they are (a table), and so does a real %fs instruction, which runs unpatched in
 // native mode and through the debugger when it faults in rewrite mode. The code
 // before it is patched as usual.
 func TestFSUnsureSites(t *testing.T) {
@@ -159,7 +159,7 @@ func TestFSUnsureSites(t *testing.T) {
 	// The table: bytes that decode as %fs instructions and as a syscall.
 	o = 0x100
 	o += copy(page[o:], bytes.Repeat([]byte{0x64, 0x8b, 0x00, 0x90}, 4))
-	o += copy(page[o:], []byte{0xb8, 1, 0, 0, 0, 0x0f, 0x05})
+	o += copy(page[o:], []byte{0x90, 0x90, 0x90, 0x7d, 0x1f, 0x0f, 0x05})
 	o += copy(page[o:], fsLoad)
 	copy(page[o:], []byte{0x64, 0x48, 0x8b, 0x00, 0x64, 0x8b, 0x00})
 	// The real code after it: an %fs load, back to 0x80.
