@@ -155,15 +155,39 @@ const (
 	tabOff, tabLen     = 0x100, 0x500
 )
 
+// sitesAt reports whether scanning code finds a site (syscall or %fs instruction)
+// at each of offs: the decoder is in step with the embedded instructions.
+func sitesAt(code []byte, offs ...int) bool {
+	have := map[int]bool{}
+	for _, s := range scanText(code, 0, true).sites {
+		have[s.off] = true
+	}
+	for _, o := range offs {
+		if !have[o] {
+			return false
+		}
+	}
+	return true
+}
+
 func newUnsurePage(t *testing.T) unsurePage {
 	t.Helper()
-	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax
-	tab := makeTable(t, tabLen, []tableEmbed{
+	var u unsurePage
+	u.tab = makeTable(t, tabLen, []tableEmbed{
 		{0x100, embFSLoad, 0, len(embFSLoad)},
 		{0x200, embMovSyscall, 5, 2},
 		{0x300, embSyscall, 0, 2},
 		{0x400, embFSShort, 0, len(embFSShort)},
+	}, func(tab []byte) bool {
+		// Without the rule the table would be patched: its sites are decoded.
+		return sitesAt(unsurePageOf(tab), tabOff+0x100, tabOff+0x205, tabOff+0x300, tabOff+0x400)
 	})
+	u.page = unsurePageOf(u.tab)
+	return u
+}
+
+func unsurePageOf(tab []byte) []byte {
+	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax
 	page := bytes.Repeat([]byte{0xcc}, pageSz)
 	o := copy(page, fsLoad)
 	o += copy(page[o:], []byte{0x48, 0x89, 0xc7})              // mov rdi,rax
@@ -177,7 +201,7 @@ func newUnsurePage(t *testing.T) unsurePage {
 	o += copy(page[o:], []byte{0x48, 0x89, 0xc6})                               // mov rsi,rax
 	o += copy(page[o:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})                // syscall 500
 	o += copy(page[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
-	return unsurePage{page, tab}
+	return page
 }
 
 // run executes the page from its start: the syscalls 39 and 500 and the fault, with
@@ -235,8 +259,8 @@ func TestFSUnsureSites(t *testing.T) {
 	if !bytes.Equal(b[tabOff:tabOff+tabLen], u.tab) {
 		t.Errorf("the table changed:\n% x\nwant\n% x", b[tabOff:tabOff+tabLen], u.tab)
 	}
-	if bytes.Equal(b[0x1c:0x23], u.page[0x1c:0x23]) {
-		t.Errorf("the syscall in the covered code is not patched: % x", b[0x1c:0x23])
+	if bytes.Equal(b[12:19], u.page[12:19]) {
+		t.Errorf("the syscall in the covered code is not patched: % x", b[12:19])
 	}
 	if bytes.Equal(b[0x70c:0x713], u.page[0x70c:0x713]) {
 		t.Errorf("the syscall in the unsure range's code is not patched: % x", b[0x70c:0x713])
@@ -272,6 +296,10 @@ func TestFSUnsureSeams(t *testing.T) {
 		{0x400, embMovSyscall, 5, 2},
 		{0x1700, embFSLoad, 0, len(embFSLoad)},
 		{0x2400, embSyscall, 0, 2},
+	}, func(tab []byte) bool {
+		text := make([]byte, 3*pageSz)
+		copy(text[0x100:], tab)
+		return sitesAt(text, 0x100+0x405, 0x100+0x1700, 0x100+0x2400)
 	})
 	text := make([]byte, 3*pageSz)
 	copy(text, []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05}) // real code: syscall 39
@@ -315,12 +343,12 @@ func TestFSUnsureFault(t *testing.T) {
 	// After the load: mov rdi,rax and a jump to code outside the range.
 	emb := append(append([]byte(nil), fsLoad...), 0x48, 0x89, 0xc7, 0xe9)
 	end := pageSz + 0x100 + 0x300 + len(emb) + 4
-	emb = binary.LittleEndian.AppendUint32(emb, uint32(pageSz+0x1c00-end))
-	tab := makeTable(t, size, []tableEmbed{{0x300, emb, 0, len(fsLoad)}})
+	emb = binary.LittleEndian.AppendUint32(emb, uint32(pageSz+0xc00-end))
+	tab := makeTable(t, size, []tableEmbed{{0x300, emb, 0, len(fsLoad)}}, nil)
 	h := newHarness(t)
 	text := make([]byte, 2*pageSz)
 	copy(text[pageSz+0x100:], tab)
-	o := pageSz + 0x1c00 // syscall 39, a fault
+	o := pageSz + 0xc00 // syscall 39, a fault
 	o += copy(text[o:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05})
 	copy(text[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
 	fr := h.pages(text, 2)

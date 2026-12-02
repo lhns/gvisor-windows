@@ -117,7 +117,7 @@ jobs:
           # busybox applets are copies: the Windows folder has no Linux symlinks.
           $r = 'C:\ci\work\rootfs'
           foreach ($d in 'bin','etc','proc','dev','tmp','www') { New-Item -ItemType Directory -Force "$r\$d" | Out-Null }
-          Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; Copy-Item guests\avx512 "$r\bin\avx512"; Copy-Item guests\halfclose "$r\bin\halfclose"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
+          Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; Copy-Item guests\avx512 "$r\bin\avx512"; Copy-Item guests\halfclose "$r\bin\halfclose"; Copy-Item guests\texttable "$r\bin\texttable"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
           foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm','stat','readlink','cp','grep','tr','timeout') { Copy-Item guests\busybox "$r\bin\$a" }
           Copy-Item guests\rootfs.erofs C:\ci\work\rootfs.erofs
           Copy-Item -Recurse guests\ossl "$r\ossl"

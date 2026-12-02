@@ -4,11 +4,15 @@
 # answers of one round of openssl-kat.sh. Usage: build-openssl.sh OUTDIR
 set -e
 O=$1/ossl; mkdir -p $O
-cp test/guests/openssl-kat.sh $O/kat.sh; cp test/guests/textcmp.c test/guests/fdegaps.py $O/
+cp test/guests/openssl-kat.sh $O/kat.sh; cp test/guests/textcmp.c test/guests/muslcxx.cpp test/guests/fdegaps.py $O/
 docker run --rm -v "$(cd $O && pwd):/k" alpine:3.20 sh -ec '
-  apk add -q openssl openssl-dev gcc musl-dev python3
+  apk add -q openssl openssl-dev gcc g++ musl-dev python3
   gcc -O1 -o /k/textcmp /k/textcmp.c -lcrypto && rm /k/textcmp.c
-  python3 /k/fdegaps.py /usr/lib/libcrypto.so.3 >/k/gaps.txt && rm /k/fdegaps.py
+  python3 /k/fdegaps.py /usr/lib/libcrypto.so.3 >/k/gaps.txt
+  # A static musl program with C++ in it: FDEs for the C++ part, none for musl (muslcxx.cpp).
+  g++ -static -O1 -o /k/muslcxx /k/muslcxx.cpp -pthread && rm /k/muslcxx.cpp
+  echo "muslcxx gaps (largest): $(python3 /k/fdegaps.py /k/muslcxx | while read a b o; do echo $((0x$b-0x$a)); done | sort -n | tail -3 | xargs)" || true
+  rm /k/fdegaps.py
   for f in /lib/ld-musl-x86_64.so.1 $(ldd /usr/bin/openssl | grep -o "/[^ ]*\.so[^ ]*"); do cp -L $f /k/; done
   cp /usr/bin/openssl /etc/ssl/openssl.cnf /k/
   cd /k

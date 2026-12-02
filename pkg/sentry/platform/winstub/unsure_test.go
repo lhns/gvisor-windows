@@ -63,8 +63,9 @@ var (
 
 // makeTable returns the random table of the first seed whose bytes with the
 // embeds look like data around every embedded site (looksLikeData over the whole
-// table), so that a test of the platform is about the platform.
-func makeTable(t testing.TB, size int, embeds []tableEmbed) []byte {
+// table) and that accept (if not nil) takes, so that a test of the platform is
+// about the platform: a test passes accept to see that the decoder finds the sites.
+func makeTable(t testing.TB, size int, embeds []tableEmbed, accept func(tab []byte) bool) []byte {
 	t.Helper()
 	for seed := int64(1); seed < 2000; seed++ {
 		b := randTable(seed, size)
@@ -78,7 +79,7 @@ func makeTable(t testing.TB, size int, embeds []tableEmbed) []byte {
 				break
 			}
 		}
-		if ok {
+		if ok && (accept == nil || accept(b)) {
 			return b
 		}
 	}
@@ -151,7 +152,7 @@ func TestLooksLikeData(t *testing.T) {
 	}
 	// A table with sites near the border of its range: the missing side has no
 	// bad instruction, so the site counts as code (patched; see looksLikeData).
-	b := makeTable(t, 1024, []tableEmbed{{512, embMovSyscall, 5, 2}})
+	b := makeTable(t, 1024, []tableEmbed{{512, embMovSyscall, 5, 2}}, nil)
 	if !looksLikeData(b, 0, len(b), 517, 519) {
 		t.Fatal("the table does not look like data")
 	}

@@ -120,6 +120,9 @@ func main() {
 		{"siglat", testSiglat},
 		{"logstall", testLogStall},
 		{"debian", testDebian},
+		{"texttable", testTextTable},
+		{"muslcxx", testMuslCxx},
+		{"clone3", testClone3},
 		{"openssl", testOpenSSL},
 		{"gogc", testGoGC},
 		{"bench", testBench},
@@ -1070,6 +1073,67 @@ func testDebian() error {
 	}
 	if bad > 0 {
 		return fmt.Errorf("%d of 2 runs failed", bad)
+	}
+	return nil
+}
+
+// testTextTable runs test/guests/texttable: 4 KiB of random bytes with syscall and %fs byte patterns in
+// .text where no FDE covers them, and the same bytes in .rodata. The process must see the same bytes in
+// both: the platform does not patch what looks like a table in code it cannot tell from code by the unwind
+// information alone.
+func testTextTable() error {
+	r, err := runsc("texttable", []string{"/bin/texttable"}, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("texttable: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
+	if r.code != 0 || !strings.Contains(r.stdout, "texttable same") {
+		return fmt.Errorf("texttable: exit %d, stdout %q", r.code, r.stdout)
+	}
+	return nil
+}
+
+// testMuslCxx runs test/guests/muslcxx (static musl with C++, see the guest): the musl part has no FDEs and
+// its syscalls and %fs loads must all be patched (the tripwire is on), and the loop of a million errno
+// writes must not run through the debugger (muslcxxMaxMS).
+func testMuslCxx() error {
+	r, err := runsc("muslcxx", []string{"/ossl/muslcxx"}, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("muslcxx: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
+	if r.code != 0 || !strings.Contains(r.stdout, "muslcxx ok") {
+		return fmt.Errorf("muslcxx: exit %d, stdout %q, stderr %q", r.code, r.stdout, tail(r.stderr, 1000))
+	}
+	f := strings.Fields(r.stderr)
+	for i := 0; i+3 < len(f); i++ {
+		if f[i] == "muslcxx" && f[i+1] == "loop" {
+			ms, err := strconv.Atoi(f[i+2])
+			if err != nil {
+				break
+			}
+			fmt.Printf("MUSLCXX loop of 1e6 errno writes: %d ms (fsmode %q, fpmode %q)\n", ms, *fsMode, *fpMode)
+			if ms > muslcxxMaxMS {
+				return fmt.Errorf("muslcxx: the loop took %d ms, want under %d (an %%fs load of musl's through the debugger each?)", ms, muslcxxMaxMS)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("muslcxx: no loop time in stderr %q", r.stderr)
+}
+
+const muslcxxMaxMS = 10000
+
+// testClone3 runs test/guests/clone3dyn (50 pthread_create and join) in Debian's dynamic glibc: the child of
+// clone3 runs a syscall that its function's CFI does not cover.
+func testClone3() error {
+	r, err := runsc("clone3", []string{"/dbin/ld-linux-x86-64.so.2", "--library-path", "/dbin", "/dbin/clone3dyn"}, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("clone3: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
+	if r.code != 0 || !strings.Contains(r.stdout, "clone3dyn ok") {
+		return fmt.Errorf("clone3: exit %d, stdout %q", r.code, r.stdout)
 	}
 	return nil
 }
