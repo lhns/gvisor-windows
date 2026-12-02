@@ -94,6 +94,7 @@ const (
 	moptDisableFifoOpen          = "disable_fifo_open"
 	moptCharDevicePolicy         = "char_device_policy"
 	moptVirtualInodeNumbers      = "virtual_inode_numbers"
+	moptOwnerXattr               = "owner_xattr"
 
 	// Directfs options.
 	moptDirectfs = "directfs"
@@ -381,6 +382,11 @@ type filesystemOptions struct {
 	// precedence over disableFifoOpen.
 	emulateFifoOpen bool
 
+	// ownerXattr keeps owners the host cannot hold (unmapped ids of a rootless
+	// sandbox) in a private user xattr of directfs files and directories.
+	// See directfs_owner.go.
+	ownerXattr bool
+
 	// charDevicePolicy controls whether opens of character device files are
 	// dispatched to the sentry's device registry, passed through to the host
 	// via the gofer, or a combination of both.
@@ -657,6 +663,10 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 			return nil, nil, linuxerr.EINVAL
 		}
 		fsopts.directfs.enabled = true
+	}
+	if _, ok := mopts[moptOwnerXattr]; ok {
+		delete(mopts, moptOwnerXattr)
+		fsopts.ownerXattr = true
 	}
 	if _, ok := mopts[moptVirtualInodeNumbers]; ok {
 		delete(mopts, moptVirtualInodeNumbers)

@@ -92,6 +92,12 @@ type Config struct {
 	// unix sockets are open, the gofer was permitted to drop its own
 	// supplementary groups.
 	CanSetGroups bool
+
+	// UnmappedOwners is set for a rootless sandbox that maps only the host
+	// user: a socket created for another id keeps the default owner (the
+	// sentry keeps the owners of files and directories in an xattr, which a
+	// socket cannot carry).
+	UnmappedOwners bool
 }
 
 var procSelfFD *rwfd.FD
@@ -1163,7 +1169,7 @@ func (fd *controlFDLisa) BindAt(name string, sockType uint32, mode linux.FileMod
 		_ = unix.Close(sockFileFD)
 	})
 
-	if err := fchown(sockFileFD, uid, gid); err != nil {
+	if err := fchown(sockFileFD, uid, gid); err != nil && !(err == unix.EINVAL && fd.Conn().Impl().(*connectionImpl).config.UnmappedOwners) {
 		return nil, lisafs.Statx{}, nil, -1, err
 	}
 

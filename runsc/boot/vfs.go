@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -400,6 +401,10 @@ func goferMountData(fd int, fa config.FileAccessType, conf *config.Config, suppr
 	}
 	if conf.DirectFS && !suppressDirectFS {
 		opts = append(opts, "directfs")
+	}
+	if conf.DirectFS && !suppressDirectFS && conf.Rootless && runtime.GOOS == "linux" {
+		// The sandbox maps only the host user: keep other owners in an xattr.
+		opts = append(opts, "owner_xattr")
 	}
 	if !conf.HostFifo.AllowOpen() {
 		opts = append(opts, "disable_fifo_open")

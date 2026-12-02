@@ -512,6 +512,7 @@ func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, root string, ruid i
 		EGID:               egid,
 		Groups:             groups,
 		CanSetGroups:       canSetGroups,
+		UnmappedOwners:     conf.Rootless && conf.DirectFS && runtime.GOOS == "linux",
 	}
 	// The dev gofer connection exists to open host device files on behalf of
 	// the sentry's device proxies (e.g. nvproxy), which mediate all

@@ -2040,6 +2040,9 @@ func (fs *filesystem) MountOptions() string {
 	if fs.opts.disableFifoOpen {
 		optsKV = append(optsKV, mopt{moptDisableFifoOpen, nil})
 	}
+	if fs.opts.ownerXattr {
+		optsKV = append(optsKV, mopt{moptOwnerXattr, nil})
+	}
 	if fs.opts.forcePageCache {
 		optsKV = append(optsKV, mopt{moptForcePageCache, nil})
 	}
