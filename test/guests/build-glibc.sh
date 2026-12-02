@@ -8,6 +8,7 @@ set -e
 O=$1; G=test/guests
 mkdir -p $O
 gcc -static -no-pie -O1 -fstack-protector-all -o $O/hello $G/hello.c
+gcc -static -no-pie -O1 -o $O/fscall_storm $G/fscall_storm.c
 gcc -static -no-pie -O1 -o $O/unixsock $G/unixsock.c
 gcc -static -no-pie -O1 -o $O/cfr $G/cfr.c
 gcc -static -no-pie -O1 -pthread -o $O/clocks $G/clocks.c

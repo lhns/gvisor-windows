@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 )
 
@@ -363,5 +364,72 @@ func TestPlanPinnedAvail(t *testing.T) {
 		if ok != tc.planned || ok && (a != tc.a || b != tc.b || pins != tc.pins) {
 			t.Errorf("%s: window %d..%d pins %d planned %v, want %d..%d pins %d %v", tc.name, a, b, pins, ok, tc.a, tc.b, tc.pins, tc.planned)
 		}
+	}
+}
+
+// TestFSBranchVeneer checks the veneer of near calls and jumps through %fs
+// memory: the target is loaded into the scratch register, which is swapped back
+// with the save slot; a call pushes the guest's return address (a relocated
+// literal), and the window ends at the branch.
+func TestFSBranchVeneer(t *testing.T) {
+	const base = 0x400000
+	for _, c := range []struct {
+		orig []byte
+		call bool
+	}{
+		{[]byte{0x64, 0xff, 0x14, 0x25, 0x18, 0xca, 0xff, 0xff}, true}, // call *%fs:0xffffffffffffca18 (opencode)
+		{[]byte{0x64, 0xff, 0x24, 0x25, 0x58, 0xca, 0xff, 0xff}, false}, // jmp *%fs:0xffffffffffffca58
+		{[]byte{0x64, 0xff, 0x14, 0xcd, 0x08, 0, 0, 0}, true},          // call *%fs:8(,%rcx,8)
+		{[]byte{0x64, 0x41, 0xff, 0x54, 0x24, 0x10}, true},             // call *%fs:0x10(%r12)
+	} {
+		l := decodeRange(c.orig, 0, len(c.orig), nil)
+		if len(l) != 1 || l[0].cls != clsFS {
+			t.Errorf("% x: not one rewritable %%fs instruction: %+v", c.orig, l)
+			continue
+		}
+		v, ok := buildFSVeneer(c.orig, base, l, 0, 0, 0)
+		if !ok {
+			t.Errorf("% x: no veneer", c.orig)
+			continue
+		}
+		var ops []x86asm.Op
+		for off := 0; off < int(v.jmpAt)+1; {
+			in, err := x86asm.Decode(v.code[off:], 64)
+			if err != nil {
+				t.Fatalf("% x: veneer % x does not decode at %d: %v", c.orig, v.code, off, err)
+			}
+			ops = append(ops, in.Op)
+			if uint32(off) == v.jmpAt {
+				if m, ok := in.Args[0].(x86asm.Mem); in.Op != x86asm.JMP || !ok || m.Segment != x86asm.GS || m.Disp != int64(stubasm.TebSave) {
+					t.Errorf("% x: final instruction %v, want jmp *%%gs:save", c.orig, in)
+				}
+			}
+			if uint32(off) == v.restore && in.Op != x86asm.XCHG {
+				t.Errorf("% x: %v at the restore offset, want xchg", c.orig, in)
+			}
+			off += in.Len
+		}
+		n := len(ops)
+		if ops[n-1] != x86asm.JMP || (c.call && ops[n-2] != x86asm.PUSH) || (!c.call && ops[n-2] != x86asm.XCHG) {
+			t.Errorf("% x: veneer ops %v", c.orig, ops)
+		}
+		if c.call {
+			if len(v.abs) != 1 || int(v.abs[0])+8 != len(v.code) || binary.LittleEndian.Uint64(v.code[v.abs[0]:]) != base+uint64(len(c.orig)) {
+				t.Errorf("% x: return address literal %v in % x", c.orig, v.abs, v.code)
+			}
+		} else if len(v.abs) != 0 || int(v.jmpAt)+8 != len(v.code) {
+			t.Errorf("% x: jmp veneer % x has a literal", c.orig, v.code)
+		}
+	}
+	// A window never continues past the branch: the call returns to the bytes after it.
+	code := []byte{0xb8, 0x10, 0, 0, 0, 0x64, 0xff, 0x10, 0x90, 0x90, 0x90, 0x90, 0x90} // mov $16,%eax; call *%fs:(%rax); nops
+	l := decodeRange(code, 0, len(code), nil)
+	tgt := make([]bool, len(l))
+	a, b, ok := planFSWindow(l, tgt, 1, 7, func(int, int) bool { return true })
+	if ok && b != 1 {
+		t.Errorf("window %d..%d continues past the call", a, b)
+	}
+	if a, b, ok = planFSWindow(l, tgt, 1, 5, func(int, int) bool { return true }); !ok || a != 0 || b != 1 {
+		t.Errorf("5-byte window %d..%d %v, want 0..1", a, b, ok)
 	}
 }

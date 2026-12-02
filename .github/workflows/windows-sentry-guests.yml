@@ -103,6 +103,7 @@ jobs:
             @{n='hello_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='fscall_asm'; out="fscall ok${nl}"; code=0},
             @{n='fscall_asm_ud2'; img='fscall_asm'; fsud2=$true; out="fscall ok${nl}"; code=0},
+            @{n='fscall_storm'; out="fscall storm ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},

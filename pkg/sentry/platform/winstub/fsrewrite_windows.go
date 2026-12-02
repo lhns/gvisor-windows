@@ -280,15 +280,26 @@ func (as *addressSpace) fsLocate(t *thread, rip uint64) *fsVenInfo {
 
 // unwind translates the instruction pointer of a thread stopped inside the veneer
 // to the guest address the Sentry must see. restore is set when the guest's
-// scratch register r1 is in the TEB save slot and must be put back.
-func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool) {
+// scratch register r1 is in the TEB save slot and must be put back; rspAdj is
+// added to the guest's rsp (a call's push undone).
+func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool, rspAdj uint64) {
 	v := info.v
 	off := uint32(rip - info.lo)
 	if v.takenV != 0 && off >= v.takenV {
-		return uint64(int64(info.w0) + v.takenO), 0, false // the stub of a taken jcc: at its target
+		return uint64(int64(info.w0) + v.takenO), 0, false, 0 // the stub of a taken jcc: at its target
 	}
 	o := uint32(0)
 	switch {
+	case v.branch != 0 && off >= v.saved:
+		// A call or jmp has not happened until its final jmp has run: the
+		// instruction runs again from the start.
+		o = v.fsO
+		if off <= v.restore {
+			r1, restore = v.r1, true // (up to and including the xchg)
+		}
+		if v.branch == 2 && off >= v.jmpAt {
+			rspAdj = 8
+		}
 	case off == v.restore:
 		o, r1, restore = v.afterO, v.r1, true // the instruction has completed: continue after it
 	case off >= v.saved && off < v.restore:
@@ -311,7 +322,7 @@ func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool) 
 			}
 		}
 	}
-	return info.w0 + uint64(o), r1, restore
+	return info.w0 + uint64(o), r1, restore, rspAdj
 }
 
 // inJump reports whether a thread stopped at rip inside the veneer would be
@@ -321,7 +332,7 @@ func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool) 
 // would run the jump's bytes. Every other inner instruction start lies in the
 // int3 filler (windowResume).
 func (info *fsVenInfo) inJump(rip uint64) bool {
-	r, _, _ := info.unwind(rip)
+	r, _, _, _ := info.unwind(rip)
 	return r > info.w0 && r < info.w0+info.jlen
 }
 
@@ -337,7 +348,7 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 		return rip, false
 	}
 	n := as.nFSFix.Add(1)
-	newRip, r1, restore := info.unwind(rip)
+	newRip, r1, restore, rspAdj := info.unwind(rip)
 	// The Sentry hands newRip back, inside the window the jump replaced: it must lead
 	// into the veneer again (patchText registered it, unless the entry was purged since).
 	if newRip > info.w0 && newRip < info.w0+uint64(info.v.winLen) {
@@ -357,6 +368,7 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 	if fsLog && n <= 200 {
 		log.Printf("winstub: FSFIX stub pid %d thread %d: stopped at %#x in the veneer of %#x, back to %#x (restore r%d: %v)", as.wpid, t.idx, rip, info.w0, newRip, r1, restore)
 	}
+	*t.reg(4) += rspAdj
 	if restore {
 		if v, ok := as.readTebSlot(t, stubasm.TebSave); ok {
 			if fsLog && n <= 200 {
