@@ -53,7 +53,6 @@ int main(void) {
 		printf("fscall storm: calls %ld of %ld, %ld with a wrong return address, %ld signals\n", calls, 2 * n, bad, ticks);
 		return 1;
 	}
-	fprintf(stderr, "fscall storm: %ld signals\n", ticks);
 	printf("fscall storm ok\n");
 	return 0;
 }
