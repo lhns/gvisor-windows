@@ -130,6 +130,11 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
   - `windows-sentry-guests` [46769024761](https://github.com/lhns/gvisor-windows/actions/runs/46769024761);
   - `windows-runsc` [46769068390](https://github.com/lhns/gvisor-windows/actions/runs/46769068390);
   - `podman-windows` (native, rewrite, rewrite-fxsave) [46769126781](https://github.com/lhns/gvisor-windows/actions/runs/46769126781).
+- **Rebased onto `windows` `07bca100e` (`9c9e604d1`).** All green:
+  - `windows-platform` [46773938355](https://github.com/lhns/gvisor-windows/actions/runs/46773938355). Its first attempt failed `TestFSRealWindows` (rewrite leg, 3 of 371 cases). Those cases are stores through %fs to an address below the guest range, in the stub's own memory; the result depends on what the stub has mapped there. The test passed in that leg in every earlier run of the branch, and on the rerun.
+  - `windows-sentry-guests` [46773966384](https://github.com/lhns/gvisor-windows/actions/runs/46773966384);
+  - `windows-runsc` [46773978477](https://github.com/lhns/gvisor-windows/actions/runs/46773978477);
+  - `podman-windows` (native, rewrite, rewrite-fxsave) [46773999080](https://github.com/lhns/gvisor-windows/actions/runs/46773999080).
 - **appspeed, run 46743777921 (head `464296ec4`).** `stage2-check.py` gives 4 FAIL, all postgres rows, native among them. The Windows runner was slow: its CPU loop was 1.61x (native), 1.90x (rewrite) and 1.86x (rewrite-fxsave) Linux runsc's, against 0.55x to 1.07x in the earlier runs.
 
   | postgres time-to-ready, x Linux runsc (raw / CPU-corrected) | native | rewrite | rewrite-fxsave |
