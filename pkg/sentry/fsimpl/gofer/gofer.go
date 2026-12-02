@@ -45,6 +45,7 @@ package gofer
 import (
 	"fmt"
 	"path"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1664,9 +1665,12 @@ func (d *dentry) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs
 			// it'll be overwritten by revalidation before the next time it's
 			// used anyway. (InteropModeShared inhibits client caching of
 			// regular file data, so there's no cache to truncate either.)
-			// gvisor-windows: a failure is still reported (it was dropped, and
-			// lchown on a host folder seemed to work, results 3j).
-			if failureMask != 0 {
+			// gvisor-windows: on Windows host folders a failure is still
+			// reported (it was dropped, and lchown seemed to work, results 3j).
+			// Linux keeps upstream's behaviour: the rootless engine relies on
+			// an lchown to an unmapped id being ignored (lchown /etc/shadow
+			// while unpacking alpine).
+			if failureMask != 0 && runtime.GOOS == "windows" {
 				return failureErr
 			}
 			return nil
