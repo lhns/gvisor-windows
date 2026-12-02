@@ -668,7 +668,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		t1 := qpc()
 		st := as.patchText(content, lo, hi, rel)
 		t2 := qpc()
-		debugf("text %#x-%#x: %+v (fs veneers: %d of %d bytes)", lo, hi, st, as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
+		debugf("text %#x-%#x: %+v unsure ranges %d (fs veneers: %d of %d bytes)", lo, hi, st, len(rel.unsure), as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
 		ps, err := as.newPrivate(content)
 		if err == nil {
 			v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}

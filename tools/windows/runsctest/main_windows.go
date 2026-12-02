@@ -1088,6 +1088,12 @@ func testTextTable() error {
 	}
 	fmt.Printf("texttable: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
 	if r.code != 0 || !strings.Contains(r.stdout, "texttable same") {
+		for _, l := range strings.Split(r.stderr, "
+") {
+			if strings.Contains(l, "winstub: text 0x") || strings.Contains(l, "PROFSTATS") {
+				fmt.Println(l)
+			}
+		}
 		return fmt.Errorf("texttable: exit %d, stdout %q", r.code, r.stdout)
 	}
 	return nil
