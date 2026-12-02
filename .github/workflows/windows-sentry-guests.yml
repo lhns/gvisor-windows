@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the guest case names to run, e.g. fork|sig_ (default all, and the stress/timing steps)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -reserve (ADR 0035) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) (default the three without)', default: ''}
       iterations: {description: 'runs of each selected case (more than 1: also the wait diagnosis step)', default: '1'}
 concurrency:
   group: windows-sentry-guests-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
@@ -161,7 +161,7 @@ jobs:
                 "===== $($c.n)" | Tee-Object -Append -FilePath guests-$leg.txt
                 & ./sentryguest.exe @a 2>&1 | Tee-Object -Append -FilePath guests-$leg.txt
                 "exit: $LASTEXITCODE" | Tee-Object -Append -FilePath guests-$leg.txt
-                if ($LASTEXITCODE -eq 0) { $pass++ } elseif (-not ($c.known -or ($c.lowbase -and $leg -notlike '*-reserve'))) { $fail = 1 }
+                if ($LASTEXITCODE -eq 0) { $pass++ } elseif (-not ($c.known -or ($c.lowbase -and $leg -like '*-noreserve'))) { $fail = 1 }
               }
               if ([int]$env:ITER -gt 1) { "REPEAT $leg $($c.n): $pass of $($env:ITER) passed" | Tee-Object -Append -FilePath repeat.txt }
             }
@@ -264,7 +264,7 @@ jobs:
         run: |
           # The real binaries: Claude Code and opencode are Bun-compiled (ET_EXEC at 0x200000,
           # 417 and 216 MB), python-build-standalone is BOLT-ed (0x1ff000). Run with the legs
-          # given (the -reserve legs load them, ADR 0035). No API key: --version only.
+          # given (not on -noreserve legs, ADR 0035). No API key: --version only.
           . tools/windows/ci/leg.ps1
           New-Item -ItemType Directory -Force nonpie | Out-Null
           $cv = Invoke-RestMethod https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/latest

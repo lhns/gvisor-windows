@@ -448,11 +448,11 @@ func TestUnmapAndRemap(t *testing.T) {
 }
 
 // TestLowGuestRange maps and reads guest memory at the bottom of the range that
-// WINSTUB_RESERVE_CREATE=1 gives the guest (ADR 0035): the stub's PEB and TEB
+// the reserved stub creation gives the guest (ADR 0035; not with WINSTUB_RESERVE_CREATE=0): the stub's PEB and TEB
 // are not in it, its low area ends below it.
 func TestLowGuestRange(t *testing.T) {
 	if !reserveCreate {
-		t.Skip("WINSTUB_RESERVE_CREATE=1 only")
+		t.Skip("WINSTUB_RESERVE_CREATE=0")
 	}
 	if stubasm.GuestMin != 0x1F0000 {
 		t.Fatalf("GuestMin %#x, want 0x1F0000", stubasm.GuestMin)

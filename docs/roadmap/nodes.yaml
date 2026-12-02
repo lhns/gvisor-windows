@@ -3954,7 +3954,7 @@
   folded: []
   overview: false
   plain: Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
-  notes: 'Branch engine-exec-enomem, results 3k, ADR 0035 (proposed). Built behind WINSTUB_RESERVE_CREATE=1 (off by default): NtCreateUserProcess with the guest range reserved, GuestMin 0x1F0000. With it claude --version and uv''s Python run in all three modes, opencode natively; opencode in rewrite mode trips on call *%fs: (separate gap). Waits for the owner''s dev VM check and the default.'
+  notes: 'Branch engine-exec-enomem, results 3k, ADR 0035 (accepted 2026-12-02 after the dev VM check). NtCreateUserProcess with the guest range reserved, GuestMin 0x1F0000, on by default; WINSTUB_RESERVE_CREATE=0 is the old path. claude --version and uv''s Python run in all three modes, opencode natively; opencode in rewrite mode needs platform-fs-indirect-branch. Merges after the coming release.'
 - id: platform-fsrealwindows-flaky
   title: Real-DLL patch test fails sometimes
   track: platform

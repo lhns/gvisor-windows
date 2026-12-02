@@ -48,7 +48,7 @@ var (
 	fsLog    = flag.Bool("fslog", false, "WINSTUB_FSLOG=1 for runsc (threads moved out of %fs veneers, in stderr)")
 	fsUD2    = flag.Bool("fsud2", false, "WINSTUB_FSUD2=1 for runsc (every %fs instruction through the debugger)")
 	fpMode   = flag.String("fpmode", "", "WINSTUB_FPMODE for runsc (fxsave)")
-	reserve  = flag.Bool("reserve", false, "WINSTUB_RESERVE_CREATE=1 for runsc (ADR 0035)")
+	noRsv    = flag.Bool("noreserve", false, "WINSTUB_RESERVE_CREATE=0 for runsc (ADR 0035)")
 )
 
 type result struct {
@@ -75,8 +75,8 @@ func main() {
 	if *fpMode != "" {
 		os.Setenv("WINSTUB_FPMODE", *fpMode)
 	}
-	if *reserve {
-		os.Setenv("WINSTUB_RESERVE_CREATE", "1")
+	if *noRsv {
+		os.Setenv("WINSTUB_RESERVE_CREATE", "0")
 	}
 	if *rootfs == "" || *workDir == "" {
 		fmt.Fprintln(os.Stderr, "usage: runsctest -rootfs dir -work dir [-runsc exe] [-only names]")

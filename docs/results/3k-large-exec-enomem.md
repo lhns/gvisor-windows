@@ -1,6 +1,6 @@
 # 3k: native harness binaries fail with ENOMEM
 
-Verdict: the cause is the load address, not the size. Claude Code, opencode and the Python that uv downloads are non-PIE executables based at 0x200000 (lld's default; Python is BOLT-ed, at 0x1ff000). The engine's guest range starts at 0x400000, so the loader's fixed mapping of their first segment fails with ENOMEM. The range below is not free: Windows puts every stub's PEB and main TEB in a 2 MiB reservation at 0x200000 that cannot be released. With `WINSTUB_RESERVE_CREATE=1` (ADR 0035, off by default) the stub is created by `NtCreateUserProcess` with the guest range reserved, the PEB and TEB land at 0x7000_0000_0000, and the guest range starts at 0x1F0000: `claude --version` prints `2.1.334 (Claude Code)` and uv's Python runs in all three modes, opencode runs natively. opencode still crashes in the rewrite modes, on `call *%fs:` instructions, a separate gap.
+Verdict: the cause is the load address, not the size. Claude Code, opencode and the Python that uv downloads are non-PIE executables based at 0x200000 (lld's default; Python is BOLT-ed, at 0x1ff000). The engine's guest range starts at 0x400000, so the loader's fixed mapping of their first segment fails with ENOMEM. The range below is not free: Windows puts every stub's PEB and main TEB in a 2 MiB reservation at 0x200000 that cannot be released. Since ADR 0035 (on by default; `WINSTUB_RESERVE_CREATE=0` turns it off) the stub is created by `NtCreateUserProcess` with the guest range reserved, the PEB and TEB land at 0x7000_0000_0000, and the guest range starts at 0x1F0000: `claude --version` prints `2.1.334 (Claude Code)` and uv's Python runs in all three modes, opencode runs natively. opencode still crashes in the rewrite modes, on `call *%fs:` instructions, a separate gap.
 
 Node: `platform-large-exec-enomem`. Branch `engine-exec-enomem`.
 
@@ -33,7 +33,7 @@ Node: `platform-large-exec-enomem`. Branch `engine-exec-enomem`.
 
 ## The switch (ADR 0035)
 
-`WINSTUB_RESERVE_CREATE=1` (CI: legs and podman modes with a `-reserve` suffix). `createStub()` in `create_windows.go` is the single place stubs are created (the same seam as branch security-boundary). `stubasm.LowGuest` sets `GuestMin` to 0x1F0000 and shrinks the low %fs veneer area from 448 to 384 KiB; the tripwire's `cmp $0x400000,%r10` in the stub image is rewritten to the new bound. Off, the layout and `CreateProcess` are as before.
+Built first behind `WINSTUB_RESERVE_CREATE=1` (the measurements below, CI legs with a `-reserve` suffix), then made the default after the owner's dev VM check (Stage 1 app check passed, Defender silent, Windows 10.0.26300); `WINSTUB_RESERVE_CREATE=0` keeps the old path (CI suffix `-noreserve`). `createStub()` in `create_windows.go` is the single place stubs are created (the same seam as branch security-boundary). `stubasm.LowGuest` sets `GuestMin` to 0x1F0000 and shrinks the low %fs veneer area from 448 to 384 KiB; the tripwire's `cmp $0x400000,%r10` in the stub image is rewritten to the new bound. Off, the layout and `CreateProcess` are as before.
 
 | check | switch on | switch off |
 |---|---|---|
@@ -55,6 +55,5 @@ The real programs, switch on (run 46871333803, step "Non-PIE programs"):
 
 ## Open
 
-- The owner's dev VM check (Defender, Windows 10.0.26300) and the choice of default.
 - `call/jmp *%fs:` in rewrite mode (opencode).
-- `lowbase_asm` and `lowbase1ff_asm` are required on `-reserve` legs, known failures otherwise.
+- `lowbase_asm` and `lowbase1ff_asm` are required, known failures on `-noreserve` legs.

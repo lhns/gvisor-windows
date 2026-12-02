@@ -3,8 +3,8 @@ param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
-$reserve = $FsMode -like '*-reserve'
-$FsMode = $FsMode -replace '-reserve$', ''
+$noreserve = $FsMode -like '*-noreserve'
+$FsMode = $FsMode -replace '-noreserve$', ''
 if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
 # A "-jvmdiag" suffix adds JVM variants (no JIT, C1 only) to the Java check (results 2x).
 if ($FsMode -like '*-jvmdiag') { $FsMode = $FsMode -replace '-jvmdiag$', ''; $env:JVM_DIAG = '1' }
@@ -15,7 +15,7 @@ if ($FsMode -like '*-overlay') { $FsMode = $FsMode -replace '-overlay$', ''; $St
 # Engine settings of the platform under test.
 # (rewrite-fxsave: rewrite mode as on a CPU without XSAVE, the development VM: no XSAVE or AVX for the guest)
 if ($FsMode -in 'native', 'rewrite', 'rewrite-fxsave') { Set-Leg $FsMode }
-if ($reserve) { $env:WINSTUB_RESERVE_CREATE = '1' } # ADR 0035 (after Set-Leg, which clears it)
+if ($noreserve) { $env:WINSTUB_RESERVE_CREATE = '0' } # ADR 0035 (after Set-Leg, which clears it)
 if ($FsMode -eq 'native-replace') { $env:WINSTUB_FSMODE = 'native'; $env:WINSTUB_REPLACE_STALLED = '1' }
 # Step 5 diagnostics (docs/results/2r-step5-overlay.md): native mode plus a probe in the build (state of /dev/null and the mounts when apt fails);
 # native-diag adds the runsc strace of the file system calls of the whole sandbox (large logs).

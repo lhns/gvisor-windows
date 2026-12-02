@@ -26,7 +26,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 )
 
-// Creating the stub process with the guest range reserved (ADR 0035, proposed).
+// Creating the stub process with the guest range reserved (ADR 0035).
 //
 // CreateProcess lets the kernel put the stub's PEB and first TEB in a 2 MiB
 // reservation at the lowest free 2 MiB-aligned address, 0x200000, where non-PIE
@@ -34,12 +34,13 @@ import (
 // PsAttributeMemoryReserve reserves [0x200000,0x7FFE0000) and
 // [0x80000000,ReserveMax) first, so the PEB and TEB land at ReserveMax, above the
 // guest range; the reservations are released before the placeholders are made.
-// WINSTUB_RESERVE_CREATE=1 turns it on (off by default) and gives the guest
-// [0x1F0000,0x400000) as well (stubasm.LowGuest). The layout of the native
+// It is the default and gives the guest [0x1F0000,0x400000) as well
+// (stubasm.LowGuest); WINSTUB_RESERVE_CREATE=0 goes back to CreateProcess and a
+// guest range from 0x400000. The layout of the native
 // structures follows phnt (ntpsapi.h, ntrtl.h).
 
-// reserveCreate is set by WINSTUB_RESERVE_CREATE=1.
-var reserveCreate = os.Getenv("WINSTUB_RESERVE_CREATE") == "1"
+// reserveCreate is cleared by WINSTUB_RESERVE_CREATE=0.
+var reserveCreate = os.Getenv("WINSTUB_RESERVE_CREATE") != "0"
 
 func init() {
 	if reserveCreate {
