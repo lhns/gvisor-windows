@@ -23,6 +23,10 @@ var (
 	pUnmap    = ntdll.NewProc("NtUnmapViewOfSection")
 	pResume   = k32.NewProc("ResumeThread")
 	pExitCode = k32.NewProc("GetExitCodeProcess")
+	pInitAttr = k32.NewProc("InitializeProcThreadAttributeList")
+	pUpdAttr  = k32.NewProc("UpdateProcThreadAttribute")
+	pNtQIP    = ntdll.NewProc("NtQueryInformationProcess")
+	pNtQIT    = ntdll.NewProc("NtQueryInformationThread")
 	pSuspend  = k32.NewProc("SuspendThread")
 	pGetCtx   = k32.NewProc("GetThreadContext")
 	pWaitDbg  = k32.NewProc("WaitForDebugEvent")
@@ -58,7 +62,7 @@ func dump(h syscall.Handle, lo, hi uintptr) {
 
 // stubPE is pe.Stub's image (pkg/sentry/platform/winstub/pe) with `jmp $` as its
 // entry code, so the process idles at its entry once the loader is done.
-func stubPE(dllChars uint16) []byte {
+func stubPE(dllChars, fileChars uint16, base uint64, sizeOfImage uint32) []byte {
 	code := []byte{0xEB, 0xFE}
 	const hdrSize = 0x200
 	b := make([]byte, hdrSize+0x200)
@@ -70,18 +74,18 @@ func stubPE(dllChars uint16) []byte {
 	le.PutUint16(c[0:], 0x8664)
 	le.PutUint16(c[2:], 1)
 	le.PutUint16(c[16:], 0xF0)
-	le.PutUint16(c[18:], 0x0023)
+	le.PutUint16(c[18:], fileChars)
 	o := b[0x58:]
 	le.PutUint16(o[0:], 0x20B)
 	le.PutUint32(o[4:], 0x200)
 	le.PutUint32(o[16:], 0x1000)
 	le.PutUint32(o[20:], 0x1000)
-	le.PutUint64(o[24:], 0x7100_0000_0000)
+	le.PutUint64(o[24:], base)
 	le.PutUint32(o[32:], 0x1000)
 	le.PutUint32(o[36:], 0x200)
 	le.PutUint16(o[40:], 6)
 	le.PutUint16(o[48:], 6)
-	le.PutUint32(o[56:], 0x2000)
+	le.PutUint32(o[56:], sizeOfImage)
 	le.PutUint32(o[60:], hdrSize)
 	le.PutUint16(o[68:], 2)
 	le.PutUint16(o[70:], dllChars)
@@ -149,46 +153,100 @@ func idleAtEntry(pi syscall.ProcessInformation, debugged bool) string {
 	if debugged {
 		pump(500 * time.Millisecond)
 	}
-	return fmt.Sprintf("running, rip %#x (entry 0x710000001000)", rip)
+	return fmt.Sprintf("running, rip %#x", rip)
 }
 
-func startFlags(cmd string, flags uint32) syscall.ProcessInformation {
+// startFlags starts cmd suspended; mitigation, if not zero, is passed as
+// PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY.
+func startFlags(cmd string, flags uint32, mitigation uint64) syscall.ProcessInformation {
 	cl, _ := syscall.UTF16PtrFromString(cmd)
-	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
+	var si struct {
+		syscall.StartupInfo
+		attrs uintptr
+	}
+	si.Cb = uint32(unsafe.Sizeof(si.StartupInfo))
+	if mitigation != 0 {
+		var size uintptr
+		pInitAttr.Call(0, 1, 0, uintptr(unsafe.Pointer(&size)))
+		buf := make([]byte, size)
+		if r, _, err := pInitAttr.Call(uintptr(unsafe.Pointer(&buf[0])), 1, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
+			fmt.Println("InitializeProcThreadAttributeList", err)
+			os.Exit(1)
+		}
+		if r, _, err := pUpdAttr.Call(uintptr(unsafe.Pointer(&buf[0])), 0, 0x20007, uintptr(unsafe.Pointer(&mitigation)), 8, 0, 0); r == 0 {
+			fmt.Println("UpdateProcThreadAttribute", err)
+			os.Exit(1)
+		}
+		si.attrs = uintptr(unsafe.Pointer(&buf[0]))
+		si.Cb = uint32(unsafe.Sizeof(si))
+		flags |= 0x80000 // EXTENDED_STARTUPINFO_PRESENT
+	}
 	var pi syscall.ProcessInformation
-	if err := syscall.CreateProcess(nil, cl, nil, nil, false, flags, nil, nil, &si, &pi); err != nil {
-		fmt.Println("CreateProcess", cmd, err)
-		os.Exit(1)
+	if err := syscall.CreateProcess(nil, cl, nil, nil, false, flags, nil, nil, &si.StartupInfo, &pi); err != nil {
+		fmt.Println("   CreateProcess:", err)
 	}
 	return pi
+}
+
+// layout returns the PEB, the main TEB and the allocation bases below
+// 0x7000_0000_0000 other than KUSER_SHARED_DATA's.
+func layout(pi syscall.ProcessInformation) string {
+	pbi := make([]byte, 48)
+	pNtQIP.Call(uintptr(pi.Process), 0, uintptr(unsafe.Pointer(&pbi[0])), 48, 0)
+	tbi := make([]byte, 48)
+	pNtQIT.Call(uintptr(pi.Thread), 0, uintptr(unsafe.Pointer(&tbi[0])), 48, 0)
+	s := fmt.Sprintf("peb %#x teb %#x allocations", binary.LittleEndian.Uint64(pbi[8:]), binary.LittleEndian.Uint64(tbi[8:]))
+	last := uintptr(0)
+	for a := uintptr(0x10000); a < 0x7000_0000_0000; {
+		var m mbi
+		if r, _, _ := pVQ.Call(uintptr(pi.Process), a, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m)); r == 0 {
+			break
+		}
+		if m.State != 0x10000 && m.AllocBase != last && m.AllocBase != 0x7ffe0000 {
+			last = m.AllocBase
+			s += fmt.Sprintf(" %#x", m.AllocBase)
+		}
+		a = m.Base + m.Size
+	}
+	return s
 }
 
 func main() {
 	runtime.LockOSThread() // the debugger is the thread that created the process
 	dir, _ := os.MkdirTemp("", "s10")
-	for _, v := range []struct {
-		name  string
-		chars uint16
-		flags uint32
+	const debugFlags = 0x4 | 0x2 | 0x08000000 // as winstub: suspended, debugged, no window
+	const bottomUp, highEntropy = 1 << 16, 1 << 20
+	for i, v := range []struct {
+		name       string
+		chars      uint16 // DllCharacteristics
+		fileChars  uint16
+		base       uint64
+		size       uint32
+		mitigation uint64
 	}{
-		{"stub as winstub starts it (debug, no ASLR)", 0x8100, 0x4 | 0x2 | 0x08000000},
-		{"stub without the debug flag", 0x8100, 0x4 | 0x08000000},
-		{"stub with DYNAMIC_BASE|HIGH_ENTROPY_VA", 0x8160, 0x4 | 0x2 | 0x08000000},
+		{"stub as winstub builds it (relocs stripped, no ASLR)", 0x8100, 0x23, 0x7100_0000_0000, 0x2000, 0},
+		{"relocatable stub, DYNAMIC_BASE|HIGH_ENTROPY_VA", 0x8160, 0x22, 0x7100_0000_0000, 0x2000, 0},
+		{"relocatable stub plus bottom-up and high-entropy ASLR policy", 0x8160, 0x22, 0x7100_0000_0000, 0x2000, bottomUp | highEntropy},
+		{"winstub's stub plus bottom-up and high-entropy ASLR policy", 0x8100, 0x23, 0x7100_0000_0000, 0x2000, bottomUp | highEntropy},
+		{"stub image at 0x200000, 2 MiB", 0x8100, 0x23, 0x200000, 0x200000, 0},
+		{"stub image at 0x10000 up to 0x7FFE0000", 0x8100, 0x23, 0x10000, 0x7FFC_0000, 0},
 	} {
-		exe := filepath.Join(dir, fmt.Sprintf("stub%x.exe", v.chars))
-		os.WriteFile(exe, stubPE(v.chars), 0o755)
+		exe := filepath.Join(dir, fmt.Sprintf("stub%d.exe", i))
+		os.WriteFile(exe, stubPE(v.chars, v.fileChars, v.base, v.size), 0o755)
 		fmt.Println("process:", v.name)
-		pi := startFlags(exe, v.flags)
-		dump(pi.Process, 0x10000, 0x80000000)
-		fmt.Println("  untouched:", idleAtEntry(pi, v.flags&0x2 != 0))
-		pi = startFlags(exe, v.flags)
-		release(pi.Process, 0x10000, 0x400000)
-		dump(pi.Process, 0x10000, 0x400000)
-		fmt.Println("  after releasing everything below 4 MiB:", idleAtEntry(pi, v.flags&0x2 != 0))
-		pi = startFlags(exe, v.flags)
-		release(pi.Process, 0x200000, 0x400000)
-		fmt.Println("  after releasing [0x200000,0x400000):", idleAtEntry(pi, v.flags&0x2 != 0))
+		for n := 0; n < 10; n++ {
+			pi := startFlags(exe, debugFlags, v.mitigation)
+			if pi.Process == 0 {
+				break
+			}
+			fmt.Println("  ", layout(pi))
+			if n == 0 {
+				fmt.Println("   resumed:", idleAtEntry(pi, true))
+			} else {
+				syscall.TerminateProcess(pi.Process, 0)
+				pump(200 * time.Millisecond)
+			}
+		}
 	}
 }
 
