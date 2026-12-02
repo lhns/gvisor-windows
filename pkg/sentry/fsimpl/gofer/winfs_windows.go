@@ -89,7 +89,7 @@ func winKey(a *winhost.Attr) inoKey {
 func (fstype FilesystemType) getHostFolderFilesystem(ctx context.Context, vfsObj *vfs.VirtualFilesystem, mf *pgalloc.MemoryFile, hf HostFolderOptions) (*vfs.Filesystem, *vfs.Dentry, error) {
 	host, err := winhost.Open(hf.Path, winhost.Options{
 		UID: hf.UID, GID: hf.GID, FileMode: hf.FileMode, DirMode: hf.DirMode,
-		EmulateSymlinks: hf.EmulateSymlinks, CaseSensitive: hf.CaseSensitive,
+		EmulateSymlinks: hf.EmulateSymlinks, CaseSensitive: hf.CaseSensitive, NoParkHandles: hf.NoParkHandles,
 	})
 	if err != nil {
 		ctx.Warningf("gofer: cannot open host folder %q: %v", hf.Path, err)

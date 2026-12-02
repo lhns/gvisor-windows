@@ -61,7 +61,7 @@ func hostFolderForMount(m *specs.Mount) (gofer.HostFolderOptions, bool) {
 // isHostFolderOption reports whether o is an option of hostFolderOptions.
 func isHostFolderOption(o string) bool {
 	switch o {
-	case "emulate-symlinks", "case-sensitive", "cache=exclusive", "cache=watched", "cache=shared":
+	case "emulate-symlinks", "case-sensitive", "cache=exclusive", "cache=watched", "cache=shared", "park-handles=on", "park-handles=off":
 		return true
 	}
 	for _, p := range []string{"owner=", "file-mode=", "dir-mode="} {
@@ -75,7 +75,8 @@ func isHostFolderOption(o string) bool {
 // hostFolderOptions reads the options of a folder mount: owner=UID:GID (the
 // owner of files without stored metadata, default 0:0), emulate-symlinks,
 // case-sensitive, cache=watched (trust the change watch, faster, with holes)
-// and cache=exclusive. The default revalidates on every use.
+// and cache=exclusive. The default revalidates on every use. park-handles=off
+// keeps no host handle open between calls (ADR 0036; the default is on).
 func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -108,6 +109,10 @@ func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 			hf.Exclusive = true
 		case o == "cache=watched":
 			hf.Watched = true
+		case o == "park-handles=off":
+			hf.NoParkHandles = true
+		case o == "park-handles=on":
+			hf.NoParkHandles = false
 		case o == "cache=shared":
 			// the default of a mount; the root asks for it explicitly
 		}
