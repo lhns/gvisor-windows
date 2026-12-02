@@ -14,9 +14,11 @@ import (
 const maxMetaSize = 16 << 20
 
 // openMetaStream opens the metadata stream of the file h. disposition is
-// FILE_OPEN to read, FILE_OVERWRITE_IF to (re)write.
+// FILE_OPEN to read, FILE_OVERWRITE_IF to (re)write. The stream is the file's
+// own, also on an NTFS symlink: without FILE_OPEN_REPARSE_POINT the open
+// follows the link (to the target's stream, or ENOENT for a dangling link).
 func openMetaStream(h windows.Handle, access, disposition uint32) (windows.Handle, error) {
-	s, err := ntOpen(h, ":"+MetaStream, access, shareAll, disposition, 0, 0)
+	s, err := ntOpen(h, ":"+MetaStream, access, shareAll, disposition, windows.FILE_OPEN_REPARSE_POINT, 0)
 	if err == nil || err == unix.ENOENT {
 		return s, err
 	}
@@ -26,7 +28,7 @@ func openMetaStream(h windows.Handle, access, disposition uint32) (windows.Handl
 	if perr != nil {
 		return 0, err
 	}
-	return ntOpen(0, p+":"+MetaStream, access, shareAll, disposition, 0, 0)
+	return ntOpen(0, p+":"+MetaStream, access, shareAll, disposition, windows.FILE_OPEN_REPARSE_POINT, 0)
 }
 
 // readMeta returns the file's metadata stream, nil if there is none or it is

@@ -365,10 +365,18 @@ func (fs *FS) attrWith(h windows.Handle, meta func(windows.Handle) *Metadata) (A
 	if bi.FileAttributes&attrReparse != 0 {
 		var ti fileAttributeTagInfo
 		if err := getInfo(h, classAttributeTag, unsafe.Pointer(&ti), uint32(unsafe.Sizeof(ti))); err == nil && ti.ReparseTag == reparseTagSymlnk {
+			// An NTFS symlink: the target is in the reparse point, the owner
+			// (lchown) in the link's own stream if it has one.
 			a.Mode = SIFLNK | 0o777
 			a.UID, a.GID = fs.opts.UID, fs.opts.GID
 			a.Size = 0
-			return a, nil, nil
+			m := meta(h)
+			if m != nil && m.Mode&SIFMT == SIFLNK {
+				a.UID, a.GID = m.UID, m.GID
+			} else {
+				m = nil
+			}
+			return a, m, nil
 		}
 	}
 	m := meta(h)
@@ -549,7 +557,16 @@ func (fs *FS) create(dir ID, name string, spec Spec) (windows.Handle, Attr, erro
 		windows.CloseHandle(h)
 		return 0, Attr{}, err
 	}
-	if !native {
+	if native {
+		// The link's own owner, unless it is the mount's default.
+		if spec.UID != fs.opts.UID || spec.GID != fs.opts.GID {
+			def := Metadata{Mode: SIFLNK | 0o777, UID: spec.UID, GID: spec.GID}
+			if err := fs.writeMeta(h, &def); err != nil {
+				return fail(err)
+			}
+			written, eff = &def, &def
+		}
+	} else {
 		def := Metadata{Mode: spec.Mode, UID: spec.UID, GID: spec.GID}
 		defMode := fs.opts.FileMode
 		if typ == SIFDIR {

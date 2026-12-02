@@ -18,7 +18,7 @@ gantt
     Start and stop sandboxes on Windows :runsc_sandbox_lifecycle, 2026-11-27, 2026-11-27
     Boot runsc on Windows :runsc_windows_boot, 2026-11-26, 2026-11-26
     Container lifecycle commands on Windows :runsc_windows_lifecycle_commands, 2026-11-27, 2026-11-27
-    Piped input never ends compose run :active, runsc_stdin_eof_compose, 2026-12-02, 2026-12-02
+    Piped input never ends compose run :runsc_stdin_eof_compose, 2026-12-02, 2026-12-02
     section platform - platform
     Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26
@@ -134,7 +134,7 @@ gantt
     Faster durable writes on host folders :fs_fsync_flush_fix, 2026-12-01, 2026-12-01
     Reuse host file handles :fs_host_handle_cache, 2026-12-01, 2026-12-01
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
-    Owner of a dangling symlink :active, fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
+    Owner of a dangling symlink :fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
     Parked handles on shared folders :fs_handles_on_shares_decision, 2026-12-02, 2026-12-02
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
