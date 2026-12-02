@@ -1087,15 +1087,21 @@ func testTextTable() error {
 		return err
 	}
 	fmt.Printf("texttable: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
+	showPatching(r.stderr)
 	if r.code != 0 || !strings.Contains(r.stdout, "texttable same") {
-		for _, l := range strings.Split(r.stderr, "\n") {
-			if strings.Contains(l, "winstub: text 0x") || strings.Contains(l, "PROFSTATS") {
-				fmt.Println(l)
-			}
-		}
 		return fmt.Errorf("texttable: exit %d, stdout %q", r.code, r.stdout)
 	}
 	return nil
+}
+
+// showPatching prints the lines of runsc's stderr about the patching of text and the FDE rule (with
+// -env WINSTUB_DEBUG=1,GVISOR_PROFSTATS=1).
+func showPatching(stderr string) {
+	for _, l := range strings.Split(stderr, "\n") {
+		if strings.Contains(l, "winstub: text 0x") || strings.Contains(l, "elfdata:") {
+			fmt.Println(strings.TrimSpace(l))
+		}
+	}
 }
 
 // testMuslCxx runs test/guests/muslcxx (static musl with C++, see the guest): the musl part has no FDEs and
@@ -1107,6 +1113,7 @@ func testMuslCxx() error {
 		return err
 	}
 	fmt.Printf("muslcxx: exit %d stdout %q stderr %q\n", r.code, r.stdout, tail(r.stderr, 500))
+	showPatching(r.stderr)
 	if r.code != 0 || !strings.Contains(r.stdout, "muslcxx ok") {
 		return fmt.Errorf("muslcxx: exit %d, stdout %q, stderr %q", r.code, r.stdout, tail(r.stderr, 1000))
 	}
