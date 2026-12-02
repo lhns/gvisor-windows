@@ -4317,3 +4317,29 @@
   overview: false
   plain: keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP.
   notes: 'Guest test keys: red on 46932396393 (ENOSYS for most IDs), green on 46933025203, all gates green on the final head. Still different: no thread or process keyrings (GET_KEYRING_ID with create on them stays ENOSYS), keyrings hold no keys so READ returns 0 bytes, add_key and the other known operations stay ENOSYS.'
+- id: sentry-linux-owner-xattr
+  title: Owners kept in a hidden xattr, rootless Linux
+  track: sentry
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/46935296785
+  - https://github.com/lhns/podman-portable/actions/runs/46935299654
+  - https://github.com/lhns/podman-portable/actions/runs/46936596180
+  - https://github.com/lhns/gvisor-windows/actions/runs/46938984660
+  - https://github.com/lhns/gvisor-windows/actions/runs/46938995054
+  - https://github.com/lhns/gvisor-windows/actions/runs/46939005058
+  - https://github.com/lhns/gvisor-windows/actions/runs/46939014650
+  - https://github.com/lhns/gvisor-windows/actions/runs/46939024381
+  verdict_quote: forge.owner 1000
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: With runsc --rootless the owner of a file or directory the host cannot hold (chown to another id, files a non-root user creates) is kept in the host xattr user.gvisor.owner, which the application can never see or set.
+  notes: 'Isolation probes on the Linux engine: before 46935296785 (chown ok-not-kept, create EINVAL); red 46935299654 (all ok, but a non-root user sets the xattr to 0:0 on its own setuid file and owns it as root, forge.owner 0); green 46936596180 (forge.set EOPNOTSUPP, forge.owner 1000). Gates green on c23cb4cac (windows-fs, windows-runsc, windows-sentry-guests, windows-platform, podman-windows). Still different from rootful Linux: symlinks, fifos, sockets and devices keep the default owner (a symlink a non-root user creates is owned by the default owner; fifos and sockets are in-memory so already exact); an O_PATH control FD reads as the default owner.'
