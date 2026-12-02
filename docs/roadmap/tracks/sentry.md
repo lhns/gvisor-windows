@@ -33,6 +33,8 @@ flowchart TB
     sentry_unenforced_limit_warning["○ Warn about limits<br/>not enforced"]
     sentry_keyctl_linux_errors[/"✔ keyctl returns<br/>Linux's results"/]
     sentry_linux_owner_xattr[/"✔ Owners kept in a<br/>hidden xattr, rootless<br/>Linux"/]
+    sentry_mount_setattr[/"✔ mount_setattr(2)<br/>sets mount attributes"/]
+    sentry_dummy_link[/"✔ Dummy network<br/>interfaces"/]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
@@ -57,8 +59,8 @@ flowchart TB
     sentry_container_resource_limits ~~~ sentry_unenforced_limit_warning
     sentry_cpu_limit_job_objects ~~~ sentry_keyctl_linux_errors
     sentry_file_cache_bound ~~~ sentry_linux_owner_xattr
-    sentry_unenforced_limit_warning ~~~ sentry_event_loop_iocp
-    sentry_keyctl_linux_errors ~~~ sentry_event_loop_iocp
+    sentry_unenforced_limit_warning ~~~ sentry_mount_setattr
+    sentry_keyctl_linux_errors ~~~ sentry_dummy_link
     sentry_linux_owner_xattr ~~~ sentry_event_loop_iocp
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
@@ -80,7 +82,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class sentry_go_fault_recovery,sentry_unix_shim,sentry_fault_recovery,sentry_host_stdio_and_tty,sentry_threads_and_signals,sentry_dynamic_elf_and_exec,sentry_timers_and_clocks,sentry_netpoll_failure,sentry_fchmod_std_stream,sentry_pasta_in_sandbox,sentry_epoll_timeout_overshoot,sentry_host_io_under_locks,sentry_sh_wait_status_flake,sentry_keyctl_linux_errors,sentry_linux_owner_xattr succ
+    class sentry_go_fault_recovery,sentry_unix_shim,sentry_fault_recovery,sentry_host_stdio_and_tty,sentry_threads_and_signals,sentry_dynamic_elf_and_exec,sentry_timers_and_clocks,sentry_netpoll_failure,sentry_fchmod_std_stream,sentry_pasta_in_sandbox,sentry_epoll_timeout_overshoot,sentry_host_io_under_locks,sentry_sh_wait_status_flake,sentry_keyctl_linux_errors,sentry_linux_owner_xattr,sentry_mount_setattr,sentry_dummy_link succ
     class sentry_windows_build,sentry_memory_file_sections unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
@@ -119,6 +121,8 @@ flowchart TB
 | `sentry-unenforced-limit-warning` | Warn about limits not enforced | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `sentry-keyctl-linux-errors` | keyctl returns Linux's results | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-02 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46932396393; https://github.com/lhns/gvisor-windows/actions/runs/46933025203; https://github.com/lhns/gvisor-windows/actions/runs/46933196606; https://github.com/lhns/gvisor-windows/actions/runs/46933204822; https://github.com/lhns/gvisor-windows/actions/runs/46933211453; https://github.com/lhns/gvisor-windows/actions/runs/46933217754; https://github.com/lhns/gvisor-windows/actions/runs/46933223402 |
 | `sentry-linux-owner-xattr` | Owners kept in a hidden xattr, rootless Linux | experiment | linux-ci | done | successful | 2026-12-02 | 2026-12-02 |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/46935296785; https://github.com/lhns/podman-portable/actions/runs/46935299654; https://github.com/lhns/podman-portable/actions/runs/46936596180; https://github.com/lhns/gvisor-windows/actions/runs/46938984660; https://github.com/lhns/gvisor-windows/actions/runs/46938995054; https://github.com/lhns/gvisor-windows/actions/runs/46939005058; https://github.com/lhns/gvisor-windows/actions/runs/46939014650; https://github.com/lhns/gvisor-windows/actions/runs/46939024381 |
+| `sentry-mount-setattr` | mount_setattr(2) sets mount attributes | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-02 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46943989537; https://github.com/lhns/gvisor-windows/actions/runs/46944855868; https://github.com/lhns/podman-portable/actions/runs/46934524145; https://github.com/lhns/podman-portable/actions/runs/46949717364; https://github.com/lhns/gvisor-windows/actions/runs/46951768923; https://github.com/lhns/gvisor-windows/actions/runs/46951776640; https://github.com/lhns/gvisor-windows/actions/runs/46951783265; https://github.com/lhns/gvisor-windows/actions/runs/46951789729; https://github.com/lhns/gvisor-windows/actions/runs/46951795925 |
+| `sentry-dummy-link` | Dummy network interfaces | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-02 |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/46949717364 |
 
 ### Details per node
 
@@ -149,6 +153,8 @@ flowchart TB
 | `sentry-unenforced-limit-warning` | Warn about limits not enforced |  |  | Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts. | Owner 2026-12-02. Branch adr-memory-limit. |  |  |  |  |
 | `sentry-keyctl-linux-errors` | keyctl returns Linux's results | keys ok |  | keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP. | Guest test keys: red on 46932396393 (ENOSYS for most IDs), green on 46933025203, all gates green on the final head. Still different: no thread or process keyrings (GET_KEYRING_ID with create on them stays ENOSYS), keyrings hold no keys so READ returns 0 bytes, add_key and the other known operations stay ENOSYS. |  |  |  |  |
 | `sentry-linux-owner-xattr` | Owners kept in a hidden xattr, rootless Linux | forge.owner 1000 |  | With runsc --rootless the owner of a file or directory the host cannot hold (chown to another id, files a non-root user creates) is kept in the host xattr user.gvisor.owner, which the application can never see or set. | Isolation probes on the Linux engine: before 46935296785 (chown ok-not-kept, create EINVAL); red 46935299654 (all ok, but a non-root user sets the xattr to 0:0 on its own setuid file and owns it as root, forge.owner 0); green 46936596180 (forge.set EOPNOTSUPP, forge.owner 1000). Gates green on c23cb4cac (windows-fs, windows-runsc, windows-sentry-guests, windows-platform, podman-windows). Still different from rootful Linux: symlinks, fifos, sockets and devices keep the default owner (a symlink a non-root user creates is owned by the default owner; fifos and sockets are in-memory so already exact); an O_PATH control FD reads as the default owner. |  |  |  |  |
+| `sentry-mount-setattr` | mount_setattr(2) sets mount attributes | mntattr ok |  | mount_setattr changes read-only, nosuid, nodev, noexec and atime on a path or a detached mount, recursively with AT_RECURSIVE, and sets propagation. Attributes the Sentry cannot honour (id-mapped mounts) give EINVAL, so crun falls back to mount(2); podman run --uidmap now works. | Guest test mntattr: red on 46943989537 (ENOSYS), green on 46944855868. Isolation probes: userns.uidmap failed with crun remount proc (46934524145); first green on 46949717364 (0:100000:65536 and volume-owner 100000 on the Linux engine and windows-native). crun clears NOSYMFOLLOW on every remount, so clearing it is accepted. Still different from Linux: no id-mapped mounts, no NOSYMFOLLOW or MS_UNBINDABLE, NODIRATIME accepted and ignored.' |  |  |  |  |
+| `sentry-dummy-link` | Dummy network interfaces | info.priv.dummy-link ok |  | A dummy link discards what is sent to it and never receives, with a random MAC and MTU 1500, as Linux's dummy driver. | Probe info.priv.dummy-link ok on the Linux engine and windows-native (46949717364). Still different from Linux: the dummy NIC is Ethernet with address resolution, not NOARP, and is created like bridge and veth (up).' |  |  |  |  |
 
 ### Folded items per node
 

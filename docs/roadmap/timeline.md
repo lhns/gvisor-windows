@@ -117,6 +117,8 @@ gantt
     Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-02
     keyctl returns Linux's results :sentry_keyctl_linux_errors, 2026-12-02, 2026-12-02
     Owners kept in a hidden xattr, rootless… :sentry_linux_owner_xattr, 2026-12-02, 2026-12-02
+    mount_setattr(2) sets mount attributes :sentry_mount_setattr, 2026-12-02, 2026-12-02
+    Dummy network interfaces :sentry_dummy_link, 2026-12-02, 2026-12-02
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
