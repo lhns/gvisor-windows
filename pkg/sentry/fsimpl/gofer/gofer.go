@@ -1802,6 +1802,7 @@ func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats
 	if d.xattrNamespaceRefused(name) {
 		return linuxerr.EOPNOTSUPP
 	}
+	_, hostFolder := d.inode.impl.(hostInode)
 	// Do not allow writes to the "security" namespace on the host filesystem.
 	if !hostFolder && ats.MayWrite() && strings.HasPrefix(name, linux.XATTR_SECURITY_PREFIX) {
 		return linuxerr.EOPNOTSUPP
