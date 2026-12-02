@@ -1009,7 +1009,7 @@ func testOpenSSL() error {
 	nr, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", "net", *katCap}, nil, "--network=windows-nat")
 	fmt.Printf("openssl net: exit %d err %v\n%s%s\n", nr.code, err, nr.stdout, tail(nr.stderr, 3000))
 	netBad := err != nil || strings.Count(nr.stdout, "Protocol version") != 5
-	r, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", fmt.Sprint(*katIters), *katCap}, nil)
+	r, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", fmt.Sprint(*katIters), *katCap}, nil, "--network=windows-nat") // (loopback needs a network stack)
 	if err != nil {
 		return fmt.Errorf("%v; stdout so far:\n%s\nstderr so far:\n%s", err, tail(r.stdout, 6000), tail(r.stderr, 4000))
 	}
