@@ -1789,6 +1789,11 @@ func (d *dentry) checkPermissions(creds *auth.Credentials, ats vfs.AccessTypes) 
 // xattrNamespaceRefused says whether the namespace of name is refused for every
 // access (checkXattrPermissions) whatever the credentials. Preconditions: none.
 func (d *dentry) xattrNamespaceRefused(name string) bool {
+	// The owner xattr of directfs_owner.go decides ownership: the application must
+	// never read, set (a setuid file given to root) or list it.
+	if name == ownerXattrName {
+		return true
+	}
 	// Deny access to the "system" namespaces since applications may expect these
 	// to affect kernel behavior in unimplemented ways (b/148380782).
 	if strings.HasPrefix(name, linux.XATTR_SYSTEM_PREFIX) {
