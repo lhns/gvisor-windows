@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-12-02. Open bars end on that date.
+Generated on 2026-12-03. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -69,7 +69,7 @@ gantt
     Decode text without a full list :platform_windows_streaming_text_decode, 2026-11-29, 2026-11-29
     %fs sites without a patch window :platform_windows_fs_no_window_sites, 2026-11-29, 2026-11-29
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
-    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-02
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-03
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     Java within ten times Linux :platform_java_within_10x, 2026-11-30, 2026-11-30
@@ -79,19 +79,20 @@ gantt
     One writable executable view :platform_wx_single_view, 2026-11-30, 2026-11-30
     Raw-syscall tripwire in releases :platform_tripwire_in_releases, 2026-11-30, 2026-11-30
     Engine stopped answering after idle :platform_engine_hang_after_idle, 2026-12-01, 2026-12-01
-    docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-02
+    docker run hung after start :platform_docker_run_hang_clean_machine, 2026-12-01, 2026-12-03
     Keep patch results across starts :crit, platform_patch_cache, 2026-12-01, 2026-12-01
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-02
-    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-02
-    Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-02
+    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-03
+    Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-03
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
-    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-02
+    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-03
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
-    Stubs run under a lockdown token :active, platform_stub_lockdown_token, 2026-12-02, 2026-12-02
-    Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-02
-    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-02
-    A hypervisor-based platform :platform_hypervisor_backend, 2026-12-02, 2026-12-02
+    Stubs run under a lockdown token :active, platform_stub_lockdown_token, 2026-12-02, 2026-12-03
+    Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-03
+    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-03
+    A hypervisor-based platform :platform_hypervisor_backend, 2026-12-02, 2026-12-03
+    OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -106,15 +107,15 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-02
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-03
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-02
-    Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-02
-    CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-02
-    Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-02
-    Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-02
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-03
+    Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-03
+    CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
+    Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-03
+    Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-03
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -139,8 +140,8 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
-    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-02
-    Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-02
+    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-03
+    Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-03
     Faster durable writes on host folders :fs_fsync_flush_fix, 2026-12-01, 2026-12-01
     Reuse host file handles :fs_host_handle_cache, 2026-12-01, 2026-12-01
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
@@ -212,10 +213,10 @@ gantt
     Speed verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
-    Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-02
-    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-02
-    Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-02
-    Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-02
+    Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-03
+    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-03
+    Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
+    Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

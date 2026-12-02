@@ -4292,3 +4292,24 @@
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
   notes: Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization.
+- id: platform-scan-patches-tables-in-text
+  title: OpenSSL tables in text get patched
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3n-tls-in-rewrite.md
+  - docs/adr/0042-data-in-code-gaps-is-not-patched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-scan-patches-elf-data
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-03'
+  folded: []
+  overview: false
+  plain: HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
+  notes: 'Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766.'
