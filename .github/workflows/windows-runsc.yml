@@ -248,7 +248,7 @@ jobs:
           $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
-            -Arguments ($wargs + @('-runsc','C:\ciinunsc.exe','-rootfs','C:\ci\workootfs','-work','C:\ci\work\std','-only','${{ inputs.only }}','-timeout','600s','-kat-iters','${{ inputs.kat_iters || '20' }}','-kat-cap','${{ inputs.kat_cap }}','-env','${{ inputs.env }}')) `
+            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std','-only','${{ inputs.only }}','-timeout','600s','-kat-iters','${{ inputs.kat_iters || '20' }}','-kat-cap','${{ inputs.kat_cap }}','-env','${{ inputs.env }}')) `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 1500
       - name: Summary
         if: always()
