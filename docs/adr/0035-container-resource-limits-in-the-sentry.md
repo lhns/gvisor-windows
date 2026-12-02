@@ -1,6 +1,6 @@
 # 0035. Container resource limits are enforced by the Sentry's cgroup2 controllers
 
-- Status: Proposed (draft for the owner; the owner asked for memory, cpu, pids and io limits to work, 2026-12-02)
+- Status: Proposed (the owner asked for memory, cpu, pids and io limits to work, 2026-12-02; built on branch `adr-memory-limit`, waiting for the owner's OK)
 - Date: 2026-12-02
 
 ## Context
@@ -40,7 +40,8 @@
 - The flip is in podman-portable (`engine/containers.conf`) and must ship with a runsc that has the enforcement, or `--memory` stays ignored while `--blkio-weight` starts failing.
 
 ## Cost
-- gvisor-windows: about 500 to 800 lines in `pkg/sentry/pgalloc` (charge), `pkg/sentry/fsimpl/cgroup2fs` (memory.max, memory.current, memory.events, cpu.max, io.weight), `pkg/sentry/kernel` (OOM kill, CPU throttle, the fault retry in `task_run.go`, the ticker in `task_sched.go`), with their `state_autogen` files. Unit tests for the charge balance (allocate, recycle, free) and the throttle. `pkg/sentry/mm` and `runsc/boot/loader.go` are left alone.
-- podman-portable: the config line, README limits, `docs/workloads.md`, and the oom workload as the test.
-- Risks: a charge leak shows as spurious OOM kills in long runs (soak workload, `/libpod_parent` `memory.current` back to baseline after `rm`); a lock-order bug in the kill path; the throttle adding latency to throttled containers only.
-- Tests that fail first (podman-portable oom workload, CI): `--memory 256m` allocating 1 GB is OOM-killed (OOMKilled true) and the engine survives; `--memory 256m` copying a 1 GB file and touching a sparse mapping is not killed; `--pids-limit 20` stops forks; `--cpus 0.5` cuts the work done in fixed wall time with 1 and 4 processes; `--blkio-weight` starts. Gates: podman-portable ci (3 modes and Linux), gvisor-windows windows-platform, windows-sentry-guests, windows-runsc and podman-windows (3 modes).
+- Built on branch `adr-memory-limit` (both repos), pending the owner's OK of this ADR: about 1500 lines in gvisor-windows, 530 of them tests (`pkg/sentry/pgalloc` charge hook, `pkg/sentry/fsimpl/cgroup2fs` memory/OOM/cpu throttle/io, `pkg/sentry/kernel` fault wait and ticker; `pkg/sentry/mm` and `runsc/boot` untouched), one config line in podman-portable.
+- Choices made while building: the charge is taken at Allocate (before `f.mu`) and returned when pages become waste in DecRef, so recycling needs no move; a fault charges up to 2 MiB (hugepage-aligned pma); the fault waits in 10 ms steps up to 10 s, then gets the usual signal; the OOM round waits up to 5 s for the victim; `memory.stat` was added because `podman stats` reads it; cpu.max charges the measured wall time per tick (Windows timers fire late) and stops throttled tasks with `Interrupt` (winstub ignores `Preempt`); the charge is not re-attached after a checkpoint restore (Windows has none).
+- Results: podman-portable oom workload red with main's exe (run 46855962787: memory-limit-enforced, memory-current-tracks, memory-stats, memory-no-leak, pids, both cpu checks failed) and green on the branch (run 46877982700, native): exit 137 and OOMKilled true after 6 s, engine works after; `memory.current` 1029 MB at 1024 MB allocated, read in 0.17 ms; file copy and sparse mapping not killed; `podman stats` 542.6MB; `/libpod_parent` back to 1.9 MB after the containers; pids 18 of 50; `--cpus 0.5` gives one busy process 0.43 of its uncapped work, and four processes 0.24 cores of work (the tick clock charges every running task a full tick, so with more runnable tasks than the host really runs the cap is stricter than asked).
+- Gates on gvisor-windows head 527ca0562: ci 46882249939 (platform, sentry-guests, runsc in 3 modes, sentry), podman-windows 3 modes 46878128132; podman-portable ci 46881439317 (3 modes and Linux).
+- Risks left: a charge leak would show as spurious OOM kills in long runs (the soak workload with limits is not run yet); the cpu cap's accuracy under oversubscription.
