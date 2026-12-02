@@ -8,6 +8,7 @@ package pgalloc
 import (
 	"bytes"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -153,5 +154,52 @@ func TestWindowsTotalUsage(t *testing.T) {
 	}
 	if got < fr.Length() {
 		t.Errorf("TotalUsage = %d after touching %d bytes", got, fr.Length())
+	}
+}
+
+// TestWindowsEvictedCacheReturnsSections: page cache freed after eviction goes
+// back to Windows whole extent by whole extent, and an extent that another
+// allocation shares stays (what limits how much of the cache a quiet engine
+// returns).
+func TestWindowsEvictedCacheReturnsSections(t *testing.T) {
+	f := newTestMemoryFile(t)
+	const n = 8 // extents
+	var cache []memmap.FileRange
+	for i := 0; i < n; i++ {
+		fr, err := f.Allocate(extentSize, AllocOpts{Kind: usage.PageCache, Mode: AllocateAndWritePopulate})
+		if err != nil {
+			t.Fatalf("Allocate: %v", err)
+		}
+		fillRange(t, f, fr, 0xcd)
+		cache = append(cache, fr)
+	}
+	if got := f.PageCacheBytes(); got != n*extentSize {
+		t.Fatalf("PageCacheBytes = %d, want %d", got, n*extentSize)
+	}
+	// A page of extent 3 is still referenced (a mapped page, say) when the
+	// rest of the cache is freed.
+	keep := memmap.FileRange{Start: cache[3].Start, End: cache[3].Start + hostarch.PageSize}
+	f.IncRef(keep, 0)
+
+	released := ExtentsReleased()
+	for _, fr := range cache {
+		f.DecRef(fr)
+	}
+	if !f.WaitForRelease(30 * time.Second) {
+		t.Fatal("the releaser did not finish within 30 s")
+	}
+	if got := f.PageCacheBytes(); got != hostarch.PageSize {
+		t.Errorf("PageCacheBytes = %d, want the one page kept", got)
+	}
+	// Extents 0-2 and 4-7 are released; extent 3 holds the page kept.
+	if got := ExtentsReleased() - released; got != n-1 {
+		t.Errorf("%d extents released, want %d (one is shared with a live page)", got, n-1)
+	}
+	f.DecRef(keep)
+	if !f.WaitForRelease(30 * time.Second) {
+		t.Fatal("the releaser did not finish within 30 s")
+	}
+	if got := ExtentsReleased() - released; got != n {
+		t.Errorf("%d extents released after the last page, want %d", got, n)
 	}
 }

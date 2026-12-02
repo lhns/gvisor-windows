@@ -33,7 +33,7 @@ func TestIdleHeapLoop(t *testing.T) {
 		}
 		return allocs, ws[i-1].free
 	}
-	var releasedAt []int
+	var releasedAt, evictedAt []int
 	tick := func() bool {
 		if i == len(ws) {
 			return false
@@ -42,8 +42,12 @@ func TestIdleHeapLoop(t *testing.T) {
 		i++
 		return true
 	}
-	idleHeapLoop(tick, sample, func() { releasedAt = append(releasedAt, i) }, 5*mb)
+	idleHeapLoop(tick, sample, func() { evictedAt = append(evictedAt, i) }, func() { releasedAt = append(releasedAt, i) }, 5*mb)
 	if len(releasedAt) != 2 || releasedAt[0] != 3 || releasedAt[1] != 7 {
 		t.Fatalf("released after windows %v, want [3 7]", releasedAt)
+	}
+	// The cache is evicted once per busy period, whatever the free heap.
+	if len(evictedAt) != 3 || evictedAt[0] != 3 || evictedAt[1] != 7 || evictedAt[2] != 10 {
+		t.Fatalf("evicted after windows %v, want [3 7 10]", evictedAt)
 	}
 }

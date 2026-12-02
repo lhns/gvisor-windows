@@ -186,6 +186,15 @@ type MemoryFile struct {
 	// task allocates, and is not saved.
 	memCgCharger atomic.Pointer[MemCgCharger]
 
+	// pageCacheBytes is the size of the used pages of kind usage.PageCache:
+	// added at Allocate, subtracted when the pages become waste. If
+	// pageCacheMax is not 0 and pageCacheBytes passes it, Allocate starts
+	// evictions, at most once per fileCacheEvictInterval (nextCacheEvict, unix
+	// nanoseconds). Not saved.
+	pageCacheBytes atomic.Int64
+	pageCacheMax   atomic.Uint64
+	nextCacheEvict atomic.Int64
+
 	// evictable maps EvictableMemoryUsers to eviction state.
 	//
 	// evictable is protected by mu.
@@ -691,6 +700,9 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 			charger.Uncharge(opts.MemCgID, length)
 		}
 		return fr, err
+	}
+	if opts.Kind == usage.PageCache {
+		f.addPageCache(length)
 	}
 
 	// gvisor-windows: pages of a Windows section must be committed before they
@@ -1363,6 +1375,9 @@ func (f *MemoryFile) DecRef(fr memmap.FileRange) {
 						if cp := f.memCgCharger.Load(); cp != nil {
 							(*cp).Uncharge(ma.memCgID, maseg.Range().Length())
 						}
+					}
+					if ma.kind == usage.PageCache {
+						f.pageCacheBytes.Add(-int64(maseg.Range().Length()))
 					}
 					if !f.opts.DisableMemoryAccounting && ma.knownCommitted {
 						usage.MemoryAccounting.Move(maseg.Range().Length(), usage.System, ma.kind, ma.memCgID)
@@ -2067,6 +2082,51 @@ func (f *MemoryFile) startEvictionGoroutineLocked(user EvictableMemoryUser, info
 // allocations.
 func (f *MemoryFile) WaitForEvictions() {
 	f.evictionWG.Wait()
+}
+
+// fileCacheEvictInterval is the shortest time between two evictions started
+// because the file cache passed its bound.
+const fileCacheEvictInterval = 250 * time.Millisecond
+
+// PageCacheBytes returns the size of the used pages of kind usage.PageCache.
+func (f *MemoryFile) PageCacheBytes() uint64 {
+	return uint64(max(f.pageCacheBytes.Load(), 0))
+}
+
+// SetPageCacheMax sets the size of the page cache above which Allocate starts
+// evicting evictable memory (0: no bound).
+func (f *MemoryFile) SetPageCacheMax(n uint64) {
+	f.pageCacheMax.Store(n)
+}
+
+func (f *MemoryFile) addPageCache(n uint64) {
+	total := f.pageCacheBytes.Add(int64(n))
+	if limit := f.pageCacheMax.Load(); limit == 0 || uint64(max(total, 0)) <= limit {
+		return
+	}
+	now := time.Now().UnixNano()
+	next := f.nextCacheEvict.Load()
+	if now < next || !f.nextCacheEvict.CompareAndSwap(next, now+int64(fileCacheEvictInterval)) {
+		return
+	}
+	// Not under f.mu or the caller's locks: Evict takes the file's own.
+	go f.StartEvictions() // S/R-SAFE: f.evictionWG (not saved on Windows, the only user)
+}
+
+// WaitForRelease blocks until the releaser has no waste pages left to release,
+// or timeout has passed, and returns whether it is done.
+func (f *MemoryFile) WaitForRelease(timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); ; time.Sleep(20 * time.Millisecond) {
+		f.mu.Lock()
+		busy := f.haveWaste
+		f.mu.Unlock()
+		if !busy {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
 }
 
 type unwasteSetFunctions struct{}

@@ -82,6 +82,7 @@ func (f *MemoryFile) hostInit() error {
 		f.file = nil
 	}
 	f.host.enabled = true
+	f.SetPageCacheMax(fileCacheMax())
 	return nil
 }
 
