@@ -107,6 +107,9 @@ func New(opts platform.Options) (*Platform, error) {
 	default:
 		return nil, fmt.Errorf("winstub: WINSTUB_FSMODE=%q: want native or rewrite", m)
 	}
+	if reserveCreate {
+		log.Printf("winstub: stubs are created with the guest range reserved (WINSTUB_RESERVE_CREATE=1, ADR 0035); guest range from %#x", stubasm.GuestMin)
+	}
 	if err := pNtSetEvent.Find(); err != nil {
 		return nil, err
 	}

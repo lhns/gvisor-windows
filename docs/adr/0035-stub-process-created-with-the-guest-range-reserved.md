@@ -1,6 +1,6 @@
 # 0035. The stub process is created with the guest range reserved
 
-- Status: Proposed (draft for the owner; not built)
+- Status: Proposed (built behind WINSTUB_RESERVE_CREATE=1, off by default; the owner picks the default)
 - Date: 2026-12-02
 
 ## Context
@@ -11,14 +11,15 @@
 - `NtCreateUserProcess` with `PsAttributeMemoryReserve` reserves ranges before the kernel places the PEB and TEB. With [0x200000,0x7FFE0000) and [0x80000000,0x7000_0000_0000) reserved, the PEB and TEB land at 0x7000_0000_0000 + (below 2 MiB) in every start. Both reservations release cleanly (`VirtualFreeEx` MEM_RELEASE) while the process is suspended, and the process reaches its entry (s10, run 46855592287). A single reservation that covers KUSER_SHARED_DATA fails (0xC0000018).
 
 ## Decision (proposed)
-- `start()` creates the stub with `NtCreateUserProcess` (process parameters from `RtlCreateProcessParametersEx`, image name, the debug object of the controller thread (`DbgUiConnectToDbg`, `PsAttributeDebugObject`), suspended), passing the two reservations above.
+- With `WINSTUB_RESERVE_CREATE=1`, `createStub()` (`create_windows.go`, the one place stubs are created) makes the stub with `NtCreateUserProcess` (process parameters from `RtlCreateProcessParametersEx`, image name, the debug object of the controller thread (`DbgUiConnectToDbg`, `PsAttributeDebugObject`), suspended), passing the two reservations above.
 - Before `reserve()`, the controller releases both reservations. Their range then becomes placeholders, as today. The stub's PEB and TEB sit at 0x7000_0000_0000, above the guest range.
-- `GuestMin` drops to the end of the stub's low area. To admit 0x1ff000, that area ends at 0x1F0000: `FSVeneers` loses its top 64 KiB, and the area is only the fallback since the 32 MiB `FSBig` exists. The tripwire's hard-coded 0x400000 (`asm_amd64.s`) moves with it.
-- `CreateProcess` stays as the fallback if `NtCreateUserProcess` fails, logged once. With it, low-based executables keep failing with ENOMEM.
+- The same switch lowers `GuestMin` to the end of the stub's low area (`stubasm.LowGuest`, at package init). To admit 0x1ff000, that area ends at 0x1F0000: `FSVeneers` loses its top 64 KiB; the area is only the fallback since the 32 MiB `FSBig` exists. The tripwire's bound (`cmp $0x400000,%r10` in `asm_amd64.s`) is rewritten in the stub image to the new `GuestMin`. `GuestMin`, `FSVeneersSize` and `AreaHi` are variables for this; with the switch off they keep today's values, so the off path is unchanged.
+- No fallback: with the switch on, a failing `NtCreateUserProcess` fails the address space (the guest sees ENOMEM, the cause goes to the engine's .err file as for any stub start failure). CreateProcess with the lowered `GuestMin` would put the PEB inside the guest range.
+- The sandbox options (tokens, job, mitigations, child-process policy; branch security-boundary) go through the same `createStub()`; on this path they are PS attributes (`createStubReserved`'s extra).
 
 ## Consequences
 - Bun-compiled programs and uv's Python can load. Their other limits are not yet measured: 135 MB of text against the text cache, `prefaultMax`, the trap table's 8192 sites.
-- Stub creation depends on an undocumented native API and its attribute layout (phnt). A Windows build that drops or changes `PsAttributeMemoryReserve` falls back to today's behaviour. CI cannot see Defender (roadmap `platform-stub-blocked-by-defender`): a new way of creating processes may be scored differently by behaviour monitoring, and only the owner's machine can show that.
+- Stub creation depends on an undocumented native API and its attribute layout (phnt). A Windows build that drops or changes `PsAttributeMemoryReserve` makes every stub start fail while the switch is on. CI cannot see Defender (roadmap `platform-stub-blocked-by-defender`): a new way of creating processes may be scored differently by behaviour monitoring, and only the owner's machine can show that.
 - The stub is not registered with csrss (CreateProcess does that). The stub imports nothing and has no console. s10's stub, created this way, ran to its entry. Threads, exit codes and Ctrl handling with the real stub are untested.
-- `textreloc` (`AreaLo+2 GiB` reach) and `MapFile`'s range check follow the new `GuestMin` through the constant. Both are in files the text-reloc work is changing.
+- `textreloc` (`AreaLo+2 GiB` reach) and `MapFile`'s range check follow the new `GuestMin` through the variable. Both are in files the text-reloc work is changing.
 - Alternatives rejected: an ASLR'd stub (the region is random and inside the guest range); a larger stub image (the region moves to 0x400000); loading low-based executables elsewhere (an ET_EXEC has absolute addresses).
