@@ -248,6 +248,7 @@ func main() {
 			}
 		}
 	}
+	ntVariants(filepath.Join(dir, "stub0.exe"))
 }
 
 // pump continues the debug events of a debugged process for d (a debugged
