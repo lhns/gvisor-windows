@@ -58,15 +58,18 @@ func (n *NAT) answerDNS(query []byte) []byte {
 			Body:   b,
 		})
 	}
-	// fail maps a lookup error to a response code. Only A distinguishes
-	// "no such name" from "no data of this type", because the host
-	// resolver does not.
-	fail := func(err error, nxdomain bool) {
+	// fail maps a lookup error to a response code. Only A and CNAME tell "no
+	// such name" (NXDOMAIN) and a failed lookup (SERVFAIL) apart. Any other type the
+	// host cannot answer gets NOERROR without records: a host without IPv6
+	// fails every AAAA lookup, and musl's resolver (alpine) fails the whole
+	// name on a SERVFAIL for either family.
+	fail := func(err error, nameLookup bool) {
+		if !nameLookup {
+			return
+		}
 		var de *net.DNSError
 		if errors.As(err, &de) && de.IsNotFound {
-			if nxdomain {
-				rcode = dnsmessage.RCodeNameError
-			}
+			rcode = dnsmessage.RCodeNameError
 			return
 		}
 		rcode = dnsmessage.RCodeServerFailure
