@@ -38,6 +38,7 @@ flowchart TB
     fs_host_handle_cache["✔ Reuse host file<br/>handles"]
     fs_store_unwatched["✖ Unwatched engine<br/>store"]
     fs_dangling_symlink_owner>"✔ Owner of a dangling<br/>symlink"]
+    fs_handles_on_shares_decision{{"✔ Parked handles on<br/>shared folders"}}
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
     fs_persistent_image_storage ~~~ fs_windows_directfs
     fs_windows_directfs ~~~ fs_change_notifications
@@ -66,7 +67,7 @@ flowchart TB
     fs_host_open_cost ~~~ fs_host_handle_cache
     fs_layer_missing_files ~~~ fs_store_unwatched
     fs_fsync_flush_fix ~~~ fs_dangling_symlink_owner
-    fs_host_handle_cache ~~~ fs_dangling_symlink_owner
+    fs_host_handle_cache ~~~ fs_handles_on_shares_decision
     fs_compat_layer_not_boundary --> fs_windows_directfs
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
@@ -77,6 +78,7 @@ flowchart TB
     fs_change_notifications --> fs_attribute_cache
     fs_persistent_storage_choice --> fs_persistent_storage_impl
     fs_host_handle_cache --> fs_store_unwatched
+    fs_host_handle_cache --> fs_handles_on_shares_decision
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -91,7 +93,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import decided
+    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import,fs_handles_on_shares_decision decided
     class fs_persistent_image_storage,fs_attribute_cache mixed
     class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_fsync_flush_fix,fs_dangling_symlink_owner succ
     class fs_persistent_storage_impl,fs_host_handle_cache unrated
@@ -135,7 +137,7 @@ flowchart TB
 | `fs-host-handle-cache` | Reuse host file handles | feature | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 | ops-perf-levers-go |  |  |  | docs/results/3f-fsync-flush.md; docs/adr/0032-parked-host-handles-and-data-sync-flush.md; https://github.com/lhns/gvisor-windows/actions/runs/46654775039 |
 | `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, fs-host-handle-cache |  |  |  | docs/results/3g-patch-cache.md |
 | `fs-dangling-symlink-owner` | Owner of a dangling symlink | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 |  |  |  |  | docs/results/3j-symlink-owner-and-stdin-eof.md; https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
-| `fs-handles-on-shares-decision` | Parked handles on shared folders | owner-decision | owner | next | unrated | 2026-12-02 |  | fs-host-handle-cache |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
+| `fs-handles-on-shares-decision` | Parked handles on shared folders | owner-decision | owner | done | n/a | 2026-12-02 | 2026-12-02 | fs-host-handle-cache |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 
 ### Details per node
 
@@ -170,7 +172,7 @@ flowchart TB
 | `fs-host-handle-cache` | Reuse host file handles |  |  | Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename. | Branch fsync-flush, ADR 0032, results 3f. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. In CI, host opens behind write + sync fell from 2.1 to about 0.01 per op (synctrace). pgbench -i -s 5 went from 4.32 s to 2.22 s and TPC-B from 485 to 909 tps (run 46654775039). Unpack and small-file writes were unchanged, as only a second use parks a handle. Cost: for up to about 1 s after a file's second use, a Windows program cannot open it exclusively or replace it by rename (MoveFileEx). Renaming its folder still works, because the handles are opened by ID. |  |  |  |  |
 | `fs-store-unwatched` | Unwatched engine store | mounting the engine's store without the watch would save at most about 1.4% of a postgres start, so it is not built |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
 | `fs-dangling-symlink-owner` | Owner of a dangling symlink |  |  | Changing the owner of a symlink on a Windows folder (chown -h) went through the link: for a link whose target does not exist it failed, so images with such links did not unpack, and on a share the error was hidden. The owner is now stored on the link itself. | Cause: the link's metadata stream was opened without FILE_OPEN_REPARSE_POINT, a native link's owner was never read back, and setStat dropped the host error on cache=shared mounts. Red: windows-fs 46854060631, runsc lchown 46856073208. Green: windows-fs 46857168563, windows-runsc 46861244595, podman-windows 46861273958 (step 5 save/load of a 1000:1000 dangling link), results 3j. |  |  |  |  |
-| `fs-handles-on-shares-decision` | Parked handles on shared folders |  |  | The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store. | agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. |  |  |  |  |
+| `fs-handles-on-shares-decision` | Parked handles on shared folders |  |  | The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store. | agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. Decided 2026-12-02: the owner left the choice to the advisor, who chose short handles on shares by default (podman-portable --share-handles short; parked stays the opt-in), with parked handles kept on the engine store. |  |  |  |  |
 
 ### Folded items per node
 

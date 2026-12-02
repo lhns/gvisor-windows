@@ -3994,8 +3994,8 @@
   title: Parked handles on shared folders
   track: fs
   kind: owner-decision
-  state: next
-  outcome: unrated
+  state: done
+  outcome: n/a
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
   verdict_quote: ''
@@ -4005,11 +4005,11 @@
   replaced_by: []
   lane: owner
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
   plain: The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
-  notes: agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md.
+  notes: 'agent-workspace''s own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. Decided 2026-12-02: the owner left the choice to the advisor, who chose short handles on shares by default (podman-portable --share-handles short; parked stays the opt-in), with parked handles kept on the engine store.'
 - id: ops-stage2-final-run
   title: Final Stage 2 run in CI
   track: ops
