@@ -3854,7 +3854,7 @@
   folded: []
   overview: false
   plain: The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
-  notes: 'Branch text-reloc, ADR 0034 (proposed). A journal records what a patch writes; a hit applies that delta, relocated if the bases differ; kept from the first patch, all sizes relocated. Cause: a relocation rebuilt and cloned the whole patch state (about 49,000 map entries in rewrite-fxsave). The default 128 MB bound still empties about 4 times per start; 512 MB trades about 0.4 s against about 400 MB (owner). Open: a relocation that writes moved keys straight into the address space (about half of the remaining 1.2 ms). The after-pull postgres row is host flushes (fsync-flush), not patching.'
+  notes: 'Branch text-reloc, ADR 0034 (accepted 2026-12-02). A journal records what a patch writes; a hit applies that delta, relocated if the bases differ; kept from the first patch, all sizes relocated. Cause: a relocation rebuilt and cloned the whole patch state (about 49,000 map entries in rewrite-fxsave). The default 128 MB bound still empties about 4 times per start; 512 MB trades about 0.4 s against about 400 MB; the owner keeps 128 MB. Open: a relocation that writes moved keys straight into the address space (about half of the remaining 1.2 ms). The after-pull postgres row is host flushes (fsync-flush), not patching.'
 - id: platform-engine-start-patch-cache
   title: Engine start patch state on disk
   track: platform

@@ -1,6 +1,6 @@
 # 0034. The patched-text cache keeps what one patch changed
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-02)
 - Date: 2026-12-01
 - Refines: ADR 0022 (what an entry of the patched-text cache keeps), ADR 0024 (what is relocated, and when)
 
@@ -29,13 +29,18 @@
 - **A hit.** A hit applies the delta on top of the address space's own state. At other bases it first relocates the delta by the rules of ADR 0024, applied to the delta only. The rel32 fields of a written text come from all relAt records in its range. Pieces of every size are relocated (`relocMinLen` goes).
 - **Equal histories still mean equal states**, now by construction, since a hit no longer overwrites the whole state:
   - A piece whose patch depends on its place puts the bases into the history before the lookup (`pinBases`), as a piece across both regions already does. That is a low piece out of rel32 reach of the stub area, or a high piece within reach of it.
-  - When a hit cannot be taken, the piece is patched and the history goes on with a new serial, not the entry's history. The reasons are: the regions differ, the delta is from a patch that ran fixHead, or the shared veneer area is full.
+  - When a hit cannot be taken, the piece is patched and the history goes on with a new serial, not the entry's history. The reasons are: the regions differ, the shared veneer area is full, or the delta is from a patch that ran fixHead. A fixHead delta is taken at the same bases and refused only at other bases, because fixHead's in-place patch is not described by the relocation records.
+  - Such an entry is stored next to the one it refused, with the same bytes. The lookup prefers an entry made at the bases it wants. At most four entries with the same bytes are kept under one key.
+- **Failures.** A hit writes the stub area first and maps the text next. It merges the maps, lists and cursors only once both are in place. If either step fails, the address space is ended: its text or stub bytes would no longer match what its state describes.
   - A delta that cannot be described is not kept, and the history forks the same way. That covers a write into, or a jump or restart address into, a shared veneer of the state before. Shared veneer addresses come from the platform-wide registry, not from the history.
 - **Checking the journal.** With `WINSTUB_DELTACHECK=1` (the tests), every delta is also compared with a full comparison of the state before and after the patch. A difference is counted.
-- **Accounting.** A section is counted once, by the entry that first shares it (the accounting fix of results 3g).
+- **Accounting.** Each entry counts its original bytes and the sections it holds. A delta holds only the views its patch mapped or wrote, and writing a shared one copies it first, so a section is in one entry. The whole states of results 3g each held every section so far.
 
 ## Consequences
-- A hit, relocated or not, costs in proportion to the piece. An entry costs its bytes, its section and its own veneers, not a copy of the stub area.
+- A hit, relocated or not, costs in proportion to the piece. Two scans of short per-address-space lists are left:
+  - the address space's shared veneers, when the patch wrote one;
+  - its relAt records, when a relocated delta rewrites a piece that is already mapped (reseam).
+- An entry costs its bytes, its section and its own veneers, not a copy of the stub area.
 - Measured in rewrite-fxsave (results 3i):
   - A large relocation costs 1.2 ms instead of 3.37 ms.
   - A steady postgres start spends 1.0 to 1.15 s on text instead of 1.83 s.

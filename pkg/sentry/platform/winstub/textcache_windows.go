@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -66,6 +67,20 @@ var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 // deltas); past it, it starts over. WINSTUB_TEXTCACHE_MB changes it (measurements,
 // docs/results/3g-patch-cache.md).
 var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 128) << 20
+
+// maxSameBytes bounds the entries with the same bytes under one key (made at
+// other bases, after a refused relocation).
+const maxSameBytes = 4
+
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
+}
 
 type textCache struct {
 	mu      sync.Mutex
@@ -246,19 +261,27 @@ func (as *addressSpace) histMix(op byte, a, b, c uint64) {
 // from the cache (*[]byte).
 var textBufs sync.Pool
 
-// textLookup returns the cached patch of the text content under k, or nil. The
-// caller holds as.mu.
-func (as *addressSpace) textLookup(k textKey, content []byte) *textEntry {
+// textLookup returns the cached patch of the text content under k, or nil: of
+// the entries with these bytes, one made at bases want if there is one (no
+// relocation). The caller holds as.mu.
+func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64) *textEntry {
 	if !textCacheOn || !as.histOK {
 		return nil
 	}
 	c := &as.p.texts
 	c.mu.Lock()
-	es := append([]*textEntry(nil), c.m[k]...)
-	for _, e := range es {
-		e.users++
+	all := c.m[k]
+	var es []*textEntry
+	for _, e := range all {
+		if len(e.orig) == len(content) {
+			e.users++
+			es = append(es, e)
+		}
 	}
 	c.mu.Unlock()
+	slices.SortStableFunc(es, func(a, b *textEntry) int { // (those made at want first)
+		return cmpBool(b.bases == want, a.bases == want)
+	})
 	var hit *textEntry
 	for _, e := range es {
 		if hit == nil && bytes.Equal(content, e.orig) {
@@ -267,6 +290,7 @@ func (as *addressSpace) textLookup(k textKey, content []byte) *textEntry {
 		}
 		c.done(e)
 	}
+	es = all // (for the counters)
 	if hit == nil && profkeys.On {
 		switch {
 		case as.histNew:
@@ -314,6 +338,27 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	as.histNew = true
 	if d == nil {
 		return // (nothing to take: the history is this address space's own from here)
+	}
+	// A refused hit is patched again and would be stored next to the entry it
+	// refused, with the same bytes. One made at the same bases would never be
+	// taken (the lookup takes the other), and execs at random bases would add one
+	// each: keep at most maxSameBytes of them.
+	same := 0
+	for _, x := range c.m[k] {
+		if len(x.orig) == len(orig) && bytes.Equal(x.orig, orig) {
+			if x.bases == bases {
+				same = maxSameBytes
+				break
+			}
+			same++
+		}
+	}
+	if same >= maxSameBytes {
+		d.release()
+		if profkeys.On {
+			profkeys.Count("winstub text cache: not stored, the same bytes kept already", 0)
+		}
+		return
 	}
 	e := &textEntry{key: k, orig: orig, after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
 	if c.bytes > textCacheBytes {
@@ -393,14 +438,12 @@ func (as *addressSpace) basesWith(k textKey, lo uint64) [2]uint64 {
 func (as *addressSpace) applyArea(s *patchSnap) error {
 	for as.fbigView != nil && as.gcommit < s.gcommit {
 		if _, err := windows.VirtualAlloc(uintptr(as.fbigView)+uintptr(as.gcommit-stubasm.FSBig), uintptr(stubasm.FSBigChunk), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
-			as.histOK = false
 			return err
 		}
 		as.gcommit += stubasm.FSBigChunk
 	}
 	for _, a := range s.area {
 		if !as.fsPinCommit(a.addr, a.addr+uint64(len(a.b))) {
-			as.histOK = false
 			return errors.New("commit of the pinned %fs slots failed")
 		}
 		as.fsPut(a.addr, a.b) // (the stub area or the big area, by address)

@@ -346,7 +346,8 @@ func relocBinaries(t *testing.T) [][]byte {
 // TestTextRelocateBinaries: the texts of real programs, the first in the low region
 // (an executable) and the rest in the high one (libraries), two of them in halves
 // that meet (upper half first), then the last one unmapped and mapped again, are mapped in two address spaces at one set of bases and then in a
-// third at other bases, where every piece is a relocated hit. After every step its
+// third at other bases, where every piece is a relocated hit. The second space at
+// the first bases takes every piece from the cache unmoved and must equal the first. After every step its
 // state and all its text must equal a fresh patch at the new places (cache off), and
 // a hit must not write more of the stub area than the fresh patch of that step added:
 // a hit applies what its patch changed, not the whole state (ADR 0034). (The harness
@@ -416,10 +417,33 @@ func TestTextRelocateBinaries(t *testing.T) {
 		}
 		h.mapAt(mm, addr(p, lo, hi), p.fr, rx)
 	}
-	for k := 0; k < 2; k++ {
-		mm := h.newMM()
-		for _, s := range steps {
-			do(mm, s, lo0, hi0)
+	mappedAt := func(mapped map[int]bool, lo, hi uint64) []rng {
+		var at []rng
+		for j, p := range ps {
+			if mapped[j] {
+				a := addr(p, lo, hi)
+				at = append(at, rng{a, a + p.n})
+			}
+		}
+		return at
+	}
+	// The first space patches, the second takes every piece from the cache at the
+	// same bases: after every step the two must be the same.
+	first, second := h.newMM(), h.newMM()
+	mapped0 := map[int]bool{}
+	for i, s := range steps {
+		do(first, s, lo0, hi0)
+		hits := h.p.texts.hits.Load()
+		do(second, s, lo0, hi0)
+		if n := h.p.texts.hits.Load() - hits; !s.unmap && n != 1 {
+			t.Fatalf("step %d (piece %d): %d cached patches at the same bases, want 1", i, s.p, n)
+		}
+		mapped0[s.p] = !s.unmap
+		at := mappedAt(mapped0, lo0, hi0)
+		was := t.Failed()
+		compareStates(t, stateAt(t, second, at), stateAt(t, first, at))
+		if t.Failed() && !was {
+			t.Fatalf("step %d (piece %d): the state of the cached patch differs from the patch", i, s.p)
 		}
 	}
 	areaBytes := func(mm *testMM) uint64 {
@@ -447,20 +471,17 @@ func TestTextRelocateBinaries(t *testing.T) {
 		grew := areaBytes(fresh) - before
 		textCacheOn = true
 		mapped[s.p] = !s.unmap
-		var at []rng
-		for j, p := range ps {
-			if mapped[j] {
-				a := addr(p, lo1, hi1)
-				at = append(at, rng{a, a + p.n})
-			}
-		}
+		at := mappedAt(mapped, lo1, hi1)
 		got, want := stateAt(t, moved, at), stateAt(t, fresh, at)
 		was := t.Failed()
 		compareStates(t, got, want)
 		if t.Failed() && !was {
 			t.Fatalf("step %d (piece %d of %d bytes, unmap %v): the relocated state differs", i, s.p, ps[s.p].n, s.unmap)
 		}
-		if !s.unmap && hit > grew+pageSz {
+		// (The delta also holds bytes its patch wrote again where they were, such
+		// as a trap entry it reused: a few per piece.)
+		t.Logf("step %d (piece %d): the hit wrote %d bytes of the stub area, the fresh patch added %d", i, s.p, hit, grew)
+		if !s.unmap && hit > grew+256 {
 			t.Errorf("step %d (piece %d): the hit wrote %d bytes of the stub area, the fresh patch added %d (of %d)", i, s.p, hit, grew, areaBytes(fresh))
 		}
 	}
@@ -479,4 +500,92 @@ func stateAt(t *testing.T, mm *testMM, at []rng) patchState {
 		s.text = append(s.text, b)
 	}
 	return s
+}
+
+// TestTextFixHeadDelta: a syscall split across two pieces mapped upper first, so
+// the lower one's patch rewrites the start of the upper one in place (fixHead). The
+// delta of that patch is taken at the same bases (the state must equal the space
+// that patched, and the syscalls run) and refused at other bases, where the piece
+// is patched again and the history goes on as that space's own.
+func TestTextFixHeadDelta(t *testing.T) {
+	pad := func(head, tail []byte) []byte {
+		b := make([]byte, pageSz)
+		for i := range b {
+			b[i] = 0x90
+		}
+		copy(b, head)
+		copy(b[pageSz-len(tail):], tail)
+		return b
+	}
+	h := newHarness(t)
+	a := h.pages(pad([]byte{0xb8, 40, 0, 0, 0}, []byte{0x0f}), 1)
+	b := h.pages(pad([]byte{0x05, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05}, nil), 1)
+	place := func(mm *testMM, base uint64) {
+		t.Helper()
+		h.mapAt(mm, base+pageSz, b, rx)
+		h.mapAt(mm, base, a, rx)
+	}
+	run := func(mm *testMM, base uint64) {
+		t.Helper()
+		c := h.p.NewContext(pkgcontext.Background())
+		defer c.Release()
+		ac := newAC(base, 0)
+		for _, want := range []uint64{40, 500} {
+			if nr := h.syscall(c, mm, ac); nr != want {
+				t.Fatalf("at %#x: syscall %d, want %d", base, nr, want)
+			}
+		}
+	}
+	at := func(base uint64) []rng { return []rng{{base, base + 2*pageSz}} }
+	first := h.newMM()
+	place(first, textBase)
+	hits := h.p.texts.hits.Load()
+	second := h.newMM()
+	place(second, textBase)
+	if n := h.p.texts.hits.Load() - hits; n != 2 {
+		t.Fatalf("%d cached patches, want 2", n)
+	}
+	compareStates(t, stateAt(t, second, at(textBase)), stateAt(t, first, at(textBase)))
+	run(second, textBase)
+
+	const other = textBase + 0x100000
+	relocs := h.p.texts.relocs.Load()
+	moved := h.newMM()
+	place(moved, other)
+	if n := h.p.texts.relocs.Load() - relocs; n != 1 {
+		t.Fatalf("%d relocated patches, want 1 (the upper piece; the lower one's delta ran fixHead)", n)
+	}
+	textCacheOn = false
+	fresh := h.newMM()
+	place(fresh, other)
+	textCacheOn = true
+	compareStates(t, stateAt(t, moved, at(other)), stateAt(t, fresh, at(other)))
+	run(moved, other)
+}
+
+// TestTextHitFault: a hit that fails while its stub area or text is being put in
+// place ends the address space instead of leaving a state that describes bytes
+// that are not there.
+func TestTextHitFault(t *testing.T) {
+	code, _, _, _ := relocPiece(41)
+	for _, step := range []string{"area", "text"} {
+		t.Run(step, func(t *testing.T) {
+			h := newHarness(t)
+			fr := h.pages(code, bigText/pageSz)
+			h.mapAt(h.newMM(), textBase, fr, rx)
+			mm := h.newMM()
+			hitFault = step
+			err := mm.as.MapFile(hostarch.Addr(textBase), h.mf, fr, rx, false)
+			hitFault = ""
+			if err == nil {
+				t.Fatalf("the hit did not fail")
+			}
+			if !mm.as.(*addressSpace).dead.Load() {
+				t.Fatalf("the address space lives on after a failed hit (%v)", err)
+			}
+			if err := mm.as.MapFile(hostarch.Addr(textBase+bigText), h.mf, fr, rx, false); err == nil {
+				t.Fatalf("a later map of the ended address space worked")
+			}
+		})
+	}
 }

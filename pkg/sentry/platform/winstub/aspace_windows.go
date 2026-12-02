@@ -599,7 +599,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		k := as.textKeyFor(lo, hi)
 		rel := relData(lo, hi, data)
 		k.data = dataKey(rel)
-		e := as.textLookup(k, content)
+		e := as.textLookup(k, content, as.basesWith(k, lo))
 		refused := ""
 		if e != nil {
 			defer as.p.texts.done(e)
@@ -626,7 +626,17 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 				}
 			}
 			if n != nil {
+				var before *fullState
+				if deltaCheck {
+					before = as.fullState()
+				}
 				err := as.applyDelta(n, e.histAfter, want)
+				if before != nil && err == nil {
+					if why := as.checkDelta(before, n); why != "" {
+						deltaBad.Add(1)
+						debugf("text delta applied differs from the full comparison: %s", why)
+					}
+				}
 				textBufs.Put(buf)
 				as.p.texts.hits.Add(1)
 				what := "cached patch"

@@ -70,6 +70,13 @@ type sharedVen struct {
 // bytes, allocating vlen bytes for it if it has no place; nil if the area is full.
 // as holds it from now on. The caller holds as.mu.
 func (as *addressSpace) sharedVeneer(addr uint64, window []byte, vlen uint64) *sharedVen {
+	v, _ := as.sharedVeneerHeld(addr, window, vlen)
+	return v
+}
+
+// sharedVeneerHeld is sharedVeneer, and reports whether as holds the veneer only
+// from now on (unholdVeneer undoes that).
+func (as *addressSpace) sharedVeneerHeld(addr uint64, window []byte, vlen uint64) (*sharedVen, bool) {
 	k := veneerKey{addr: addr, hash: sha256.Sum256(window)}
 	r := &as.p.veneers
 	r.mu.Lock()
@@ -81,7 +88,7 @@ func (as *addressSpace) sharedVeneer(addr uint64, window []byte, vlen uint64) *s
 			if profkeys.On {
 				profkeys.Count("winstub syscall site: shared veneer area full", 0)
 			}
-			return nil
+			return nil, false
 		}
 		if r.m == nil {
 			r.m = map[veneerKey]*sharedVen{}
@@ -91,7 +98,7 @@ func (as *addressSpace) sharedVeneer(addr uint64, window []byte, vlen uint64) *s
 	}
 	if as.vheld[v] {
 		r.mu.Unlock()
-		return v
+		return v, false
 	}
 	r.refLocked(v)
 	r.mu.Unlock()
@@ -99,7 +106,7 @@ func (as *addressSpace) sharedVeneer(addr uint64, window []byte, vlen uint64) *s
 		as.vheld = map[*sharedVen]bool{}
 	}
 	as.vheld[v] = true
-	return v
+	return v, true
 }
 
 // holdVeneers makes as hold the veneers of l (which their owner holds). The
@@ -118,6 +125,16 @@ func (as *addressSpace) holdVeneers(l []sharedRec) {
 		}
 		as.vheld[sh.v] = true
 	}
+}
+
+// unholdVeneer gives up a veneer that sharedVeneerHeld made as hold. The caller
+// holds as.mu.
+func (as *addressSpace) unholdVeneer(v *sharedVen) {
+	r := &as.p.veneers
+	r.mu.Lock()
+	r.unrefLocked(v)
+	r.mu.Unlock()
+	delete(as.vheld, v)
 }
 
 // dropVeneers gives up every veneer as holds: no thread of as runs or will run

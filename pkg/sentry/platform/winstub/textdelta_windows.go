@@ -17,6 +17,8 @@
 package winstub
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -169,6 +171,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	s.goneRel, s.goneShared = slices.Clone(j.relGone), slices.Clone(j.shGone)
 	s.fsVen = slices.Clone(j.fsVen)
 	sort.SliceStable(s.fsVen, func(a, b int) bool { return s.fsVen[a].lo < s.fsVen[b].lo })
+	goneSeen := map[[2]uint64]bool{}
 	take := func(m int, k uint64) {
 		var ok bool
 		switch m {
@@ -228,7 +231,8 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 				s.edges[k] = v
 			}
 		}
-		if !ok && !slices.Contains(s.gone[m], k) {
+		if !ok && !goneSeen[[2]uint64{uint64(m), k}] {
+			goneSeen[[2]uint64{uint64(m), k}] = true
 			s.gone[m] = append(s.gone[m], k)
 		}
 	}
@@ -237,10 +241,12 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 			take(m, k)
 		}
 	}
+	fsGone := map[fsKey]bool{}
 	for _, k := range j.fsKeys {
 		if v, ok := as.fsCache[k]; ok {
 			s.fsCache[k] = v
-		} else if !slices.Contains(s.goneFS, k) {
+		} else if !fsGone[k] {
+			fsGone[k] = true
 			s.goneFS = append(s.goneFS, k)
 		}
 	}
@@ -253,17 +259,24 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		own = append(own, rng{sh.va, sh.va + sh.vlen})
 		ownVA[sh.va] = true
 	}
-	var old []rng // the shared veneers of the state before
-	for _, sh := range as.shared[:len(as.shared)-ns] {
-		if !ownVA[sh.va] {
-			old = append(old, rng{sh.va, sh.va + sh.vlen})
-		}
-	}
+	var old []rng // the shared veneers of the state before (built when first needed)
+	oldDone := false
 	in := func(l []rng, a uint64, n uint64) bool {
 		return slices.ContainsFunc(l, func(r rng) bool { return a < r.hi && r.lo < a+n })
 	}
 	inOld := func(a, n uint64) bool { // (shared veneers live in their own part of the area)
-		return a < veneerTop && a+n > stubasm.VeneersShared && in(old, a, n)
+		if a >= veneerTop || a+n <= stubasm.VeneersShared {
+			return false
+		}
+		if !oldDone {
+			oldDone = true
+			for _, sh := range as.shared[:len(as.shared)-ns] {
+				if !ownVA[sh.va] {
+					old = append(old, rng{sh.va, sh.va + sh.vlen})
+				}
+			}
+		}
+		return in(old, a, n)
 	}
 	for _, r := range mergeRanges(j.area) {
 		parts := []rng{r}
@@ -321,10 +334,12 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		if v == nil || v.lo != lo || !v.isText() {
 			continue // (unmapped again)
 		}
+		// Each entry counts the sections it holds. A delta holds only the views its
+		// patch mapped or wrote, and writing one that is shared copies it first
+		// (ownPriv), so a section is in one entry (not in every later state, as
+		// the whole states of results 3g were).
 		p := v.priv
-		if !p.shared {
-			size += int(p.size) // (counted once, by the entry that first shares it)
-		}
+		size += int(p.size)
 		p.shared = true
 		s.texts = append(s.texts, textView{lo: v.lo, hi: v.hi, off: v.off, sec: dupInto(^uintptr(0), p.h), size: p.size, id: p.id})
 	}
@@ -402,10 +417,41 @@ func subtractRanges(r rng, l []rng) []rng {
 	return out
 }
 
+// hitFault, when set (tests), makes applying a delta fail at the named step
+// ("area" or "text").
+var hitFault string
+
 // applyDelta makes s, the delta of a patch after a history that continues the one
 // of as up to histAfter, at bases, part of the state of as and maps its text views.
-// The caller holds as.mu.
+// The stub area is written first and the text mapped next; the maps, lists and
+// cursors that point into them are merged only once both are in place. A failure
+// in between leaves text or stub bytes that the state does not describe, and a
+// later patch could reuse them: the address space is ended (abandon). The caller
+// holds as.mu.
 func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]uint64) error {
+	err := as.applyArea(s)
+	if err == nil && hitFault == "area" {
+		err = errors.New("injected fault (area)")
+	}
+	if err != nil {
+		return as.abandon(err)
+	}
+	for _, a := range s.area {
+		as.p.texts.areaHit.Add(uint64(len(a.b)))
+	}
+	for _, t := range s.texts {
+		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
+			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
+			continue // the same section already (or the same relocated copy of it)
+		}
+		err := as.replaceText(t)
+		if err == nil && hitFault == "text" {
+			err = errors.New("injected fault (text)")
+		}
+		if err != nil {
+			return as.abandon(err)
+		}
+	}
 	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
 	for m, keys := range s.gone {
 		for _, k := range keys {
@@ -465,38 +511,43 @@ func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]ui
 	}
 	as.absAt = append(as.absAt, s.absAt...)
 	if len(s.goneRel) > 0 {
-		as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return slices.Contains(s.goneRel, r.at) })
+		gone := setOf(s.goneRel)
+		as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return gone[r.at] })
 	}
 	as.relAt = append(as.relAt, s.relAt...)
 	if len(s.goneShared) > 0 {
-		as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool { return slices.Contains(s.goneShared, r.w0) })
+		gone := setOf(s.goneShared)
+		as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool { return gone[r.w0] })
 	}
 	as.shared = append(as.shared, s.shared...)
 	as.holdVeneers(s.shared)
-	if err := as.applyArea(s); err != nil {
-		return err
-	}
-	for _, a := range s.area {
-		as.p.texts.areaHit.Add(uint64(len(a.b)))
-	}
-	for _, t := range s.texts {
-		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
-			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
-			continue // the same section already (or the same relocated copy of it)
-		}
-		if err := as.replaceText(t); err != nil {
-			as.histOK = false
-			return err
-		}
-	}
 	as.hist, as.bases, as.histNew = histAfter, bases, false
 	return nil
 }
 
+func setOf(l []uint64) map[uint64]bool {
+	m := make(map[uint64]bool, len(l))
+	for _, k := range l {
+		m[k] = true
+	}
+	return m
+}
+
+// abandon ends as after a failure that left its stub area or text out of step
+// with its patch state, and returns err. The caller holds as.mu.
+func (as *addressSpace) abandon(err error) error {
+	debugf("text cache: applying a patch failed (%v): the address space is ended", err)
+	as.histOK = false
+	as.markDead()
+	pTerminateProcess.Call(as.h, 1)
+	return err
+}
+
 // fullState is the whole patch state, for deltaCheck.
 type fullState struct {
-	s    *patchSnap
-	area map[uint64][]byte // the used stub area, by range start
+	s     *patchSnap
+	area  map[uint64][]byte // the used stub area, by range start
+	views map[[3]uint64]bool // the text views (lo, hi, section id)
 }
 
 func (as *addressSpace) fullState() *fullState {
@@ -506,7 +557,12 @@ func (as *addressSpace) fullState() *fullState {
 		tails: maps.Clone(as.tails), heads: maps.Clone(as.heads), fsWhy: maps.Clone(as.fsWhy), edges: maps.Clone(as.edges),
 		textData: maps.Clone(as.textData), absAt: slices.Clone(as.absAt), relAt: slices.Clone(as.relAt), shared: slices.Clone(as.shared),
 		fsVen: slices.Clone(as.fsVen),
-	}, area: map[uint64][]byte{}}
+	}, area: map[uint64][]byte{}, views: map[[3]uint64]bool{}}
+	for _, v := range as.views {
+		if v.isText() {
+			f.views[[3]uint64{v.lo, v.hi, v.priv.id}] = true
+		}
+	}
 	// The whole stub area and the committed big area: a patch may allocate space
 	// it does not write (a slot it then gives up), which holds what was there.
 	f.area[stubasm.AreaLo] = as.fsGet(stubasm.AreaLo, int(stubasm.AreaHi-stubasm.AreaLo))
@@ -598,12 +654,34 @@ func (as *addressSpace) checkDelta(b *fullState, d *patchSnap) string {
 		return "shared differs"
 	}
 	for i := range sh {
-		if sh[i].va != as.shared[i].va || sh[i].w0 != as.shared[i].w0 {
-			return "shared differs"
+		x, y := sh[i], as.shared[i]
+		if x.va != y.va || x.w0 != y.w0 || x.vlen != y.vlen || x.post != y.post || x.slot != y.slot || x.v != y.v || !bytes.Equal(x.window, y.window) {
+			return fmt.Sprintf("shared veneer %d differs: %+v, want %+v", i, y, x)
 		}
 	}
-	if len(b.s.fsVen)+len(d.fsVen) != len(as.fsVen) {
+	// The %fs veneers: the state before and the delta's, merged by address.
+	want := slices.Clone(b.s.fsVen)
+	for _, vi := range d.fsVen {
+		i := sort.Search(len(want), func(i int) bool { return want[i].lo > vi.lo })
+		want = slices.Insert(want, i, vi)
+	}
+	if len(want) != len(as.fsVen) {
 		return "fsVen differs"
+	}
+	for i := range want {
+		if x, y := want[i], as.fsVen[i]; *x != *y {
+			return fmt.Sprintf("%%fs veneer %d differs: %+v, want %+v", i, *y, *x)
+		}
+	}
+	// The text views: every one that is new is one of the delta.
+	inDelta := map[uint64]bool{}
+	for _, t := range d.texts {
+		inDelta[t.lo] = true
+	}
+	for _, v := range as.views {
+		if v.isText() && !b.views[[3]uint64{v.lo, v.hi, v.priv.id}] && !inDelta[v.lo] {
+			return fmt.Sprintf("text view %#x-%#x is new and not in the delta", v.lo, v.hi)
+		}
 	}
 	// The used stub area: every byte that differs from before is in the delta.
 	for _, r := range as.checkedArea() {

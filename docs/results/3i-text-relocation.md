@@ -2,7 +2,7 @@
 
 Verdict: mixed. In the rewrite modes a relocated patch of a large text now costs 1.2 ms instead of 3.37 ms, and a steady postgres start spends 1.0 to 1.15 s on patching instead of 1.83 s (0.66 to 0.70 s with a 512 MB bound, at about 500 MB more working set). The first starts after a pull are held by host flushes, not patching, and do not move.
 
-Node: `platform-cheap-text-relocation`. Branch `text-reloc`. ADR 0034 (proposed).
+Node: `platform-cheap-text-relocation`. Branch `text-reloc`. ADR 0034 (accepted by the owner, 2026-12-02).
 
 ## Where the time went (before)
 
@@ -61,7 +61,7 @@ Text time per start (summed), with the wall time of each start (ProfFirst sessio
 
 ## What changed
 
-ADR 0034 (proposed): an entry of the patched-text cache keeps what its patch changed, not the whole patch state.
+ADR 0034 (accepted by the owner, 2026-12-02): an entry of the patched-text cache keeps what its patch changed, not the whole patch state.
 
 - **The journal** (`textdelta_windows.go`). While a piece is patched, a journal notes every map key written or deleted, every stub-area range (`areaWrite`, `fsPut`), every record added to or removed from relAt and the shared veneers, the %fs veneers added and the text views mapped or written (reseam, fixHead). At the end the delta takes their current values. This costs in proportion to the patch.
 - **When the delta is kept.** It is kept at the first patch, so the second exec of a program already hits. The entries seen once without a state, and their bound `WINSTUB_TEXTLIGHT_MB`, are gone.

@@ -115,8 +115,28 @@ func TestTextCacheBytes(t *testing.T) {
 	c.mu.Lock()
 	got := c.bytes
 	c.mu.Unlock()
-	// The original bytes and the section of each text, the stub area and the maps.
-	if limit := 4 * n * pageSz; got > limit {
-		t.Fatalf("the cache counts %d bytes for %d texts of a page, want at most %d", got, n, limit)
+	// The original bytes and the section of each text, the stub area and the maps:
+	// at least the first two of them, which every entry holds (a section counted
+	// nowhere would let the cache outgrow its bound).
+	if limit := 4 * n * pageSz; got > limit || got < 2*n*pageSz {
+		t.Fatalf("the cache counts %d bytes for %d texts of a page, want %d to %d", got, n, 2*n*pageSz, limit)
+	}
+	// After a reset the entries made again count their sections again.
+	defer func(b int) { textCacheBytes = b }(textCacheBytes)
+	textCacheBytes = 0
+	mm := h.newMM()
+	for i := 0; i < n; i++ {
+		b := make([]byte, pageSz)
+		for j := range b {
+			b[j] = 0x90
+		}
+		copy(b, []byte{0xb8, byte(100 + i), 0, 0, 0, 0x0f, 0x05}) // (other bytes: patched, stored)
+		h.mapAt(mm, textBase+uint64(2*i)*pageSz, h.pages(b, 1), rx)
+	}
+	c.mu.Lock()
+	got, resets := c.bytes, c.resets
+	c.mu.Unlock()
+	if resets == 0 || got < 2*pageSz {
+		t.Fatalf("after %d resets the cache counts %d bytes for its last entry, want at least %d", resets, got, 2*pageSz)
 	}
 }

@@ -99,7 +99,7 @@ func isStub(a uint64) bool {
 // relocSnap returns the delta s moved by d (per region), or nil and why not. The
 // caller holds as.mu; nothing of as changes but the shared veneers it holds (those of
 // the new sites, which applying the result needs).
-func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string) {
+func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (n *patchSnap, why string) {
 	if s.inPlace {
 		return nil, "text patched again in place"
 	}
@@ -121,15 +121,26 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 	// Shared veneers move to the address the platform has for the new site.
 	type move struct{ lo, hi, to uint64 }
 	var moves []move
+	var held []*sharedVen // (given up again if the relocation is refused)
+	defer func() {
+		if n == nil {
+			for _, v := range held {
+				as.unholdVeneer(v)
+			}
+		}
+	}()
 	shared := slices.Clone(s.shared)
 	for i, sh := range shared {
 		dd := d[regionOf(sh.w0)]
 		if dd == 0 {
 			continue
 		}
-		v := as.sharedVeneer(sh.w0+dd, sh.window, sh.vlen)
+		v, isNew := as.sharedVeneerHeld(sh.w0+dd, sh.window, sh.vlen)
 		if v == nil {
 			return nil, "shared veneer area full"
+		}
+		if isNew {
+			held = append(held, v)
 		}
 		moves = append(moves, move{sh.va, sh.va + sh.vlen, v.va})
 		shared[i].w0, shared[i].va, shared[i].v = sh.w0+dd, v.va, v
@@ -152,7 +163,7 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 		shared[i].post = ra(shared[i].post)
 	}
 
-	n := &patchSnap{
+	n = &patchSnap{
 		nsites: s.nsites, vcur: s.vcur, fcur: s.fcur, ftop: s.ftop, gcur: s.gcur, gcommit: s.gcommit, pins: s.pins,
 		siteCache: make(map[uint64]siteInfo, len(s.siteCache)), restartAt: make(map[uint64]uint64, len(s.restartAt)),
 		ud2Sites: rekey(s.ud2Sites, ra), tailExact: rekey(s.tailExact, ra), fsCache: make(map[fsKey]uint64, len(s.fsCache)),
@@ -267,15 +278,28 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (*patchSnap, string
 	}
 
 	// The text: moved views, and the rel32 fields set again in a copy: those of the
-	// delta and those of as (of a piece the patch wrote again, reseam).
-	rels := slices.DeleteFunc(slices.Clone(as.relAt), func(r relRec) bool { return slices.Contains(n.goneRel, r.at) })
-	rels = append(rels, n.relAt...)
+	// delta and, for a piece already mapped here that the patch wrote again
+	// (reseam), those of as. (A new piece has no records in as: its range was
+	// unmapped, purgeSites.)
+	var gone map[uint64]bool
 	n.texts = make([]textView, len(s.texts))
 	for i, t := range s.texts {
 		dd := d[regionOf(t.lo)]
 		t.lo, t.hi = t.lo+dd, t.hi+dd
 		if dd != 0 {
 			t.delta = dd
+			rels := n.relAt
+			if v := as.findView(t.lo); v != nil && v.isText() || as.findView(t.hi-1) != nil {
+				if gone == nil {
+					gone = setOf(n.goneRel)
+				}
+				rels = slices.Clone(n.relAt)
+				for _, r := range as.relAt {
+					if !gone[r.at] {
+						rels = append(rels, r)
+					}
+				}
+			}
 			for _, r := range rels {
 				if r.at >= t.lo && r.at+4 <= t.hi {
 					v := int64(r.target) - int64(r.at+4)
