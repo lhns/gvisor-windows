@@ -21,6 +21,7 @@ docker run --rm -v "$(cd $O && pwd):/k" alpine:3.22 sh -ec '
   openssl dgst -sha256 -sign p256-a.pem -out ecdsa.sig data
   openssl req -new -x509 -key rsa.pem -subj /CN=kat -days 36500 -out cert.pem
   sh /k/kat.sh /k 1 >/k/expected.txt
+  chmod -R a+rX /k
   cat /k/expected.txt
   ls -l /k
 '
