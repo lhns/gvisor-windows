@@ -416,14 +416,6 @@ const (
 // EINVAL rather than ENOSYS: callers such as crun fall back to mount(2) only
 // on those.
 func MountSetAttr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
-	rv, ctrl, err := mountSetAttr(t, args)
-	if err != nil {
-		t.Debugf("mount_setattr(%d, flags %#x, size %d): %v", args[0].Int(), args[2].Uint(), args[4].Uint64(), err)
-	}
-	return rv, ctrl, err
-}
-
-func mountSetAttr(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
 	dirfd := args[0].Int()
 	pathAddr := args[1].Pointer()
 	flags := args[2].Uint()
@@ -454,7 +446,6 @@ func mountSetAttr(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.
 	propagation := hostarch.ByteOrder.Uint64(buf[16:])
 	usernsFD := hostarch.ByteOrder.Uint64(buf[24:])
 
-	t.Debugf("mount_setattr: set %#x clr %#x propagation %#x userns_fd %d", set, clr, propagation, usernsFD)
 	// Clearing NOSYMFOLLOW is a no-op: no mount has it. crun does it on every remount.
 	if set&^uint64(mountSetAttrValidAttrs) != 0 || clr&^uint64(mountSetAttrValidAttrs|linux.MOUNT_ATTR_NOSYMFOLLOW) != 0 || usernsFD != 0 {
 		return 0, nil, linuxerr.EINVAL
