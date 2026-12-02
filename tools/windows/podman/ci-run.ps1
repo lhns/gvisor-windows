@@ -57,6 +57,17 @@ if ($nativeDiffFail) {
   "NATIVEDIFF FAIL: $graph" | Tee-Object -Append "$work\results\steps.txt"
 }
 "acceptance seconds: $([int]((Get-Date) - $acceptStart).TotalSeconds)"
+# HTTPS from a container (results 3n): curl with OpenSSL failed the handshake (rc=35) in the rewrite modes.
+# Five tries each on the default network and on the host network; every try must get the registry's 401.
+$tls = @()
+foreach ($net in 'default', 'host') {
+  $na = if ($net -eq 'host') { @('--network', 'host') } else { @() }
+  $o = & $podman --url $purl run --rm @na --entrypoint sh docker.io/curlimages/curl:8.10.1 -c 'for i in 1 2 3 4 5; do c=$(curl -sS -m 20 -o /dev/null -w "%{http_code}" https://mirror.gcr.io/v2/ 2>/tmp/e); echo "try $i rc=$? http=$c $(tail -c 300 /tmp/e)"; done' 2>&1 | Out-String
+  $o
+  $tls += "$net $(([regex]::Matches($o, 'rc=0 http=401')).Count)/5"
+}
+$tlsOk = ($tls | Where-Object { $_ -notmatch ' 5/5$' }).Count -eq 0
+"TLS $(if ($tlsOk) { 'PASS' } else { 'FAIL' }) mode $FsMode: $($tls -join ', ')" | Tee-Object -Append "$work\results\steps.txt"
 # Java (results 2w, 2x): java -version, javac, threads, GC pressure and jshell in the JDK image (java-check.sh).
 # The script goes in base64 on the command line; the output must hold every line of java-check.expected.
 if ($Java -eq '1') {
