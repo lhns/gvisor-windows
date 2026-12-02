@@ -10,7 +10,7 @@ docker run --rm -v "$(cd $O && pwd):/k" alpine:3.20 sh -ec '
   gcc -O1 -o /k/textcmp /k/textcmp.c -lcrypto && rm /k/textcmp.c
   python3 /k/fdegaps.py /usr/lib/libcrypto.so.3 >/k/gaps.txt
   # A static musl program with C++ in it: FDEs for the C++ part, none for musl (muslcxx.cpp).
-  g++ -static -O1 -o /k/muslcxx /k/muslcxx.cpp -pthread && rm /k/muslcxx.cpp
+  g++ -static -O1 -Wl,--eh-frame-hdr -o /k/muslcxx /k/muslcxx.cpp -pthread && rm /k/muslcxx.cpp
   echo "muslcxx gaps (largest): $(python3 /k/fdegaps.py /k/muslcxx | while read a b o; do echo $((0x$b-0x$a)); done | sort -n | tail -3 | xargs)" || true
   rm /k/fdegaps.py
   for f in /lib/ld-musl-x86_64.so.1 $(ldd /usr/bin/openssl | grep -o "/[^ ]*\.so[^ ]*"); do cp -L $f /k/; done
