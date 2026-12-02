@@ -4292,3 +4292,28 @@
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
   notes: Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization.
+- id: sentry-keyctl-linux-errors
+  title: keyctl returns Linux's results
+  track: sentry
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/46932396393
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933025203
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933196606
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933204822
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933211453
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933217754
+  - https://github.com/lhns/gvisor-windows/actions/runs/46933223402
+  verdict_quote: keys ok
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP.
+  notes: 'Guest test keys: red on 46932396393 (ENOSYS for most IDs), green on 46933025203, all gates green on the final head. Still different: no thread or process keyrings (GET_KEYRING_ID with create on them stays ENOSYS), keyrings hold no keys so READ returns 0 bytes, add_key and the other known operations stay ENOSYS.'

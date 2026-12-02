@@ -89,9 +89,9 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-0 of 78 rated nodes are confirmed by the owner.
+0 of 79 rated nodes are confirmed by the owner.
 
-Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`.
+Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `sentry-keyctl-linux-errors`.
 <!-- END GENERATED: ratings -->
 
 ## Overview
@@ -293,7 +293,7 @@ Generated on 2026-12-02.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 19 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 20 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -319,6 +319,7 @@ Generated on 2026-12-02.
 - `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes (✔ fixed). TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times.
 - `runsc-forward-to-unix-socket`: Forward the API to a socket (✔ done · unrated). runsc's pipe and socket forwarders can target a Unix socket inside the sandbox instead of a TCP port, so the Podman engine serves its API only on a socket, as on Linux, and no container can reach it.
 - `runsc-stdin-eof-compose`: Piped input never ends compose run (✔ fixed). Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker's own is, and the end of input arrives.
+- `sentry-keyctl-linux-errors`: keyctl returns Linux's results (✔ done · successful). keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP.
 
 </details>
 
@@ -543,7 +544,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
 - [platform - platform](roadmap/tracks/platform.md): 75 nodes (60 done, 4 in progress, 3 next, 6 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 23 nodes (16 done, 1 in progress, 4 next, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 24 nodes (17 done, 1 in progress, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 32 nodes (28 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)

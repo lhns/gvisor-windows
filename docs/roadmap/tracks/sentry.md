@@ -31,6 +31,7 @@ flowchart TB
     sentry_cpu_limit_job_objects["○ CPU limits through<br/>Windows jobs"]
     sentry_file_cache_bound["○ Bounded file cache<br/>returned when idle"]
     sentry_unenforced_limit_warning["○ Warn about limits<br/>not enforced"]
+    sentry_keyctl_linux_errors[/"✔ keyctl returns<br/>Linux's results"/]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
@@ -53,7 +54,7 @@ flowchart TB
     sentry_sh_wait_status_flake ~~~ sentry_cpu_limit_job_objects
     sentry_foreign_arch_containers ~~~ sentry_file_cache_bound
     sentry_container_resource_limits ~~~ sentry_unenforced_limit_warning
-    sentry_cpu_limit_job_objects ~~~ sentry_event_loop_iocp
+    sentry_cpu_limit_job_objects ~~~ sentry_keyctl_linux_errors
     sentry_file_cache_bound ~~~ sentry_event_loop_iocp
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
@@ -75,7 +76,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class sentry_go_fault_recovery,sentry_unix_shim,sentry_fault_recovery,sentry_host_stdio_and_tty,sentry_threads_and_signals,sentry_dynamic_elf_and_exec,sentry_timers_and_clocks,sentry_netpoll_failure,sentry_fchmod_std_stream,sentry_pasta_in_sandbox,sentry_epoll_timeout_overshoot,sentry_host_io_under_locks,sentry_sh_wait_status_flake succ
+    class sentry_go_fault_recovery,sentry_unix_shim,sentry_fault_recovery,sentry_host_stdio_and_tty,sentry_threads_and_signals,sentry_dynamic_elf_and_exec,sentry_timers_and_clocks,sentry_netpoll_failure,sentry_fchmod_std_stream,sentry_pasta_in_sandbox,sentry_epoll_timeout_overshoot,sentry_host_io_under_locks,sentry_sh_wait_status_flake,sentry_keyctl_linux_errors succ
     class sentry_windows_build,sentry_memory_file_sections unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
@@ -112,6 +113,7 @@ flowchart TB
 | `sentry-cpu-limit-job-objects` | CPU limits through Windows jobs | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `sentry-file-cache-bound` | Bounded file cache returned when idle | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `sentry-unenforced-limit-warning` | Warn about limits not enforced | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `sentry-keyctl-linux-errors` | keyctl returns Linux's results | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-02 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46932396393; https://github.com/lhns/gvisor-windows/actions/runs/46933025203; https://github.com/lhns/gvisor-windows/actions/runs/46933196606; https://github.com/lhns/gvisor-windows/actions/runs/46933204822; https://github.com/lhns/gvisor-windows/actions/runs/46933211453; https://github.com/lhns/gvisor-windows/actions/runs/46933217754; https://github.com/lhns/gvisor-windows/actions/runs/46933223402 |
 
 ### Details per node
 
@@ -140,6 +142,7 @@ flowchart TB
 | `sentry-cpu-limit-job-objects` | CPU limits through Windows jobs |  |  | Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode. | Owner 2026-12-02 (advisor's design). Replaces the tick-based cap that gave four processes about 0.25 cores under --cpus 0.5. Known gap to measure: the Sentry's own system-call work for a container runs on runsc.exe threads outside the job. Done when one and four busy processes stay within 10 % of the cap. Branch adr-memory-limit, ADR 0038. |  |  |  |  |
 | `sentry-file-cache-bound` | Bounded file cache returned when idle |  |  | The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed. | Owner 2026-12-02 (advisor's pick instead of a default memory limit per container). Measured: reading a 2 GB file kept 1.9 GB committed after the container exited. Done when commit returns to within about 100 MB. Branch adr-memory-limit. |  |  |  |  |
 | `sentry-unenforced-limit-warning` | Warn about limits not enforced |  |  | Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts. | Owner 2026-12-02. Branch adr-memory-limit. |  |  |  |  |
+| `sentry-keyctl-linux-errors` | keyctl returns Linux's results | keys ok |  | keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP. | Guest test keys: red on 46932396393 (ENOSYS for most IDs), green on 46933025203, all gates green on the final head. Still different: no thread or process keyrings (GET_KEYRING_ID with create on them stays ENOSYS), keyrings hold no keys so READ returns 0 bytes, add_key and the other known operations stay ENOSYS. |  |  |  |  |
 
 ### Folded items per node
 
