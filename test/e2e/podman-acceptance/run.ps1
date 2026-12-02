@@ -54,10 +54,12 @@ function LastLines([string]$file) {
   (($l -join '|') -replace '\x1b\[[0-9;?]*[A-Za-z]', '')[0..299] -join ''
 }
 # Runs a native command with a timeout; stdout and stderr are appended to $log, stdout is kept in $script:Out.
-function Run([string]$exe, [string[]]$argv, [string]$log, [int]$timeout = $StepTimeout) {
+# $stdin, if set, is a file given to the command as its standard input.
+function Run([string]$exe, [string[]]$argv, [string]$log, [int]$timeout = $StepTimeout, [string]$stdin = '') {
   $o = New-TemporaryFile; $e = New-TemporaryFile
+  $in = @{}; if ($stdin) { $in.RedirectStandardInput = $stdin }
   $p = Start-Process -FilePath $exe -ArgumentList ($argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) `
-    -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+    -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e @in
   # Windows PowerShell 5.1 reports no ExitCode unless the handle was opened before the process exits,
   # and .NET Framework has no Kill(bool).
   $null = $p.Handle
@@ -147,9 +149,18 @@ services:
     image: $ALPINE
     command: ["sh","-c","for i in 1 2 3 4 5 6 7 8 9 10; do wget -qO- http://web:80/ && exit 0; sleep 1; done; exit 1"]
     depends_on: [web]
+  echo:
+    image: $ALPINE
+    profiles: [stdin]
 "@ | Set-Content (Join-Path $d 'compose.yaml') -Encoding ascii
   if ((Run $Docker @('compose', '-p', 'acc', '-f', "$d\compose.yaml", 'up', '--abort-on-container-exit', '--exit-code-from', 'cli') $L) -ne 0) { $ok = $false }
   if ((Get-Content $L -Raw) -notmatch 'Welcome to nginx') { $ok = $false }
+  # Piped stdin ends at EOF over the pipe's attach API (results 3j: compose half-closes the pipe to send EOF).
+  $in = Join-Path $d 'stdin.txt'; [IO.File]::WriteAllText($in, "hi`n")
+  $c = Run $Docker @('run', '-i', '--rm', $ALPINE, 'cat') $L 120 $in
+  if ($c -ne 0 -or $script:Out.Trim() -ne 'hi') { $ok = $false; Add-Content $L "STDIN docker run -i: exit $c, out '$($script:Out.Trim())'" }
+  $c = Run $Docker @('compose', '-p', 'acc', '-f', "$d\compose.yaml", 'run', '--rm', 'echo', 'cat') $L 120 $in
+  if ($c -ne 0 -or $script:Out.Trim() -ne 'hi') { $ok = $false; Add-Content $L "STDIN docker compose run: exit $c, out '$($script:Out.Trim())'" }
   Run $Docker @('compose', '-p', 'acc', '-f', "$d\compose.yaml", 'down', '-v') $L | Out-Null
   Report 8 'compose' $ok (LastLines $L) }
 function Step9 { $L = & $tmpl 9; '' | Set-Content $L; $ok = $true; $d = ''
