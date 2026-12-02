@@ -452,6 +452,7 @@ func TestStubACProbe(t *testing.T) {
 	)
 	sys := sb.sys32()
 	base := sb.stubOpts(h.p.stubPath)
+	base.cmdline = `"` + h.p.stubPath + `"` // the fixed-base image: rows b-d
 	row := func(name string, o spawnOpts, kill bool) {
 		p, err := sb.spawn(o)
 		res, code := "ok", uint32(0)
@@ -514,10 +515,7 @@ func TestStubACProbe(t *testing.T) {
 		row(name, o, true)
 	}
 	img("e", func(b []byte) { binary.LittleEndian.PutUint64(b[0x58+24:], 0x140000000) })
-	img("f", func(b []byte) {
-		binary.LittleEndian.PutUint16(b[0x44+18:], 0x0022)                                   // relocs not stripped
-		binary.LittleEndian.PutUint16(b[0x58+70:], binary.LittleEndian.Uint16(b[0x58+70:])|0x40) // DYNAMIC_BASE
-	})
+	img("f", func(b []byte) { relocatableStub(b) })
 }
 
 // ---- token and handles, seen from the Sentry ----

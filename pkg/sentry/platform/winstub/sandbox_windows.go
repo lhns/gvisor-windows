@@ -17,11 +17,14 @@
 package winstub
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -115,6 +118,7 @@ type sandbox struct {
 	primary windows.Token // lockdown, low
 	imp     windows.Token // lockdown: impersonation token for the start-up
 	acSid   *windows.SID
+	acStub  string // AppContainer variants: the relocatable stub image
 	jobH    windows.Handle
 	logged  atomic.Bool // the first stub's creation was logged
 	ilWarn  atomic.Bool
@@ -356,7 +360,31 @@ func (sb *sandbox) buildAC(stubPath string) error {
 	}
 	sb.acSid = cp
 	// The AppContainer may read and execute the stub image.
+	// Windows refuses a fixed-base image in an AppContainer ({Illegal System DLL
+	// Relocation}, results 3m); a relocatable copy of the stub starts. ASLR then
+	// places the PEB, TEB and stack inside the guest range (results 3k), so this
+	// variant is a measurement until ADR 0035 reserves that range.
+	sb.acStub = strings.TrimSuffix(stubPath, ".exe") + "-ac.exe"
+	img := relocatableStub(stubImage())
+	if old, err := os.ReadFile(sb.acStub); err != nil || !bytes.Equal(old, img) {
+		if err := os.WriteFile(sb.acStub, img, 0o755); err != nil {
+			return fmt.Errorf("relocatable stub: %w", err)
+		}
+	}
+	if err := grantRX(sb.acStub, cp); err != nil {
+		return err
+	}
 	return grantRX(stubPath, cp)
+}
+
+// relocatableStub marks a stub image relocatable (its code has no absolute
+// references into the image, so it needs no relocation entries).
+func relocatableStub(b []byte) []byte {
+	const fileHdr, optHdr = 0x44, 0x58                    // pe.Stub's layout
+	binary.LittleEndian.PutUint16(b[fileHdr+18:], 0x0022) // executable, large address aware; relocations not stripped
+	dc := binary.LittleEndian.Uint16(b[optHdr+70:])
+	binary.LittleEndian.PutUint16(b[optHdr+70:], dc|0x0040|0x0020) // DYNAMIC_BASE | HIGH_ENTROPY_VA (winnt.h)
+	return b
 }
 
 // grantRX adds an ACE granting sid read and execute on the file at path.
@@ -482,6 +510,9 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
+	if sb.acStub != "" {
+		stubPath = sb.acStub
+	}
 	return spawnOpts{cmdline: `"` + stubPath + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary,
 		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC}
 }
