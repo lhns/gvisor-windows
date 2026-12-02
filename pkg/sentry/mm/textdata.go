@@ -47,15 +47,23 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 	if err != nil || st.Mask&linux.STATX_SIZE == 0 {
 		return nil
 	}
-	rs := elfdata.Ranges(fdReader{ctx, fd}, int64(st.Size))
-	if rs == nil {
+	rd, size := fdReader{ctx, fd}, int64(st.Size)
+	td := &memmap.TextData{
+		Ranges:   mappableRanges(elfdata.Ranges(rd, size)),
+		FSUnsure: mappableRanges(elfdata.FSUnsure(rd, size)),
+	}
+	if td.Ranges == nil && td.FSUnsure == nil {
 		return nil
 	}
-	td := &memmap.TextData{Ranges: make([]memmap.MappableRange, len(rs))}
-	for i, r := range rs {
-		td.Ranges[i] = memmap.MappableRange{Start: r.Start, End: r.End}
-	}
 	return td
+}
+
+func mappableRanges(rs []elfdata.Range) []memmap.MappableRange {
+	var out []memmap.MappableRange
+	for _, r := range rs {
+		out = append(out, memmap.MappableRange{Start: r.Start, End: r.End})
+	}
+	return out
 }
 
 type fdReader struct {
@@ -90,14 +98,18 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			lo := pma.textOff + uint64(ar.Start-pseg.Start())
 			hi := lo + uint64(ar.Length())
-			var data []hostarch.AddrRange
-			for _, r := range td.Ranges {
-				if s, e := max(r.Start, lo), min(r.End, hi); s < e {
-					data = append(data, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
+			in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
+				var out []hostarch.AddrRange
+				for _, r := range rs {
+					if s, e := max(r.Start, lo), min(r.End, hi); s < e {
+						out = append(out, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
+					}
 				}
+				return out
 			}
-			if data != nil {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data)
+			data, unsure := in(td.Ranges), in(td.FSUnsure)
+			if data != nil || unsure != nil {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure)
 			}
 		}
 	}

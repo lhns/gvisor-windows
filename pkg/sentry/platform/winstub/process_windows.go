@@ -637,7 +637,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			}
 		}
 		if as.p.fsRewrite && as.fsFault(t, ctx, rip) {
-			as.setClass("av: %%fs in rwx memory run by the debugger")
+			as.setClass("av: %%fs in rwx memory or outside the FDEs run by the debugger")
 			return dbgContinue
 		}
 		if profkeys.On {

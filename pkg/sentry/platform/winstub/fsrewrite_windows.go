@@ -77,12 +77,21 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	if rel > -(1<<31)+(1<<20) && rel < (1<<31)-(1<<20) {
 		lens = []int{5, 7} // (7 if the veneer ends up out of rel32 reach after all)
 	}
+	if cl.inNoFS(x.off, x.off+x.n) {
+		// Possibly a table: not a byte of it changes. A real instruction faults
+		// and the debugger runs it (fsFault).
+		st.fsLeft++
+		if profkeys.On {
+			profkeys.Count("winstub %fs site: left, outside the file's FDEs", 0)
+		}
+		return
+	}
 	why := "start of a range"
 	switch {
 	case fsForceUD2:
 		why = "WINSTUB_FSUD2"
 	case !unsure:
-		free := func(lo, hi int) bool { return !cl.taken(lo, hi) }
+		free := func(lo, hi int) bool { return !cl.taken(lo, hi) && !cl.inNoFS(lo, hi) }
 		for _, minLen := range lens {
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, free)
 			var pins uint8
@@ -421,12 +430,25 @@ func (as *addressSpace) fsRunInline(t *thread, ctx *ctxBuf, rip uint64, orig []b
 // memory (ADR 0030, 0031): the base is zero in this mode, so the access went to
 // the bare operand (below 64 KiB or in the kernel's half for the offsets of TLS).
 // The instruction runs in the thread's own veneer, as for a ud2 site.
+//
+// The same goes for an %fs instruction in patched text that patchFS left alone
+// because no FDE covers it (a possible table, textInfo.unsure): the patcher did
+// not miss it. Any other %fs fault in text is a miss (the caller logs it).
 func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	as.mu.Lock()
 	v := as.findView(rip)
 	rwx := v != nil && v.rwx()
+	left := false
+	if v != nil && !rwx {
+		for _, r := range as.textData[v.lo].unsure {
+			if rip-v.lo >= r.lo && rip-v.lo < r.hi {
+				left = true
+				break
+			}
+		}
+	}
 	as.mu.Unlock()
-	if !rwx {
+	if !rwx && !left {
 		return false
 	}
 	b, ok := as.readStub(rip, 15)
@@ -444,7 +466,11 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 		return false
 	}
 	if profkeys.On {
-		profkeys.Count("winstub %fs debugger run: writable and executable memory", 0)
+		if left {
+			profkeys.Count("winstub %fs debugger run: left, outside the file's FDEs", 0)
+		} else {
+			profkeys.Count("winstub %fs debugger run: writable and executable memory", 0)
+		}
 	}
 	return as.fsRunInline(t, ctx, rip, b[:n])
 }

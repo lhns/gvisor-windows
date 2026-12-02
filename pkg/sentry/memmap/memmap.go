@@ -311,6 +311,10 @@ const (
 // It is not changed once made.
 type TextData struct {
 	Ranges []MappableRange
+
+	// FSUnsure lists the code bytes that the file's unwind information (its FDEs)
+	// does not cover: constant tables, say. An %fs instruction there is left alone.
+	FSUnsure []MappableRange
 }
 
 // MMapOpts specifies a request to create a memory mapping.

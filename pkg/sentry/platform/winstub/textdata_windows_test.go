@@ -124,7 +124,7 @@ func TestTextData(t *testing.T) {
 		t.Helper()
 		var err error
 		if withData {
-			err = mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, []hostarch.AddrRange{{Start: textBase, End: textBase + 0x100}})
+			err = mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, []hostarch.AddrRange{{Start: textBase, End: textBase + 0x100}}, nil)
 		} else {
 			err = mm.as.MapFile(textBase, h.mf, fr, rx, false)
 		}
@@ -211,7 +211,7 @@ func TestTextDataSeams(t *testing.T) {
 	}
 	mapUpper := func(mm *testMM, fr memmap.FileRange, at uint64, d []hostarch.AddrRange) {
 		t.Helper()
-		if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(at), h.mf, fr, rx, false, d); err != nil {
+		if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(at), h.mf, fr, rx, false, d, nil); err != nil {
 			t.Fatalf("MapFileText: %v", err)
 		}
 	}

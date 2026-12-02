@@ -157,7 +157,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, gcommit: as.gcommit, pins: as.pins,
 		siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{}, ud2Sites: map[uint64]bool{}, tailExact: map[uint64]bool{},
 		fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, tails: map[uint64][]byte{},
-		heads: map[uint64][]byte{}, textData: map[uint64][]rng{}, fsWhy: map[uint64]string{}, edges: map[uint64]edge{},
+		heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, fsWhy: map[uint64]string{}, edges: map[uint64]edge{},
 		inPlace: j.inPlace, veneers: &as.p.veneers,
 	}
 	s.absAt = slices.Clone(as.absAt[j.absLen:])
@@ -216,7 +216,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 				s.heads[k] = v
 			}
 		case mTextData:
-			var v []rng
+			var v textInfo
 			if v, ok = as.textData[k]; ok {
 				s.textData[k] = v
 			}

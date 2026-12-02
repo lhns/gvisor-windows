@@ -182,7 +182,7 @@ type patchSnap struct {
 	fsCache                         map[fsKey]uint64
 	fsVen                           []*fsVenInfo
 	fsUD2, fsSplit, tails, heads    map[uint64][]byte
-	textData                        map[uint64][]rng
+	textData                        map[uint64]textInfo
 	fsWhy                           map[uint64]string
 	edges                           map[uint64]edge
 	gone                            [nMaps][]uint64

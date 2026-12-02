@@ -40,6 +40,7 @@ type siteStats struct {
 	fs       int // %fs instructions rewritten into veneers
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
+	fsLeft   int // %fs instructions left as they are, in code no FDE covers (claims.noFS)
 }
 
 // claims records the byte ranges (offsets in the scanned code) patches have
@@ -47,6 +48,17 @@ type siteStats struct {
 type claims struct {
 	l     []rng
 	fixed []rng // bytes that must stay as they are (checked in full)
+	noFS  []rng // code that may be data: no %fs instruction in it is rewritten, no %fs window overlaps it
+}
+
+// inNoFS reports whether [lo,hi) overlaps the noFS ranges.
+func (c *claims) inNoFS(lo, hi int) bool {
+	for _, f := range c.noFS {
+		if int(f.lo) < hi && lo < int(f.hi) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
@@ -191,13 +203,14 @@ const (
 //
 // keep lists byte ranges that are already patched and stay so (a re-patch of the start
 // of a range, see reseam); the sites inside are left alone and no patch overlaps them.
-func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep []rng) (siteStats, *scanResult) {
+// noFS lists the ranges where an %fs instruction stays as it is (patchFS).
+func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep, noFS []rng) (siteStats, *scanResult) {
 	var st siteStats
 	t0 := qpc()
 	scan := as.p.scans.scan(code, from, as.p.fsRewrite)
 	as.lastScanNS = qpc() - t0
 	st.pairs = scan.pairs
-	cl := claims{fixed: keep}
+	cl := claims{fixed: keep, noFS: noFS}
 	if skip > 0 {
 		cl.add(0, skip) // context bytes of the range below: decoded, never patched
 	}
