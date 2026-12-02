@@ -2,6 +2,7 @@
 
 - Status: Accepted (owner decision)
 - Date: 2026-11-26
+- Superseded in part by: ADR 0040 (the stub processes no longer run with the user's rights; the Sentry still does)
 
 ## Context
 On Linux, gVisor reaches host files through a gofer process (lisafs protocol, Linux-only transport) or, in directfs mode, opens them itself. remote-docker serves files over NFSv3 because the files sit on another machine and Linux has an in-kernel NFS client. Here the Sentry is the kernel and runs on the same machine as the files; gVisor has no NFS client.

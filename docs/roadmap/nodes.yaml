@@ -4223,7 +4223,7 @@
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
   - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
   - https://github.com/lhns/gvisor-windows/blob/windows/docs/adr/0040-stub-processes-run-under-a-lockdown-token.md
-  verdict_quote: 'A guest that reaches the Windows API directly can no longer open the user''s files, registry or pipes, the engine process or another stub, or start a program. All gates pass. Speed is unchanged'
+  verdict_quote: 'A guest that reaches the Windows API directly can no longer open the user''s files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged'
   headline: Stubs locked down, no speed cost
   depends_on:
   - ops-owner-fix-isolation

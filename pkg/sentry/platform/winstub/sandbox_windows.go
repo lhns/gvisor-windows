@@ -125,13 +125,20 @@ type sandbox struct {
 }
 
 func parseSandbox() (*sandbox, error) {
-	// Default: lockdown with mitigations and job (ADR 0040); WINSTUB_SANDBOX=off
-	// is the user's own token, as before.
-	sb := &sandbox{mitigations: os.Getenv("WINSTUB_SANDBOX_MITIGATIONS") != "0", job: os.Getenv("WINSTUB_SANDBOX_JOB") != "0"}
+	// Default: lockdown with mitigations and job (ADR 0040). WINSTUB_SANDBOX=off
+	// is the old start (the user's token, no attributes, no job) unless the
+	// mitigations or the job are asked for with =1.
 	name := os.Getenv("WINSTUB_SANDBOX")
 	if name == "" {
 		name = "lockdown"
 	}
+	on := func(env string) bool {
+		if v := os.Getenv(env); v != "" {
+			return v == "1"
+		}
+		return name != "off"
+	}
+	sb := &sandbox{mitigations: on("WINSTUB_SANDBOX_MITIGATIONS"), job: on("WINSTUB_SANDBOX_JOB")}
 	found := false
 	for i, n := range sandboxNames {
 		if n == name {

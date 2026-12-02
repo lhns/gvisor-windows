@@ -1,6 +1,6 @@
 # 3m: the stub processes as a security boundary
 
-Verdict: the stubs that run container code now run under a lockdown token, in a job, with win32k system calls and child processes off (ADR 0040, on by default). A guest that reaches the Windows API directly can no longer open the user's files, registry or pipes, the engine process or another stub, or start a program. All gates pass. Speed is unchanged: across 24 app rows, the median change against the old start is -1%, and every row is within noise. Still open: a stub can open sockets and reach the network and the host's loopback services as the user. An LPAC AppContainer closes that, measured, but every stub then takes about 210 ms to start instead of 5 ms, and it needs ADR 0035; not shipped. Any NT system call is still reachable, so a Windows kernel bug is an escape. The engine process itself still has the user's rights. The README keeps "Not a security sandbox on Windows".
+Verdict: the stubs that run container code now run under a lockdown token, in a job, with win32k system calls and child processes off (ADR 0040, on by default). A guest that reaches the Windows API directly can no longer open the user's files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged: across 24 app rows, the median change against the user's token is -1%, and every row is within noise (RERUN_NOTE). Still open: a stub can open sockets and reach the network and the host's loopback services as the user. An LPAC AppContainer closes that, measured, but every stub then takes about 210 ms to start instead of 5 ms, and it needs ADR 0035; not shipped. Any NT system call is still reachable, so a Windows kernel bug is an escape. The engine process itself still has the user's rights. The README keeps "Not a security sandbox on Windows".
 
 Nodes: `platform-stub-lockdown-token`, `platform-stub-network-block`, `platform-sentry-confinement`, `platform-hypervisor-backend` (parent `platform-windows-security-boundary`). Branch `security-boundary`.
 
@@ -26,7 +26,7 @@ The tripwire sees only returns into guest text, after the call has run, and a gu
 | child process | possible | child-process policy on (read back from the engine side) |
 | win32k system calls | possible | disabled (`ProcessSystemCallDisablePolicy`) |
 | TCP connect to a host loopback listener (AFD bind and connect) | accepted | **accepted (open)** |
-| stub's handle table | the engine's working directory, `BaseNamedObjects`, events | events, `\KnownDlls`, System32 as current directory; no process, thread, token, section or user file |
+| stub's handle table | the engine's working directory, `BaseNamedObjects`, events | events, `\KnownDlls`, System32 as current directory; no process, thread, token, section or user file; 9 handles of access 0x804 cannot be duplicated and are not typed (the same 9 with the old start) |
 | any NT system call (kernel attack surface) | reachable | **reachable (open)** |
 
 Token as the engine reads it (`TestStubToken`): before, integrity 0x3000, 24 privileges, not restricted; after, integrity 0 (untrusted), 1 privilege, restricted, in our job.
@@ -57,7 +57,7 @@ Under lockdown with mitigations and the job, the whole platform suite passes in 
   - Median change over 24 rows: -1%.
   - Largest changes in either direction: pgbench -i +10% (2.44 s against 2.21 s); sqlite and sha256 -12% (0.57 s against 0.65 s); TPC-B tps 534 against 491 (lockdown faster).
   - All are run-to-run noise at this size. postgres time-to-ready is 6.94 s against 6.93 s; java -version 0.32 s, both.
-  - The Stage 2 check rows show 0 FAIL.
+  - stage2-check: 0 FAIL.
 - The run's failure is the v030 comparison leg: the v0.3.0 runsc gives "Could not find or load main class", the same as on other branches (being fixed on cleanup-platform). Every failing line comes before the first leg of this build.
 - Gates on the lockdown default: windows-platform 46872021117, windows-sentry-guests 46872074447 (log: `winstub: sandbox lockdown mitigations=1 job=1`, `job assigned`), windows-runsc 46872120824, podman-windows 46872181484 (native, rewrite, rewrite-fxsave): all success.
 
