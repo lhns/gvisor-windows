@@ -31,6 +31,9 @@ flowchart TB
     ops_stage2_vm_fsync[/"✔ Durable write on the<br/>dev VM"/]
     ops_perf_levers_go{{"✔ Build the speed<br/>levers"}}
     ops_cleanup_port_code["▶ Clean up the port's<br/>own code"]
+    ops_owner_fix_isolation{{"✔ Fix every isolation<br/>gap"}}
+    ops_stage2_final_run[/"⛔ Final Stage 2 run in<br/>CI"/]
+    ops_stage1_dev_vm_new_pin[/"○ Stage 1 on the dev<br/>VM again"/]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -53,6 +56,10 @@ flowchart TB
     ops_stage2_pg_gate_corrected ~~~ ops_stage2_vm_fsync
     ops_stage2_verdict ~~~ ops_perf_levers_go
     ops_stage2_vm_fsync ~~~ ops_cleanup_port_code
+    ops_stage2_vm_fsync ~~~ ops_owner_fix_isolation
+    ops_perf_levers_go ~~~ ops_stage2_final_run
+    ops_cleanup_port_code ~~~ ops_stage1_dev_vm_new_pin
+    ops_owner_fix_isolation ~~~ ops_stage1_dev_vm_new_pin
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -63,6 +70,8 @@ flowchart TB
     ops_stage2_pg_gate_corrected --> ops_stage2_verdict
     ops_stage2_check --> ops_stage2_vm_fsync
     ops_stage2_vm_fsync --> ops_perf_levers_go
+    ops_stage2_verdict --> ops_stage2_final_run
+    ops_stage2_verdict --> ops_stage1_dev_vm_new_pin
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -77,11 +86,13 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds,ops_stage2_pg_gate_corrected,ops_perf_levers_go decided
+    class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds,ops_stage2_pg_gate_corrected,ops_perf_levers_go,ops_owner_fix_isolation decided
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure succ
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync unrated
     class ops_cleanup_port_code inprog
+    class ops_stage2_final_run blocked
+    class ops_stage1_dev_vm_new_pin next
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -113,6 +124,9 @@ flowchart TB
 | `ops-stage2-vm-fsync` | Durable write on the dev VM | experiment | windows-local | done | unrated | 2026-12-01 | 2026-12-01 | ops-stage2-check |  |  |  | docs/results/3d-stage2-verdict.md |
 | `ops-perf-levers-go` | Build the speed levers | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-vm-fsync |  |  |  | docs/results/3d-stage2-verdict.md |
 | `ops-cleanup-port-code` | Clean up the port's own code | tooling | windows-ci | in-progress | unrated | 2026-12-01 |  | fs-fsync-flush-fix |  |  |  |  |
+| `ops-owner-fix-isolation` | Fix every isolation gap | owner-decision | owner | done | n/a | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `ops-stage2-final-run` | Final Stage 2 run in CI | experiment | windows-ci | blocked | unrated | 2026-12-02 |  | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md |
+| `ops-stage1-dev-vm-new-pin` | Stage 1 on the dev VM again | experiment | windows-local | next | unrated | 2026-12-02 |  | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md |
 
 ### Details per node
 
@@ -141,6 +155,9 @@ flowchart TB
 | `ops-stage2-vm-fsync` | Durable write on the dev VM |  |  | On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x. | Build dev-043e401f (gvisor-windows 45b330f1a), rewrite-fxsave, pg_test_fsync -s 2 on a volume, median of 5 rounds, each between two Windows flush sets (plain flush 8.6 to 12.5 ms). Host-call counters (GVISOR_PROFSTATS) for one run: FlushFileBuffers 16.1 ms per call, open by ID 0.34 ms, close 0.11 ms, write-time set 0.06 ms, WriteFile 0.12 ms. So the gap is inside the flush, likely because every write sets the write time and each flush then also commits that metadata change. |  |  |  |  |
 | `ops-perf-levers-go` | Build the speed levers |  |  | The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store. | Decided 2026-12-01 after the dev VM fsync measurement; Fable (the advisor) gives the designs. A Defender exclusion stays the owner's own A/B and is not built. |  |  |  |  |
 | `ops-cleanup-port-code` | Clean up the port's own code |  |  | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. | Plan from Fable, 2026-12-01: three reviewer areas with disjoint files (platform and mm; winhost and gofer; winrunsc, tools, tests, workflows); findings sorted by the coordinator, applied on branch cleanup with a failing CI test first for each bug fix; before the release only bugs and code changed since v0.3.0. Starts after fsync-flush is merged. |  |  |  |  |
+| `ops-owner-fix-isolation` | Fix every isolation gap |  |  | The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported. | Decided 2026-12-02 after a review with Fable of what the sandbox does not isolate compared with Podman on Linux. |  |  |  |  |
+| `ops-stage2-final-run` | Final Stage 2 run in CI |  |  | The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. | Waits for the re-placing merge and the engine-bug merges that change speed. |  |  |  |  |
+| `ops-stage1-dev-vm-new-pin` | Stage 1 on the dev VM again |  |  | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. | Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. |  |  |  |  |
 
 ### Folded items per node
 

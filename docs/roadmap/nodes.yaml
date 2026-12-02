@@ -3634,7 +3634,7 @@
   title: docker run hung after start
   track: platform
   kind: defect
-  state: next
+  state: parked
   outcome: unrated
   evidence:
   - docs/results/3e-engine-hang.md
@@ -3648,7 +3648,7 @@
   folded: []
   overview: false
   plain: 'Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.'
-  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable''s own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang.'
+  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable''s own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. Parked 2026-12-02: its only step (engine logs and a hang dump on failure) landed in podman-portable; it resumes when the hang recurs.'
 - id: fs-layer-missing-files
   title: Image layer saved with missing files
   track: fs
@@ -3873,3 +3873,178 @@
   overview: false
   plain: The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave.
   notes: 'Parked 2026-12-01: in no goal row, and the saved state is large and correctness-critical. Re-measure after the cheaper re-placing.'
+- id: ops-owner-fix-isolation
+  title: Fix every isolation gap
+  track: ops
+  kind: owner-decision
+  state: done
+  outcome: n/a
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: owner
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported.
+  notes: Decided 2026-12-02 after a review with Fable of what the sandbox does not isolate compared with Podman on Linux.
+- id: fs-dangling-symlink-owner
+  title: Owner of a dangling symlink
+  track: fs
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Changing the owner of a symlink whose target does not exist (chown -h) fails or is dropped, so images with such links (the agent-workspace harness images) fail to unpack.
+  notes: 'Found by the agent-workspace workload: lchown .../bin/<harness>: no such file or directory; ENOENT on the store mount, silently dropped on a share. Branch engine-symlink-eof, results 3j.'
+- id: runsc-stdin-eof-compose
+  title: Piped input never ends compose run
+  track: runsc
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Input piped into docker compose run never reaches its end inside the container, so the command waits forever; docker run -i is fine.
+  notes: 'Suspected: the pipe forward does not pass on a half-close. Branch engine-symlink-eof, results 3j.'
+- id: platform-large-exec-enomem
+  title: Large programs fail with out of memory
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode.
+  notes: Branch engine-exec-enomem, results 3k. Diagnosis first.
+- id: platform-fsrealwindows-flaky
+  title: Real-DLL patch test fails sometimes
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/46631914889
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times.
+  notes: Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause unknown.
+- id: platform-windows-security-boundary
+  title: A real security boundary on Windows
+  track: platform
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder.'
+  notes: 'Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user''s rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated.'
+- id: fs-handles-on-shares-decision
+  title: Parked handles on shared folders
+  track: fs
+  kind: owner-decision
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-host-handle-cache
+  replaced_by: []
+  lane: owner
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
+  notes: agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md.
+- id: ops-stage2-final-run
+  title: Final Stage 2 run in CI
+  track: ops
+  kind: experiment
+  state: blocked
+  outcome: unrated
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-verdict
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
+  notes: Waits for the re-placing merge and the engine-bug merges that change speed.
+- id: ops-stage1-dev-vm-new-pin
+  title: Stage 1 on the dev VM again
+  track: ops
+  kind: experiment
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3d-stage2-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-verdict
+  replaced_by: []
+  lane: windows-local
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
+  notes: Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further.

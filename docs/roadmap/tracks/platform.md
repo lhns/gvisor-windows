@@ -67,11 +67,14 @@ flowchart TB
     platform_java_within_10x[/"✔ Java within ten<br/>times Linux"/]
     platform_tripwire_in_releases["✔ Raw-syscall tripwire<br/>in releases"]
     platform_engine_hang_after_idle>"✔ Engine stopped<br/>answering after idle"]
-    platform_docker_run_hang_clean_machine>"⚠ docker run hung<br/>after start"]
+    platform_docker_run_hang_clean_machine>"⏸ docker run hung<br/>after start"]
     platform_patch_cache["✖ Keep patch results<br/>across starts"]
     platform_idle_memory_return["✔ Return memory when<br/>idle"]
     platform_cheap_text_relocation["○ Cheaper re-placing<br/>of patched code"]
     platform_engine_start_patch_cache["⏸ Engine start patch<br/>state on disk"]
+    platform_large_exec_enomem>"⚠ Large programs fail<br/>with out of memory"]
+    platform_fsrealwindows_flaky>"⚠ Real-DLL patch test<br/>fails sometimes"]
+    platform_windows_security_boundary["▶ A real security<br/>boundary on Windows"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -146,9 +149,12 @@ flowchart TB
     platform_engine_hang_after_idle ~~~ platform_idle_memory_return
     platform_docker_run_hang_clean_machine ~~~ platform_cheap_text_relocation
     platform_patch_cache ~~~ platform_engine_start_patch_cache
-    platform_idle_memory_return ~~~ platform_64k_mapping_conflicts
-    platform_cheap_text_relocation ~~~ platform_hardware_acceleration
-    platform_engine_start_patch_cache ~~~ platform_binary_translation_fallback
+    platform_idle_memory_return ~~~ platform_large_exec_enomem
+    platform_cheap_text_relocation ~~~ platform_fsrealwindows_flaky
+    platform_engine_start_patch_cache ~~~ platform_windows_security_boundary
+    platform_large_exec_enomem ~~~ platform_64k_mapping_conflicts
+    platform_fsrealwindows_flaky ~~~ platform_hardware_acceleration
+    platform_windows_security_boundary ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
@@ -186,7 +192,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 74,75 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 77,78 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -206,10 +212,11 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_docker_run_hang_clean_machine,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
+    class platform_docker_run_hang_clean_machine,platform_engine_start_patch_cache,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_cheap_text_relocation next
-    class platform_engine_start_patch_cache,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_windows_security_boundary inprog
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -280,11 +287,14 @@ flowchart TB
 | `platform-wx-single-view` | One writable executable view | feature | windows-ci | done | very-successful | 2026-11-30 | 2026-11-30 | platform-wx-window-64k |  |  | native javac 114x to 3.0x | docs/adr/0031-writable-executable-memory-mapped-writable-and-executable.md; docs/results/3c-java-fix.md; https://github.com/lhns/gvisor-windows/actions/runs/46493300241 |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | feature | windows-ci | done | successful | 2026-11-30 | 2026-11-30 | platform-java-fix-decided |  |  |  | docs/results/3c-java-fix.md; docs/adr/0030-writable-executable-memory-runs-unpatched.md; https://github.com/lhns/gvisor-windows/actions/runs/46502353954 |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle | defect | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 |  |  |  |  | docs/results/3e-engine-hang.md; docs/results/3d-stage2-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/46518102819; https://github.com/lhns/gvisor-windows/actions/runs/46624144387; https://github.com/lhns/gvisor-windows/actions/runs/46630975068; https://github.com/lhns/gvisor-windows/actions/runs/46632377841 |
-| `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
+| `platform-docker-run-hang-clean-machine` | docker run hung after start | defect | windows-ci | parked | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3e-engine-hang.md |
 | `platform-patch-cache` | Keep patch results across starts | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go |  |  |  | docs/results/3g-patch-cache.md |
 | `platform-idle-memory-return` | Return memory when idle | feature | windows-ci | done | successful | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, platform-windows-engine-memory |  |  |  | docs/results/3h-idle-memory.md; docs/adr/0033-free-heap-returned-when-the-sentry-is-quiet.md |
 | `platform-cheap-text-relocation` | Cheaper re-placing of patched code | feature | windows-ci | next | unrated | 2026-12-01 |  |  |  |  |  | docs/results/3g-patch-cache.md |
 | `platform-engine-start-patch-cache` | Engine start patch state on disk | feature | windows-ci | parked | unrated | 2026-12-01 |  | platform-patch-cache |  |  |  | docs/results/3g-patch-cache.md |
+| `platform-large-exec-enomem` | Large programs fail with out of memory | defect | windows-ci | in-progress | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
+| `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes | defect | windows-ci | next | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46631914889 |
+| `platform-windows-security-boundary` | A real security boundary on Windows | feature | windows-ci | in-progress | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 
 ### Details per node
 
@@ -352,11 +362,14 @@ flowchart TB
 | `platform-wx-single-view` | One writable executable view | with writable and executable memory mapped as one read-write-execute view (ADR 0031), java -version, javac, jshell and the threads test take 1.5 to 4.3 times as long as Linux runsc in every mode (appspeed, median of 3), down from 10.9 to 114 times, so all are within the 10x limit | native javac 114x to 3.0x | Map memory the guest wants writable and executable as one view that is both, so the JIT never causes a switch between a writable and an executable copy. | ADR 0031, built in 47cc61425 on branch wx-fix: memory file sections created PAGE_EXECUTE_READWRITE, W^X copies and WINSTUB_WXWINDOW removed. CI green in all three modes (runs 46491560913, 46491571888, 46491579098, 46491592553); Defender accepted it on the CI runners, the dev VM is not tried. |  |  |  |  |
 | `platform-tripwire-in-releases` | Raw-syscall tripwire in releases | the raw-syscall tripwire, now on by default, costs nothing measurable |  | Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run. | Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise. |  |  |  |  |
 | `platform-engine-hang-after-idle` | Engine stopped answering after idle |  |  | The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers. | Every hung memdump request was 65 bytes, and the ones that passed were 64 or 72 (results 3e). The engine answered its API throughout; it hung with the tripwire off and in native mode too, so neither 45b330f1a nor the platform is involved. Test: runsctest ctlpipe (requests of 62-67 and 126-131 bytes), which hung at 65 bytes before the fix. Stress gate after the fix: 749 runs in 4 legs, 0 hangs, the 65-byte memdumps answered in 0.1 s. The podman-portable hang is a separate node. |  |  |  |  |
-| `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable's own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. |  |  |  |  |
+| `platform-docker-run-hang-clean-machine` | docker run hung after start |  |  | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. | podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable's own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. Parked 2026-12-02: its only step (engine logs and a hang dump on failure) landed in podman-portable; it resumes when the hang recurs. |  |  |  |  |
 | `platform-patch-cache` | Keep patch results across starts | a steady start still spent the same time (1128 to 1355 ms against 1153 to 1252 ms), because every text of 64 KiB and up (about 510 per start) is then relocated |  | Keeping more patched program text, in memory or on disk, does not make a postgres start faster in the rewrite modes, because moving a kept patch to where the program lands costs as much as patching it again. | Branch patch-cache keeps only diagnostics (text cache counters, memdump line, bounds from the environment). Runs 46652738334, 46656500667, 46662457946. A disk cache for the engine's own start (1.2 to 1.5 s summed in rewrite-fxsave) was not built; the owner's call. A cheap relocation (relocSnap) would be the follow-up, as a node of its own. |  |  |  |  |
 | `platform-idle-memory-return` | Return memory when idle | in the same engine, release off, 1008 to 625 MB working set in rewrite-fxsave, 627 to 482 MB natively; with the release on, 511 and 544 MB |  | When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes. | Branch idle-memory, ADR 0033 (Proposed). The kernel-idle trigger never fired (guest timers wake it several times a second), so allocation rate is the trigger. stage2-check failed on the after-pull postgres row in the rewrite modes in both appspeed runs, release on and off alike; done stands if the coordinator accepts that. Open, the first container after a release, the live heap of the patching caches and the memory file's committed extents. |  |  |  |  |
 | `platform-cheap-text-relocation` | Cheaper re-placing of patched code |  |  | In the rewrite modes, re-placing a patched program text at a new address costs as much as patching it fresh (about 2.3 ms against 0.13 to 0.18 ms natively); making that step cheap is the largest patch cost left in a postgres start. | About 510 texts per start at 2.28 ms, roughly 1.2 s of a 5.4 s steady start in rewrite-fxsave (results 3g). First: profile what the rewrite path does per text that native does not, confirm the summed time shows in wall time, and split the postgres start right after a pull native against rewrite. A contained fix is built; a new mechanism comes with an ADR draft first. Test: a re-placed text is byte-identical to a fresh patch at the new base, over real binaries. Re-apply the cache accounting fix (6e21efb8c) here. |  |  |  |  |
 | `platform-engine-start-patch-cache` | Engine start patch state on disk |  |  | The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave. | Parked 2026-12-01: in no goal row, and the saved state is large and correctness-critical. Re-measure after the cheaper re-placing. |  |  |  |  |
+| `platform-large-exec-enomem` | Large programs fail with out of memory |  |  | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. | Branch engine-exec-enomem, results 3k. Diagnosis first. |  |  |  |  |
+| `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes |  |  | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. | Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause unknown. |  |  |  |  |
+| `platform-windows-security-boundary` | A real security boundary on Windows |  |  | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. | Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user's rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated. |  |  |  |  |
 
 ### Folded items per node
 

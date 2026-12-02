@@ -18,6 +18,7 @@ gantt
     Start and stop sandboxes on Windows :runsc_sandbox_lifecycle, 2026-11-27, 2026-11-27
     Boot runsc on Windows :runsc_windows_boot, 2026-11-26, 2026-11-26
     Container lifecycle commands on Windows :runsc_windows_lifecycle_commands, 2026-11-27, 2026-11-27
+    Piped input never ends compose run :active, runsc_stdin_eof_compose, 2026-12-02, 2026-12-02
     section platform - platform
     Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26
@@ -82,6 +83,9 @@ gantt
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-02
     Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-02
+    Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-02
+    Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
+    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-02
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -130,6 +134,8 @@ gantt
     Faster durable writes on host folders :fs_fsync_flush_fix, 2026-12-01, 2026-12-01
     Reuse host file handles :fs_host_handle_cache, 2026-12-01, 2026-12-01
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
+    Owner of a dangling symlink :active, fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
+    Parked handles on shared folders :fs_handles_on_shares_decision, 2026-12-02, 2026-12-02
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -196,6 +202,9 @@ gantt
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
     Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-02
+    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-02
+    Final Stage 2 run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-02
+    Stage 1 on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-02
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `ops-run-on-a-work-machine`
