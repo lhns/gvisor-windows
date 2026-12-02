@@ -4317,8 +4317,29 @@
   overview: false
   plain: keyctl now gives the errors Linux gives for every special key ID, supports reading a keyring and the user and user session keyrings, and answers unknown operations with EOPNOTSUPP.
   notes: 'Guest test keys: red on 46932396393 (ENOSYS for most IDs), green on 46933025203, all gates green on the final head. Still different: no thread or process keyrings (GET_KEYRING_ID with create on them stays ENOSYS), keyrings hold no keys so READ returns 0 bytes, add_key and the other known operations stay ENOSYS.'
+- id: sentry-posix-acl-enodata
+  title: POSIX ACL reads give ENODATA
+  track: sentry
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/46933799769
+  - https://github.com/lhns/podman-portable/actions/runs/46934524145
+  - https://github.com/lhns/podman-portable/actions/runs/46951803105
+  verdict_quote: PROBE xattr.acl-default.vol ENODATA
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: getxattr and removexattr of system.posix_acl_access or system.posix_acl_default on gofer mounts (volumes, the share, the store) give ENODATA, as Linux does for a file without an ACL, instead of EOPNOTSUPP; setting an ACL stays refused.
+  notes: 'podman-portable isolation probe xattr.acl-default.vol: ENOTSUP on the Linux engine and Windows in run 46933799769 (runsc before the change), ENODATA in 46934524145 (9162f200) and on every target in 46951803105, as rootful Podman. Gates ran on later heads that include it (c23cb4cace, 1f22605bc0). Still different: ACLs cannot be set on host folders.'
 - id: sentry-linux-owner-xattr
-  title: Owners kept in a hidden xattr, rootless Linux
+  title: Rootless Linux keeps owners in xattr
   track: sentry
   kind: experiment
   state: done

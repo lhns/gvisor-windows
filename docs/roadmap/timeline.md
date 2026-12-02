@@ -116,7 +116,8 @@ gantt
     Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-02
     Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-02
     keyctl returns Linux's results :sentry_keyctl_linux_errors, 2026-12-02, 2026-12-02
-    Owners kept in a hidden xattr, rootless… :sentry_linux_owner_xattr, 2026-12-02, 2026-12-02
+    POSIX ACL reads give ENODATA :sentry_posix_acl_enodata, 2026-12-02, 2026-12-02
+    Rootless Linux keeps owners in xattr :sentry_linux_owner_xattr, 2026-12-02, 2026-12-02
     mount_setattr(2) sets mount attributes :sentry_mount_setattr, 2026-12-02, 2026-12-02
     Dummy network interfaces :sentry_dummy_link, 2026-12-02, 2026-12-02
     section fs - files
