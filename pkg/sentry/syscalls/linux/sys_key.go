@@ -28,7 +28,11 @@ import (
 
 // Keyctl implements Linux syscall keyctl(2).
 func Keyctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
-	switch args[0].Int() {
+	op := args[0].Int()
+	if op < 0 || op > linux.KEYCTL_WATCH_KEY {
+		return 0, nil, linuxerr.EOPNOTSUPP
+	}
+	switch op {
 	case linux.KEYCTL_GET_KEYRING_ID:
 		return keyCtlGetKeyringID(t, args)
 	case linux.KEYCTL_DESCRIBE:
@@ -37,8 +41,10 @@ func Keyctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr,
 		return keyctlJoinSessionKeyring(t, args)
 	case linux.KEYCTL_SETPERM:
 		return keyctlSetPerm(t, args)
+	case linux.KEYCTL_READ:
+		return keyctlRead(t, args)
 	}
-	log.Debugf("Unimplemented keyctl operation: %d", args[0].Int())
+	log.Debugf("Unimplemented keyctl operation: %d", op)
 	kernel.IncrementUnimplementedSyscallCounter(sysno)
 	return 0, nil, linuxerr.ENOSYS
 }
@@ -47,8 +53,8 @@ func Keyctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr,
 // KEYCTL_GET_KEYRING_ID.
 func keyCtlGetKeyringID(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
 	keyID := auth.KeySerial(args[1].Int())
-	if keyID <= 0 && keyID != linux.KEY_SPEC_SESSION_KEYRING {
-		// Other special key IDs are not implemented.
+	if args[2].Int() != 0 && (keyID == linux.KEY_SPEC_THREAD_KEYRING || keyID == linux.KEY_SPEC_PROCESS_KEYRING) {
+		// Creating thread and process keyrings is not implemented.
 		return 0, nil, linuxerr.ENOSYS
 	}
 	key, err := t.LookupKey(keyID)
@@ -73,8 +79,15 @@ func keyctlDescribe(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kerne
 	if err != nil {
 		return 0, nil, err
 	}
+	// Like Linux (from_kuid_munged), unmapped IDs print as the overflow IDs.
 	uid := t.UserNamespace().MapFromKUID(key.KUID())
+	if !uid.Ok() {
+		uid = auth.OverflowUID
+	}
 	gid := t.UserNamespace().MapFromKGID(key.KGID())
+	if !gid.Ok() {
+		gid = auth.OverflowGID
+	}
 	keyDesc := fmt.Sprintf("%s;%d;%d;%08x;%s\x00", key.Type(), uid, gid, uint64(key.Permissions()), key.Description)
 	if bufSize > 0 {
 		toWrite := uint(len(keyDesc))
@@ -118,4 +131,13 @@ func keyctlSetPerm(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel
 	keyID := auth.KeySerial(args[1].Int())
 	newPerms := auth.KeyPermissions(args[2].Uint64())
 	return 0, nil, t.SetPermsOnKey(keyID, newPerms)
+}
+
+// keyctlRead implements keyctl(2) with operation KEYCTL_READ. Keyrings here
+// never link any keys, so there is nothing to return.
+func keyctlRead(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
+	if _, err := t.CanReadKey(auth.KeySerial(args[1].Int())); err != nil {
+		return 0, nil, err
+	}
+	return 0, nil, nil
 }

@@ -15,6 +15,8 @@
 package kernel
 
 import (
+	"fmt"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -68,6 +70,27 @@ func (t *Task) JoinSessionKeyring(keyDesc *string) (*auth.Key, error) {
 	return t.joinNewSessionKeyringLocked(newKeyDesc, newKeyPerms)
 }
 
+// userKeyringLocked returns the user keyring (or the user session keyring if
+// session is set) of the task's real UID, creating it on first use.
+//
+// Preconditions: t.mu is held.
+//
+// +checklocks:t.mu
+func (t *Task) userKeyringLocked(session bool) (*auth.Key, error) {
+	creds := t.Credentials()
+	// Linux names these after the UID as seen from the key's user namespace;
+	// an unmapped UID prints as the overflow ID.
+	uid := creds.UserNamespace.MapFromKUID(creds.RealKUID)
+	if !uid.Ok() {
+		uid = auth.OverflowUID
+	}
+	desc := fmt.Sprintf("_uid.%d", uid)
+	if session {
+		desc = fmt.Sprintf("_uid_ses.%d", uid)
+	}
+	return creds.UserNamespace.Keys.FindOrAddUserKeyring(desc, creds.RealKUID, auth.UserKeyringPermissions, int(t.Kernel().MaxKeySetSize.Load()))
+}
+
 // lookupKeyLocked resolves a key ID without checking permissions. The caller
 // must check the permissions required by its operation. If the session keyring
 // is requested but unset, it is implicitly initialized.
@@ -76,11 +99,24 @@ func (t *Task) JoinSessionKeyring(keyDesc *string) (*auth.Key, error) {
 //
 // +checklocks:t.mu
 func (t *Task) lookupKeyLocked(keyID auth.KeySerial) (*auth.Key, error) {
-	if keyID == linux.KEY_SPEC_SESSION_KEYRING {
+	switch {
+	case keyID == linux.KEY_SPEC_SESSION_KEYRING:
 		if t.sessionKeyring == nil {
 			return t.joinNewSessionKeyringLocked(auth.DefaultSessionKeyringName, auth.DefaultUnnamedSessionKeyringPermissions)
 		}
 		return t.sessionKeyring, nil
+	case keyID == linux.KEY_SPEC_USER_KEYRING:
+		return t.userKeyringLocked(false)
+	case keyID == linux.KEY_SPEC_USER_SESSION_KEYRING:
+		return t.userKeyringLocked(true)
+	// Thread and process keyrings are never instantiated, and there is no
+	// request-key machinery.
+	case keyID == linux.KEY_SPEC_THREAD_KEYRING, keyID == linux.KEY_SPEC_PROCESS_KEYRING,
+		keyID == linux.KEY_SPEC_REQKEY_AUTH_KEY, keyID == linux.KEY_SPEC_REQUESTOR_KEYRING:
+		return nil, linuxerr.ENOKEY
+	case keyID <= 0:
+		// Zero, the group keyring (unsupported in Linux too) and unknown IDs.
+		return nil, linuxerr.EINVAL
 	}
 	// The session keyring may belong to a previous user namespace.
 	if key := t.sessionKeyring; key != nil && key.ID == keyID {
@@ -117,4 +153,25 @@ func (t *Task) SetPermsOnKey(keyID auth.KeySerial, perms auth.KeyPermissions) er
 	creds := t.Credentials()
 	possessed := creds.PossessedKeys(t.sessionKeyring, nil, nil)
 	return key.SetPermsIfAllowed(creds, possessed, perms)
+}
+
+// CanReadKey looks up a key by ID and checks that this task may read it: the
+// key grants Read, or the task possesses it and it grants Search. Lookup
+// failures other than a missing key are reported as ENOKEY like Linux does.
+func (t *Task) CanReadKey(keyID auth.KeySerial) (*auth.Key, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key, err := t.lookupKeyLocked(keyID)
+	if err != nil {
+		return nil, linuxerr.ENOKEY
+	}
+	creds := t.Credentials()
+	possessed := creds.PossessedKeys(t.sessionKeyring, nil, nil)
+	if creds.HasKeyPermission(key, possessed, auth.KeyRead) {
+		return key, nil
+	}
+	if possessed.Possesses(key) && creds.HasKeyPermission(key, possessed, auth.KeySearch) {
+		return key, nil
+	}
+	return nil, linuxerr.EACCES
 }

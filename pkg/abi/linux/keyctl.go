@@ -18,7 +18,14 @@ package linux
 // Source: include/uapi/linux/keyctl.h
 
 const (
-	KEY_SPEC_SESSION_KEYRING = -3
+	KEY_SPEC_THREAD_KEYRING       = -1
+	KEY_SPEC_PROCESS_KEYRING      = -2
+	KEY_SPEC_SESSION_KEYRING      = -3
+	KEY_SPEC_USER_KEYRING         = -4
+	KEY_SPEC_USER_SESSION_KEYRING = -5
+	KEY_SPEC_GROUP_KEYRING        = -6
+	KEY_SPEC_REQKEY_AUTH_KEY      = -7
+	KEY_SPEC_REQUESTOR_KEYRING    = -8
 )
 
 const (
@@ -26,4 +33,6 @@ const (
 	KEYCTL_JOIN_SESSION_KEYRING = 1
 	KEYCTL_SETPERM              = 5
 	KEYCTL_DESCRIBE             = 6
+	KEYCTL_READ                 = 11
+	KEYCTL_WATCH_KEY            = 32 // The last operation Linux knows.
 )

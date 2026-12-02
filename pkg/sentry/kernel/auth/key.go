@@ -235,6 +235,11 @@ const (
 	// Owners have view, read, and link permissions.
 	DefaultNamedSessionKeyringPermissions KeyPermissions = ((keyPermissionAll << keyPossessorPermissionsShift) |
 		((keyPermissionView | keyPermissionRead | keyPermissionLink) << keyOwnerPermissionsShift))
+
+	// Permissions of the user and user session keyrings (Linux's
+	// KEY_POS_ALL & ~KEY_POS_SETATTR | KEY_USR_ALL).
+	UserKeyringPermissions KeyPermissions = (((keyPermissionAll &^ keyPermissionSetAttr) << keyPossessorPermissionsShift) |
+		(keyPermissionAll << keyOwnerPermissionsShift))
 )
 
 // PossessedKeys is an opaque type used during key permission check.
@@ -270,6 +275,12 @@ func (c *Credentials) PossessedKeys(sessionKeyring, processKeyring, threadKeyrin
 	// recursion would happen.
 
 	return possessed
+}
+
+// Possesses returns whether k is in the set.
+func (p *PossessedKeys) Possesses(k *Key) bool {
+	_, ok := p.possessed[k.ID]
+	return ok
 }
 
 // HasKeyPermission returns whether the credentials grant `permission` on `k`.
@@ -370,15 +381,38 @@ func getNewID() (KeySerial, error) {
 	return KeySerial(newID), nil
 }
 
-// Add adds a new Key to the KeySet.
+// Add adds a new Key to the KeySet, owned by the effective IDs of creds.
 //
 // +checklocksexclude:s.mu
 func (s *KeySet) Add(description string, creds *Credentials, perms KeyPermissions, keySizeLimit int) (*Key, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addLocked(description, creds.EffectiveKUID, creds.EffectiveKGID, perms, keySizeLimit)
+}
+
+// FindOrAddUserKeyring returns the key with the given description owned by
+// kuid, creating it (with group NoID) if missing. The lookup and the creation
+// are atomic, so concurrent callers get the same key.
+//
+// +checklocksexclude:s.mu
+func (s *KeySet) FindOrAddUserKeyring(description string, kuid KUID, perms KeyPermissions, keySizeLimit int) (*Key, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.keys {
+		if k.kuid == kuid && k.Description == description {
+			return k, nil
+		}
+	}
+	return s.addLocked(description, kuid, NoID, perms, keySizeLimit)
+}
+
+// addLocked adds a new Key to the KeySet.
+//
+// +checklocks:s.mu
+func (s *KeySet) addLocked(description string, kuid KUID, kgid KGID, perms KeyPermissions, keySizeLimit int) (*Key, error) {
 	if len(description) >= MaxKeyDescSize {
 		return nil, linuxerr.EINVAL
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.keys) >= keySizeLimit {
 		return nil, linuxerr.EDQUOT
 	}
@@ -398,8 +432,8 @@ func (s *KeySet) Add(description string, creds *Credentials, perms KeyPermission
 	k := &Key{
 		ID:          newID,
 		Description: description,
-		kuid:        creds.EffectiveKUID,
-		kgid:        creds.EffectiveKGID,
+		kuid:        kuid,
+		kgid:        kgid,
 		perms:       atomicbitops.FromUint64(uint64(perms)),
 	}
 	s.keys[newID] = k
