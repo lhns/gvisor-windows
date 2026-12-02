@@ -1,7 +1,7 @@
 #!/bin/sh
 # Known-answer checks of Alpine's OpenSSL (hand-written asm with data tables in .text,
 # CPUID dispatch), N rounds; the guests job records one round on Linux as the answer.
-# Usage: openssl-kat.sh DIR N [OPENSSL_ia32cap]. DIR holds ld-musl, the libraries,
+# Usage: openssl-kat.sh DIR N|net [OPENSSL_ia32cap] (net: 5 handshakes with 1.1.1.1). DIR holds ld-musl, the libraries,
 # openssl, the keys and the data (test/guests/build-openssl.sh).
 D=$1; N=$2
 [ -n "$3" ] && export OPENSSL_ia32cap=$3
@@ -34,12 +34,22 @@ round() {
     v=${s%%:*}; c=${s#*:}
     if [ $v = tls1_3 ]; then cs="-ciphersuites $c"; else cs="-cipher $c"; fi
     timeout 30 $D/ld-musl-x86_64.so.1 --library-path $D $D/openssl s_server -accept 127.0.0.1:4433 -cert $D/cert.pem -key $D/rsa.pem -naccept 1 -quiet </dev/null >/tmp/srv 2>&1 &
-    i=0; until o s_client -connect 127.0.0.1:4433 -$v $cs -brief </dev/null >/tmp/cli 2>&1 || [ $i -ge 20 ]; do
-      grep -q -i refused /tmp/cli || break; i=$((i+1)); sleep 0.2
+    t=0; until o s_client -connect 127.0.0.1:4433 -$v $cs -brief </dev/null >/tmp/cli 2>&1 || [ $t -ge 20 ]; do
+      grep -q -i refused /tmp/cli || break; t=$((t+1)); sleep 0.2
     done
+    grep -q '^Protocol version' /tmp/cli || { echo "tls-$c client:"; cat /tmp/cli; echo "server:"; cat /tmp/srv; } >&2
     echo "tls-$c $(grep -E '^(Protocol version|Ciphersuite):' /tmp/cli | tr '\n' ' ')"
     wait
   done
 }
-i=0
-while [ $i -lt $N ]; do echo "round $((i+1)) $(cat /proc/uptime)" >&2; round; i=$((i+1)); done
+if [ "$N" = net ]; then
+  # Handshakes with a public server (the network check of the openssl case).
+  for n in 1 2 3 4 5; do
+    o s_client -connect 1.1.1.1:443 -servername one.one.one.one -brief </dev/null >/tmp/cli 2>&1
+    echo "net $n rc=$? $(grep -E '^Protocol version:' /tmp/cli)"
+    grep -q '^Protocol version' /tmp/cli || cat /tmp/cli >&2
+  done
+  exit 0
+fi
+n=0
+while [ $n -lt $N ]; do echo "round $((n+1)) $(cat /proc/uptime)" >&2; round; n=$((n+1)); done
