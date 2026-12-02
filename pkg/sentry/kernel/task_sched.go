@@ -338,13 +338,16 @@ func (k *Kernel) runCPUClockTicker() {
 		}
 		if k.cpuThrottled.Load() != 0 {
 			// Stop running application code of throttled cgroups; tasks
-			// that are not running it wait in runApp.execute.
+			// that are not running it wait in runApp.execute. Interrupt
+			// rather than Preempt: not every platform acts on Preempt
+			// (winstub does not), and only a return to the Sentry gets the
+			// task to runApp.execute.
 			for _, t := range allTasks {
 				if t.TaskGoroutineState() != TaskGoroutineRunningApp {
 					continue
 				}
 				if cg := t.Cgroup2(); cg != nil && cg.CPUThrottle() != nil {
-					t.p.Preempt()
+					t.p.Interrupt()
 				}
 			}
 		}
