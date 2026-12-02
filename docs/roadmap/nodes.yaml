@@ -3896,9 +3896,10 @@
   title: Owner of a dangling symlink
   track: fs
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
+  - docs/results/3j-symlink-owner-and-stdin-eof.md
   - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
   verdict_quote: ''
   headline: ''
@@ -3906,18 +3907,19 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
-  plain: Changing the owner of a symlink whose target does not exist (chown -h) fails or is dropped, so images with such links (the agent-workspace harness images) fail to unpack.
-  notes: 'Found by the agent-workspace workload: lchown .../bin/<harness>: no such file or directory; ENOENT on the store mount, silently dropped on a share. Branch engine-symlink-eof, results 3j.'
+  plain: 'Changing the owner of a symlink on a Windows folder (chown -h) went through the link: for a link whose target does not exist it failed, so images with such links did not unpack, and on a share the error was hidden. The owner is now stored on the link itself.'
+  notes: 'Cause: the link''s metadata stream was opened without FILE_OPEN_REPARSE_POINT, a native link''s owner was never read back, and setStat dropped the host error on cache=shared mounts. Red: windows-fs 46854060631, runsc lchown 46856073208. Green: windows-fs 46857168563, windows-runsc 46861244595, podman-windows 46861273958 (step 5 save/load of a 1000:1000 dangling link), results 3j.'
 - id: runsc-stdin-eof-compose
   title: Piped input never ends compose run
   track: runsc
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
+  - docs/results/3j-symlink-owner-and-stdin-eof.md
   - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
   verdict_quote: ''
   headline: ''
@@ -3925,11 +3927,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
-  plain: Input piped into docker compose run never reaches its end inside the container, so the command waits forever; docker run -i is fine.
-  notes: 'Suspected: the pipe forward does not pass on a half-close. Branch engine-symlink-eof, results 3j.'
+  plain: 'Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker''s own is, and the end of input arrives.'
+  notes: 'Cause: --pipe-forward listened with MessageMode false; go-winio clients get CloseWrite only on a message pipe, so the Docker client''s CloseWrite did nothing. The launcher''s docker run worked because it goes through podman over the unix socket. Red: runsc pipehalfclose 46854108130, podman-windows step 8 46854128333 (both commands 120 s timeout). Green: windows-runsc 46861244595, podman-windows 46857269430 and 46861273958 (3 modes), results 3j.'
 - id: platform-large-exec-enomem
   title: Large programs fail with out of memory
   track: platform

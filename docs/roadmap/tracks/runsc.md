@@ -15,7 +15,7 @@ flowchart TB
     runsc_container_on_windows["✔ Run a container with<br/>runsc"]
     runsc_windows_lifecycle_commands["✔ Container lifecycle<br/>commands on Windows"]
     runsc_sandbox_lifecycle["✔ Start and stop<br/>sandboxes on Windows"]
-    runsc_stdin_eof_compose>"⚠ Piped input never<br/>ends compose run"]
+    runsc_stdin_eof_compose>"✔ Piped input never<br/>ends compose run"]
     runsc_measure_cli ~~~ runsc_windows_commands
     runsc_windows_commands ~~~ runsc_windows_boot
     runsc_windows_boot ~~~ runsc_container_on_windows
@@ -41,9 +41,8 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class runsc_measure_cli,runsc_windows_boot,runsc_container_on_windows,runsc_windows_lifecycle_commands,runsc_sandbox_lifecycle succ
+    class runsc_measure_cli,runsc_windows_boot,runsc_container_on_windows,runsc_windows_lifecycle_commands,runsc_sandbox_lifecycle,runsc_stdin_eof_compose succ
     class runsc_windows_commands decided
-    class runsc_stdin_eof_compose finding
 ```
 <!-- END GENERATED: track-runsc -->
 
@@ -58,7 +57,7 @@ flowchart TB
 | `runsc-sandbox-lifecycle` | Start and stop sandboxes on Windows | feature | windows-ci | done | successful | 2026-11-27 | 2026-11-27 | runsc-windows-lifecycle-commands |  |  |  | docs/results/3b-runsc-speed-lifecycle.md |
 | `runsc-windows-boot` | Boot runsc on Windows | feature | windows-ci | done | successful | 2026-11-26 | 2026-11-26 | platform-static-guest-from-memory, runsc-windows-commands |  |  |  | docs/results/3-runsc-boot.md; docs/adr/0017-runsc-run-boots-in-process.md |
 | `runsc-windows-lifecycle-commands` | Container lifecycle commands on Windows | feature | windows-ci | done | successful | 2026-11-27 | 2026-11-27 | runsc-windows-boot |  |  |  | docs/results/3b-runsc-speed-lifecycle.md; docs/adr/0019-sandbox-process-and-control-pipe.md |
-| `runsc-stdin-eof-compose` | Piped input never ends compose run | defect | windows-ci | in-progress | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
+| `runsc-stdin-eof-compose` | Piped input never ends compose run | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 |  |  |  |  | docs/results/3j-symlink-owner-and-stdin-eof.md; https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 
 ### Details per node
 
@@ -70,7 +69,7 @@ flowchart TB
 | `runsc-sandbox-lifecycle` | Start and stop sandboxes on Windows | runsc.exe now runs the full create/start/exec/kill/delete lifecycle on a detached sandbox with a user-only control pipe |  | runsc creates, starts, signals and deletes a sandbox process on Windows that outlives runsc.exe. | Done when: runsc create/start/kill/delete work on Windows and leave no processes behind. |  |  |  |  |
 | `runsc-windows-boot` | Boot runsc on Windows | `runsc.exe run` on stock Windows boots the real Loader in-process and runs a glibc guest and busybox from a Windows-folder rootfs with stdio, exit codes, stdin, a windows-nat network, a published port and a ConPTY-driven terminal with resize and Ctrl-C, as a standard user |  | runsc's real boot path on Windows (spec, mounts, stdio, network) replaces the test harness that builds the kernel by hand. | Done when: runsc boot on Windows starts a sandbox from an OCI spec with the windows-nat network and a tmpfs or directfs root, and the static guests pass through it. |  |  |  |  |
 | `runsc-windows-lifecycle-commands` | Container lifecycle commands on Windows | runsc.exe now runs the full create/start/exec/kill/delete lifecycle on a detached sandbox with a user-only control pipe |  | create, start, state, kill, delete, exec, ps and list need a sandbox process that outlives runsc.exe and a named control pipe; only run and version exist today. | Done when: Podman-style lifecycle (create, start, exec, kill, delete, state, list) works on Windows against a sandbox process, tested in CI. |  |  |  |  |
-| `runsc-stdin-eof-compose` | Piped input never ends compose run |  |  | Input piped into docker compose run never reaches its end inside the container, so the command waits forever; docker run -i is fine. | Suspected: the pipe forward does not pass on a half-close. Branch engine-symlink-eof, results 3j. |  |  |  |  |
+| `runsc-stdin-eof-compose` | Piped input never ends compose run |  |  | Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker's own is, and the end of input arrives. | Cause: --pipe-forward listened with MessageMode false; go-winio clients get CloseWrite only on a message pipe, so the Docker client's CloseWrite did nothing. The launcher's docker run worked because it goes through podman over the unix socket. Red: runsc pipehalfclose 46854108130, podman-windows step 8 46854128333 (both commands 120 s timeout). Green: windows-runsc 46861244595, podman-windows 46857269430 and 46861273958 (3 modes), results 3j. |  |  |  |  |
 
 ### Folded items per node
 
