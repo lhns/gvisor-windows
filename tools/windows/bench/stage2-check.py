@@ -13,12 +13,14 @@ sys.dont_write_bytecode = True  # importing apps-table.py would leave a __pycach
 # The thresholds, fixed by the owner on 2026-11-30 (docs/results/2y-stage2-first.md, last section). Every row is judged
 # on the raw factor; the CPU-corrected figure is printed beside it, not applied. Postgres time-to-ready too: owner
 # decision of 2026-12-01 via Fable (docs/results/3d-stage2-verdict.md), which supersedes the CPU-corrected rule of the
-# same day. Both of its rows stay gated, and their Windows and Linux seconds are printed.
+# same day. The steady start is gated; the first start after the pull is printed but not gated (owner, 2026-12-02): its
+# extra time is Windows still writing the pulled image to disk (results 3b), bimodal at about 5-6 s or 9-12 s with or
+# without the engine's changes.
 MODES = ("native", "rewrite", "rewrite-fxsave")
 THRESHOLDS = [
     # (key, measure, kind, limit per mode): kind "pct" is a rate as % of
     # runsc (at least), "x" a time as a factor over runsc (at most), "flush" a container sync over the Windows flush
-    # sets around it (at most).
+    # sets around it (at most). A limit of None prints the row without judging it.
     ("pgbench_tps_ro", "pgbench -S, % of runsc", "pct", {"native": 50, "rewrite": 33, "rewrite-fxsave": 33}),
     ("pgbench_tps_async", "TPC-B synchronous_commit=off, % of runsc", "pct", {"native": 50, "rewrite": 33, "rewrite-fxsave": 33}),
     ("fsync_fsync", "one container fsync / Windows flush", "flush", 2.0),
@@ -29,7 +31,7 @@ THRESHOLDS = [
     ("jshell", "jshell -q, x runsc", "x", 10.0),
     ("java_threads", "Check threads (8 threads), x runsc", "x", 10.0),
     ("java_run", "test program (8 threads LongStream + HashMap), x runsc", "x", 10.0),
-    ("pgready_wall", "postgres time-to-ready, first starts after the pull, x runsc", "x", 3.0),
+    ("pgready_wall", "postgres time-to-ready, first starts after the pull, x runsc (reported, not gated)", "x", None),
     ("pgsteady_wall", "postgres time-to-ready, steady (after the other apps), x runsc", "x", 3.0),
 ]
 
@@ -48,6 +50,7 @@ def check():
     for key, title, kind, lim in THRESHOLDS:
         for mo in MODES:
             limit = lim[mo] if isinstance(lim, dict) else lim
+            gated = limit is not None
             have = mo in t.rows
             c = t.med(mo, "cpu_loop") if have else None
             cr = c / cpu0 if c and cpu0 else None
@@ -66,9 +69,10 @@ def check():
             if kind == "pct":
                 ok, val, thr, nv = v is not None and v >= limit, "%.0f%%" % v if v is not None else "missing", ">= %d%%" % limit, "%.0f%%" % norm if norm else "n/a"
             else:
-                ok, val, thr, nv = v is not None and v <= limit, "%.2fx" % v if v is not None else "missing", "<= %gx" % limit, "%.2fx" % norm if norm else "n/a"
+                ok, val, thr, nv = v is not None and (not gated or v <= limit), "%.2fx" % v if v is not None else "missing", "<= %gx" % limit if gated else "reported", "%.2fx" % norm if norm else "n/a"
             fails += not ok
-            print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (title, mo, val, thr, "%.2fx" % cr if cr else "n/a", nv, abs_, "PASS" if ok else "FAIL"))
+            res = ("PASS" if ok else "FAIL") if gated else ("info" if ok else "FAIL")
+            print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (title, mo, val, thr, "%.2fx" % cr if cr else "n/a", nv, abs_, res))
     print("\nCPU-loop ratio: the mode's CPU-loop time over Linux runsc's (above 1 the Windows CPU is slower). The flush rows "
           "are ratios on the Windows side only, so their corrected figure is n/a. Every row is judged on the raw value. %d FAIL." % fails)
     return fails

@@ -216,6 +216,7 @@ gantt
     Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-02
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-02
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-02
+    First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

@@ -293,7 +293,7 @@ Generated on 2026-12-02.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 19 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 20 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -314,6 +314,7 @@ Generated on 2026-12-02.
 - `fs-handles-on-shares-decision`: Parked handles on shared folders (✔ done · n/a). The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
 - `fs-park-handles-per-mount`: Parked handles per mount (✔ done · unrated). A host-folder mount option park-handles=on\|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
 - `ops-owner-fix-isolation`: Fix every isolation gap (✔ done · n/a). The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported.
+- `ops-pg-after-pull-reported`: First postgres start after a pull reported (✔ done · n/a). The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode.
 - `platform-cheap-text-relocation`: Cheaper re-placing of patched code (✔ done · mixed). The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
 - `platform-fs-indirect-branch`: Calls through %fs memory run unrewritten (✔ fixed). In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
 - `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes (✔ fixed). TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times.
@@ -548,5 +549,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 26 nodes (22 done, 1 in progress, 3 next)
+- [ops - operations](roadmap/tracks/ops.md): 27 nodes (23 done, 1 in progress, 3 next)
 <!-- END GENERATED: tracks -->

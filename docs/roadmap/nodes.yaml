@@ -4292,3 +4292,23 @@
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
   notes: Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization.
+- id: ops-pg-after-pull-reported
+  title: First postgres start after a pull reported
+  track: ops
+  kind: owner-decision
+  state: done
+  outcome: n/a
+  evidence:
+  - tools/windows/bench/stage2-check.py
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-verdict
+  replaced_by: []
+  lane: owner
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode.
+  notes: 'Final speed run 46932294552 on 2029983f3 (Windows CPU 1.28-1.59x slower than the Linux one): after the pull native 2.47x, rewrite 3.26x, rewrite-fxsave 3.78x (CPU-corrected 1.93x, 2.05x, 2.38x); steady 2.41x, 2.75x, 2.72x. The samples are bimodal (5-6 s or 9-12 s) with or without the lockdown; the extra time is Windows still writing the pulled image to disk (results 3b).'
