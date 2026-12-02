@@ -1,4 +1,4 @@
-# 0035. Container resource limits are enforced by the Sentry's cgroup2 controllers
+# 0036. Container resource limits are enforced by the Sentry's cgroup2 controllers
 
 - Status: Proposed (the owner asked for memory, cpu, pids and io limits to work, 2026-12-02; built on branch `adr-memory-limit`, waiting for the owner's OK)
 - Date: 2026-12-02
