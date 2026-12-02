@@ -86,6 +86,10 @@ function Step3 { $L = & $tmpl 3; '' | Set-Content $L; $ok = $true; $d = ''
   if ($script:Out.Trim() -ne 'ok') { $ok = $false; $d = "echo got '$($script:Out.Trim())'; " }
   $c = Pm @('run', '--rm', $ALPINE, 'sh', '-c', 'exit 42') $L
   if ($c -ne 42) { $ok = $false; $d += "exit code $c != 42" }
+  # musl (alpine) resolves A and AAAA together and fails the name on a SERVFAIL for either: the NAT's DNS must answer NODATA
+  # for AAAA on a host without IPv6.
+  Pm @('run', '--rm', $ALPINE, 'sh', '-c', 'wget -q -T 15 -O /dev/null http://dl-cdn.alpinelinux.org/alpine/ && echo resolved') $L | Out-Null
+  if ($script:Out.Trim() -ne 'resolved') { $ok = $false; $d += "alpine name lookup (wget dl-cdn.alpinelinux.org) got '$($script:Out.Trim())'" }
   Report 3 'run-exit-code' $ok $(if ($d) { $d } else { 'ok' }) }
 function Step4 { $L = & $tmpl 4; '' | Set-Content $L; $ok = $true; $d = ''
   if (-not $TtyDrive) { Report 4 'interactive-tty' $false 'no ttydrive'; return }
