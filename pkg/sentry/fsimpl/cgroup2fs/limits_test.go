@@ -18,6 +18,7 @@ package cgroup2fs
 import (
 	"bytes"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +122,20 @@ func TestMemoryEventsAndCurrent(t *testing.T) {
 	(&memoryCurrent{m: m}).Generate(context.Background(), &buf)
 	if buf.String() != "12345\n" {
 		t.Errorf("memory.current = %q", buf.String())
+	}
+}
+
+func TestMemoryStat(t *testing.T) {
+	m := &memory{}
+	m.usage.Store(4096)
+	var buf bytes.Buffer
+	if err := (&memoryStat{m: m}).Generate(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"anon 4096\n", "inactive_file 0\n", "active_anon 4096\n"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("memory.stat lacks %q: %q", want, buf.String())
+		}
 	}
 }
 

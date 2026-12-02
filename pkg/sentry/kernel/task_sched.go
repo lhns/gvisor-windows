@@ -236,6 +236,10 @@ func (k *Kernel) runCPUClockTicker() {
 		incTasks = make([]*Task, k.applicationCores)
 	)
 	concurrencyCount := k.ConcurrencyCount()
+	// lastTick is the wall time of the previous tick. cpu.max charges the time
+	// that really passed, not linux.ClockTick: timers fire late (Windows) and a
+	// fixed charge would under-count.
+	lastTick := time.Now()
 
 	for {
 		// Stop CPU clocks while nothing is running.
@@ -251,6 +255,7 @@ func (k *Kernel) runCPUClockTicker() {
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
+			lastTick = time.Now().Add(-linux.ClockTick)
 		}
 
 		// Wait for the next CPU clock tick.
@@ -263,6 +268,9 @@ func (k *Kernel) runCPUClockTicker() {
 
 		// Advance the "kernel CPU clock".
 		k.cpuClock.Add(linux.ClockTick.Nanoseconds())
+		tickNow := time.Now()
+		tickElapsed := min(max(tickNow.Sub(lastTick), time.Millisecond), 10*linux.ClockTick)
+		lastTick = tickNow
 
 		// Advance CPU clocks. gVisor generally has no knowledge of when sentry
 		// or application code is actually running on a CPU (due to Go and/or
@@ -333,7 +341,7 @@ func (k *Kernel) runCPUClockTicker() {
 			}
 			// Count the tick against the task's cpu cgroup (cpu.max).
 			if cg := t.Cgroup2(); cg != nil {
-				cg.ChargeCPU(linux.ClockTick)
+				cg.ChargeCPU(tickElapsed)
 			}
 		}
 		if k.cpuThrottled.Load() != 0 {

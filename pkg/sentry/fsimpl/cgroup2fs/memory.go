@@ -114,6 +114,7 @@ func (m *memory) interfaceFiles() []interfaceFile {
 			},
 		},
 		{name: "memory.current", source: &memoryCurrent{m: m}, perm: 0444},
+		{name: "memory.stat", source: &memoryStat{m: m}, perm: 0444},
 		{name: "memory.max", source: &memoryMax{m: m}, perm: 0644},
 		{name: "memory.high", source: &memoryHigh{m: m}, perm: 0644},
 		{name: "memory.oom.group", source: &memoryOOMGroup{m: m}, perm: 0644, nsDelegatable: true},
@@ -122,7 +123,7 @@ func (m *memory) interfaceFiles() []interfaceFile {
 
 // interfaceFileNames implements controller.interfaceFileNames.
 func (m *memory) interfaceFileNames() []string {
-	return []string{"memory.events", "memory.current", "memory.max", "memory.high", "memory.oom.group"}
+	return []string{"memory.events", "memory.current", "memory.stat", "memory.max", "memory.high", "memory.oom.group"}
 }
 
 // +stateify savable
@@ -145,6 +146,21 @@ type memoryCurrent struct {
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (mc *memoryCurrent) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	fmt.Fprintf(buf, "%d\n", max(mc.m.usage.Load(), 0))
+	return nil
+}
+
+// +stateify savable
+type memoryStat struct {
+	m *memory
+}
+
+// Generate implements vfs.DynamicBytesSource.Generate. Everything charged to
+// the cgroup is anonymous or tmpfs memory that nothing reclaims, so it all
+// reads as active anon; page cache is not accounted. Podman and Docker read
+// inactive_file to compute the usage they show.
+func (ms *memoryStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
+	anon := max(ms.m.usage.Load(), 0)
+	fmt.Fprintf(buf, "anon %d\nfile 0\nkernel 0\nkernel_stack 0\npagetables 0\nsock 0\nshmem 0\nfile_mapped 0\nfile_dirty 0\nfile_writeback 0\ninactive_anon 0\nactive_anon %d\ninactive_file 0\nactive_file 0\nunevictable 0\nslab_reclaimable 0\nslab_unreclaimable 0\nslab 0\npgfault 0\npgmajfault 0\n", anon, anon)
 	return nil
 }
 
