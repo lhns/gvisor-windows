@@ -708,6 +708,11 @@ type Task struct {
 	// memCgID is the memory cgroup id.
 	memCgID atomicbitops.Uint32
 
+	// memCgWaitSince is the monotonic time at which the task first waited for
+	// the memory cgroup OOM killer in its current fault (see handleMemCgLimit),
+	// or 0. Only used by the task goroutine.
+	memCgWaitSince int64 `state:"nosave"`
+
 	// userCounters is a pointer to a set of user counters.
 	//
 	// The userCounters pointer is exclusive to the task goroutine, but the

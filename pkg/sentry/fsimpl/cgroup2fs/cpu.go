@@ -20,6 +20,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
@@ -27,6 +29,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
+	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/usermem"
 )
 
@@ -59,6 +62,34 @@ type cpu struct {
 	// periodUSec is the CPU period limit representing the cpu.max period.
 	// +checkatomic
 	periodUSec atomicbitops.Int64
+
+	// The state of the cpu.max throttle. It is not saved: after a restore every
+	// period starts with its full quota. See cpu_throttle.go.
+	thr cpuThrottle `state:"nosave"`
+}
+
+// cpuThrottle is the cpu.max enforcement state of a cpu controller.
+type cpuThrottle struct {
+	mu sync.Mutex
+
+	// used is the CPU time in microseconds charged in the current period,
+	// including the overshoot carried over from earlier ones.
+	used int64
+	// armed is true while timer is running, i.e. while the controller has been
+	// charged and the period has not ended without use.
+	armed bool
+	timer *time.Timer
+
+	// on is true while the controller is throttled. ch is closed, and replaced
+	// by nil, when it stops; it is read without mu.
+	on    bool
+	since time.Time
+	ch    atomic.Pointer[chan struct{}]
+
+	// The counters of cpu.stat.
+	nrPeriods     int64
+	nrThrottled   int64
+	throttledUSec int64
 }
 
 // canEnter implements controller.canEnter.
@@ -237,7 +268,8 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	usageUSec := (cs.UserTime + cs.SysTime).Microseconds()
 	userUSec := cs.UserTime.Microseconds()
 	sysUSec := cs.SysTime.Microseconds()
-	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n", usageUSec, userUSec, sysUSec)
+	nrPeriods, nrThrottled, throttledUSec := cstat.cc.throttleStats()
+	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec)
 	return nil
 }
 
@@ -260,7 +292,7 @@ func (cm *cpuMax) Generate(ctx context.Context, buf *bytes.Buffer) error {
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 //
-// Note: Although cpu.max is writable and remembers the value, nothing is enforced.
+// The quota is enforced by the CPU clock ticker, see cpu_throttle.go.
 func (cm *cpuMax) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if src.NumBytes() > 1024 {
 		return 0, linuxerr.EINVAL
@@ -299,6 +331,7 @@ func (cm *cpuMax) Write(ctx context.Context, _ *vfs.FileDescription, src usermem
 
 	cm.cc.maxUSec.Store(quota)
 	cm.cc.periodUSec.Store(period)
+	cm.cc.recheckThrottle()
 	return int64(len(buf)), nil
 }
 

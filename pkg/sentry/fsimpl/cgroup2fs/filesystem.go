@@ -27,6 +27,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
+	"gvisor.dev/gvisor/pkg/sync"
 )
 
 // Name is the default filesystem name.
@@ -215,8 +216,12 @@ func NewFilesystem(ctx context.Context, k *kernel.Kernel, vfsObj *vfs.VirtualFil
 	fs := &filesystem{
 		rootCreds: auth.NewRootCredentials(k.RootUserNamespace()),
 		devMinor:  devMinor,
+		k:         k,
 	}
 	fs.VFSFilesystem().Init(vfsObj, &FilesystemType{}, fs)
+	if mf := k.MemoryFile(); mf != nil {
+		mf.SetMemCgCharger(fs)
+	}
 
 	rootMode := linux.FileMode(0755) | linux.ModeDirectory
 	rootInode := fs.newRootInode(ctx, rootMode)
@@ -248,6 +253,15 @@ type filesystem struct {
 
 	// nextMemCgroupID is used to allocate unique IDs to memory controllers.
 	nextMemCgroupID atomicbitops.Uint32
+
+	// k is the kernel the filesystem belongs to; the OOM killer needs it.
+	k *kernel.Kernel `state:"nosave"`
+
+	// memMu protects memByID, the memory controllers by id, which the memory
+	// file's charger looks up on every allocation of a cgroup's memory.
+	memMu sync.RWMutex `state:"nosave"`
+	// +checklocks:memMu
+	memByID map[uint32]*memory `state:"nosave"`
 
 	// treeMu protects controller hierarchy enablement traversals, and tracking of owned controllers.
 	treeMu treeRWMutex `state:"nosave"`

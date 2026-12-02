@@ -35,6 +35,7 @@ var ctrlNames = map[string]kernel.Cgroup2Ctrl{
 	"memory": kernel.Cgroup2Memory,
 	"pids":   kernel.Cgroup2PIDs,
 	"cpuset": kernel.Cgroup2CPUSet,
+	"io":     kernel.Cgroup2IO,
 }
 
 var ctrlTypeStr = map[kernel.Cgroup2Ctrl]string{
@@ -42,6 +43,7 @@ var ctrlTypeStr = map[kernel.Cgroup2Ctrl]string{
 	kernel.Cgroup2Memory: "memory",
 	kernel.Cgroup2PIDs:   "pids",
 	kernel.Cgroup2CPUSet: "cpuset",
+	kernel.Cgroup2IO:     "io",
 }
 
 // ctrlSet is an array mapping ctrlTypes to their matching active controller instances.
@@ -135,6 +137,7 @@ func (c *cgroup) newController(cType kernel.Cgroup2Ctrl) controller {
 		memCtrl := &memory{c: c, parent: memParent, id: c.fs.nextMemoryID()}
 		memCtrl.maxBytes.Store(math.MaxInt64)
 		memCtrl.highBytes.Store(math.MaxInt64)
+		c.fs.registerMemory(memCtrl)
 		return memCtrl
 	case kernel.Cgroup2PIDs:
 		var pidsParent *pids
@@ -152,6 +155,12 @@ func (c *cgroup) newController(cType kernel.Cgroup2Ctrl) controller {
 			cpusetParent = parent.(*cpuset)
 		}
 		return &cpuset{c: c, parent: cpusetParent}
+	case kernel.Cgroup2IO:
+		var ioParent *ioCtrl
+		if parent != nil {
+			ioParent = parent.(*ioCtrl)
+		}
+		return newIOCtrl(c, ioParent)
 	default:
 		return nil
 	}

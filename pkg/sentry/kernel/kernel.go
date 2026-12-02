@@ -258,6 +258,13 @@ type Kernel struct {
 	// activeNotifyCh is protected by runningTasksMu.
 	taskActivityCh chan struct{} `state:"nosave"`
 
+	// cpuThrottled is the number of cgroup2 cpu controllers that are throttled
+	// (cpu.max quota used up in the current period). While it is zero the CPU
+	// clock ticker and runApp skip all throttle checks.
+	//
+	// +checkatomic
+	cpuThrottled atomicbitops.Int32 `state:"nosave"`
+
 	// cpuClockTickTimer drives increments of cpuClock.
 	cpuClockTickTimer *time.Timer `state:"nosave"`
 

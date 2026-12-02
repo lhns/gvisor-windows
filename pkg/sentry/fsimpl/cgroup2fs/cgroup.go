@@ -314,6 +314,9 @@ func (c *cgroup) RmDir(ctx context.Context, name string, child kernfs.Inode) err
 
 	delete(c.children, childCgroup)
 	childCgroup.deleted.Store(true) // +checklocksforce: c.fs.treeMu is locked
+	if m, ok := childCgroup.ctrls[kernel.Cgroup2Memory].(*memory); ok { // +checklocksforce: c.fs.treeMu is locked
+		m.detach()
+	}
 
 	// Walk up the ancestry to keep nrDescendants up to date.
 	for curr := c; curr != nil; curr = curr.parent {
@@ -1433,11 +1436,10 @@ func (c *cgroup) ReadControl(ctx context.Context, name string) (string, error) {
 	// The true root cgroup does not expose memory.current as a file, but
 	// external queries of the root's usage are still answered here.
 	if c.parent == nil && name == "memory.current" {
-		memCgIDs := make(map[uint32]struct{})
-		c.fs.treeMu.RLock()
-		collectMemCgIDs(c, memCgIDs)
-		c.fs.treeMu.RUnlock()
-		total := getUsage(kernel.KernelFromContext(ctx), memCgIDs)
+		var total int64
+		if m := memoryOf(c); m != nil {
+			total = max(m.usage.Load(), 0)
+		}
 		return fmt.Sprintf("%d\n", total), nil
 	}
 	cfi, err := c.Lookup(ctx, name)

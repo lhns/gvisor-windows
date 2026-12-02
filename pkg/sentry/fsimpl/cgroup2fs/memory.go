@@ -26,7 +26,6 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
-	"gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/usermem"
 )
@@ -47,6 +46,30 @@ type memory struct {
 	// oomGroup is the memory.oom.group setting.
 	// +checkatomic
 	oomGroup atomicbitops.Bool
+
+	// usage is the charge of this cgroup and its descendants in bytes, kept
+	// by the memory file (see filesystem.TryCharge). memory.current is this.
+	// +checkatomic
+	usage atomicbitops.Int64
+
+	// The counters of memory.events. Like the file they are hierarchical: an
+	// event of a cgroup counts in all its ancestors too.
+	// +checkatomic
+	evMax atomicbitops.Uint64
+	// +checkatomic
+	evOOM atomicbitops.Uint64
+	// +checkatomic
+	evOOMKill atomicbitops.Uint64
+	// +checkatomic
+	evOOMGroupKill atomicbitops.Uint64
+
+	// eventsFile is the inode of memory.events, notified (inotify, poll) when
+	// a counter changes. conmon watches it to learn of an OOM kill.
+	eventsFile *eventFile
+
+	// oomRunning is true while an OOM round (events, victim, kill) of this
+	// cgroup is in flight, so that faults of other tasks do not start another.
+	oomRunning atomicbitops.Bool `state:"nosave"`
 }
 
 // canEnter implements controller.canEnter.
@@ -81,7 +104,15 @@ func (m *memory) attach(ctx context.Context, actx *attachCtx) {
 // interfaceFiles implements controller.interfaceFiles.
 func (m *memory) interfaceFiles() []interfaceFile {
 	return []interfaceFile{
-		{name: "memory.events", source: &memoryEvents{m: m}, perm: 0444},
+		{
+			name:    "memory.events",
+			source:  &memoryEvents{m: m},
+			perm:    0444,
+			isEvent: true,
+			onEventCreated: func(inode *eventFile) {
+				m.eventsFile = inode
+			},
+		},
 		{name: "memory.current", source: &memoryCurrent{m: m}, perm: 0444},
 		{name: "memory.max", source: &memoryMax{m: m}, perm: 0644},
 		{name: "memory.high", source: &memoryHigh{m: m}, perm: 0644},
@@ -101,7 +132,8 @@ type memoryEvents struct {
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (me *memoryEvents) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	buf.WriteString("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0\n")
+	fmt.Fprintf(buf, "low 0\nhigh 0\nmax %d\noom %d\noom_kill %d\noom_group_kill %d\nsock_throttled 0\n",
+		me.m.evMax.Load(), me.m.evOOM.Load(), me.m.evOOMKill.Load(), me.m.evOOMGroupKill.Load())
 	return nil
 }
 
@@ -110,41 +142,9 @@ type memoryCurrent struct {
 	m *memory
 }
 
-// Collects all the memory cgroup ids under the given cgroup.
-// +checklocksread:c.fs.treeMu
-func collectMemCgIDs(c *cgroup, memCgIDs map[uint32]struct{}) {
-	// Add ourselves.
-	if mem := c.ctrls[kernel.Cgroup2Memory]; mem != nil {
-		memCgIDs[mem.(*memory).id] = struct{}{}
-	}
-	// Add our children.
-	for child := range c.children {
-		collectMemCgIDs(child, memCgIDs) // +checklocksforce: c.fs.treeMu is locked
-	}
-}
-
-// Returns the memory usage for all cgroup ids in memCgIDs.
-func getUsage(k *kernel.Kernel, memCgIDs map[uint32]struct{}) uint64 {
-	k.MemoryFile().UpdateUsage(memCgIDs)
-	var totalBytes uint64
-	for id := range memCgIDs {
-		_, bytes := usage.MemoryAccounting.CopyPerCg(id)
-		totalBytes += bytes
-	}
-	return totalBytes
-}
-
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (mc *memoryCurrent) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	k := kernel.KernelFromContext(ctx)
-
-	memCgIDs := make(map[uint32]struct{})
-	mc.m.c.fs.treeMu.RLock()
-	collectMemCgIDs(mc.m.c, memCgIDs)
-	mc.m.c.fs.treeMu.RUnlock()
-
-	totalBytes := getUsage(k, memCgIDs)
-	fmt.Fprintf(buf, "%d\n", totalBytes)
+	fmt.Fprintf(buf, "%d\n", max(mc.m.usage.Load(), 0))
 	return nil
 }
 
@@ -166,7 +166,9 @@ func (mm *memoryMax) Generate(ctx context.Context, buf *bytes.Buffer) error {
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 //
-// Note: Although memory.max is writable and remembers the value, nothing is enforced.
+// A charge that would take the cgroup past memory.max fails; see
+// filesystem.TryCharge. Lowering memory.max below the current usage does not
+// kill anything until the next allocation.
 func (mm *memoryMax) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if src.NumBytes() > 1024 {
 		return 0, linuxerr.EINVAL
@@ -237,8 +239,7 @@ func (mo *memoryOOMGroup) Generate(ctx context.Context, buf *bytes.Buffer) error
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 //
-// Note: Although memory.oom.group is writable and remembers the value, there
-// is no OOM killer to act on it.
+// With memory.oom.group set, an OOM kill in the cgroup kills every task of it.
 func (mo *memoryOOMGroup) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if src.NumBytes() > 1024 {
 		return 0, linuxerr.EINVAL
@@ -259,6 +260,7 @@ func (mo *memoryOOMGroup) Write(ctx context.Context, _ *vfs.FileDescription, src
 // detach implements controller.detach.
 func (m *memory) detach() {
 	m.detached.Store(true)
+	m.c.fs.forgetMemoryIfIdle(m)
 }
 
 // isActive implements controller.isActive.

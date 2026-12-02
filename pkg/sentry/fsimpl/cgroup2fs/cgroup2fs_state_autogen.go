@@ -868,6 +868,74 @@ func (i *implStatFS) afterLoad(context.Context) {}
 func (i *implStatFS) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 }
 
+func (i *ioCtrl) StateTypeName() string {
+	return "pkg/sentry/fsimpl/cgroup2fs.ioCtrl"
+}
+
+func (i *ioCtrl) StateFields() []string {
+	return []string{
+		"c",
+		"parent",
+		"detached",
+		"weight",
+		"devWeights",
+		"max",
+	}
+}
+
+func (i *ioCtrl) beforeSave() {}
+
+// +checklocksignore
+func (i *ioCtrl) StateSave(stateSinkObject state.Sink) {
+	i.beforeSave()
+	stateSinkObject.Save(0, &i.c)
+	stateSinkObject.Save(1, &i.parent)
+	stateSinkObject.Save(2, &i.detached)
+	stateSinkObject.Save(3, &i.weight)
+	stateSinkObject.Save(4, &i.devWeights)
+	stateSinkObject.Save(5, &i.max)
+}
+
+func (i *ioCtrl) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (i *ioCtrl) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &i.c)
+	stateSourceObject.Load(1, &i.parent)
+	stateSourceObject.Load(2, &i.detached)
+	stateSourceObject.Load(3, &i.weight)
+	stateSourceObject.Load(4, &i.devWeights)
+	stateSourceObject.Load(5, &i.max)
+}
+
+func (f *ioFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/cgroup2fs.ioFile"
+}
+
+func (f *ioFile) StateFields() []string {
+	return []string{
+		"i",
+		"kind",
+	}
+}
+
+func (f *ioFile) beforeSave() {}
+
+// +checklocksignore
+func (f *ioFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.i)
+	stateSinkObject.Save(1, &f.kind)
+}
+
+func (f *ioFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *ioFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.i)
+	stateSourceObject.Load(1, &f.kind)
+}
+
 func (m *memory) StateTypeName() string {
 	return "pkg/sentry/fsimpl/cgroup2fs.memory"
 }
@@ -881,6 +949,12 @@ func (m *memory) StateFields() []string {
 		"maxBytes",
 		"highBytes",
 		"oomGroup",
+		"usage",
+		"evMax",
+		"evOOM",
+		"evOOMKill",
+		"evOOMGroupKill",
+		"eventsFile",
 	}
 }
 
@@ -896,6 +970,12 @@ func (m *memory) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(4, &m.maxBytes)
 	stateSinkObject.Save(5, &m.highBytes)
 	stateSinkObject.Save(6, &m.oomGroup)
+	stateSinkObject.Save(7, &m.usage)
+	stateSinkObject.Save(8, &m.evMax)
+	stateSinkObject.Save(9, &m.evOOM)
+	stateSinkObject.Save(10, &m.evOOMKill)
+	stateSinkObject.Save(11, &m.evOOMGroupKill)
+	stateSinkObject.Save(12, &m.eventsFile)
 }
 
 func (m *memory) afterLoad(context.Context) {}
@@ -909,6 +989,12 @@ func (m *memory) StateLoad(ctx context.Context, stateSourceObject state.Source) 
 	stateSourceObject.Load(4, &m.maxBytes)
 	stateSourceObject.Load(5, &m.highBytes)
 	stateSourceObject.Load(6, &m.oomGroup)
+	stateSourceObject.Load(7, &m.usage)
+	stateSourceObject.Load(8, &m.evMax)
+	stateSourceObject.Load(9, &m.evOOM)
+	stateSourceObject.Load(10, &m.evOOMKill)
+	stateSourceObject.Load(11, &m.evOOMGroupKill)
+	stateSourceObject.Load(12, &m.eventsFile)
 }
 
 func (me *memoryEvents) StateTypeName() string {
@@ -1241,6 +1327,8 @@ func init() {
 	state.RegisterNoHooks((*FilesystemType)(nil))
 	state.RegisterNoHooks((*filesystem)(nil))
 	state.RegisterNoHooks((*implStatFS)(nil))
+	state.RegisterNoHooks((*ioCtrl)(nil))
+	state.RegisterNoHooks((*ioFile)(nil))
 	state.RegisterNoHooks((*memory)(nil))
 	state.RegisterNoHooks((*memoryEvents)(nil))
 	state.RegisterNoHooks((*memoryCurrent)(nil))

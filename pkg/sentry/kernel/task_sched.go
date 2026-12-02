@@ -331,6 +331,22 @@ func (k *Kernel) runCPUClockTicker() {
 				t.tg.appSysCPUClock.Add(linux.ClockTick)
 				userSysTickInc++
 			}
+			// Count the tick against the task's cpu cgroup (cpu.max).
+			if cg := t.Cgroup2(); cg != nil {
+				cg.ChargeCPU(linux.ClockTick)
+			}
+		}
+		if k.cpuThrottled.Load() != 0 {
+			// Stop running application code of throttled cgroups; tasks
+			// that are not running it wait in runApp.execute.
+			for _, t := range allTasks {
+				if t.TaskGoroutineState() != TaskGoroutineRunningApp {
+					continue
+				}
+				if cg := t.Cgroup2(); cg != nil && cg.CPUThrottle() != nil {
+					t.p.Preempt()
+				}
+			}
 		}
 		if userTickInc != 0 {
 			k.userCPUClock.Add(userTickInc * linux.ClockTick.Nanoseconds())

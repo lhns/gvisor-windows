@@ -16,6 +16,7 @@ package kernel
 
 import (
 	"math"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/ebpf"
@@ -38,6 +39,8 @@ const (
 	Cgroup2PIDs
 	// Cgroup2CPUSet represents the cpuset controller.
 	Cgroup2CPUSet
+	// Cgroup2IO represents the io controller. It stores its settings only.
+	Cgroup2IO
 	// Cgroup2NumControllers is the total number of cgroup v2 controllers currently supported.
 	Cgroup2NumControllers
 )
@@ -124,6 +127,15 @@ type Cgroup2 interface {
 	// Deleted returns true if the cgroup has been deleted.
 	Deleted() bool
 
+	// ChargeCPU accounts d of CPU time used by a task of the cgroup to its cpu
+	// controller and the ancestors' (cpu.max). It returns whether the cgroup is
+	// now throttled. Called by the CPU clock ticker, so it must not block.
+	ChargeCPU(d time.Duration) bool
+
+	// CPUThrottle returns a channel that is closed when the cgroup stops being
+	// throttled by cpu.max, or nil if it is not throttled.
+	CPUThrottle() <-chan struct{}
+
 	// IfBPF runs f if the cgroup has eBPF filters present.
 	//
 	// f may access the eBPF structure as read-only.
@@ -172,6 +184,13 @@ type Cgroup2FS interface {
 	// to the v2 hierarchy when a v1 hierarchy unmounts it. The locking
 	// preconditions of StealControllerLocked apply.
 	ReturnControllerLocked(ctx context.Context, cType Cgroup2Ctrl)
+}
+
+// AddCPUThrottled adds delta to the number of throttled cpu controllers. The
+// cpu controller calls it when a cgroup starts (+1) or stops (-1) being
+// throttled.
+func (k *Kernel) AddCPUThrottled(delta int32) {
+	k.cpuThrottled.Add(delta)
 }
 
 // Cgroup2FS returns the cgroup v2 filesystem singleton.
@@ -349,4 +368,9 @@ func (t *Task) GetCgroupNamespace() *CgroupNamespace {
 		t.cgroupns.IncRef()
 	}
 	return t.cgroupns
+}
+
+// CPUThrottledForTest returns the number of throttled cpu controllers.
+func (k *Kernel) CPUThrottledForTest() int32 {
+	return k.cpuThrottled.Load()
 }

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/trace"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
@@ -27,6 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -175,6 +177,17 @@ func (app *runApp) execute(t *Task) taskRunState {
 		// must check for stops before entering runInterrupt (instead of
 		// tail-calling it).
 		return (*runInterrupt)(nil)
+	}
+
+	// Wait while the task's cpu cgroup is throttled by cpu.max. The wait is
+	// interruptible, so signals (and a kill) are still handled.
+	if t.k.cpuThrottled.Load() != 0 {
+		if cg := t.Cgroup2(); cg != nil {
+			if ch := cg.CPUThrottle(); ch != nil {
+				t.Block(ch)
+				return (*runApp)(nil)
+			}
+		}
 	}
 
 	// Execute any task work callbacks before returning to user space.
@@ -343,6 +356,13 @@ func (app *runApp) execute(t *Task) taskRunState {
 			if err == nil {
 				// The fault was handled appropriately.
 				// We can resume running the application.
+				t.memCgWaitSince = 0
+				return (*runApp)(nil)
+			}
+
+			// The fault hit memory.max of the task's memory cgroup: the OOM
+			// killer is running. Wait for it instead of failing the access.
+			if err == pgalloc.ErrMemCgLimit && t.waitForMemCgOOM() {
 				return (*runApp)(nil)
 			}
 
@@ -462,4 +482,29 @@ func (t *Task) Yield() {
 	t.yieldCount.Add(1)
 	t.tg.yieldCount.Add(1)
 	runtime.Gosched()
+}
+
+// memCgFaultWait is the interval at which a task whose fault hit memory.max
+// retries it; memCgFaultMaxWait bounds the wait in case the OOM killer finds
+// nothing to kill.
+const (
+	memCgFaultWait    = 10 * time.Millisecond
+	memCgFaultMaxWait = 10 * time.Second
+)
+
+// waitForMemCgOOM sleeps for a short interval, interruptible, so that a
+// SIGKILL from the memory cgroup OOM killer is taken. It returns false once the
+// wait has gone on for memCgFaultMaxWait, and the caller delivers the fault.
+//
+// Preconditions: The caller must be running on the task goroutine.
+func (t *Task) waitForMemCgOOM() bool {
+	now := time.Now().UnixNano()
+	if t.memCgWaitSince == 0 {
+		t.memCgWaitSince = now
+	} else if now-t.memCgWaitSince > int64(memCgFaultMaxWait) {
+		t.memCgWaitSince = 0
+		return false
+	}
+	t.BlockWithTimeout(nil, true, memCgFaultWait)
+	return true
 }
