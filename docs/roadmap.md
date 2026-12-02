@@ -204,11 +204,11 @@ flowchart TB
 | Large programs fail with out of memory | ⚠ open | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. |
 | Real-DLL patch test fails sometimes | ⚠ open | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
-| Calls through %fs memory run unrewritten | ⚠ open | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
+| Container resource limits enforced | ▶ in progress | The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
@@ -227,7 +227,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Stage 2 verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Clean up the port's own code | ▶ in progress | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
-| Final Stage 2 run in CI | ⛔ blocked | The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. |
+| Final Stage 2 run in CI | ○ next | The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. |
 | Stage 1 on the dev VM again | ○ next | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. |
 <!-- END GENERATED: plain-words -->
 
@@ -239,6 +239,7 @@ flowchart TB
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
 - `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes
+- `ops-stage2-final-run`: Final Stage 2 run in CI
 
 **windows-local**
 
@@ -253,6 +254,7 @@ flowchart TB
 
 - `ops-cleanup-port-code`: Clean up the port's own code
 - `platform-windows-security-boundary`: A real security boundary on Windows
+- `sentry-container-resource-limits`: Container resource limits enforced
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -280,7 +282,7 @@ Generated on 2026-12-02.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 15 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 18 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -299,8 +301,11 @@ Generated on 2026-12-02.
 - `platform-pg-first-run-after-pull`: Slow first runs after a pull (✔ done · successful). The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them.
 - `fs-dangling-symlink-owner`: Owner of a dangling symlink (✔ fixed). Changing the owner of a symlink on a Windows folder (chown -h) went through the link: for a link whose target does not exist it failed, so images with such links did not unpack, and on a share the error was hidden. The owner is now stored on the link itself.
 - `fs-handles-on-shares-decision`: Parked handles on shared folders (✔ done · n/a). The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
+- `fs-park-handles-per-mount`: Parked handles per mount (✔ done · unrated). A host-folder mount option park-handles=on\|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
 - `ops-owner-fix-isolation`: Fix every isolation gap (✔ done · n/a). The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported.
 - `platform-cheap-text-relocation`: Cheaper re-placing of patched code (✔ done · mixed). The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
+- `platform-fs-indirect-branch`: Calls through %fs memory run unrewritten (✔ fixed). In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
+- `runsc-forward-to-unix-socket`: Forward the API to a socket (✔ done · unrated). runsc's pipe and socket forwarders can target a Unix socket inside the sandbox instead of a TCP port, so the Podman engine serves its API only on a socket, as on Linux, and no container can reach it.
 - `runsc-stdin-eof-compose`: Piped input never ends compose run (✔ fixed). Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker's own is, and the end of input arrives.
 
 </details>
@@ -524,12 +529,12 @@ Generated on 2026-12-02.
 <!-- BEGIN GENERATED: tracks -->
 Each track has its own page with its tree, node table and per-node details.
 
-- [runsc - runsc](roadmap/tracks/runsc.md): 7 nodes (7 done)
-- [platform - platform](roadmap/tracks/platform.md): 71 nodes (58 done, 4 in progress, 2 next, 5 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 31 nodes (27 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
+- [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
+- [platform - platform](roadmap/tracks/platform.md): 71 nodes (59 done, 3 in progress, 2 next, 5 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 20 nodes (16 done, 1 in progress, 1 next, 2 parked)
+- [fs - files](roadmap/tracks/fs.md): 32 nodes (28 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 26 nodes (22 done, 1 in progress, 2 next, 1 blocked)
+- [ops - operations](roadmap/tracks/ops.md): 26 nodes (22 done, 1 in progress, 3 next)
 <!-- END GENERATED: tracks -->

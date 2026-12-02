@@ -75,7 +75,7 @@ flowchart TB
     platform_large_exec_enomem>"⚠ Large programs fail<br/>with out of memory"]
     platform_fsrealwindows_flaky>"⚠ Real-DLL patch test<br/>fails sometimes"]
     platform_windows_security_boundary["▶ A real security<br/>boundary on Windows"]
-    platform_fs_indirect_branch>"⚠ Calls through %fs<br/>memory run unrewritten"]
+    platform_fs_indirect_branch>"✔ Calls through %fs<br/>memory run unrewritten"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -212,12 +212,12 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return,platform_fs_indirect_branch succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
     class platform_docker_run_hang_clean_machine,platform_engine_start_patch_cache,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary inprog
@@ -299,7 +299,7 @@ flowchart TB
 | `platform-large-exec-enomem` | Large programs fail with out of memory | defect | windows-ci | in-progress | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 | `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes | defect | windows-ci | next | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46631914889 |
 | `platform-windows-security-boundary` | A real security boundary on Windows | feature | windows-ci | in-progress | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
-| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten | defect | windows-ci | in-progress | unrated | 2026-12-02 |  | platform-fs-base-repair |  |  |  | docs/results/3l-fs-indirect-branch.md |
+| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 | platform-fs-base-repair |  |  |  | docs/results/3l-fs-indirect-branch.md |
 
 ### Details per node
 
@@ -375,7 +375,7 @@ flowchart TB
 | `platform-large-exec-enomem` | Large programs fail with out of memory |  |  | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. | Branch engine-exec-enomem, results 3k. Diagnosis first. |  |  |  |  |
 | `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes |  |  | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. | Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause unknown. |  |  |  |  |
 | `platform-windows-security-boundary` | A real security boundary on Windows |  |  | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. | Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user's rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated. |  |  |  |  |
-| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten |  |  | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. | Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together. |  |  |  |  |
+| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten |  |  | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. | Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together. Merged into windows 8f8404105 on 2026-12-02; gates 46882899190, 46885285296, 46885309606, 46885337197. |  |  |  |  |
 
 ### Folded items per node
 

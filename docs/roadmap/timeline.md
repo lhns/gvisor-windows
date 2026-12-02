@@ -19,6 +19,7 @@ gantt
     Boot runsc on Windows :runsc_windows_boot, 2026-11-26, 2026-11-26
     Container lifecycle commands on Windows :runsc_windows_lifecycle_commands, 2026-11-27, 2026-11-27
     Piped input never ends compose run :runsc_stdin_eof_compose, 2026-12-02, 2026-12-02
+    Forward the API to a socket :runsc_forward_to_unix_socket, 2026-12-02, 2026-12-02
     section platform - platform
     Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26
@@ -86,7 +87,7 @@ gantt
     Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-02
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
     A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-02
-    Calls through %fs memory run unrewritten :active, platform_fs_indirect_branch, 2026-12-02, 2026-12-02
+    Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -106,6 +107,7 @@ gantt
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
     Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-02
+    Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-02
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -137,6 +139,7 @@ gantt
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
     Owner of a dangling symlink :fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
     Parked handles on shared folders :fs_handles_on_shares_decision, 2026-12-02, 2026-12-02
+    Parked handles per mount :fs_park_handles_per_mount, 2026-12-02, 2026-12-02
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

@@ -4016,7 +4016,7 @@
   title: Final Stage 2 run in CI
   track: ops
   kind: experiment
-  state: blocked
+  state: next
   outcome: unrated
   evidence:
   - docs/results/3d-stage2-verdict.md
@@ -4031,7 +4031,7 @@
   folded: []
   overview: false
   plain: The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
-  notes: Waits for the re-placing merge and the engine-bug merges that change speed.
+  notes: 'Waits for the re-placing merge and the engine-bug merges that change speed. Unblocked 2026-12-02: the release''s gvisor-windows changes are merged (7fa8ff68f, pinned in podman-portable 1a4ebc2).'
 - id: ops-stage1-dev-vm-new-pin
   title: Stage 1 on the dev VM again
   track: ops
@@ -4051,12 +4051,12 @@
   folded: []
   overview: false
   plain: Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
-  notes: Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further.
+  notes: 'Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build.'
 - id: platform-fs-indirect-branch
   title: Calls through %fs memory run unrewritten
   track: platform
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3l-fs-indirect-branch.md
@@ -4067,11 +4067,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
   plain: In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
-  notes: Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together.
+  notes: Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together. Merged into windows 8f8404105 on 2026-12-02; gates 46882899190, 46885285296, 46885309606, 46885337197.
 - id: fs-handle-release-on-oplock
   title: Release parked handles on request
   track: fs
@@ -4092,3 +4092,62 @@
   overview: false
   plain: A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second.
   notes: 'Would remove the ADR 0032 cost on shares without giving up parking (ADR 0036 makes parking a per-mount option meanwhile). Open: the oplock break must be served without blocking the guest call that uses the handle, and closing a written handle must still set its write time.'
+- id: runsc-forward-to-unix-socket
+  title: Forward the API to a socket
+  track: runsc
+  kind: feature
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0037-forwarders-dial-a-guest-unix-socket.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: runsc's pipe and socket forwarders can target a Unix socket inside the sandbox instead of a TCP port, so the Podman engine serves its API only on a socket, as on Linux, and no container can reach it.
+  notes: Branch api-unix-forward, merged 7d2af88f1. The podman-portable side is ADR 0013 there (node engine-api-reachable-from-containers). Only podman-portable acceptance exercises the socket target so far; a runsctest case is planned on branch isolation.
+- id: fs-park-handles-per-mount
+  title: Parked handles per mount
+  track: fs
+  kind: feature
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0036-handle-parking-per-mount.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-host-handle-cache
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-02'
+  folded: []
+  overview: false
+  plain: A host-folder mount option park-handles=on|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
+  notes: Merged 7fa8ff68f; gates 46887520123, 46887582994, 46887646659, 46887719958. runsc's own default stays on.
+- id: sentry-container-resource-limits
+  title: Container resource limits enforced
+  track: sentry
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container.
+  notes: 'Branch adr-memory-limit, ADR 0038 (Proposed). Merges after the coming release. Owner picks: unenforced flags warn; no default memory limit, but the file cache is bounded and returned; CPU via nested job objects with a hard rate cap.'
