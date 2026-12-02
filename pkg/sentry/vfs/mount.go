@@ -927,6 +927,103 @@ func (vfs *VirtualFilesystem) RemountAt(ctx context.Context, creds *auth.Credent
 	return nil
 }
 
+// MountAttr describes the changes of mount_setattr(2) that the VFS supports.
+type MountAttr struct {
+	// Set and Clr are MOUNT_ATTR_* masks restricted to the attributes the
+	// VFS supports (RDONLY, NOSUID, NODEV, NOEXEC, the atime group).
+	Set, Clr uint64
+
+	// Propagation is 0 or one of MS_SHARED, MS_SLAVE and MS_PRIVATE.
+	Propagation uint32
+}
+
+// apply returns old with a applied.
+func (a *MountAttr) apply(old MountOptions) MountOptions {
+	opts := old
+	flag := func(bit uint64, dst *bool) {
+		if a.Clr&bit != 0 {
+			*dst = false
+		}
+		if a.Set&bit != 0 {
+			*dst = true
+		}
+	}
+	flag(linux.MOUNT_ATTR_RDONLY, &opts.ReadOnly)
+	flag(linux.MOUNT_ATTR_NOSUID, &opts.Flags.NoSUID)
+	flag(linux.MOUNT_ATTR_NODEV, &opts.Flags.NoDev)
+	flag(linux.MOUNT_ATTR_NOEXEC, &opts.Flags.NoExec)
+	if a.Clr&linux.MOUNT_ATTR__ATIME != 0 {
+		// Only NOATIME is tracked: relatime and strictatime are the same here.
+		opts.Flags.NoATime = a.Set&linux.MOUNT_ATTR__ATIME == linux.MOUNT_ATTR_NOATIME
+	}
+	return opts
+}
+
+// SetMountAttrAt implements mount_setattr(2) for the mount at pop, which
+// must be the root of its mount. It is in the caller's mount namespace or the
+// root of an anonymous one (a detached mount). Either all the mounts it
+// applies to change or none do.
+func (vfs *VirtualFilesystem) SetMountAttrAt(ctx context.Context, creds *auth.Credentials, pop *PathOperation, attr *MountAttr, recursive bool) error {
+	vd, err := vfs.getMountpoint(ctx, creds, pop)
+	if err != nil {
+		return err
+	}
+	defer vd.DecRef(ctx)
+	vfs.lockMounts()
+	defer vfs.unlockMounts(ctx)
+	mnt := vd.Mount()
+	if mnt.umounted || mnt.ns == nil {
+		return linuxerr.EINVAL
+	}
+	inNS := vfs.validInMountNS(ctx, mnt)
+	if !inNS && (!mnt.ns.anon || mnt != mnt.ns.root) {
+		return linuxerr.EINVAL
+	}
+	if !creds.HasCapabilityIn(linux.CAP_SYS_ADMIN, mnt.ns.Owner) {
+		return linuxerr.EPERM
+	}
+	if attr.Propagation != 0 && !inNS {
+		return linuxerr.EINVAL
+	}
+	targets := []*Mount{mnt}
+	if recursive {
+		targets = mnt.submountsLocked()
+	}
+	type change struct {
+		mnt       *Mount
+		old, next MountOptions
+	}
+	changes := make([]change, 0, len(targets))
+	for _, m := range targets {
+		old := MountOptions{Flags: m.flags, ReadOnly: m.ReadOnlyLocked()}
+		next := attr.apply(old)
+		if !m.canChangeLockedFlags(&next) {
+			return linuxerr.EPERM
+		}
+		changes = append(changes, change{m, old, next})
+	}
+	for i, c := range changes {
+		if err := c.mnt.setMountOptions(&c.next); err != nil {
+			// Making a mount writable cannot fail, so this restores every
+			// mount changed so far.
+			for _, done := range changes[:i] {
+				done.mnt.setMountOptions(&done.old)
+			}
+			return err
+		}
+	}
+	if attr.Propagation != 0 {
+		if err := vfs.setMountPropagationLocked(mnt, attr.Propagation, recursive); err != nil {
+			for _, done := range changes {
+				done.mnt.setMountOptions(&done.old)
+			}
+			return err
+		}
+	}
+	mnt.ns.notify()
+	return nil
+}
+
 // MountAt creates and mounts a Filesystem configured by the given arguments.
 // The VirtualFilesystem will hold a reference to the Mount until it is
 // unmounted.

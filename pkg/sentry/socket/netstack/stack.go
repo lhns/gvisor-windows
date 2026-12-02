@@ -34,6 +34,7 @@ import (
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/dummy"
 	"gvisor.dev/gvisor/pkg/tcpip/link/ethernet"
 	"gvisor.dev/gvisor/pkg/tcpip/link/packetsocket"
 	"gvisor.dev/gvisor/pkg/tcpip/link/veth"
@@ -870,6 +871,35 @@ func (s *Stack) newBridge(ctx context.Context, linkAttrs map[uint16]nlmsg.BytesV
 	return nil
 }
 
+// newDummy creates a "dummy" interface: an Ethernet-like device with a random
+// MAC that drops what it sends and never receives, as Linux's dummy driver.
+func (s *Stack) newDummy(ctx context.Context, linkAttrs map[uint16]nlmsg.BytesView) *syserr.Error {
+	dstNs, sysErr := s.lockSrcAndDst(ctx, linkAttrs)
+	if sysErr != nil {
+		return sysErr
+	}
+	defer s.unlockSrcAndDst(ctx, dstNs)
+
+	ifname := ""
+	if v, ok := linkAttrs[linux.IFLA_IFNAME]; ok {
+		ifname = v.String()
+	}
+	if ifname == "" {
+		ifname = s.allocDeviceName("dummy", dstNs)
+	}
+	id := s.Stack.NextNICID()
+	// Linux's dummy_setup uses ether_setup, which sets IFF_MULTICAST.
+	err := s.Stack.CreateNICWithOptions(id, packetsocket.New(ethernet.NewWithNetworkMTU(dummy.New(defaultMTU))), stack.NICOptions{
+		Name:      ifname,
+		Kind:      "dummy",
+		Multicast: true,
+	})
+	if err != nil {
+		return syserr.TranslateNetstackError(err)
+	}
+	return s.setLinkLocked(ctx, id, linkAttrs, 0 /* flags */, 0 /* change */, dstNs)
+}
+
 func (s *Stack) newInterface(ctx context.Context, msg *nlmsg.Message, linkAttrs map[uint16]nlmsg.BytesView) *syserr.Error {
 	var (
 		linkInfoAttrs map[uint16]nlmsg.BytesView
@@ -903,6 +933,8 @@ func (s *Stack) newInterface(ctx context.Context, msg *nlmsg.Message, linkAttrs 
 		return s.newBridge(ctx, linkAttrs, linkInfoAttrs)
 	case "veth":
 		return s.newVeth(ctx, linkAttrs, linkInfoAttrs)
+	case "dummy":
+		return s.newDummy(ctx, linkAttrs)
 	}
 	return syserr.ErrNotSupported
 }

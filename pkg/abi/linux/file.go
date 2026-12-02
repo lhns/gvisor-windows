@@ -182,6 +182,10 @@ const (
 	MOUNT_ATTR_IDMAP       = 0x00100000
 	MOUNT_ATTR_NOSYMFOLLOW = 0x00200000
 	AT_RECURSIVE           = 0x8000
+
+	// MOUNT_ATTR_SIZE_VER0 is the size of the first version of struct
+	// mount_attr: attr_set, attr_clr, propagation and userns_fd, all u64.
+	MOUNT_ATTR_SIZE_VER0 = 32
 )
 
 // Constants for open_tree(2).
