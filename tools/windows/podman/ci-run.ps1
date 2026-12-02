@@ -67,7 +67,7 @@ foreach ($net in 'default', 'host') {
   $tls += "$net $(([regex]::Matches($o, 'rc=0 http=401')).Count)/5"
 }
 $tlsOk = ($tls | Where-Object { $_ -notmatch ' 5/5$' }).Count -eq 0
-"TLS $(if ($tlsOk) { 'PASS' } else { 'FAIL' }) mode $FsMode: $($tls -join ', ')" | Tee-Object -Append "$work\results\steps.txt"
+"TLS $(if ($tlsOk) { 'PASS' } else { 'FAIL' }) mode $($FsMode): $($tls -join ', ')" | Tee-Object -Append "$work\results\steps.txt"
 # Java (results 2w, 2x): java -version, javac, threads, GC pressure and jshell in the JDK image (java-check.sh).
 # The script goes in base64 on the command line; the output must hold every line of java-check.expected.
 if ($Java -eq '1') {
