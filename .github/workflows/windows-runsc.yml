@@ -106,7 +106,7 @@ jobs:
           $r = 'C:\ci\work\rootfs'
           foreach ($d in 'bin','etc','proc','dev','tmp','www') { New-Item -ItemType Directory -Force "$r\$d" | Out-Null }
           Copy-Item guests\hello "$r\bin\hello"; Copy-Item guests\unixsock "$r\bin\unixsock"; Copy-Item guests\cfr "$r\bin\cfr"; Copy-Item guests\clocks "$r\bin\clocks"; Copy-Item guests\avx512 "$r\bin\avx512"; Copy-Item guests\halfclose "$r\bin\halfclose"; New-Item -ItemType Directory -Force "$r\dbin" | Out-Null; Copy-Item guests\dbin\* "$r\dbin"
-          foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm','stat','readlink') { Copy-Item guests\busybox "$r\bin\$a" }
+          foreach ($a in 'busybox','sh','ls','cat','wget','httpd','sleep','stty','tty','true','chmod','ln','chown','touch','tar','head','sha256sum','gzip','awk','cut','mkdir','rm','stat','readlink','cp') { Copy-Item guests\busybox "$r\bin\$a" }
           Copy-Item guests\rootfs.erofs C:\ci\work\rootfs.erofs
           Copy-Item guests\bench.sh "$r\bench.sh"; Copy-Item guests\small.tar "$r\small.tar"
           [IO.File]::WriteAllText("$r\etc\hostname", "ciguest`n")

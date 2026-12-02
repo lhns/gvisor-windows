@@ -7,7 +7,7 @@
 2	pull	pull alpine and debian
 3	run-exit-code	run --rm alpine echo ok; a container exiting 42 returns 42
 4	interactive-tty	run -it with a pty: tty is /dev/pts, input delivered, Ctrl-C (SIGINT) delivered
-5	build-apt	build a Containerfile with RUN apt-get install (network, many small files, fork/exec)
+5	build-apt	build a Containerfile with RUN apt-get install (network, many small files, fork/exec); Windows: a dangling symlink owned by 1000:1000 survives save and load
 6	bind-mount	-v SHARE:/w: write/rename/delete visible on the client host and host changes visible in the container
 7	port-publish	nginx published on 8080, reachable from the client host at PROBE_URL
 8	compose	docker compose up with two services, one fetching from the other by name; piped stdin ends docker run -i and docker compose run at EOF

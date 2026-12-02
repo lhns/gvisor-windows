@@ -20,11 +20,12 @@ import (
 	"github.com/Microsoft/go-winio"
 )
 
-// testLchown: chown -h of a dangling symlink on a host-folder bind mount, and
-// a tar layer holding a dangling symlink owned by 1000:1000 extracted there,
-// as an image unpack does (docs/results/3j-symlink-owner-and-stdin-eof.md).
-// Relative links are NTFS symlinks when the user may create them (CI's
-// administrator); the link's owner is in its metadata stream.
+// testLchown: chown -h of a dangling symlink on a host-folder bind mount, and a
+// tree holding a dangling symlink owned by 1000:1000 copied there with cp -a,
+// which lchowns as an image unpack does (busybox tar restores no symlink
+// owner, even on tmpfs; the layer unpack is podman-windows step 5's check).
+// See docs/results/3j-symlink-owner-and-stdin-eof.md. Relative links are NTFS
+// symlinks when the user may create them; the owner is in the link's stream.
 func testLchown() error {
 	dir := filepath.Join(*workDir, "lchown")
 	_ = os.RemoveAll(dir)
@@ -35,9 +36,9 @@ func testLchown() error {
 	script := `cd /w; ln -s missing dl; chown -h 1000:1000 dl && echo chown-ok; echo "dl=$(stat -c %u:%g dl)"; ` +
 		`ln -s ../lib/node_modules/x/cli.js deep; chown -h 1000:1000 deep; echo "deep=$(stat -c %u:%g deep)"; ` +
 		`mkdir -p /tmp/src/bin; ln -s ../lib/node_modules/h/cli.js /tmp/src/bin/harness; chown -h 1000:1000 /tmp/src/bin/harness /tmp/src/bin; ` +
-		`tar -cf /tmp/layer.tar -C /tmp/src . && mkdir x && tar -xpf /tmp/layer.tar -C /w/x && echo untar-ok; ` +
-		`echo "tar=$(stat -c %u:%g x/bin/harness) $(readlink x/bin/harness)"; ` +
-		`echo "src=$(stat -c %u:%g /tmp/src/bin/harness)"; tar -tvf /tmp/layer.tar; mkdir /tmp/y && tar -xpf /tmp/layer.tar -C /tmp/y; echo "tmpfs=$(stat -c %u:%g /tmp/y/bin/harness)"; exit 0`
+		`mkdir x && cp -a /tmp/src/. /w/x/ && echo copy-ok; ` +
+		`echo "copy=$(stat -c %u:%g x/bin/harness) $(readlink x/bin/harness)"; ` +
+		`tar -cf /tmp/layer.tar -C /tmp/src . && tar -tvf /tmp/layer.tar; exit 0`
 	r, err := runsc("lchown", []string{"/bin/sh", "-c", script}, nil)
 	if err != nil {
 		return err
@@ -45,7 +46,7 @@ func testLchown() error {
 	if fi, err := os.Lstat(filepath.Join(dir, "dl")); err == nil {
 		fmt.Printf("lchown: the dangling link is a native NTFS symlink: %v\n", fi.Mode()&os.ModeSymlink != 0)
 	}
-	for _, want := range []string{"chown-ok", "dl=1000:1000", "deep=1000:1000", "untar-ok", "tar=1000:1000 ../lib/node_modules/h/cli.js"} {
+	for _, want := range []string{"chown-ok", "dl=1000:1000", "deep=1000:1000", "copy-ok", "copy=1000:1000 ../lib/node_modules/h/cli.js"} {
 		if !strings.Contains(r.stdout, want) {
 			return fmt.Errorf("%q missing; stdout %q stderr %q", want, r.stdout, r.stderr)
 		}

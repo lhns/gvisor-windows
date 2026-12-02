@@ -107,7 +107,19 @@ function Step5 { $L = & $tmpl 5; '' | Set-Content $L
   }
   $cf | Set-Content (Join-Path $b 'Containerfile') -Encoding ascii
   $ok = (Pm @('build', '-t', 'acc-build', $b) $L) -eq 0
-  Report 5 'build-apt' $ok (LastLines $L) }
+  $d = LastLines $L
+  # A layer with a dangling symlink owned by 1000:1000, saved and loaded again: the load unpacks it into the
+  # store and lchowns the link (results 3j: "lchown .../bin/<harness>: no such file or directory").
+  $s = Join-Path $ResultsDir 'symlink-owner'; New-Item -ItemType Directory -Force $s | Out-Null
+  "FROM $ALPINE`nRUN mkdir -p /usr/local/bin && ln -s ../lib/node_modules/h/cli.js /usr/local/bin/harness && chown -h 1000:1000 /usr/local/bin/harness`n" | Set-Content (Join-Path $s 'Containerfile') -Encoding ascii
+  $tar = Join-Path $s 'image.tar'; Remove-Item $tar -ErrorAction SilentlyContinue
+  $lok = (Pm @('build', '-t', 'acc-symlink-owner', $s) $L) -eq 0
+  $lok = $lok -and (Pm @('save', '-o', $tar, 'acc-symlink-owner') $L) -eq 0
+  $lok = $lok -and (Pm @('rmi', 'acc-symlink-owner') $L) -eq 0
+  $lok = $lok -and (Pm @('load', '-i', $tar) $L) -eq 0
+  $lok = $lok -and (Pm @('run', '--rm', 'acc-symlink-owner', 'stat', '-c', '%u:%g', '/usr/local/bin/harness') $L) -eq 0 -and $script:Out.Trim() -eq '1000:1000'
+  if (-not $lok) { $ok = $false; $d = "symlink owner after save/load: '$($script:Out.Trim())' $(LastLines $L)" }
+  Report 5 'build-apt' $ok $d }
 function Step6 { $L = & $tmpl 6; '' | Set-Content $L; $ok = $true; $d = ''
   $w = Join-Path $ShareDir 'proj'
   if (Test-Path $w) { Remove-Item -Recurse -Force $w }
