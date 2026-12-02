@@ -10,6 +10,8 @@ o() { timeout 60 $D/ld-musl-x86_64.so.1 --library-path $D $D/openssl "$@"; }
 h() { sha256sum | cut -c1-16; }
 K=000102030405060708090a0b0c0d0e0f
 round() {
+  # The tables in libcrypto's .text, as the process sees them, must be the file's bytes.
+  echo "textgaps $($D/ld-musl-x86_64.so.1 --library-path $D $D/textcmp $D/libcrypto.so.3 $D/gaps.txt)"
   for d in sha1 sha256 sha384 sha512 sha3-256; do echo "dgst-$d $(o dgst -$d -r $D/data | cut -c1-16)"; done
   for c in aes-128-cbc aes-256-cbc aes-128-ctr aes-256-ctr aes-128-ecb chacha20; do
     k=$K; case $c in *256*|chacha20) k=$K$K;; esac
