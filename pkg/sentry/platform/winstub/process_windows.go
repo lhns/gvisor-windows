@@ -368,7 +368,12 @@ func (as *addressSpace) start() error {
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi syscall.ProcessInformation
 	const createSuspended, debugOnlyThis, noWindow = 0x4, 0x2, 0x08000000
-	if err := syscall.CreateProcess(nil, cl, nil, nil, false, createSuspended|debugOnlyThis|noWindow, nil, nil, &si, &pi); err != nil {
+	if reserveCreate {
+		var err error
+		if pi, err = createStubReserved(as.p.stubPath); err != nil {
+			return err
+		}
+	} else if err := syscall.CreateProcess(nil, cl, nil, nil, false, createSuspended|debugOnlyThis|noWindow, nil, nil, &si, &pi); err != nil {
 		return fmt.Errorf("CreateProcess: %w", err)
 	}
 	as.h, as.hMain, as.wpid = uintptr(pi.Process), uintptr(pi.Thread), pi.ProcessId

@@ -28,16 +28,20 @@
 // guest range starts above every region Windows maps at fixed low addresses.
 package stubasm
 
-import "unsafe"
+import (
+	"encoding/binary"
+	"unsafe"
+)
 
 // Stub address-space layout.
 //
-// Windows maps fixed regions at [0x10000,0x94000), [0xA0000,0xA2000),
-// [0x200000,0x400000) and around 0x7FFE0000 in every process. The guest range
-// therefore starts at 0x400000 (GuestMin). Everything below it that the stub needs
-// (trap table, trampolines, veneers) lives in the free gap [0xC0000,0x200000) (Windows maps
-// more below: [0x10000,0xA4000) and, depending on the build, a few pages at 0xA0000 or 0xB0000), which
-// is below 2 GiB so that `jmp *abs32` and `jmp rel32` from low guest code reach it.
+// Windows maps [0x10000,0x94000), [0xA0000,0xA2000) and pages around 0x7FFE0000
+// in every process, and a stub created with CreateProcess has its PEB and first
+// TEB in a 2 MiB reservation at 0x200000 (docs/results/3k-large-exec-enomem.md).
+// The guest range therefore starts at 0x400000 (GuestMin). Everything below it that
+// the stub needs (trap table, trampolines, veneers) lives in the free gap
+// [0xC0000,AreaHi), which is below 2 GiB so that `jmp *abs32` and `jmp rel32` from
+// low guest code reach it. LowGuest moves GuestMin down to AreaHi (ADR 0035).
 const (
 	ReserveMin uint64 = 0x10000          // placeholders start here
 	ReserveMax uint64 = 0x7000_0000_0000 // and end here
@@ -49,7 +53,6 @@ const (
 	WinWindow     uint64 = 0x2_0000_0000
 	WinWindowSize uint64 = 64 << 20
 
-	GuestMin uint64 = 0x400000
 	GuestMax uint64 = CtlBase // first address the guest may not use
 
 	TrapPtrs     uint64 = 0xC0000 // 8-byte pointers, one per patched site (jmp *abs32 targets)
@@ -76,8 +79,7 @@ const (
 	VeneersShared uint64 = 0x158000
 
 	// Veneers of %fs instructions (rewrite mode, ADR 0020), private to the address space.
-	FSVeneers     uint64 = 0x190000
-	FSVeneersSize uint64 = 0x70000
+	FSVeneers uint64 = 0x190000
 
 	// Rewrite mode: the %fs veneers have a large area of their own, committed
 	// as it fills, inside the guest range (reserved against the guest in the
@@ -89,8 +91,7 @@ const (
 	// The top of it holds pinned slots (ADR 0026), the rest is allocated upwards.
 	FSPin uint64 = 0x41CC_0000
 
-	AreaLo uint64 = TrapPtrs // the low stub area is one section of this range
-	AreaHi uint64 = FSVeneers + FSVeneersSize
+	AreaLo uint64 = TrapPtrs // the low stub area is one section of [AreaLo, AreaHi)
 
 	// Per-thread regions: a view of a per-process control section (not guest memory).
 	CtlBase      uint64 = 0x6FFF_8000_0000
@@ -100,6 +101,25 @@ const (
 	XsaveSize           = 0x1000
 	CtlSize      uint64 = ThreadRegion * uint64(MaxThreads)
 )
+
+// The bottom of the guest range and the end of the stub's low area, which
+// LowGuest changes. They are fixed before the first address space starts.
+var (
+	GuestMin      uint64 = 0x400000
+	FSVeneersSize uint64 = 0x70000 // %fs veneers private to the address space
+	AreaHi        uint64 = FSVeneers + FSVeneersSize
+)
+
+// LowGuest gives the guest [0x1F0000,0x400000), for non-PIE executables linked by
+// lld (0x200000) or BOLT-ed (0x1ff000); the stub must then be created with that
+// range free of Windows' own memory (ADR 0035). The %fs veneer area loses its
+// top 64 KiB, the guest range starts where the low area ends. Call it before
+// anything reads the layout.
+func LowGuest() {
+	FSVeneersSize = 0x60000
+	AreaHi = FSVeneers + FSVeneersSize
+	GuestMin = AreaHi
+}
 
 // TEB slots the stub owns in rewrite mode (ADR 0020): TlsSlots[1] and [2], which a
 // process without a CRT never touches. TebSave holds the guest's scratch register
@@ -192,6 +212,13 @@ func Image(rewrite, fxsave bool) []byte {
 		// wrfsbase %rax; nop4  ->  mov %rax,%gs:TebFS
 		replace([]byte{0xF3, 0x48, 0x0F, 0xAE, 0xD0, 0x0F, 0x1F, 0x40, 0x00},
 			[]byte{0x65, 0x48, 0x89, 0x04, 0x25, byte(TebFS & 0xFF), byte(TebFS >> 8), 0, 0})
+	}
+	if GuestMin != 0x400000 {
+		// The tripwire's lower bound of guest text: cmp $0x400000,%r10.
+		b := []byte{0x49, 0x81, 0xFA, 0, 0, 0x40, 0}
+		to := append([]byte(nil), b...)
+		binary.LittleEndian.PutUint32(to[3:], uint32(GuestMin))
+		replace(b, to)
 	}
 	if fxsave {
 		replace([]byte{0x49, 0x0F, 0xAE, 0xA3, 0, 0x10, 0, 0}, []byte{0x49, 0x0F, 0xAE, 0x83, 0, 0x10, 0, 0})
