@@ -29,7 +29,7 @@ func testPipeUnix() error {
 	pipe := fmt.Sprintf("ci-pipeunix-%d", os.Getpid())
 	if err := pipeUnixCase("pipeunix-pipe", "--pipe-forward=/tmp/x.sock:"+pipe, func() (net.Conn, error) {
 		timeout := 2 * time.Second
-		return winio.DialPipe(`\.\pipe\`+pipe, &timeout)
+		return winio.DialPipe(`\\.\pipe\`+pipe, &timeout)
 	}); err != nil {
 		return err
 	}
