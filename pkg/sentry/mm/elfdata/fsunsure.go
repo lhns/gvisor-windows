@@ -129,13 +129,9 @@ func (f *file) fdeRanges(hdr *seg) []Range {
 	if h == nil || h[0] != 1 || h[2] != peUdata4 || h[3] != peDatarelSdata4 {
 		return nil
 	}
-	var ptrLen uint64
-	switch h[1] {
-	case 0x03, 0x0b:
-		ptrLen = 4
-	case 0x04, 0x0c, 0x00:
-		ptrLen = 8
-	default:
+	// The .eh_frame pointer is not used: only its size matters.
+	ptrLen := encSize(h[1] & 0x0f)
+	if h[1] == 0xff || ptrLen != 4 && ptrLen != 8 {
 		return nil
 	}
 	if hdr.filesz < 8+ptrLen {
