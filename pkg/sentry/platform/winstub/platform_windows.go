@@ -86,6 +86,7 @@ type Platform struct {
 	// Emptied stubs of released address spaces (recycle_windows.go).
 	recycled               []*addressSpace
 	nRecycled, nRecycleFail atomic.Uint64
+	sandbox  *sandbox // how stub processes are created (WINSTUB_SANDBOX)
 	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 }
 
@@ -147,7 +148,12 @@ func New(opts platform.Options) (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
+	sb, err := parseSandbox()
+	if err != nil {
+		return nil, err
+	}
 	return &Platform{
+		sandbox:   sb,
 		spinLimit: envInt("WINSTUB_SPINLIMIT", runtime.NumCPU()),
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
 		xmask:     xmask,
@@ -175,6 +181,7 @@ func (p *Platform) Close() {
 	for _, as := range spares {
 		as.kill()
 	}
+	p.sandbox.close()
 }
 
 // takeSpare returns a started stub process if there is one, and makes sure the
