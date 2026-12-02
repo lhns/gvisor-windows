@@ -1,6 +1,6 @@
 # 3m: the stub processes as a security boundary
 
-Verdict: the stubs that run container code now run under a lockdown token, in a job, with win32k system calls and child processes off (ADR 0040, on by default). A guest that reaches the Windows API directly can no longer open the user's files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged: across 24 app rows, the median change against the user's token is -1%, and every row is within noise (RERUN_NOTE). Still open: a stub can open sockets and reach the network and the host's loopback services as the user. An LPAC AppContainer closes that, measured, but every stub then takes about 210 ms to start instead of 5 ms, and it needs ADR 0035; not shipped. Any NT system call is still reachable, so a Windows kernel bug is an escape. The engine process itself still has the user's rights. The README keeps "Not a security sandbox on Windows".
+Verdict: the stubs that run container code now run under a lockdown token, in a job, with win32k system calls and child processes off (ADR 0040, on by default). A guest that reaches the Windows API directly can no longer open the user's files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged: across 24 app rows, the median change against the old start is -2%. Every row is within noise except the postgres first start after a pull, which is bimodal on both sides (see Cost). Still open: a stub can open sockets and reach the network and the host's loopback services as the user. An LPAC AppContainer closes that, measured, but every stub then takes about 210 ms to start instead of 5 ms, and it needs ADR 0035; not shipped. Any NT system call is still reachable, so a Windows kernel bug is an escape. The engine process itself still has the user's rights. The README keeps "Not a security sandbox on Windows".
 
 Nodes: `platform-stub-lockdown-token`, `platform-stub-network-block`, `platform-sentry-confinement`, `platform-hypervisor-backend` (parent `platform-windows-security-boundary`). Branch `security-boundary`.
 
@@ -53,13 +53,15 @@ Under lockdown with mitigations and the job, the whole platform suite passes in 
 
 - Stub start, `TestStubStart`, new address space: 3.0–4.8 ms under lockdown, 3.1–4.7 ms with `off`, in the same runs. No difference.
 - System calls go through shared memory and the debugger, not through the token, so there is no per-call cost.
-- Apps (windows-profile appspeed, run 46872227980; `native` = lockdown, `sbxoff` = native with `WINSTUB_SANDBOX=off`, same runner, median of 3):
-  - Median change over 24 rows: -1%.
-  - Largest changes in either direction: pgbench -i +10% (2.44 s against 2.21 s); sqlite and sha256 -12% (0.57 s against 0.65 s); TPC-B tps 534 against 491 (lockdown faster).
-  - All are run-to-run noise at this size. postgres time-to-ready is 6.94 s against 6.93 s; java -version 0.32 s, both.
-  - stage2-check: 0 FAIL.
-- The run's failure is the v030 comparison leg: the v0.3.0 runsc gives "Could not find or load main class", the same as on other branches (being fixed on cleanup-platform). Every failing line comes before the first leg of this build.
-- Gates on the lockdown default: windows-platform 46872021117, windows-sentry-guests 46872074447 (log: `winstub: sandbox lockdown mitigations=1 job=1`, `job assigned`), windows-runsc 46872120824, podman-windows 46872181484 (native, rewrite, rewrite-fxsave): all success.
+- Apps, windows-profile appspeed. `native` and `native2` = lockdown; `sbxoff` and `sbxoff2` = the old start (`WINSTUB_SANDBOX=off`: user token, no mitigations, no job); same runner; median of 3 each (run 46908863913).
+  - Median change over 24 rows: -2% (lockdown faster).
+  - Every row is within the run-to-run spread, except postgres "first starts after the pull": lockdown 10.37 s and 9.89 s, old start 5.93 s and 9.21 s.
+  - Its samples are bimodal in both arms: lockdown 10.4, 10.8, 5.1, 12.0, 9.9, 6.1; old start 6.4, 5.3, 5.9, 9.2, 10.5, 5.3.
+  - In run 46872227980 (token only) the same row was 6.94 s against 6.93 s. The steady rows (postgres last in the set: 4.86/4.71 against 5.20/5.20; initdb + start; pgbench) show no cost.
+  - Stub start (TestStubStart) is the same in both. Run 46932533931 alternates the two, three times each, on one runner. First start after the pull: median 7.94 s under lockdown, 8.53 s with the old start (9 samples each, 5.2-12.8 s on both sides). pg_start and pgbench -i show no cost either. So the row is noise, not lockdown cost. That run's stage2-check is red only because its columns are not named native/rewrite: every row is "missing".
+  - stage2-check: 3 FAIL in 46908863913, all on that first-start row and in every mode, rewrite and rewrite-fxsave included: native 4.49x, rewrite 3.01x, rewrite-fxsave 3.06x, threshold 3x. That run's Linux reference ran on a faster CPU (EPYC 9V45; Windows CPU-loop ratio 1.46-1.74x, against 0.93x in the earlier run). The old start's sbxoff2 (9.21 s, 3.99x) would fail the same row. 0 FAIL in 46872227980.
+  - Run 46872227980's red status is the v0.3.0 comparison leg ("Could not find or load main class"), since fixed on windows.
+- Gates on the lockdown default: windows-platform 46872021117, windows-sentry-guests 46872074447 (log: `winstub: sandbox lockdown mitigations=1 job=1`, `job assigned`), windows-runsc 46872120824, podman-windows 46872181484 (native, rewrite, rewrite-fxsave): all success; again on d1599492c (46908662365, 46908724643, 46908764543, 46908825749); windows-platform on the rebased head (46932537748): success.
 
 ## What remains open, and the options
 
