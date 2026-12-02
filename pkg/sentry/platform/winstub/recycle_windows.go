@@ -154,7 +154,7 @@ func (as *addressSpace) reset() string {
 	as.fsUD2, as.fsSplit, as.fsWhy, as.fsHits = n.fsUD2, n.fsSplit, n.fsWhy, n.fsHits
 	as.tails, as.tailExact, as.heads, as.edges, as.textData = n.tails, n.tailExact, n.heads, n.edges, n.textData
 	as.hist, as.histOK, as.bases, as.histNew = [32]byte{}, true, [2]uint64{}, false
-	as.absAt, as.relAt, as.shared, as.inPlace = nil, nil, nil, false
+	as.absAt, as.relAt, as.shared, as.jr = nil, nil, nil, nil
 	as.holesDone.Store(false)
 	// Nothing of the guest may remain: every committed page of the guest range is
 	// in a view of the stub's own or in a hole Windows keeps for itself

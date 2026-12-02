@@ -80,6 +80,14 @@ func newHarness(t *testing.T) *harness {
 		t.Skipf("platform unavailable: %v", err)
 	}
 	t.Cleanup(p.Close)
+	// Every delta of the text cache is checked against a full comparison (ADR 0034).
+	deltaCheck = true
+	bad := deltaBad.Load()
+	t.Cleanup(func() {
+		if n := deltaBad.Load() - bad; n != 0 {
+			t.Errorf("%d text cache deltas differ from the full comparison (WINSTUB_DEBUG=1 shows them)", n)
+		}
+	})
 	mf, err := pgalloc.NewMemoryFile(nil, pgalloc.MemoryFileOpts{
 		DelayedEviction:         pgalloc.DelayedEvictionManual,
 		DisableMemoryAccounting: true,

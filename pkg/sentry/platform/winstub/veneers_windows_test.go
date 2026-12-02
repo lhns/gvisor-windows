@@ -34,7 +34,7 @@ func TestSharedVeneerReclaim(t *testing.T) {
 	textCacheOn = false // (cached states hold their veneers too)
 	defer func() { textCacheOn = true }()
 	code, _, withPost, _ := relocPiece(41)
-	fr := h.pages(code, relocMinLen/pageSz)
+	fr := h.pages(code, bigText/pageSz)
 	const x1, x2, x3, x4, x5 = 0x1000_0000, 0x1100_0000, 0x1200_0000, 0x1300_0000, 0x1400_0000
 	veneer := func(mm *testMM) (va, vlen uint64) {
 		t.Helper()
@@ -75,7 +75,7 @@ func TestSharedVeneerReclaim(t *testing.T) {
 	if !ok {
 		t.Fatalf("cannot read the veneer")
 	}
-	a.as.Unmap(hostarch.Addr(x1), relocMinLen)
+	a.as.Unmap(hostarch.Addr(x1), bigText)
 
 	// Other sites take the rest of the area, not a's veneer; with none left, a site
 	// gets none.

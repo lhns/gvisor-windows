@@ -3838,21 +3838,23 @@
   title: Cheaper re-placing of patched code
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
+  state: done
+  outcome: mixed
   evidence:
+  - docs/results/3i-text-relocation.md
+  - docs/adr/0034-text-cache-keeps-what-one-patch-changed.md
   - docs/results/3g-patch-cache.md
-  verdict_quote: ''
-  headline: ''
+  verdict_quote: a steady postgres start spends 1.0 to 1.15 s on patching instead of 1.83 s (0.66 to 0.70 s with a 512 MB bound, at about 500 MB more working set)
+  headline: 1.2 ms instead of 3.37 ms
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
-  plain: In the rewrite modes, re-placing a patched program text at a new address costs as much as patching it fresh (about 2.3 ms against 0.13 to 0.18 ms natively); making that step cheap is the largest patch cost left in a postgres start.
-  notes: 'About 510 texts per start at 2.28 ms, roughly 1.2 s of a 5.4 s steady start in rewrite-fxsave (results 3g). First: profile what the rewrite path does per text that native does not, confirm the summed time shows in wall time, and split the postgres start right after a pull native against rewrite. A contained fix is built; a new mechanism comes with an ADR draft first. Test: a re-placed text is byte-identical to a fresh patch at the new base, over real binaries. Re-apply the cache accounting fix (6e21efb8c) here.'
+  plain: The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
+  notes: 'Branch text-reloc, ADR 0034 (accepted 2026-12-02). A journal records what a patch writes; a hit applies that delta, relocated if the bases differ; kept from the first patch, all sizes relocated. Cause: a relocation rebuilt and cloned the whole patch state (about 49,000 map entries in rewrite-fxsave). The default 128 MB bound still empties about 4 times per start; 512 MB trades about 0.4 s against about 400 MB; the owner keeps 128 MB. Open: a relocation that writes moved keys straight into the address space (about half of the remaining 1.2 ms). The after-pull postgres row is host flushes (fsync-flush), not patching.'
 - id: platform-engine-start-patch-cache
   title: Engine start patch state on disk
   track: platform
