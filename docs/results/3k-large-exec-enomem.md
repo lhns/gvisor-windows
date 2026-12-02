@@ -38,9 +38,9 @@ Node: `platform-large-exec-enomem`. Branch `engine-exec-enomem`.
 | check | switch on | switch off |
 |---|---|---|
 | windows-platform (incl. new `TestLowGuestRange`) | [46867812183](https://github.com/lhns/gvisor-windows/actions/runs/46867812183) green | [46869420620](https://github.com/lhns/gvisor-windows/actions/runs/46869420620) green (test skipped) |
-| windows-sentry-guests: all guests, `lowbase_asm` and `lowbase1ff_asm` required | [46871333803](https://github.com/lhns/gvisor-windows/actions/runs/46871333803) guests green | see the node |
+| windows-sentry-guests: all guests, `lowbase_asm` and `lowbase1ff_asm` required | [46871333803](https://github.com/lhns/gvisor-windows/actions/runs/46871333803) guests green | [46873491637](https://github.com/lhns/gvisor-windows/actions/runs/46873491637) green (the two known) |
 | windows-runsc | [46867881552](https://github.com/lhns/gvisor-windows/actions/runs/46867881552) green | [46871365780](https://github.com/lhns/gvisor-windows/actions/runs/46871365780) green |
-| podman-windows, 3 modes | [46871307726](https://github.com/lhns/gvisor-windows/actions/runs/46871307726) green (`WINSTUB_RESERVE_CREATE=1` printed) | see the node |
+| podman-windows, 3 modes | [46871307726](https://github.com/lhns/gvisor-windows/actions/runs/46871307726) green (`WINSTUB_RESERVE_CREATE=1` printed) | [46873433476](https://github.com/lhns/gvisor-windows/actions/runs/46873433476) green |
 
 The real programs, switch on (run 46871333803, step "Non-PIE programs"):
 
@@ -50,7 +50,7 @@ The real programs, switch on (run 46871333803, step "Non-PIE programs"):
 | opencode 1.19.6 `--version` | `1.19.6` | SIGSEGV | SIGSEGV |
 | python-build-standalone 3.14 (json, sqlite3, ssl) | ok | ok | ok |
 
-- %fs veneers in rewrite-fxsave: claude 1.5 MB, opencode 1.7 MB and python 1.6 MB of the 30 MB big area, 0 bytes of the low area (384 KiB after the shrink). The low area is used only once the big area is full.
+- %fs veneers in rewrite-fxsave: claude 1.5 MB, opencode 1.7 MB and python 1.6 MB of the 30 MB big area, 0 bytes of the low area (384 KiB after the shrink). The podman acceptance in rewrite-fxsave peaks between 1 and 2 MiB of the big area and never reaches the low area, with the switch on ([46875190358](https://github.com/lhns/gvisor-windows/actions/runs/46875190358)) and off (46873433476). The low area is used only once the big area is full.
 - opencode in the rewrite modes: `call *%fs:0xffffffffffffca18` at 0x1ce952b ran unrewritten (tripwire) and faulted. The binary has 158 `call/jmp *%fs:disp32` instructions; `rewritableFS` refuses call and jmp, and these sites reach neither a veneer nor the debugger. This affects all %fs-indirect branches in rewrite mode, at any load address.
 
 ## Open
