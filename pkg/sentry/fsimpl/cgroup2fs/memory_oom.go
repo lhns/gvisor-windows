@@ -25,7 +25,7 @@ import (
 )
 
 // This file implements the enforcement of memory.max: the filesystem is the
-// pgalloc.MemCgCharger of the kernel's memory file (see ADR 0036).
+// pgalloc.MemCgCharger of the kernel's memory file (see ADR 0038).
 
 const (
 	// oomWaitMax bounds how long an OOM round waits for its victims to exit.

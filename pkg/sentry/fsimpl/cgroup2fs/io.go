@@ -32,7 +32,7 @@ import (
 )
 
 // The io controller stores io.weight, io.bfq.weight and io.max and enforces
-// nothing: the sandbox has no block devices to limit (ADR 0036). It exists so
+// nothing: the sandbox has no block devices to limit (ADR 0038). It exists so
 // that runtimes that write these files for --blkio-weight (crun) start.
 
 const (
