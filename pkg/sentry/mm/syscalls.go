@@ -520,6 +520,7 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 			MLockMode:       vma.mlockMode,
 			Name:            vma.name,
 			NameMut:         vma.nameMut,
+			TextData:        vma.textData, // gvisor-windows (ADR 0029)
 		}, droppedIDs)
 		if err == nil {
 			if dontfork || dontdump {
