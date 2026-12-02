@@ -75,6 +75,26 @@ ADR 0034 (accepted by the owner, 2026-12-02): an entry of the patched-text cache
   - `TestTextRelocateBinaries` maps the executable segments of python3, busybox, the loader, libc and libm (CI fetches them from Ubuntu) as an executable and its libraries. It then unmaps and maps the last one again. After every step, the relocated state and all text must equal a fresh patch at the new places, and a hit must write no more stub area than the fresh patch added.
   - On the old code that last check fails: [46720912245](https://github.com/lhns/gvisor-windows/actions/runs/46720912245), "step 2 (piece 2): the hit wrote 15808 bytes of the stub area, the fresh patch added 2896 (of 15808)". The states were equal up to that step (step 3 stopped on a test artifact, since fixed).
 
+## Review fixes (after the measurements below)
+
+An independent review found no wrong patch, but these, fixed on `4f58e774e`:
+
+- **Failure order.** A hit merged the maps, lists and cursors before it wrote the stub area and mapped the text (so did the old `applySnap`). If one of those failed, the state described slots and veneers that were never written, and a later patch could reuse them. Now the area and text go first and the state is merged after. A failure in between ends the address space. `TestTextHitFault` injects a failure at each step.
+- **Refused hits.** A refused hit is patched again and stored next to the entry it refused. The lookup used to take the first entry with equal bytes, so the new entry never served, and every repeat added one. The lookup now prefers an entry made at the bases it wants, keeps at most 4 with the same bytes under one key, and bumps only the candidates of equal length.
+- **Accounting.** Each entry counts the sections it holds. Before, a section shared once counted nowhere after its first entry went. `TestTextCacheBytes` now also checks a lower bound and the count after resets.
+- **Veneer holds.** A refused relocation gives up the shared veneers it took.
+- **Whole-list scans per hit.**
+  - The relocation scans the address space's relAt only for a piece that is already mapped (reseam), not on every hit.
+  - Removals and deleted keys use sets.
+  - The shared-veneer list is read only when the patch wrote into the shared veneer area.
+- **ADR 0034.** A fixHead delta is taken at the same bases and refused only at other bases, which is what the code does. The ADR now says so, and also states how failures are handled.
+- **Tests.**
+  - Every hit is checked too: the state before plus the applied delta must give the state after.
+  - The check now covers text views, all %fs veneer fields and all shared-veneer fields (slot, post, window).
+  - `TestTextRelocateBinaries` compares a space that takes every piece unmoved with the one that patched, after every step. Its stub-area slack is 256 bytes instead of a page.
+  - `TestTextFixHeadDelta` runs a real fixHead delta.
+  - The check's area still stops at `gcommit`. Only tests set `gcur` past it.
+
 ## After
 
 Run [46743777921](https://github.com/lhns/gvisor-windows/actions/runs/46743777921), head `464296ec4`. It ran on another runner than the before run. So the cost per patch and the summed text time are compared across runs; wall time only within one dispatch, between the 512 MB arm and the default arm.
@@ -135,6 +155,11 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
   - `windows-sentry-guests` [46773966384](https://github.com/lhns/gvisor-windows/actions/runs/46773966384);
   - `windows-runsc` [46773978477](https://github.com/lhns/gvisor-windows/actions/runs/46773978477);
   - `podman-windows` (native, rewrite, rewrite-fxsave) [46773999080](https://github.com/lhns/gvisor-windows/actions/runs/46773999080).
+- **After the review fixes (`4f58e774e`).** All green:
+  - `windows-platform` [46851067953](https://github.com/lhns/gvisor-windows/actions/runs/46851067953);
+  - `windows-sentry-guests` [46851109521](https://github.com/lhns/gvisor-windows/actions/runs/46851109521);
+  - `windows-runsc` [46851138630](https://github.com/lhns/gvisor-windows/actions/runs/46851138630);
+  - `podman-windows` (native, rewrite, rewrite-fxsave) [46851190145](https://github.com/lhns/gvisor-windows/actions/runs/46851190145).
 - **appspeed, run 46743777921 (head `464296ec4`).** `stage2-check.py` gives 4 FAIL, all postgres rows, native among them. The Windows runner was slow: its CPU loop was 1.61x (native), 1.90x (rewrite) and 1.86x (rewrite-fxsave) Linux runsc's, against 0.55x to 1.07x in the earlier runs.
 
   | postgres time-to-ready, x Linux runsc (raw / CPU-corrected) | native | rewrite | rewrite-fxsave |
