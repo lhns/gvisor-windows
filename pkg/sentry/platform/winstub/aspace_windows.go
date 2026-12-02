@@ -599,14 +599,14 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		k := as.textKeyFor(lo, hi)
 		rel := relData(lo, hi, data)
 		k.data = dataKey(rel)
-		e := as.textLookup(k, content, as.basesWith(k, lo))
+		want := as.basesWith(k, lo)
+		e := as.textLookup(k, content, want)
 		refused := ""
 		if e != nil {
 			defer as.p.texts.done(e)
 			as.p.texts.mu.Lock()
 			snap, bases := e.after, e.bases
 			as.p.texts.mu.Unlock()
-			want := as.basesWith(k, lo)
 			n, why, moved := snap, "", bases != want
 			if moved {
 				// Made at other places: move it there (textreloc_windows.go).
