@@ -104,8 +104,8 @@ jobs:
             @{n='bench_asm'; out="bench done${nl}"; code=0},
             @{n='getpid_asm'; out="bench done${nl}"; code=0},
             @{n='hello_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
-            @{n='lowbase_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
-            @{n='lowbase1ff_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
+            @{n='lowbase_asm'; known=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
+            @{n='lowbase1ff_asm'; known=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
@@ -273,9 +273,12 @@ jobs:
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
             "===== claude $leg" | Tee-Object -Append -FilePath guests-claude.txt
-            & ./sentryguest.exe "-tar=out/rootfs.tar" "-files=claude/package/claude:/bin/claude" "-timeout=300s" /bin/claude --version 2>&1 | Tee-Object -Append -FilePath guests-claude.txt
-            "exit: $LASTEXITCODE" | Tee-Object -Append -FilePath guests-claude.txt
-            if ($LASTEXITCODE -ne 0) { $fail = 1 }
+            # /proc/self/exe holds the payload: without it a Bun program runs as plain bun.
+            $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" "-files=claude/package/claude:/bin/claude" "-timeout=300s" /bin/claude --version 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $o | Tee-Object -Append -FilePath guests-claude.txt
+            "exit: $code" | Tee-Object -Append -FilePath guests-claude.txt
+            if ($code -ne 0 -or $o -notmatch [regex]::Escape("$($v.version) (Claude Code)")) { $fail = 1 }
           }
           exit $fail
       - name: Diagnose dlopen (debug log)

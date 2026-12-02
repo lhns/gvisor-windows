@@ -3935,14 +3935,16 @@
   plain: 'Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker''s own is, and the end of input arrives.'
   notes: 'Cause: --pipe-forward listened with MessageMode false; go-winio clients get CloseWrite only on a message pipe, so the Docker client''s CloseWrite did nothing. The launcher''s docker run worked because it goes through podman over the unix socket. Red: runsc pipehalfclose 46854108130, podman-windows step 8 46854128333 (both commands 120 s timeout). Green: windows-runsc 46861244595, podman-windows 46857269430 and 46861273958 (3 modes), results 3j.'
 - id: platform-large-exec-enomem
-  title: Large programs fail with out of memory
+  title: Programs based at 0x200000 fail with out of memory
   track: platform
   kind: defect
   state: in-progress
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
-  verdict_quote: ''
+  - docs/results/3k-large-exec-enomem.md
+  - docs/adr/0035-stub-process-created-with-the-guest-range-reserved.md
+  verdict_quote: 'the cause is the load address, not the size.'
   headline: ''
   depends_on: []
   replaced_by: []
@@ -3951,8 +3953,8 @@
   end: ''
   folded: []
   overview: false
-  plain: Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode.
-  notes: Branch engine-exec-enomem, results 3k. Diagnosis first.
+  plain: Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
+  notes: 'Branch engine-exec-enomem, results 3k. Fix proposed in ADR 0035 (create the stub with NtCreateUserProcess and the guest range reserved, an undocumented API); waits for the owner. Guests lowbase_asm and lowbase1ff_asm are known failures until then.'
 - id: platform-fsrealwindows-flaky
   title: Real-DLL patch test fails sometimes
   track: platform
