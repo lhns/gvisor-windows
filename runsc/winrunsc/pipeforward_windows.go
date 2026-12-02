@@ -55,7 +55,11 @@ func (f *pipeForward) start() error {
 		return fmt.Errorf("reading the current user: %w", err)
 	}
 	path := `\\.\pipe\` + f.name
-	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: sd, MessageMode: false, InputBufferSize: 64 << 10, OutputBufferSize: 64 << 10})
+	// A message pipe, as dockerd's: go-winio gives a client CloseWrite (a
+	// zero-byte message) only on one, and the relay passes that half-close on
+	// to the guest. The Docker client sends a piped stdin's EOF that way
+	// (`echo hi | docker compose run ...` hung on a byte pipe, results 3j).
+	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: sd, MessageMode: true, InputBufferSize: 64 << 10, OutputBufferSize: 64 << 10})
 	if err != nil {
 		return fmt.Errorf("creating %s: %w", path, err)
 	}
