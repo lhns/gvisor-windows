@@ -10,16 +10,19 @@ on:
       prebuilt: {type: boolean, default: false}
       only: {type: string, default: ''}
       legs: {type: string, default: ''}
+      count: {type: string, default: '1'}
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the test names to run (default all)', default: ''}
       legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave (default all)', default: ''}
+      count: {description: 'runs of each test in a row (-test.count, for flakiness)', default: '1'}
 concurrency:
   group: windows-platform-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
   cancel-in-progress: true
 env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
+  COUNT: ${{ inputs.count || '1' }}
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -62,7 +65,7 @@ jobs:
             "##### leg $leg" | Tee-Object -Append -FilePath $log
             foreach ($t in $sel) {
               "===== $t" | Tee-Object -Append -FilePath $log
-              $a = @(("-test.run=^" + $t + [char]36), "-test.v=true", "-test.timeout=3m"); & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Append -FilePath $log -OutVariable o
+              $a = @(("-test.run=^" + $t + [char]36), "-test.v=true", "-test.count=$env:COUNT", "-test.timeout=$(3 * [int]$env:COUNT)m"); & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Append -FilePath $log -OutVariable o
               $rc = $LASTEXITCODE
               # A name that matches no test runs nothing and exits 0.
               if ($rc -eq 0 -and ($o -match 'no tests to run')) { "no test $t" | Tee-Object -Append -FilePath $log; $rc = 1 }
