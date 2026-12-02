@@ -1,6 +1,6 @@
 # 3k: native harness binaries fail with ENOMEM
 
-Verdict: the cause is the load address, not the size. Claude Code, opencode and the Python that uv downloads are non-PIE executables based at 0x200000 (lld's default; Python is BOLT-ed, at 0x1ff000). The engine's guest range starts at 0x400000, so the loader's fixed mapping of their first segment fails with ENOMEM and execve returns it. The range below 0x400000 is not free: Windows puts every stub's PEB and main TEB in a 2 MiB reservation at 0x200000, and that reservation cannot be released. A spike shows a way out, `NtCreateUserProcess` with the guest range reserved, which puts the PEB and TEB at 0x7000_0000_0000. That is an undocumented API, so it is ADR 0035 (proposed), not built. `claude --version` still fails.
+Verdict: the cause is the load address, not the size. Claude Code, opencode and the Python that uv downloads are non-PIE executables based at 0x200000 (lld's default; Python is BOLT-ed, at 0x1ff000). The engine's guest range starts at 0x400000, so the loader's fixed mapping of their first segment fails with ENOMEM. The range below is not free: Windows puts every stub's PEB and main TEB in a 2 MiB reservation at 0x200000 that cannot be released. With `WINSTUB_RESERVE_CREATE=1` (ADR 0035, off by default) the stub is created by `NtCreateUserProcess` with the guest range reserved, the PEB and TEB land at 0x7000_0000_0000, and the guest range starts at 0x1F0000: `claude --version` prints `2.1.334 (Claude Code)` and uv's Python runs in all three modes, opencode runs natively. opencode still crashes in the rewrite modes, on `call *%fs:` instructions, a separate gap.
 
 Node: `platform-large-exec-enomem`. Branch `engine-exec-enomem`.
 
@@ -31,8 +31,30 @@ Node: `platform-large-exec-enomem`. Branch `engine-exec-enomem`.
   - [0x200000,0x7FFE0000) and [0x80000000,0x7000_0000_0000) reserved: the PEB and TEB land in [0x7000_0000_0000, +2 MiB) in all five starts. Both reservations release while the process is suspended, and the stub runs to its entry.
   - A reservation that covers KUSER_SHARED_DATA fails (0xC0000018).
 
+## The switch (ADR 0035)
+
+`WINSTUB_RESERVE_CREATE=1` (CI: legs and podman modes with a `-reserve` suffix). `createStub()` in `create_windows.go` is the single place stubs are created (the same seam as branch security-boundary). `stubasm.LowGuest` sets `GuestMin` to 0x1F0000 and shrinks the low %fs veneer area from 448 to 384 KiB; the tripwire's `cmp $0x400000,%r10` in the stub image is rewritten to the new bound. Off, the layout and `CreateProcess` are as before.
+
+| check | switch on | switch off |
+|---|---|---|
+| windows-platform (incl. new `TestLowGuestRange`) | [46867812183](https://github.com/lhns/gvisor-windows/actions/runs/46867812183) green | [46869420620](https://github.com/lhns/gvisor-windows/actions/runs/46869420620) green (test skipped) |
+| windows-sentry-guests: all guests, `lowbase_asm` and `lowbase1ff_asm` required | [46871333803](https://github.com/lhns/gvisor-windows/actions/runs/46871333803) guests green | see the node |
+| windows-runsc | [46867881552](https://github.com/lhns/gvisor-windows/actions/runs/46867881552) green | [46871365780](https://github.com/lhns/gvisor-windows/actions/runs/46871365780) green |
+| podman-windows, 3 modes | [46871307726](https://github.com/lhns/gvisor-windows/actions/runs/46871307726) green (`WINSTUB_RESERVE_CREATE=1` printed) | see the node |
+
+The real programs, switch on (run 46871333803, step "Non-PIE programs"):
+
+| program | native | rewrite | rewrite-fxsave |
+|---|---|---|---|
+| claude 2.1.334 `--version` | `2.1.334 (Claude Code)` | same | same |
+| opencode 1.19.6 `--version` | `1.19.6` | SIGSEGV | SIGSEGV |
+| python-build-standalone 3.14 (json, sqlite3, ssl) | ok | ok | ok |
+
+- %fs veneers in rewrite-fxsave: claude 1.5 MB, opencode 1.7 MB and python 1.6 MB of the 30 MB big area, 0 bytes of the low area (384 KiB after the shrink). The low area is used only once the big area is full.
+- opencode in the rewrite modes: `call *%fs:0xffffffffffffca18` at 0x1ce952b ran unrewritten (tripwire) and faulted. The binary has 158 `call/jmp *%fs:disp32` instructions; `rewritableFS` refuses call and jmp, and these sites reach neither a veneer nor the debugger. This affects all %fs-indirect branches in rewrite mode, at any load address.
+
 ## Open
 
-- Owner decision on ADR 0035: build it, or accept that lld-linked non-PIE programs do not run.
-- Once they load: Claude Code has 135 MB of text, against the text cache bounds, `prefaultMax` and the trap table's 8192 sites. Untested.
-- `lowbase_asm` and `lowbase1ff_asm` are marked known failures, so the gate stays green until the fix lands.
+- The owner's dev VM check (Defender, Windows 10.0.26300) and the choice of default.
+- `call/jmp *%fs:` in rewrite mode (opencode).
+- `lowbase_asm` and `lowbase1ff_asm` are required on `-reserve` legs, known failures otherwise.
