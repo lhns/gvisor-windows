@@ -36,7 +36,8 @@ func testLchown() error {
 		`ln -s ../lib/node_modules/x/cli.js deep; chown -h 1000:1000 deep; echo "deep=$(stat -c %u:%g deep)"; ` +
 		`mkdir -p /tmp/src/bin; ln -s ../lib/node_modules/h/cli.js /tmp/src/bin/harness; chown -h 1000:1000 /tmp/src/bin/harness /tmp/src/bin; ` +
 		`tar -cf /tmp/layer.tar -C /tmp/src . && mkdir x && tar -xpf /tmp/layer.tar -C /w/x && echo untar-ok; ` +
-		`echo "tar=$(stat -c %u:%g x/bin/harness) $(readlink x/bin/harness)"; exit 0`
+		`echo "tar=$(stat -c %u:%g x/bin/harness) $(readlink x/bin/harness)"; ` +
+		`echo "src=$(stat -c %u:%g /tmp/src/bin/harness)"; tar -tvf /tmp/layer.tar; mkdir /tmp/y && tar -xpf /tmp/layer.tar -C /tmp/y; echo "tmpfs=$(stat -c %u:%g /tmp/y/bin/harness)"; exit 0`
 	r, err := runsc("lchown", []string{"/bin/sh", "-c", script}, nil)
 	if err != nil {
 		return err
