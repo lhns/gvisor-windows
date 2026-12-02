@@ -142,4 +142,13 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
   | first starts after the pull | 3.04x / 1.88x FAIL | 4.72x / 2.49x FAIL | 3.00x / 1.61x |
   | steady | 2.51x / 1.56x | 3.11x / 1.64x FAIL | 3.13x / 1.68x FAIL |
 
-PENDING
+- **appspeed, run [46769194285](https://github.com/lhns/gvisor-windows/actions/runs/46769194285) (head `e53012a75`, the code of `ea4f58c65`).** `stage2-check.py`: 0 FAIL. The CPU loop was 0.98x, 1.13x and 1.24x Linux runsc's. Against the before run [46674219701](https://github.com/lhns/gvisor-windows/actions/runs/46674219701) (3g head; CPU loop 0.85x, 1.05x, 1.07x):
+
+  | postgres time-to-ready, x Linux runsc (raw / CPU-corrected) | native | rewrite | rewrite-fxsave |
+  |---|---|---|---|
+  | after the pull, before | 2.08x / 2.45x | 2.51x / 2.39x | 2.78x / 2.60x |
+  | after the pull, after | 1.94x / 1.97x | 2.37x / 2.10x | 2.19x / 1.77x |
+  | steady, before | 2.11x / 2.48x | 2.49x / 2.37x | 2.47x / 2.30x |
+  | steady, after | 2.05x / 2.08x | 2.37x / 2.10x | 2.46x / 1.98x |
+
+  The runners differ, and native moved by as much as the rewrite modes, so these rows show no gain of this node's own. They show that it stays within the limits.
