@@ -30,7 +30,8 @@ func testLchown() error {
 	_ = os.RemoveAll(dir)
 	must(os.MkdirAll(dir, 0o755))
 	extraMounts = []map[string]any{{"destination": "/w", "type": "bind", "source": dir, "options": []string{"rbind", "rw", "case-sensitive", "cache=watched"}}}
-	defer func() { extraMounts = nil }()
+	extraCaps = []string{"CAP_CHOWN", "CAP_FOWNER", "CAP_DAC_OVERRIDE"}
+	defer func() { extraMounts, extraCaps = nil, nil }()
 	script := `cd /w; ln -s missing dl; chown -h 1000:1000 dl && echo chown-ok; echo "dl=$(stat -c %u:%g dl)"; ` +
 		`ln -s ../lib/node_modules/x/cli.js deep; chown -h 1000:1000 deep; echo "deep=$(stat -c %u:%g deep)"; ` +
 		`mkdir -p /tmp/src/bin; ln -s ../lib/node_modules/h/cli.js /tmp/src/bin/harness; chown -h 1000:1000 /tmp/src/bin/harness /tmp/src/bin; ` +
