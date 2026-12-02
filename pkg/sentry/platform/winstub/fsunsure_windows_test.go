@@ -65,7 +65,7 @@ func ehELF(mod func(b []byte)) []byte {
 	copy(b[0x400:], []byte{16, 0, 0, 0, 0, 0, 0, 0, 1, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1b, 0, 0, 0})
 	copy(b[0x414:], []byte{16, 0, 0, 0, 0x18, 0, 0, 0})
 	le.PutUint32(b[0x41c:], rel32(0x200-0x41c)) // pc_begin, relative to itself
-	le.PutUint32(b[0x420:], 0xC0)                // pc_range
+	le.PutUint32(b[0x420:], 0xC0)               // pc_range
 	// .eh_frame_hdr: version 1, pcrel sdata4 .eh_frame pointer, udata4 count,
 	// datarel sdata4 table.
 	copy(b[0x500:], []byte{1, 0x1b, 3, 0x3b})
@@ -135,40 +135,39 @@ func TestFSUnsure(t *testing.T) {
 	}
 }
 
-// TestFSUnsureSites: in rewrite mode, an %fs instruction in the code that no FDE
-// covers stays as it is (a table's bytes that look like one are not changed), the
-// syscalls there are patched and run, and a real %fs instruction there runs
-// through the debugger when it faults. The code before it is patched as usual. In
-// native mode the %fs instructions are not patched at all.
+// TestFSUnsureSites: in the code that no FDE covers, in every mode, the bytes
+// that decode as a syscall or (in rewrite mode) an %fs instruction stay as they
+// are (a table), and so does a real %fs instruction, which runs unpatched in
+// native mode and through the debugger when it faults in rewrite mode. The code
+// before it is patched as usual.
 func TestFSUnsureSites(t *testing.T) {
 	h := newHarness(t)
-	if !h.p.fsRewrite {
-		t.Skip("rewrite mode only")
-	}
 	mm := h.newMM()
 	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax
-	// The covered code: an %fs load into rdi, a syscall, a jump to the unsure part.
-	page := make([]byte, pageSz)
-	for i := range page {
-		page[i] = 0xcc
-	}
+	page := bytes.Repeat([]byte{0xcc}, pageSz)
+	// The covered code: an %fs load into rdi, a syscall, a jump to the unsure part;
+	// at 0x80 a syscall and a fault, where the unsure part jumps back.
 	o := copy(page, fsLoad)
 	o += copy(page[o:], []byte{0x48, 0x89, 0xc7})              // mov rdi,rax
 	o += copy(page[o:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05}) // syscall 39
-	page[o] = 0xe9                                             // jmp 0x100
-	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x100-(o+5)))
-	copy(page[0x100:], bytes.Repeat([]byte{0x64, 0x8b, 0x00, 0x90}, 8)) // a table: %fs-looking bytes
-	copy(page[0x120:], fsLoad)
-	copy(page[0x130:], []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0, 0x64, 0x8b, 0x00, 0x64, 0x48, 0x8b, 0x00})
-	table := append([]byte(nil), page[0x100:0x140]...)
-	// The code after the table: a syscall, a real %fs load, a fault.
-	o = 0x140
-	o += copy(page[o:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05}) // syscall 500
-	o += copy(page[o:], fsLoad)
-	o += copy(page[o:], []byte{0x48, 0x89, 0xc6})                               // mov rsi,rax
+	page[o] = 0xe9
+	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x140-(o+5)))
+	o = 0x80
+	o += copy(page[o:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})                // syscall 500
 	o += copy(page[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
-	realFS := append([]byte(nil), page[0x147:0x150]...)
+	// The table: bytes that decode as %fs instructions and as a syscall.
+	o = 0x100
+	o += copy(page[o:], bytes.Repeat([]byte{0x64, 0x8b, 0x00, 0x90}, 4))
+	o += copy(page[o:], []byte{0xb8, 1, 0, 0, 0, 0x0f, 0x05})
+	o += copy(page[o:], fsLoad)
+	copy(page[o:], []byte{0x64, 0x48, 0x8b, 0x00, 0x64, 0x8b, 0x00})
+	// The real code after it: an %fs load, back to 0x80.
+	o = 0x140
+	o += copy(page[o:], fsLoad)
+	o += copy(page[o:], []byte{0x48, 0x89, 0xc6}) // mov rsi,rax
+	page[o] = 0xe9
+	binary.LittleEndian.PutUint32(page[o+1:], uint32(0x80-(o+5)))
 	orig := append([]byte(nil), page...)
 	fr := h.pages(page, 1)
 	unsure := []hostarch.AddrRange{{Start: textBase + 0x100, End: textBase + 0x200}}
@@ -179,17 +178,14 @@ func TestFSUnsureSites(t *testing.T) {
 	if !ok {
 		t.Fatal("cannot read the text")
 	}
-	if bytes.Equal(b[:len(fsLoad)], orig[:len(fsLoad)]) {
+	if !bytes.Equal(b[0x100:0x200], orig[0x100:0x200]) {
+		t.Errorf("the unsure range changed:\n% x\nwant\n% x", b[0x100:0x200], orig[0x100:0x200])
+	}
+	if bytes.Equal(b[0x80:0x87], orig[0x80:0x87]) {
+		t.Errorf("the syscall in the covered code is not patched: % x", b[0x80:0x87])
+	}
+	if h.p.fsRewrite && bytes.Equal(b[:len(fsLoad)], orig[:len(fsLoad)]) {
 		t.Errorf("the %%fs load in the covered code is not patched: % x", b[:len(fsLoad)])
-	}
-	if !bytes.Equal(b[0x100:0x140], table) {
-		t.Errorf("the table changed:\n% x\nwant\n% x", b[0x100:0x140], table)
-	}
-	if !bytes.Equal(b[0x147:0x150], realFS) {
-		t.Errorf("the %%fs load in the unsure range changed: % x", b[0x147:0x150])
-	}
-	if bytes.Equal(b[0x140:0x147], orig[0x140:0x147]) {
-		t.Errorf("the syscall in the unsure range is not patched: % x", b[0x140:0x147])
 	}
 	c := h.p.NewContext(pkgcontext.Background())
 	defer c.Release()
@@ -203,11 +199,11 @@ func TestFSUnsureSites(t *testing.T) {
 	if got := ac.StateData().Regs.Rdi; got != 0x1111 {
 		t.Fatalf("%%fs:0x28 in the covered code = %#x, want 0x1111", got)
 	}
+	if got := ac.StateData().Regs.Rsi; got != 0x1111 {
+		t.Fatalf("%%fs:0x28 in the unsure range = %#x, want 0x1111", got)
+	}
 	res := h.sw(c, mm, ac)
 	if res.err != platform.ErrContextSignal || res.si.Addr() != 0x800000 {
 		t.Fatalf("got %v (si %+v), want the fault at 0x800000", res.err, res.si)
-	}
-	if got := ac.StateData().Regs.Rsi; got != 0x1111 {
-		t.Fatalf("%%fs:0x28 in the unsure range = %#x, want 0x1111 (run by the debugger)", got)
 	}
 }

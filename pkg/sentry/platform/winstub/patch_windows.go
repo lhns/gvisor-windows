@@ -41,6 +41,7 @@ type siteStats struct {
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
 	fsLeft   int // %fs instructions left as they are, in code no FDE covers (claims.noFS)
+	sysLeft  int // syscall instructions left as they are, likewise
 }
 
 // claims records the byte ranges (offsets in the scanned code) patches have
@@ -48,7 +49,7 @@ type siteStats struct {
 type claims struct {
 	l     []rng
 	fixed []rng // bytes that must stay as they are (checked in full)
-	noFS  []rng // code that may be data: no %fs instruction in it is rewritten, no %fs window overlaps it
+	noFS  []rng // code that may be data (no FDE covers it): no %fs or syscall instruction in it is rewritten and no window overlaps it
 }
 
 // inNoFS reports whether [lo,hi) overlaps the noFS ranges.
@@ -64,6 +65,9 @@ func (c *claims) inNoFS(lo, hi int) bool {
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
 
 func (c *claims) taken(lo, hi int) bool {
+	if c.inNoFS(lo, hi) {
+		return true
+	}
 	for _, f := range c.fixed {
 		if int(f.lo) < hi && lo < int(f.hi) {
 			return true
@@ -229,6 +233,16 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		unsure := site.off < skip+zone
 		if site.fs {
 			as.patchFS(code, base, site, &cl, &st, unsure)
+			continue
+		}
+		// A syscall instruction in code no FDE covers is left as it is, whatever the
+		// mode: it is most likely a table. A real one runs as an NT call and the
+		// tripwire ends the process (the accepted failure).
+		if cl.inNoFS(site.off, site.off+2) {
+			st.sysLeft++
+			if profkeys.On {
+				profkeys.Count("winstub syscall site: left, outside the file's FDEs", 0)
+			}
 			continue
 		}
 		st.syscalls++

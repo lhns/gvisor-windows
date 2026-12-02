@@ -37,18 +37,18 @@ import (
 //
 // A piece also has "unsure" ranges: code that no FDE of the file covers, where a
 // constant table may sit (OpenSSL's, in .text). They are scanned and patched as
-// code, syscalls included, except that an %fs instruction that starts there is
-// left as it is (patchFS): rewriting a table's bytes that happen to decode as one
-// breaks it. If it is a real instruction, it faults (the base is zero) and the
-// debugger runs it (fsFault).
+// code, except that an %fs or syscall instruction that starts there is left as it
+// is (patchFS, patchCode), in every mode: rewriting a table's bytes that happen to
+// decode as one breaks it. A real %fs instruction faults (the base is zero) and
+// the debugger runs it (fsFault); a real syscall there is not supported.
 
 // textInfo is what as.textData keeps of a piece: its data and unsure ranges
 // (offsets in the piece).
 type textInfo struct{ data, unsure []rng }
 
-// fsUnsureOn is false with WINSTUB_FSUNSURE=0: the unsure ranges are ignored (to
-// compare with the way before them).
-var fsUnsureOn = os.Getenv("WINSTUB_FSUNSURE") != "0"
+// fsUnsureOn is false with WINSTUB_FDERULE=0: the unsure ranges are ignored, for
+// %fs and syscall instructions alike (to compare with the way before them).
+var fsUnsureOn = os.Getenv("WINSTUB_FDERULE") != "0"
 
 // longNop is what the decoder sees in place of data, then 0x90 for the rest.
 var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
