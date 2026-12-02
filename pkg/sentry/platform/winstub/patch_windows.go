@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"hash/maphash"
 	"runtime/debug"
+	"sort"
 	"sync"
 	"time"
 	"unsafe"
@@ -52,14 +53,11 @@ type claims struct {
 	noFS  []rng // code that may be data (no FDE covers it): no %fs or syscall instruction in it is rewritten and no window overlaps it
 }
 
-// inNoFS reports whether [lo,hi) overlaps the noFS ranges.
+// inNoFS reports whether [lo,hi) overlaps the noFS ranges (sorted and disjoint;
+// a large library has thousands, one per gap between functions).
 func (c *claims) inNoFS(lo, hi int) bool {
-	for _, f := range c.noFS {
-		if int(f.lo) < hi && lo < int(f.hi) {
-			return true
-		}
-	}
-	return false
+	i := sort.Search(len(c.noFS), func(i int) bool { return int(c.noFS[i].hi) > lo })
+	return i < len(c.noFS) && int(c.noFS[i].lo) < hi
 }
 
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
