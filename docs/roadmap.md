@@ -204,6 +204,7 @@ flowchart TB
 | Large programs fail with out of memory | ⚠ open | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. |
 | Real-DLL patch test fails sometimes | ⚠ open | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
+| Calls through %fs memory run unrewritten | ⚠ open | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -523,7 +524,7 @@ Generated on 2026-12-02.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 7 nodes (7 done)
-- [platform - platform](roadmap/tracks/platform.md): 70 nodes (58 done, 3 in progress, 2 next, 5 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 71 nodes (58 done, 4 in progress, 2 next, 5 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 19 nodes (16 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 30 nodes (27 done, 1 in progress, 1 next, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

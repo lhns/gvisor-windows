@@ -4052,3 +4052,23 @@
   overview: false
   plain: Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
   notes: Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further.
+- id: platform-fs-indirect-branch
+  title: Calls through %fs memory run unrewritten
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/results/3l-fs-indirect-branch.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-fs-base-repair
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
+  notes: Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together.

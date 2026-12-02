@@ -75,6 +75,7 @@ flowchart TB
     platform_large_exec_enomem>"⚠ Large programs fail<br/>with out of memory"]
     platform_fsrealwindows_flaky>"⚠ Real-DLL patch test<br/>fails sometimes"]
     platform_windows_security_boundary["▶ A real security<br/>boundary on Windows"]
+    platform_fs_indirect_branch>"⚠ Calls through %fs<br/>memory run unrewritten"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -152,10 +153,13 @@ flowchart TB
     platform_idle_memory_return ~~~ platform_large_exec_enomem
     platform_cheap_text_relocation ~~~ platform_fsrealwindows_flaky
     platform_engine_start_patch_cache ~~~ platform_windows_security_boundary
-    platform_large_exec_enomem ~~~ platform_64k_mapping_conflicts
-    platform_fsrealwindows_flaky ~~~ platform_hardware_acceleration
-    platform_windows_security_boundary ~~~ platform_binary_translation_fallback
+    platform_large_exec_enomem ~~~ platform_fs_indirect_branch
+    platform_fsrealwindows_flaky ~~~ platform_64k_mapping_conflicts
+    platform_windows_security_boundary ~~~ platform_hardware_acceleration
+    platform_fs_indirect_branch ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
+    platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -189,10 +193,11 @@ flowchart TB
     platform_java_fix_decided --> platform_tripwire_in_releases
     platform_windows_engine_memory --> platform_idle_memory_return
     platform_patch_cache --> platform_engine_start_patch_cache
+    platform_fs_base_repair --> platform_fs_indirect_branch
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 77,78 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 80,81 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -212,7 +217,7 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
     class platform_docker_run_hang_clean_machine,platform_engine_start_patch_cache,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary inprog
@@ -294,6 +299,7 @@ flowchart TB
 | `platform-large-exec-enomem` | Large programs fail with out of memory | defect | windows-ci | in-progress | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 | `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes | defect | windows-ci | next | unrated | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/46631914889 |
 | `platform-windows-security-boundary` | A real security boundary on Windows | feature | windows-ci | in-progress | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten | defect | windows-ci | in-progress | unrated | 2026-12-02 |  | platform-fs-base-repair |  |  |  | docs/results/3l-fs-indirect-branch.md |
 
 ### Details per node
 
@@ -369,6 +375,7 @@ flowchart TB
 | `platform-large-exec-enomem` | Large programs fail with out of memory |  |  | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. | Branch engine-exec-enomem, results 3k. Diagnosis first. |  |  |  |  |
 | `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes |  |  | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. | Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause unknown. |  |  |  |  |
 | `platform-windows-security-boundary` | A real security boundary on Windows |  |  | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. | Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user's rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated. |  |  |  |  |
+| `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten |  |  | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. | Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together. |  |  |  |  |
 
 ### Folded items per node
 
