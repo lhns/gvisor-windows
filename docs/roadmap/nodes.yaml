@@ -3361,7 +3361,7 @@
   plain: 'Five real applications through the Podman engine: on Windows postgres is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync is the cost), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times; javac hangs in native mode and java dies in rewrite mode.'
   notes: 'Measured in run 46265850074 (windows-profile jobs=appspeed, median of 3, v0.3.0 runsc as the before column, which shows no measurable difference to this branch on these workloads). Windows runner AMD EPYC 7763, Linux runner Intel Xeon 6975P-C, so cross-OS ratios are rough. Java: javac killed after 180 s in native and v0.3.0, undefined symbol freastrcmp in libjli.so in both rewrite modes (platform defect, not fixed here).'
 - id: ops-stage2-first-measure
-  title: Stage 2 first speed measurement
+  title: First speed measurement against Linux
   track: ops
   kind: experiment
   state: done
@@ -3378,10 +3378,10 @@
   end: '2026-11-29'
   folded: []
   overview: false
-  plain: 'First Stage 2 numbers against Linux runsc: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.'
+  plain: 'First speed numbers against gVisor on Linux: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.'
   notes: 'Run 46282322727 (windows-profile jobs=appspeed, commit 8724907f6), Windows AMD EPYC 9V45 and Linux Xeon 8370C, both 4 CPUs; CPU-loop ratio beside every factor. The v0.3.0 column did not finish its Java step. Thresholds fixed by the owner on 2026-11-30, see ops-stage2-thresholds.'
 - id: ops-stage2-thresholds
-  title: Stage 2 speed limits fixed
+  title: Speed limits fixed
   track: ops
   kind: owner-decision
   state: done
@@ -3398,7 +3398,7 @@
   end: '2026-11-30'
   folded: []
   overview: false
-  plain: 'The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.'
+  plain: 'The owner fixed the speed limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.'
   notes: 'Java (10.9x to 114x) and rewrite-fxsave postgres start (4.3x) miss their limits. Java needs a new mechanism, so it comes back with numbers and an ADR draft first. Results 3b: with the Windows flush measured next to the container sync (in place, set means), fdatasync is 1.07x to 1.22x and fsync 1.03x to 1.20x of a flush (medians of 10, worst set 2.10x), so the fsync limit is met; one guest sync is one FlushFileBuffers. Postgres start in results 3b: 2.33x to 2.85x of runsc steady (medians of 14), but the first three runs after a pull are 3.3x (rewrite) and 3.67x (rewrite-fxsave). Owner, 2026-12-01: postgres time-to-ready is gated on both the first starts after a pull and the steady start, on the CPU-corrected factor (node ops-stage2-pg-gate-corrected).'
 - id: platform-java-within-10x
   title: Java within ten times Linux
@@ -3539,7 +3539,7 @@
   plain: 'Turn on, in released builds, the check that ends a container when code in writable and executable memory makes a system call directly to Windows, instead of letting it run.'
   notes: 'Commit 2df3c4b7a: on unless WINSTUB_TRIPWIRE=0. Releases build runsc.exe from source, so they get it; podman-portable gets it when its gvisor-windows pin moves past 2df3c4b7a. Cost (run 46502353954, on against off on one runner): up to 11 % either way in no consistent direction, the size of the run-to-run noise.'
 - id: ops-stage2-check
-  title: A Stage 2 check that fails
+  title: A speed check that fails
   track: ops
   kind: tooling
   state: done
@@ -3560,7 +3560,7 @@
   - Steady postgres start row in appspeed (2026-12-01, commit 5ff1ebeca)
   - Idle and ProfFirst options of the pgstart rounds (2026-12-01, commit 9c9490721)
   overview: false
-  plain: 'A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.'
+  plain: A step of the dispatch-only app speed job compares every Windows mode with the speed limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.
   notes: 'The limits sit in one block at the top of tools/windows/bench/stage2-check.py, with a reference to results 2y; a missing value is a fail. The appspeed fsync is now measured as in pgstart: each pg_test_fsync run between two Windows flush sets, ratio against their mean.'
 - id: ops-stage2-pg-gate-corrected
   title: Postgres start judged CPU-corrected
@@ -3583,7 +3583,7 @@
   plain: 'The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor.'
   notes: 'Both figures are printed. The extra rows of the check (fdatasync, the small-program javac, the threads test program) stay.'
 - id: ops-stage2-verdict
-  title: Stage 2 verdict in CI
+  title: Speed verdict in CI
   track: ops
   kind: experiment
   state: done
@@ -3604,7 +3604,7 @@
   end: '2026-12-01'
   folded: []
   overview: true
-  plain: 'In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.'
+  plain: In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
   notes: 'Steady start 2.47x to 2.85x corrected; fsync 1.01x to 1.50x a Windows flush; Java 1.0x to 2.9x raw; pgbench at least 244 % of runsc. The Windows CPU was the faster one (CPU-loop ratio 0.57x to 0.62x), so the correction raised the postgres factors. Unmeasured: the dev VM, run separately by the coordinator.'
 - id: platform-engine-hang-after-idle
   title: Engine stopped answering after idle
@@ -4013,7 +4013,7 @@
   plain: The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
   notes: 'agent-workspace''s own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. Decided 2026-12-02: the owner left the choice to the advisor, who chose short handles on shares by default (podman-portable --share-handles short; parked stays the opt-in), with parked handles kept on the engine store.'
 - id: ops-stage2-final-run
-  title: Final Stage 2 run in CI
+  title: Final speed run in CI
   track: ops
   kind: experiment
   state: next
@@ -4030,10 +4030,10 @@
   end: ''
   folded: []
   overview: false
-  plain: The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
+  plain: The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
   notes: 'Waits for the re-placing merge and the engine-bug merges that change speed. Unblocked 2026-12-02: the release''s gvisor-windows changes are merged (7fa8ff68f, pinned in podman-portable 1a4ebc2).'
 - id: ops-stage1-dev-vm-new-pin
-  title: Stage 1 on the dev VM again
+  title: Apps checked on the dev VM again
   track: ops
   kind: experiment
   state: next
@@ -4151,3 +4151,143 @@
   overview: false
   plain: The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container.
   notes: 'Branch adr-memory-limit, ADR 0038 (Proposed). Merges after the coming release. Owner picks: unenforced flags warn; no default memory limit, but the file cache is bounded and returned; CPU via nested job objects with a hard rate cap.'
+- id: sentry-cpu-limit-job-objects
+  title: CPU limits through Windows jobs
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
+  notes: 'Owner 2026-12-02 (advisor''s design). Replaces the tick-based cap that gave four processes about 0.25 cores under --cpus 0.5. Known gap to measure: the Sentry''s own system-call work for a container runs on runsc.exe threads outside the job. Done when one and four busy processes stay within 10 % of the cap. Branch adr-memory-limit, ADR 0038.'
+- id: sentry-file-cache-bound
+  title: Bounded file cache returned when idle
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
+  notes: 'Owner 2026-12-02 (advisor''s pick instead of a default memory limit per container). Measured: reading a 2 GB file kept 1.9 GB committed after the container exited. Done when commit returns to within about 100 MB. Branch adr-memory-limit.'
+- id: sentry-unenforced-limit-warning
+  title: Warn about limits not enforced
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
+  notes: Owner 2026-12-02. Branch adr-memory-limit.
+- id: platform-stub-lockdown-token
+  title: Stubs run under a lockdown token
+  track: platform
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
+  notes: Branch security-boundary, ADR 0040, on by default there (WINSTUB_SANDBOX=off restores the old start). Gates green except the speed run, under investigation. Merges after the coming release.
+- id: platform-stub-network-block
+  title: Stubs without network access
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver.
+  notes: Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary.
+- id: platform-sentry-confinement
+  title: Confine the engine process
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files.
+  notes: 'Options measured or estimated on branch security-boundary: an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers.'
+- id: platform-hypervisor-backend
+  title: A hypervisor-based platform
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: ''
+  folded: []
+  overview: false
+  plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
+  notes: Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization.

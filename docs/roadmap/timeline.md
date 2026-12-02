@@ -88,6 +88,10 @@ gantt
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
     A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-02
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
+    Stubs run under a lockdown token :active, platform_stub_lockdown_token, 2026-12-02, 2026-12-02
+    Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-02
+    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-02
+    A hypervisor-based platform :platform_hypervisor_backend, 2026-12-02, 2026-12-02
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -108,6 +112,9 @@ gantt
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
     Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-02
     Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-02
+    CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-02
+    Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-02
+    Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-02
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -198,17 +205,17 @@ gantt
     Podman on the development VM :ops_podman_on_the_dev_vm, 2026-11-27, 2026-11-28
     Speed table against Linux and native :ops_perf_baseline_table, 2026-11-28, 2026-11-29
     Speed table for five applications :ops_app_speed_table, 2026-11-29, 2026-11-29
-    Stage 2 first speed measurement :ops_stage2_first_measure, 2026-11-29, 2026-11-29
-    Stage 2 speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
-    A Stage 2 check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
+    First speed measurement against Linux :ops_stage2_first_measure, 2026-11-29, 2026-11-29
+    Speed limits fixed :ops_stage2_thresholds, 2026-11-30, 2026-11-30
+    A speed check that fails :ops_stage2_check, 2026-12-01, 2026-12-01
     Postgres start judged CPU-corrected :ops_stage2_pg_gate_corrected, 2026-12-01, 2026-12-01
-    Stage 2 verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
+    Speed verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
     Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-02
     Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-02
-    Final Stage 2 run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-02
-    Stage 1 on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-02
+    Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-02
+    Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-02
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

@@ -123,7 +123,7 @@ flowchart TB
         workloads_portable_bundle["workloads · ✔ One<br/>download with Podman<br/>inside"]
     end
     subgraph bd_1["Dec 2026"]
-        ops_stage2_verdict[/"ops · ✔ Stage 2<br/>verdict in CI"/]
+        ops_stage2_verdict[/"ops · ✔ Speed verdict<br/>in CI"/]
     end
     research_gvisor_base ~~~ workloads_podman_on_gvisor_linux
     ops_name_and_fork ~~~ platform_tls_register
@@ -204,11 +204,18 @@ flowchart TB
 | Large programs fail with out of memory | ⚠ open | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. |
 | Real-DLL patch test fails sometimes | ⚠ open | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
+| Stubs run under a lockdown token | ▶ in progress | The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs. |
+| Stubs without network access | ○ next | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. |
+| Confine the engine process | ○ next | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. |
+| A hypervisor-based platform | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
 | Container resource limits enforced | ▶ in progress | The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container. |
+| CPU limits through Windows jobs | ○ next | Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode. |
+| Bounded file cache returned when idle | ○ next | The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed. |
+| Warn about limits not enforced | ○ next | Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
@@ -225,10 +232,10 @@ flowchart TB
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
-| Stage 2 verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
+| Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Clean up the port's own code | ▶ in progress | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
-| Final Stage 2 run in CI | ○ next | The Stage 2 rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. |
-| Stage 1 on the dev VM again | ○ next | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. |
+| Final speed run in CI | ○ next | The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. |
+| Apps checked on the dev VM again | ○ next | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -239,12 +246,17 @@ flowchart TB
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
 - `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes
-- `ops-stage2-final-run`: Final Stage 2 run in CI
+- `ops-stage2-final-run`: Final speed run in CI
+- `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs
+- `sentry-file-cache-bound`: Bounded file cache returned when idle
+- `sentry-unenforced-limit-warning`: Warn about limits not enforced
+- `platform-stub-network-block`: Stubs without network access
+- `platform-sentry-confinement`: Confine the engine process
 
 **windows-local**
 
 - `fs-layer-missing-files`: Image layer saved with missing files
-- `ops-stage1-dev-vm-new-pin`: Stage 1 on the dev VM again
+- `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -255,6 +267,7 @@ flowchart TB
 - `ops-cleanup-port-code`: Clean up the port's own code
 - `platform-windows-security-boundary`: A real security boundary on Windows
 - `sentry-container-resource-limits`: Container resource limits enforced
+- `platform-stub-lockdown-token`: Stubs run under a lockdown token
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -288,12 +301,12 @@ Generated on 2026-12-02.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
 - `fs-store-unwatched`: Unwatched engine store (✖ dead end). The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching.
 - `ops-perf-levers-go`: Build the speed levers (✔ done · n/a). The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store.
-- `ops-stage2-check`: A Stage 2 check that fails (✔ done · unrated). A step of the dispatch-only app speed job compares every Windows mode with the Stage 2 limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.
+- `ops-stage2-check`: A speed check that fails (✔ done · unrated). A step of the dispatch-only app speed job compares every Windows mode with the speed limits, prints pass or fail per row with the CPU-loop ratio beside it, and fails the job on any miss.
   - Interleaved in-place flush in appspeed, shared with pgstart (2026-12-01)
   - Steady postgres start row in appspeed (2026-12-01)
   - Idle and ProfFirst options of the pgstart rounds (2026-12-01)
 - `ops-stage2-pg-gate-corrected`: Postgres start judged CPU-corrected (✔ done · n/a). The owner decided that postgres time-to-ready is checked twice, right after an image pull and in steady state, and that both pass on the factor over Linux gVisor divided by the CPU speed ratio (at most 3x); every other limit stays on the raw factor.
-- `ops-stage2-verdict`: Stage 2 verdict in CI (✔ done · mixed). In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the Stage 2 limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
+- `ops-stage2-verdict`: Speed verdict in CI (✔ done · mixed). In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images.
 - `ops-stage2-vm-fsync`: Durable write on the dev VM (✔ done · unrated). On the dev VM, one fsync in a container cost 2.26x (fdatasync) and 2.12x (fsync) a plain Windows flush on the same disk, just above the 2x limit; in CI it is 1.0x to 1.5x.
 - `platform-engine-hang-after-idle`: Engine stopped answering after idle (✔ fixed). The hang after the idle wait was runsc memdump, not the engine: the control pipe of runsc run had no buffer, so a request of exactly 65 bytes left both sides waiting for each other; the pipe now has buffers.
 - `platform-idle-memory-return`: Return memory when idle (✔ done · successful). When the engine has stopped working for about ten seconds, it gives the Go memory it no longer uses back to Windows instead of keeping it for minutes.
@@ -506,14 +519,14 @@ Generated on 2026-12-02.
 - `net-stale-dnat-after-restart`: Published port dies after restart (✔ fixed). After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place.
 - `ops-app-speed-table`: Speed table for five applications (✔ done · successful). Five real applications through the Podman engine: on Windows postgres is 10 to 13 times slower than native Linux for reads and 34 to 38 times for commits (fsync is the cost), node and python start 8 to 22 times slower, redis 3.6 to 3.9 times; javac hangs in native mode and java dies in rewrite mode.
 - `ops-perf-baseline-table`: Speed table against Linux and native (✔ done · unrated). Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough.
-- `ops-stage2-first-measure`: Stage 2 first speed measurement (✔ done · successful). First Stage 2 numbers against Linux runsc: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.
+- `ops-stage2-first-measure`: First speed measurement against Linux (✔ done · successful). First speed numbers against gVisor on Linux: reads and async commits are faster than runsc on Windows, durable commits are not (22 %), and Java is 10 to 100 times slower.
 - `platform-avx512-default-check`: Is AVX-512 still hidden (✔ fixed). AVX-512 is not hidden from guests: the guest's own CPUID shows it on CPUs that have it and zmm and mask state survives syscalls and signals in native and rewrite modes; the stale WINSTUB_KEEP_AVX512 variable is removed.
 - `platform-jvm-stack-walk-crash`: The JVM crashes walking thread stacks (✔ fixed). The JVM keeps data next to its compiled code in memory that is writable and executable; the platform patched that data as code, so Java crashed. That memory now runs unpatched and Java gives the same output as on Linux in every mode.
 - `platform-scan-patches-elf-data`: The text scan patches data in ELF code segments (✔ fixed). Files from old toolchains keep string tables and read-only data in their code segment; the platform patched those bytes as code, so Java died with "undefined symbol: freastrcmp", and data with syscall patterns was changed even in native mode.
 - `platform-windows-fs-no-window-sites`: %fs sites without a patch window (✔ fixed). In rewrite mode Fedora's Python ran 85,624 thread-local reads through the debugger on its first start (8.9 s), because its TLSDESC code leaves no room to patch them; jumps through specially placed slots and windows that end in a branch bring that start to 0.3-0.5 s more than /bin/true, against 0.23 s natively.
 - `platform-windows-streaming-text-decode`: Decode text without a full list (✔ done · successful). Patching now finds syscall and %fs sites in one pass over a program's code, keeping only the sites and a bitmap of jump targets instead of a list of every instruction; it makes the same patch decisions on the engine's real binaries.
 - `workloads-slow-cold-pull`: Slow first image pull (✔ fixed). A cold pull on the development VM took about 6 minutes because the engine store re-checked every path on the host on every use; with the store trusting its cache it takes 71 s instead of 370 s.
-- `ops-stage2-thresholds`: Stage 2 speed limits fixed (✔ done · unrated). The owner fixed the Stage 2 limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.
+- `ops-stage2-thresholds`: Speed limits fixed (✔ done · unrated). The owner fixed the speed limits: pgbench reads and async commits at least 50 % (native) or 33 % (rewrite) of Linux gVisor, one fsync at most 2x a Windows flush, Java at most 10x and postgres start at most 3x Linux gVisor.
 - `platform-fxsave-postgres-start`: Slow postgres start with fxsave (✔ fixed). fxsave starts postgres as fast as rewrite. A bug could end the watch of the host folder when a Sentry thread exited, making starts take 13 to 24 s until a restart; it is fixed. Steady starts are within 3 times Linux gVisor, but the first runs after an image pull are not.
 - `platform-java-fix-decided`: Java fix and tripwire decided (✔ done · unrated). The owner chose: first a 64 KiB copy window for writable and executable memory, then ADR 0031 (one writable and executable view, no flips); the raw-syscall tripwire is turned on in releases; and data must survive both a container and an engine restart.
 - `platform-java-within-10x`: Java within ten times Linux (✔ done · very-successful). java -version, javac, jshell and a threaded program must each take at most 10 times as long as under Linux runsc, in all three modes (owner, 2026-11-30). They took up to 114 times; with the JIT's memory mapped writable and executable at once they take 1.5 to 4.3 times.
@@ -530,8 +543,8 @@ Generated on 2026-12-02.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
-- [platform - platform](roadmap/tracks/platform.md): 71 nodes (59 done, 3 in progress, 2 next, 5 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 20 nodes (16 done, 1 in progress, 1 next, 2 parked)
+- [platform - platform](roadmap/tracks/platform.md): 75 nodes (59 done, 4 in progress, 4 next, 6 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 23 nodes (16 done, 1 in progress, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 32 nodes (28 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)

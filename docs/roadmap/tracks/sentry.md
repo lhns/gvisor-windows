@@ -28,6 +28,9 @@ flowchart TB
     sentry_sh_wait_status_flake>"✔ Flaky shell wait<br/>status test"]
     sentry_foreign_arch_containers["○ Foreign-architecture<br/>containers"]
     sentry_container_resource_limits["▶ Container resource<br/>limits enforced"]
+    sentry_cpu_limit_job_objects["○ CPU limits through<br/>Windows jobs"]
+    sentry_file_cache_bound["○ Bounded file cache<br/>returned when idle"]
+    sentry_unenforced_limit_warning["○ Warn about limits<br/>not enforced"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
@@ -47,8 +50,11 @@ flowchart TB
     sentry_waitgroup_panic ~~~ sentry_sh_wait_status_flake
     sentry_epoll_timeout_overshoot ~~~ sentry_foreign_arch_containers
     sentry_host_io_under_locks ~~~ sentry_container_resource_limits
-    sentry_sh_wait_status_flake ~~~ sentry_event_loop_iocp
-    sentry_foreign_arch_containers ~~~ sentry_event_loop_iocp
+    sentry_sh_wait_status_flake ~~~ sentry_cpu_limit_job_objects
+    sentry_foreign_arch_containers ~~~ sentry_file_cache_bound
+    sentry_container_resource_limits ~~~ sentry_unenforced_limit_warning
+    sentry_cpu_limit_job_objects ~~~ sentry_event_loop_iocp
+    sentry_file_cache_bound ~~~ sentry_event_loop_iocp
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -73,7 +79,7 @@ flowchart TB
     class sentry_windows_build,sentry_memory_file_sections unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
-    class sentry_foreign_arch_containers next
+    class sentry_foreign_arch_containers,sentry_cpu_limit_job_objects,sentry_file_cache_bound,sentry_unenforced_limit_warning next
     class sentry_container_resource_limits inprog
 ```
 <!-- END GENERATED: track-sentry -->
@@ -103,6 +109,9 @@ flowchart TB
 | `sentry-sh-wait-status-flake` | Flaky shell wait status test | defect | windows-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/3e-signal-latency.md; docs/results/1t-pie-cache.md |
 | `sentry-foreign-arch-containers` | Foreign-architecture containers | feature | windows-ci | next | unrated | 2026-11-28 |  |  |  |  |  | pkg/sentry/syscalls/linux/sys_thread.go |
 | `sentry-container-resource-limits` | Container resource limits enforced | feature | windows-ci | in-progress | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `sentry-cpu-limit-job-objects` | CPU limits through Windows jobs | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `sentry-file-cache-bound` | Bounded file cache returned when idle | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `sentry-unenforced-limit-warning` | Warn about limits not enforced | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 
 ### Details per node
 
@@ -128,6 +137,9 @@ flowchart TB
 | `sentry-sh-wait-status-flake` | Flaky shell wait status test |  |  | The sentry-guests case sh_wait_status sometimes gets 2 instead of 143 from wait on a killed background job (native and rewrite-fxsave). | The test was racy: the guest root had no /dev, so the background job failed to open /dev/null before the kill; 30 of 30 in every mode after the fix. |  |  |  |  |
 | `sentry-foreign-arch-containers` | Foreign-architecture containers |  |  | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). | First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x. |  |  |  |  |
 | `sentry-container-resource-limits` | Container resource limits enforced |  |  | The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container. | Branch adr-memory-limit, ADR 0038 (Proposed). Merges after the coming release. Owner picks: unenforced flags warn; no default memory limit, but the file cache is bounded and returned; CPU via nested job objects with a hard rate cap. |  |  |  |  |
+| `sentry-cpu-limit-job-objects` | CPU limits through Windows jobs |  |  | Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode. | Owner 2026-12-02 (advisor's design). Replaces the tick-based cap that gave four processes about 0.25 cores under --cpus 0.5. Known gap to measure: the Sentry's own system-call work for a container runs on runsc.exe threads outside the job. Done when one and four busy processes stay within 10 % of the cap. Branch adr-memory-limit, ADR 0038. |  |  |  |  |
+| `sentry-file-cache-bound` | Bounded file cache returned when idle |  |  | The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed. | Owner 2026-12-02 (advisor's pick instead of a default memory limit per container). Measured: reading a 2 GB file kept 1.9 GB committed after the container exited. Done when commit returns to within about 100 MB. Branch adr-memory-limit. |  |  |  |  |
+| `sentry-unenforced-limit-warning` | Warn about limits not enforced |  |  | Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts. | Owner 2026-12-02. Branch adr-memory-limit. |  |  |  |  |
 
 ### Folded items per node
 
