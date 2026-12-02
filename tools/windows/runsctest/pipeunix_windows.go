@@ -55,11 +55,13 @@ func pipeUnixCase(name, flag string, dial func() (net.Conn, error)) error {
 	// Before the guest binds: the first connection the forwarder accepts is
 	// refused or closed, not left hanging.
 	var early net.Conn
+	var derr error
 	for end := time.Now().Add(60 * time.Second); early == nil; time.Sleep(200 * time.Millisecond) {
-		if c, err := dial(); err == nil {
+		var c net.Conn
+		if c, derr = dial(); derr == nil {
 			early = c
 		} else if time.Now().After(end) {
-			return fmt.Errorf("%s: the forwarder never accepted; stdout %q stderr %q", name, out.String(), errb.String())
+			return fmt.Errorf("%s: the forwarder never accepted (%v); stdout %q stderr %q", name, derr, out.String(), errb.String())
 		}
 	}
 	if strings.Contains(out.String(), "listening") {

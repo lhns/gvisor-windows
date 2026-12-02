@@ -34,6 +34,17 @@ func junctionRoot(t *testing.T) (fs *FS, root, outside string) {
 	return fs, root, t.TempDir()
 }
 
+// guestPath is the absolute guest path expected for the host folder p (the
+// temp dir may be in 8.3 form: the link target is the long name).
+func guestPath(t *testing.T, p string) string {
+	t.Helper()
+	long, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "/" + strings.ToLower(long[:1]) + "/" + strings.ReplaceAll(long[3:], `\`, "/")
+}
+
 func lookup(t *testing.T, fs *FS, dir ID, name string) Attr {
 	t.Helper()
 	a, err := fs.Lookup(dir, name)
@@ -96,7 +107,7 @@ func TestJunctionOutOfRootIsAbsoluteGuestPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "/" + strings.ToLower(outside[:1]) + "/" + strings.ReplaceAll(outside[3:], `\`, "/")
+	want := guestPath(t, outside)
 	if got != want {
 		t.Errorf("Readlink = %q, want %q", got, want)
 	}
@@ -115,7 +126,7 @@ func TestAbsoluteSymlinkMapping(t *testing.T) {
 		t.Errorf("absolute symlink into the root: Readlink = %q, %v; want inner", got, err)
 	}
 	a = lookup(t, fs, fs.Root(), "abs-out")
-	want := "/" + strings.ToLower(outside[:1]) + "/" + strings.ReplaceAll(outside[3:], `\`, "/")
+	want := guestPath(t, outside)
 	if got, err := fs.Readlink(a.ID); err != nil || got != want {
 		t.Errorf("absolute symlink out of the root: Readlink = %q, %v; want %q", got, err, want)
 	}

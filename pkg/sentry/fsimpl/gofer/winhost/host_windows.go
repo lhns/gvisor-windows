@@ -766,7 +766,17 @@ func (fs *FS) readNativeLink(h windows.Handle) (string, bool) {
 	if rerr != nil || lerr != nil {
 		root, link = "", ""
 	}
-	return mapLinkTarget(root, link, rl.target), true
+	target := rl.target
+	if strings.Contains(target, "~") {
+		// A link made from a short (8.3) path: the folder's name is long.
+		if p, err := windows.UTF16PtrFromString(win32Path(target)); err == nil {
+			buf := make([]uint16, 1024)
+			if n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf))); err == nil && int(n) < len(buf) {
+				target = string(utf16.Decode(buf[:n])) // (mapLinkTarget drops the \\?\ prefix)
+			}
+		}
+	}
+	return mapLinkTarget(root, link, target), true
 }
 
 // mapLinkTarget maps the absolute Windows target of the link at host path
