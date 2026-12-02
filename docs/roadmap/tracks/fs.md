@@ -39,6 +39,7 @@ flowchart TB
     fs_store_unwatched["✖ Unwatched engine<br/>store"]
     fs_dangling_symlink_owner>"✔ Owner of a dangling<br/>symlink"]
     fs_handles_on_shares_decision{{"✔ Parked handles on<br/>shared folders"}}
+    fs_handle_release_on_oplock["⏸ Release parked<br/>handles on request"]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
     fs_persistent_image_storage ~~~ fs_windows_directfs
     fs_windows_directfs ~~~ fs_change_notifications
@@ -68,6 +69,9 @@ flowchart TB
     fs_layer_missing_files ~~~ fs_store_unwatched
     fs_fsync_flush_fix ~~~ fs_dangling_symlink_owner
     fs_host_handle_cache ~~~ fs_handles_on_shares_decision
+    fs_store_unwatched ~~~ fs_handle_release_on_oplock
+    fs_dangling_symlink_owner ~~~ fs_handle_release_on_oplock
+    fs_handles_on_shares_decision ~~~ fs_handle_release_on_oplock
     fs_compat_layer_not_boundary --> fs_windows_directfs
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
@@ -79,6 +83,7 @@ flowchart TB
     fs_persistent_storage_choice --> fs_persistent_storage_impl
     fs_host_handle_cache --> fs_store_unwatched
     fs_host_handle_cache --> fs_handles_on_shares_decision
+    fs_host_handle_cache --> fs_handle_release_on_oplock
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -100,6 +105,7 @@ flowchart TB
     class fs_host_open_cost waiting
     class fs_layer_missing_files finding
     class fs_store_unwatched dead
+    class fs_handle_release_on_oplock parked
 ```
 <!-- END GENERATED: track-fs -->
 
@@ -138,6 +144,7 @@ flowchart TB
 | `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, fs-host-handle-cache |  |  |  | docs/results/3g-patch-cache.md |
 | `fs-dangling-symlink-owner` | Owner of a dangling symlink | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 |  |  |  |  | docs/results/3j-symlink-owner-and-stdin-eof.md; https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 | `fs-handles-on-shares-decision` | Parked handles on shared folders | owner-decision | owner | done | n/a | 2026-12-02 | 2026-12-02 | fs-host-handle-cache |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
+| `fs-handle-release-on-oplock` | Release parked handles on request | feature | windows-ci | parked | unrated |  |  | fs-host-handle-cache |  |  |  | docs/adr/0036-handle-parking-per-mount.md |
 
 ### Details per node
 
@@ -173,6 +180,7 @@ flowchart TB
 | `fs-store-unwatched` | Unwatched engine store | mounting the engine's store without the watch would save at most about 1.4% of a postgres start, so it is not built |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
 | `fs-dangling-symlink-owner` | Owner of a dangling symlink |  |  | Changing the owner of a symlink on a Windows folder (chown -h) went through the link: for a link whose target does not exist it failed, so images with such links did not unpack, and on a share the error was hidden. The owner is now stored on the link itself. | Cause: the link's metadata stream was opened without FILE_OPEN_REPARSE_POINT, a native link's owner was never read back, and setStat dropped the host error on cache=shared mounts. Red: windows-fs 46854060631, runsc lchown 46856073208. Green: windows-fs 46857168563, windows-runsc 46861244595, podman-windows 46861273958 (step 5 save/load of a 1000:1000 dangling link), results 3j. |  |  |  |  |
 | `fs-handles-on-shares-decision` | Parked handles on shared folders |  |  | The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store. | agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. Decided 2026-12-02: the owner left the choice to the advisor, who chose short handles on shares by default (podman-portable --share-handles short; parked stays the opt-in), with parked handles kept on the engine store. |  |  |  |  |
+| `fs-handle-release-on-oplock` | Release parked handles on request |  |  | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. | Would remove the ADR 0032 cost on shares without giving up parking (ADR 0036 makes parking a per-mount option meanwhile). Open: the oplock break must be served without blocking the guest call that uses the handle, and closing a written handle must still set its write time. |  |  |  |  |
 
 ### Folded items per node
 

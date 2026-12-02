@@ -4072,3 +4072,23 @@
   overview: false
   plain: In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
   notes: Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together.
+- id: fs-handle-release-on-oplock
+  title: Release parked handles on request
+  track: fs
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/adr/0036-handle-parking-per-mount.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-host-handle-cache
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second.
+  notes: 'Would remove the ADR 0032 cost on shares without giving up parking (ADR 0036 makes parking a per-mount option meanwhile). Open: the oplock break must be served without blocking the guest call that uses the handle, and closing a written handle must still set its write time.'

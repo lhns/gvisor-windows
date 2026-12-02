@@ -32,6 +32,10 @@ type HostFolderOptions struct {
 	// sensitive (needs Windows 10 1803 or later).
 	CaseSensitive bool
 
+	// NoParkHandles keeps no host handle open between calls (mount option
+	// park-handles=off, ADR 0036).
+	NoParkHandles bool
+
 	// Exclusive says that nothing else changes the folder while it is
 	// mounted, so cached state is never revalidated. The default is to
 	// revalidate, as Windows programs edit the folder.

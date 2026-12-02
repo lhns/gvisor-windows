@@ -99,6 +99,9 @@ func (fs *FS) openCached(id ID, read bool) (*writeHandle, error) {
 	if h, ok := fs.pinned(id); ok {
 		return &writeHandle{id: id, read: read, h: h}, nil
 	}
+	if fs.opts.NoParkHandles {
+		return fs.openUncached(id, read)
+	}
 	k := ckey{id, read}
 	c := &fs.wcache
 	c.mu.Lock()

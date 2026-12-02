@@ -31,6 +31,11 @@ type Options struct {
 	// CaseSensitive marks directories created through the mount (and the root,
 	// if it is empty) as case sensitive.
 	CaseSensitive bool
+	// NoParkHandles gives every read, write and sync a handle of its own that
+	// is closed at once, as before ADR 0032: nothing is parked, so Windows
+	// programs can always replace or exclusively open the mount's files
+	// (ADR 0036).
+	NoParkHandles bool
 }
 
 // FS is a mounted Windows folder.

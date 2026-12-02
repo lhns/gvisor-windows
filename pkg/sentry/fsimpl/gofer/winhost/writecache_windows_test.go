@@ -355,3 +355,69 @@ func TestWriteCacheSizeChangeTime(t *testing.T) {
 		}
 	}
 }
+
+// With NoParkHandles nothing is parked however often the guest reads and
+// writes, and a Windows replace by rename (MoveFileEx, an editor's safe save)
+// works while the guest reads the file every 100 ms, as before ADR 0032.
+func TestNoParkHandles(t *testing.T) {
+	fs, dir := newFS(t, Options{NoParkHandles: true})
+	a := mustCreate(t, fs, fs.Root(), "f", Spec{Mode: 0o644})
+	buf := make([]byte, 4)
+	for i := 0; i < 5; i++ {
+		if _, err := fs.WriteAt(a.ID, []byte("data"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.ReadAt(a.ID, buf, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := fs.SyncData(a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fs.hasParked() {
+		t.Fatal("a handle was parked with NoParkHandles")
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			if id, err := fs.ResolvePath("f"); err == nil {
+				fs.ReadAt(id, buf, 0)
+			}
+		}
+	}()
+	failedFirst := 0
+	for i := 0; i < 20; i++ {
+		tmp := filepath.Join(dir, "f.tmp")
+		if err := os.WriteFile(tmp, []byte("v"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(time.Second)
+		for first := true; ; first = false {
+			err := os.Rename(tmp, filepath.Join(dir, "f"))
+			if err == nil {
+				break
+			}
+			if first {
+				failedFirst++
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("replace %d still refused after 1 s: %v", i, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	close(stop)
+	<-done
+	t.Logf("20 replaces while reading every 100 ms: %d refused on the first try", failedFirst)
+	if fs.hasParked() {
+		t.Error("a handle was parked with NoParkHandles")
+	}
+}
