@@ -1,12 +1,16 @@
-// S10: what Windows maps at [0x200000,0x400000) in a new process, and whether
-// the process still runs when that range is released before it starts
+// S10: what Windows maps below 4 MiB in a stub process (winstub's PE, started as winstub
+// starts it), and whether the process still starts when that is released
 // (non-PIE executables linked by lld load at 0x200000).
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -14,12 +18,15 @@ var (
 	k32       = syscall.NewLazyDLL("kernel32.dll")
 	pVQ       = k32.NewProc("VirtualQueryEx")
 	pVF       = k32.NewProc("VirtualFreeEx")
-	pVA       = k32.NewProc("VirtualAllocEx")
 	pMapped   = k32.NewProc("K32GetMappedFileNameW")
 	ntdll     = syscall.NewLazyDLL("ntdll.dll")
 	pUnmap    = ntdll.NewProc("NtUnmapViewOfSection")
 	pResume   = k32.NewProc("ResumeThread")
 	pExitCode = k32.NewProc("GetExitCodeProcess")
+	pSuspend  = k32.NewProc("SuspendThread")
+	pGetCtx   = k32.NewProc("GetThreadContext")
+	pWaitDbg  = k32.NewProc("WaitForDebugEvent")
+	pContDbg  = k32.NewProc("ContinueDebugEvent")
 )
 
 type mbi struct {
@@ -31,18 +38,6 @@ type mbi struct {
 	State, Prot     uint32
 	Type            uint32
 	_               uint32
-}
-
-func start(cmd string) syscall.ProcessInformation {
-	cl, _ := syscall.UTF16PtrFromString(cmd)
-	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi syscall.ProcessInformation
-	if err := syscall.CreateProcess(nil, cl, nil, nil, false, 0x4, nil, nil, &si, &pi); err != nil {
-		fmt.Println("CreateProcess", cmd, err)
-		os.Exit(1)
-	}
-	return pi
 }
 
 func dump(h syscall.Handle, lo, hi uintptr) {
@@ -61,43 +56,162 @@ func dump(h syscall.Handle, lo, hi uintptr) {
 	}
 }
 
-func main() {
-	exe, _ := os.Executable()
-	if len(os.Args) > 1 && os.Args[1] == "child" {
-		os.Exit(7)
-	}
-	for _, cmd := range []string{`"` + exe + `" child`, `C:\Windows\System32\cmd.exe /c exit 7`} {
-		fmt.Println("process:", cmd)
-		pi := start(cmd)
-		dump(pi.Process, 0x10000, 0x80000000)
-		// Release whatever covers [0x200000,0x400000), then run the process.
+// stubPE is pe.Stub's image (pkg/sentry/platform/winstub/pe) with `jmp $` as its
+// entry code, so the process idles at its entry once the loader is done.
+func stubPE(dllChars uint16) []byte {
+	code := []byte{0xEB, 0xFE}
+	const hdrSize = 0x200
+	b := make([]byte, hdrSize+0x200)
+	le := binary.LittleEndian
+	copy(b, "MZ")
+	le.PutUint32(b[0x3C:], 0x40)
+	copy(b[0x40:], "PE\x00\x00")
+	c := b[0x44:]
+	le.PutUint16(c[0:], 0x8664)
+	le.PutUint16(c[2:], 1)
+	le.PutUint16(c[16:], 0xF0)
+	le.PutUint16(c[18:], 0x0023)
+	o := b[0x58:]
+	le.PutUint16(o[0:], 0x20B)
+	le.PutUint32(o[4:], 0x200)
+	le.PutUint32(o[16:], 0x1000)
+	le.PutUint32(o[20:], 0x1000)
+	le.PutUint64(o[24:], 0x7100_0000_0000)
+	le.PutUint32(o[32:], 0x1000)
+	le.PutUint32(o[36:], 0x200)
+	le.PutUint16(o[40:], 6)
+	le.PutUint16(o[48:], 6)
+	le.PutUint32(o[56:], 0x2000)
+	le.PutUint32(o[60:], hdrSize)
+	le.PutUint16(o[68:], 2)
+	le.PutUint16(o[70:], dllChars)
+	le.PutUint64(o[72:], 0x40000)
+	le.PutUint64(o[80:], 0x4000)
+	le.PutUint64(o[88:], 0x100000)
+	le.PutUint64(o[96:], 0x1000)
+	le.PutUint32(o[108:], 16)
+	sh := b[0x58+0xF0:]
+	copy(sh, ".text")
+	le.PutUint32(sh[8:], uint32(len(code)))
+	le.PutUint32(sh[12:], 0x1000)
+	le.PutUint32(sh[16:], 0x200)
+	le.PutUint32(sh[20:], hdrSize)
+	le.PutUint32(sh[36:], 0x60000020)
+	copy(b[hdrSize:], code)
+	return b
+}
+
+// release frees or unmaps every allocation that starts in [lo,hi).
+func release(h syscall.Handle, lo, hi uintptr) {
+	for a := lo; a < hi; {
 		var m mbi
-		pVQ.Call(uintptr(pi.Process), 0x200000, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
-		var r uintptr
-		var err error
-		switch m.Type {
-		case 0x40000: // MEM_MAPPED
-			r, _, err = pUnmap.Call(uintptr(pi.Process), m.AllocBase)
-			fmt.Printf("  NtUnmapViewOfSection(%#x) = %#x\n", m.AllocBase, r)
-		case 0x20000: // MEM_PRIVATE
-			r, _, err = pVF.Call(uintptr(pi.Process), m.AllocBase, 0, 0x8000)
-			fmt.Printf("  VirtualFreeEx(%#x) = %d %v\n", m.AllocBase, r, err)
-		default:
-			fmt.Printf("  type %#x left alone\n", m.Type)
+		if r, _, _ := pVQ.Call(uintptr(h), a, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m)); r == 0 {
+			break
 		}
-		r, _, err = pVA.Call(uintptr(pi.Process), 0x200000, 0x200000, 0x3000, 0x04)
-		fmt.Printf("  VirtualAllocEx(0x200000, 2 MiB) after release = %#x %v\n", r, err)
-		dump(pi.Process, 0x100000, 0x500000)
-		pResume.Call(uintptr(pi.Thread))
-		syscall.WaitForSingleObject(pi.Process, 20000)
-		var code uint32
-		pExitCode.Call(uintptr(pi.Process), uintptr(unsafe.Pointer(&code)))
-		fmt.Printf("  exit code after release: %d (7 = ran normally)\n", code)
-		// And once without touching it, for comparison.
-		pi = start(cmd)
-		pResume.Call(uintptr(pi.Thread))
-		syscall.WaitForSingleObject(pi.Process, 20000)
-		pExitCode.Call(uintptr(pi.Process), uintptr(unsafe.Pointer(&code)))
-		fmt.Printf("  exit code untouched: %d\n", code)
+		if m.State != 0x10000 && m.AllocBase >= lo && m.AllocBase == m.Base {
+			switch m.Type {
+			case 0x40000:
+				r, _, _ := pUnmap.Call(uintptr(h), m.AllocBase)
+				fmt.Printf("  NtUnmapViewOfSection(%#x) = %#x\n", m.AllocBase, r)
+			case 0x20000:
+				r, _, err := pVF.Call(uintptr(h), m.AllocBase, 0, 0x8000)
+				fmt.Printf("  VirtualFreeEx(%#x) = %d %v\n", m.AllocBase, r, err)
+			default:
+				fmt.Printf("  %#x type %#x left alone\n", m.AllocBase, m.Type)
+			}
+		}
+		a = m.Base + m.Size
+	}
+}
+
+// idleAtEntry resumes the process and reports whether its main thread is
+// spinning at the image entry 2 s later (the loader finished).
+func idleAtEntry(pi syscall.ProcessInformation, debugged bool) string {
+	pResume.Call(uintptr(pi.Thread))
+	if debugged {
+		pump(2 * time.Second)
+	} else {
+		syscall.WaitForSingleObject(pi.Process, 2000)
+	}
+	var code uint32
+	pExitCode.Call(uintptr(pi.Process), uintptr(unsafe.Pointer(&code)))
+	if code != 259 {
+		return fmt.Sprintf("exited %#x", code)
+	}
+	pSuspend.Call(uintptr(pi.Thread))
+	ctx := make([]byte, 1232+16)
+	off := (16 - uintptr(unsafe.Pointer(&ctx[0]))%16) % 16
+	c := ctx[off:]
+	binary.LittleEndian.PutUint32(c[48:], 0x100001) // CONTEXT_CONTROL
+	pGetCtx.Call(uintptr(pi.Thread), uintptr(unsafe.Pointer(&c[0])))
+	rip := binary.LittleEndian.Uint64(c[248:])
+	syscall.TerminateProcess(pi.Process, 0)
+	if debugged {
+		pump(500 * time.Millisecond)
+	}
+	return fmt.Sprintf("running, rip %#x (entry 0x710000001000)", rip)
+}
+
+func startFlags(cmd string, flags uint32) syscall.ProcessInformation {
+	cl, _ := syscall.UTF16PtrFromString(cmd)
+	var si syscall.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi syscall.ProcessInformation
+	if err := syscall.CreateProcess(nil, cl, nil, nil, false, flags, nil, nil, &si, &pi); err != nil {
+		fmt.Println("CreateProcess", cmd, err)
+		os.Exit(1)
+	}
+	return pi
+}
+
+func main() {
+	runtime.LockOSThread() // the debugger is the thread that created the process
+	dir, _ := os.MkdirTemp("", "s10")
+	for _, v := range []struct {
+		name  string
+		chars uint16
+		flags uint32
+	}{
+		{"stub as winstub starts it (debug, no ASLR)", 0x8100, 0x4 | 0x2 | 0x08000000},
+		{"stub without the debug flag", 0x8100, 0x4 | 0x08000000},
+		{"stub with DYNAMIC_BASE|HIGH_ENTROPY_VA", 0x8160, 0x4 | 0x2 | 0x08000000},
+	} {
+		exe := filepath.Join(dir, fmt.Sprintf("stub%x.exe", v.chars))
+		os.WriteFile(exe, stubPE(v.chars), 0o755)
+		fmt.Println("process:", v.name)
+		pi := startFlags(exe, v.flags)
+		dump(pi.Process, 0x10000, 0x80000000)
+		fmt.Println("  untouched:", idleAtEntry(pi, v.flags&0x2 != 0))
+		pi = startFlags(exe, v.flags)
+		release(pi.Process, 0x10000, 0x400000)
+		dump(pi.Process, 0x10000, 0x400000)
+		fmt.Println("  after releasing everything below 4 MiB:", idleAtEntry(pi, v.flags&0x2 != 0))
+		pi = startFlags(exe, v.flags)
+		release(pi.Process, 0x200000, 0x400000)
+		fmt.Println("  after releasing [0x200000,0x400000):", idleAtEntry(pi, v.flags&0x2 != 0))
+	}
+}
+
+// pump continues the debug events of a debugged process for d (a debugged
+// process stops at each one). Exceptions other than the loader's breakpoint are
+// passed on; the first-chance code is printed.
+func pump(d time.Duration) {
+	end := time.Now().Add(d)
+	ev := make([]byte, 176)
+	for time.Now().Before(end) {
+		if r, _, _ := pWaitDbg.Call(uintptr(unsafe.Pointer(&ev[0])), 100); r == 0 {
+			continue
+		}
+		code := binary.LittleEndian.Uint32(ev[0:])
+		pid, tid := binary.LittleEndian.Uint32(ev[4:]), binary.LittleEndian.Uint32(ev[8:])
+		cont := uintptr(0x00010002) // DBG_CONTINUE
+		if code == 1 {              // EXCEPTION_DEBUG_EVENT
+			exc := binary.LittleEndian.Uint32(ev[16:])
+			if exc != 0x80000003 {
+				fmt.Printf("  exception %#x at %#x\n", exc, binary.LittleEndian.Uint64(ev[32:]))
+				cont = 0x80010001 // DBG_EXCEPTION_NOT_HANDLED
+			}
+		}
+		pContDbg.Call(uintptr(pid), uintptr(tid), cont)
 	}
 }
