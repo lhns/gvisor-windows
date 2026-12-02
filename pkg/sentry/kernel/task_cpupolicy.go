@@ -102,6 +102,7 @@ func (t *Task) joinCPUGroup(cg Cgroup2, as platform.CPUGroupAddressSpace, m *mm.
 		cg.NoteCPUGroupStuck()
 		t.warnCPUGroup("the process is in the CPU group of another cgroup and stays there: %v", err)
 	default:
+		cg.NoteCPUGroupError("join: " + err.Error())
 		t.warnCPUGroup("cannot put the process into its cgroup's CPU group: %v", err)
 	}
 	return true

@@ -113,6 +113,8 @@ type cgroup struct {
 	cpuGrp atomic.Pointer[cpuGroupState] `state:"nosave"`
 	// nrJobStuck counts the tasks that could not join the cgroup's CPU group.
 	nrJobStuck atomicbitops.Int64 `state:"nosave"`
+	// cpuGrpErr is the last error of the platform's CPU group of the cgroup.
+	cpuGrpErr atomic.Pointer[string] `state:"nosave"`
 
 	// The field below counts the number of immediate children considered populated.
 	// It helps answer quickly if the subtree beneath a cgroup is considered populated.

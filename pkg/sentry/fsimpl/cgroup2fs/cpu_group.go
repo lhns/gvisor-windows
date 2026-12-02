@@ -15,6 +15,7 @@
 package cgroup2fs
 
 import (
+	"fmt"
 	"math"
 	"slices"
 
@@ -187,6 +188,7 @@ func (c *cgroup) updateCPUGroupsLocked(plat platform.CPUGroups, appCores int) {
 			if eff := c.effectiveCPULimits(appCores); !eff.equal(g.applied) {
 				if err := g.g.SetLimits(eff.capCores, eff.weight, eff.cpus); err != nil {
 					log.Warningf("cgroup %s: cannot set CPU limits %+v: %v", c.path, eff, err)
+					c.NoteCPUGroupError(fmt.Sprintf("set %+v: %v", eff, err))
 				} else {
 					g.applied = eff
 				}
@@ -216,6 +218,11 @@ func (c *cgroup) CPUPolicy() kernel.Cgroup2CPUPolicy {
 	}
 	pol.CPUs = c.effectiveCPULimits(c.appCores()).cpus
 	return pol
+}
+
+// NoteCPUGroupError implements kernel.Cgroup2.NoteCPUGroupError.
+func (c *cgroup) NoteCPUGroupError(msg string) {
+	c.cpuGrpErr.Store(&msg)
 }
 
 // NoteCPUGroupStuck implements kernel.Cgroup2.NoteCPUGroupStuck.
