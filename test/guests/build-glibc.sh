@@ -20,6 +20,7 @@ gcc -static -no-pie -O1 -fstack-protector-all -o $O/hello_glibc $G/hello.c
 gcc -static-pie -O1 -fstack-protector-all -o $O/hello_glibc_pie $G/hello.c
 gcc -static -no-pie -O1 -o $O/fork_glibc $G/fork.c
 gcc -static -no-pie -O1 -o $O/keys $G/keys.c
+gcc -static -no-pie -O1 -o $O/mntattr $G/mntattr.c
 gcc -static -no-pie -O1 -o $O/jit_glibc $G/jit.c
 # Data next to code in RWX memory and %fs loads from it (results 2x, ADR 0030).
 gcc -static -no-pie -O1 -o $O/jitdata $G/jitdata.c
