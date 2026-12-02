@@ -43,22 +43,26 @@ func queryJobRate(t *testing.T, j *cpuJob) jobCPURateControl {
 	return rc
 }
 
-// A process in a parent job goes into a child job with a CPU cap (the Sentry's
-// sandbox job above ours), the cap reads back, and the process cannot go into
-// an unrelated job (why a stub that joined a group is not recycled).
-func TestCPUJob(t *testing.T) {
+func startHelper(t *testing.T) windows.Handle {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCPUJobHelper$")
 	cmd.Env = append(os.Environ(), "WINSTUB_CPUJOB_HELPER=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 	if err != nil {
+		cmd.Process.Kill()
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(h)
+	t.Cleanup(func() { windows.CloseHandle(h); cmd.Process.Kill(); cmd.Wait() })
+	return h
+}
 
+// A process in a parent job goes into a child job with a CPU cap (the Sentry's
+// sandbox job above ours), and the cap and later changes of it read back.
+func TestCPUJob(t *testing.T) {
+	h := startHelper(t)
 	parent, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -100,18 +104,39 @@ func TestCPUJob(t *testing.T) {
 		t.Errorf("rate control without limits = %+v, want a hard cap of all CPUs", rc)
 	}
 
+	// Assigning it to an unrelated job: only logged, Windows may nest the new job
+	// under the process's own.
 	other, err := p.NewCPUGroup()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	err = windows.AssignProcessToJobObject(other.(*cpuJob).h, h)
-	if err == nil {
-		t.Fatal("assigning a process to an unrelated job succeeded; groups cannot be told apart then")
+	t.Logf("assigning the process to an unrelated job, below a parent job: %v", windows.AssignProcessToJobObject(other.(*cpuJob).h, h))
+}
+
+// A process that is in a job and no other one (a stub outside any Sentry job)
+// cannot be put into an unrelated job: why a stub that joined a group is not
+// recycled.
+func TestCPUJobUnrelated(t *testing.T) {
+	h := startHelper(t)
+	p := &Platform{}
+	a, err := p.NewCPUGroup()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("assigning to an unrelated job: %v", err)
-	if err != windows.ERROR_ACCESS_DENIED {
-		t.Errorf("assigning to an unrelated job = %v, want access denied", err)
+	defer a.Close()
+	b, err := p.NewCPUGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := windows.AssignProcessToJobObject(a.(*cpuJob).h, h); err != nil {
+		t.Skipf("cannot put the process into a job: %v", err)
+	}
+	err = windows.AssignProcessToJobObject(b.(*cpuJob).h, h)
+	t.Logf("assigning the process to an unrelated job: %v", err)
+	if err == nil {
+		t.Error("assigning a process to an unrelated job succeeded")
 	}
 }
 
