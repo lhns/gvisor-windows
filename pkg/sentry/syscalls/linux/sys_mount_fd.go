@@ -416,6 +416,14 @@ const (
 // EINVAL rather than ENOSYS: callers such as crun fall back to mount(2) only
 // on those.
 func MountSetAttr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
+	rv, ctrl, err := mountSetAttr(t, args)
+	if err != nil {
+		t.Debugf("mount_setattr(%d, flags %#x, size %d): %v", args[0].Int(), args[2].Uint(), args[4].Uint64(), err)
+	}
+	return rv, ctrl, err
+}
+
+func mountSetAttr(t *kernel.Task, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
 	dirfd := args[0].Int()
 	pathAddr := args[1].Pointer()
 	flags := args[2].Uint()
@@ -446,12 +454,13 @@ func MountSetAttr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (ui
 	propagation := hostarch.ByteOrder.Uint64(buf[16:])
 	usernsFD := hostarch.ByteOrder.Uint64(buf[24:])
 
+	t.Debugf("mount_setattr: set %#x clr %#x propagation %#x userns_fd %d", set, clr, propagation, usernsFD)
 	if (set|clr)&^uint64(mountSetAttrValidAttrs) != 0 || usernsFD != 0 {
 		return 0, nil, linuxerr.EINVAL
 	}
-	// The atime type is a value in a field, not independent bits: setting it
-	// requires clearing the whole field, and 0x70 is not a valid type.
-	if set&linux.MOUNT_ATTR__ATIME != 0 && clr&linux.MOUNT_ATTR__ATIME != linux.MOUNT_ATTR__ATIME {
+	// The atime type is a value in a field: clearing it must clear all of it,
+	// and 0x70 is not a type. Setting a type implies clearing the old one.
+	if c := clr & linux.MOUNT_ATTR__ATIME; c != 0 && c != linux.MOUNT_ATTR__ATIME {
 		return 0, nil, linuxerr.EINVAL
 	}
 	if set&linux.MOUNT_ATTR__ATIME == linux.MOUNT_ATTR__ATIME {

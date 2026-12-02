@@ -952,8 +952,9 @@ func (a *MountAttr) apply(old MountOptions) MountOptions {
 	flag(linux.MOUNT_ATTR_NOSUID, &opts.Flags.NoSUID)
 	flag(linux.MOUNT_ATTR_NODEV, &opts.Flags.NoDev)
 	flag(linux.MOUNT_ATTR_NOEXEC, &opts.Flags.NoExec)
-	if a.Clr&linux.MOUNT_ATTR__ATIME != 0 {
-		// Only NOATIME is tracked: relatime and strictatime are the same here.
+	if (a.Set|a.Clr)&linux.MOUNT_ATTR__ATIME != 0 {
+		// Like Linux, setting an atime type also clears the old one. Only
+		// NOATIME is tracked: relatime and strictatime are the same here.
 		opts.Flags.NoATime = a.Set&linux.MOUNT_ATTR__ATIME == linux.MOUNT_ATTR_NOATIME
 	}
 	return opts
