@@ -159,7 +159,7 @@ func (c *cgroup) cpuLimitsChanged() {
 	if k == nil {
 		return
 	}
-	plat, _ := k.Platform.(platform.CPUGroups)
+	plat, _ := platform.CPUGroupsOf(k.Platform)
 	c.fs.cpuGroupMu.Lock()
 	defer c.fs.cpuGroupMu.Unlock()
 	c.fs.treeMu.RLock()

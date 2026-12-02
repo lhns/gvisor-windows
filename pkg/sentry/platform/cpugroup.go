@@ -55,3 +55,19 @@ type CPUGroupAddressSpace interface {
 // ErrCPUGroupJoined is returned by CPUGroupAddressSpace.JoinCPUGroup if the
 // address space is already in another group.
 var ErrCPUGroupJoined = errors.New("address space is in another CPU group")
+
+// CPUGroupsOf returns p's CPU groups, looking through wrappers such as the
+// address space pool.
+func CPUGroupsOf(p Platform) (CPUGroups, bool) {
+	for p != nil {
+		if g, ok := p.(CPUGroups); ok {
+			return g, true
+		}
+		w, ok := p.(interface{ Unwrap() Platform })
+		if !ok {
+			return nil, false
+		}
+		p = w.Unwrap()
+	}
+	return nil, false
+}

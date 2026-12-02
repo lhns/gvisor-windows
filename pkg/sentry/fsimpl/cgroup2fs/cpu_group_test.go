@@ -220,3 +220,17 @@ func TestCPUPolicyCPUs(t *testing.T) {
 		t.Errorf("pod effective cpus = %v", got)
 	}
 }
+
+type wrapPlatform struct{ platform.Platform }
+
+func (w wrapPlatform) Unwrap() platform.Platform { return w.Platform }
+
+func TestCPUGroupsOfLooksThroughWrappers(t *testing.T) {
+	fp := &fakePlatform{}
+	if _, ok := platform.CPUGroupsOf(wrapPlatform{wrapPlatform{fp}}); !ok {
+		t.Errorf("CPUGroupsOf does not unwrap")
+	}
+	if _, ok := platform.CPUGroupsOf(wrapPlatform{nil}); ok {
+		t.Errorf("CPUGroupsOf found groups in a platform without")
+	}
+}
