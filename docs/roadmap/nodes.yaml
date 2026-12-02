@@ -3957,21 +3957,22 @@
   title: Real-DLL patch test fails sometimes
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/46631914889
+  - https://github.com/lhns/gvisor-windows/actions/runs/46891547772
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-02'
   folded: []
   overview: false
   plain: TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times.
-  notes: Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause unknown.
+  notes: 'Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause: a test-design flaw, not a platform bug. Those windows store at a fixed TLS offset (-0x60b680) from the test''s %fs base 0x910000, which put the operand at 0x304980, inside the stub''s own reserved range [0x200000,0x400000) below GuestMin; whether native and rewrite runs saw the same memory there depended on what the stub had mapped. Fixed on cleanup-platform: the data area and %fs base moved to 0x1000_0000, checked against GuestMin and FSBig, and a fault outside guest memory now fails as a layout error. 20 repeats in all three legs green (run 46891547772, windows-platform count=20).'
 - id: platform-windows-security-boundary
   title: A real security boundary on Windows
   track: platform

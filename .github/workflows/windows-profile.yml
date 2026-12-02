@@ -612,7 +612,9 @@ jobs:
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
-              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 5400
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 9000
+            # (v030: the v0.3.0 runsc predates the Java fix of results 3c; its java.sh steps run into their own time
+            # limits, about 30 min per round, so that leg takes about 100 min and needed more than 5400 s)
             if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
           exit $rc

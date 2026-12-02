@@ -109,17 +109,12 @@ func TextCacheStats() string {
 	c := &p.texts
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, st := 0, 0
+	n := 0
 	for _, es := range c.m {
-		for _, e := range es {
-			n++
-			if e.after != nil {
-				st++
-			}
-		}
+		n += len(es)
 	}
-	return fmt.Sprintf("%d entries (%d with a delta), %d MB of %d, %d resets, %d hits (%d relocated)",
-		n, st, c.bytes>>20, textCacheBytes>>20, c.resets, c.hits.Load(), c.relocs.Load())
+	return fmt.Sprintf("%d entries, %d MB of %d, %d resets, %d hits (%d relocated)",
+		n, c.bytes>>20, textCacheBytes>>20, c.resets, c.hits.Load(), c.relocs.Load())
 }
 
 // textKey: the history before, the range relative to the base of its region and
@@ -140,7 +135,7 @@ func regionOf(a uint64) int {
 }
 
 // textEntry is one patch of orig after a history: what it changed in the patch
-// state (after, nil if that could not be described), made at bases.
+// state (after; textStore keeps no entry without one), made at bases.
 type textEntry struct {
 	key       textKey
 	orig      []byte
@@ -382,11 +377,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	c.bytes += e.size
 }
 
-func (e *textEntry) release() {
-	if e.after != nil {
-		e.after.release()
-	}
-}
+func (e *textEntry) release() { e.after.release() }
 
 func (s *patchSnap) release() {
 	for _, t := range s.texts {

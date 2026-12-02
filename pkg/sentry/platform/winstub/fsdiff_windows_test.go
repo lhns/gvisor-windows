@@ -48,8 +48,15 @@ import (
 const (
 	fdText    = 0xC00000
 	fdFar     = 0x3_0000_0000
-	fdFS      = 0x910000 // the %fs base: the middle of a data area
-	fdArea    = 0x900000
+	// The %fs base: the middle of a data area. High enough that a real window's
+	// fixed TLS offset (TestFSRealWindows; glibc's reach several MiB below the
+	// base) lands in guest memory, mapped or not, and not in the stub's
+	// reserved range below GuestMin, where native and rewrite runs saw
+	// different memory (node platform-fsrealwindows-flaky); low enough that
+	// base plus a data-area address stays below FSBig. fdLayoutOK checks it.
+	fdFS      = fdArea + 0x10000
+	fdArea    = 0x1000_0000
+	fdTLSMax  = 0x0800_0000 // the largest TLS offset (either sign) kept in guest memory
 	fdAreaLen = 0x20000
 	fdStack   = 0x700000
 	fdCaseMax = 256 // bytes reserved for a case in the text
@@ -585,6 +592,17 @@ type fdResult struct {
 	mem   []byte
 	err   string
 	frip  uint64 // the rip reported with a signal
+	faddr uint64 // the address reported with a signal
+}
+
+// fdLayoutOK fails t unless a %fs operand of the cases, the base plus a TLS
+// offset of up to fdTLSMax or plus a data-area address, stays in guest memory:
+// at or above GuestMin and below FSBig (the stub's in rewrite mode).
+func fdLayoutOK(t *testing.T) {
+	t.Helper()
+	if fdFS-fdTLSMax < stubasm.GuestMin || fdFS+fdArea+fdAreaLen+fdTLSMax > stubasm.FSBig {
+		t.Fatalf("%%fs base %#x: operands may leave guest memory [%#x,%#x)", fdFS, stubasm.GuestMin, stubasm.FSBig)
+	}
 }
 
 func fdWrite(t *testing.T, h *harness, fr memmap.FileRange, data []byte) {
@@ -622,6 +640,7 @@ func hwGet(r *linux.PtraceRegs) [16]uint64 { return hwRegs(r) }
 // their results.
 func runCases(t *testing.T, mode string, interrupt bool, textBase uint64, cases []*fdCase, offs []uint64, textCode []byte, areaInit []byte, dataInit []byte) []fdResult {
 	t.Helper()
+	fdLayoutOK(t)
 	t.Setenv("WINSTUB_FSMODE", mode)
 	h := newHarness(t)
 	if h.p.fsRewrite != (mode == "rewrite") {
@@ -697,6 +716,7 @@ func runCases(t *testing.T, mode string, interrupt bool, textBase uint64, cases 
 			if rr.si != nil {
 				why = fmt.Sprintf("signal %d at %#x", rr.si.Signo, rr.si.Addr())
 				res[i].frip = ac.StateData().Regs.Rip
+				res[i].faddr = uint64(rr.si.Addr())
 			}
 			res[i].err = why
 			continue // (the thread waits in the fault; the next case answers it with new registers)
@@ -928,6 +948,15 @@ func TestFSRealWindows(t *testing.T) {
 				}
 			}
 			bad := fsCompare(t, cases, nat, rew, roll)
+			// A fault outside guest memory means a case reached the stub's own
+			// memory, where native and rewrite runs see different things.
+			for i, rs := range [2][]fdResult{nat, rew} {
+				for ci, r := range rs {
+					if r.err != "" && (r.faddr < stubasm.GuestMin && r.faddr >= stubasm.ReserveMin || r.faddr >= stubasm.FSBig && r.faddr < stubasm.FSBig+stubasm.FSBigSize) {
+						t.Errorf("case %d (%s, %s): fault at %#x, outside guest memory: the test's layout", ci, [2]string{"native", "rewrite"}[i], cases[ci].desc, r.faddr)
+					}
+				}
+			}
 			ok := 0
 			for _, r := range nat {
 				if r.err == "" {

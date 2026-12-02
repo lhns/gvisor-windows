@@ -202,7 +202,6 @@ flowchart TB
 | docker run hung after start | ⏸ parked | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. |
 | Engine start patch state on disk | ⏸ parked | The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave. |
 | Large programs fail with out of memory | ⚠ open | Starting very large programs (Claude Code's 377 MB binary, cline, opencode, a Python downloaded by uv) fails with ENOMEM in every mode. |
-| Real-DLL patch test fails sometimes | ⚠ open | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
 | Stubs run under a lockdown token | ▶ in progress | The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs. |
 | Stubs without network access | ○ next | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. |
@@ -245,7 +244,6 @@ flowchart TB
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
-- `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes
 - `ops-stage2-final-run`: Final speed run in CI
 - `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs
 - `sentry-file-cache-bound`: Bounded file cache returned when idle
@@ -295,7 +293,7 @@ Generated on 2026-12-02.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 18 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 19 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -318,6 +316,7 @@ Generated on 2026-12-02.
 - `ops-owner-fix-isolation`: Fix every isolation gap (✔ done · n/a). The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported.
 - `platform-cheap-text-relocation`: Cheaper re-placing of patched code (✔ done · mixed). The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
 - `platform-fs-indirect-branch`: Calls through %fs memory run unrewritten (✔ fixed). In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed.
+- `platform-fsrealwindows-flaky`: Real-DLL patch test fails sometimes (✔ fixed). TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times.
 - `runsc-forward-to-unix-socket`: Forward the API to a socket (✔ done · unrated). runsc's pipe and socket forwarders can target a Unix socket inside the sandbox instead of a TCP port, so the Podman engine serves its API only on a socket, as on Linux, and no container can reach it.
 - `runsc-stdin-eof-compose`: Piped input never ends compose run (✔ fixed). Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker's own is, and the end of input arrives.
 
@@ -543,7 +542,7 @@ Generated on 2026-12-02.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
-- [platform - platform](roadmap/tracks/platform.md): 75 nodes (59 done, 4 in progress, 4 next, 6 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 75 nodes (60 done, 4 in progress, 3 next, 6 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 23 nodes (16 done, 1 in progress, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 32 nodes (28 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
