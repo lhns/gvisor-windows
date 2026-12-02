@@ -190,6 +190,11 @@ func (app *runApp) execute(t *Task) taskRunState {
 		}
 	}
 
+	// Apply the CPU policy of the task's cgroup (CPU group, CPU mask).
+	if t.k.cpuPolicyGen.Load() != 0 {
+		t.applyCPUPolicy()
+	}
+
 	// Execute any task work callbacks before returning to user space.
 	if t.taskWorkCount.Load() > 0 {
 		t.taskWorkMu.Lock()

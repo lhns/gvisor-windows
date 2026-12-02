@@ -124,8 +124,9 @@ func (cc *cpusetCpus) Write(ctx context.Context, _ *vfs.FileDescription, src use
 		return 0, linuxerr.EINVAL
 	}
 	cc.cs.mu.Lock()
-	defer cc.cs.mu.Unlock()
 	cc.cs.cpus = b
+	cc.cs.mu.Unlock()
+	cc.cs.c.cpuLimitsChanged()
 	return int64(n), nil
 }
 

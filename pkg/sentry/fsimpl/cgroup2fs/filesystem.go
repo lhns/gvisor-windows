@@ -263,6 +263,9 @@ type filesystem struct {
 	// +checklocks:memMu
 	memByID map[uint32]*memory `state:"nosave"`
 
+	// cpuGroupMu serializes updates of the CPU groups of the cgroups.
+	cpuGroupMu sync.Mutex `state:"nosave"`
+
 	// treeMu protects controller hierarchy enablement traversals, and tracking of owned controllers.
 	treeMu treeRWMutex `state:"nosave"`
 

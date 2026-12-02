@@ -22,6 +22,11 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 )
 
+// On a platform with CPU groups a cgroup with a CPU group is limited by the
+// platform instead (cpu_group.go) and is not charged here. This is what
+// remains for the other platforms (and for a cgroup whose group could not be
+// created).
+//
 // cpu.max is enforced by accounting. The CPU clock ticker (Kernel.runCPUClockTicker)
 // charges each tick it accounts to a task to the task's cpu cgroup and its
 // ancestors through cgroup.ChargeCPU. A controller whose charge in the current
@@ -39,7 +44,7 @@ const maxThrottleDebt = 1_000_000
 // throttled. It takes no locks other than its own and does not block.
 func (cc *cpu) charge(d time.Duration) bool {
 	quota := cc.maxUSec.Load()
-	if quota == math.MaxInt64 {
+	if quota == math.MaxInt64 || cc.c.cpuGrp.Load() != nil {
 		return false
 	}
 	t := &cc.thr
@@ -108,7 +113,7 @@ func (cc *cpu) recheckThrottle() {
 	t := &cc.thr
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if quota := cc.maxUSec.Load(); t.on && (quota == math.MaxInt64 || t.used < quota) {
+	if quota := cc.maxUSec.Load(); t.on && (quota == math.MaxInt64 || t.used < quota || cc.c.cpuGrp.Load() != nil) {
 		cc.stopThrottleLocked()
 	}
 }

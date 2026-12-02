@@ -265,6 +265,13 @@ type Kernel struct {
 	// +checkatomic
 	cpuThrottled atomicbitops.Int32 `state:"nosave"`
 
+	// cpuPolicyGen counts the changes of cgroup CPU policies (CPU groups and
+	// cpuset masks). It is zero until the first one; tasks apply their
+	// cgroup's policy when it differs from the generation they saw.
+	//
+	// +checkatomic
+	cpuPolicyGen atomicbitops.Uint64 `state:"nosave"`
+
 	// cpuClockTickTimer drives increments of cpuClock.
 	cpuClockTickTimer *time.Timer `state:"nosave"`
 

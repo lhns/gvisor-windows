@@ -108,6 +108,12 @@ type cgroup struct {
 	// attached to this cgroup, then closestCtrls[i] == ctrls[i].
 	closestCtrls atomic.Pointer[ctrlSet] `state:".(*ctrlSet)"`
 
+	// cpuGrp is the platform CPU group of the cgroup, if it has one (see
+	// cpu_group.go). It is not saved: a restore starts without groups.
+	cpuGrp atomic.Pointer[cpuGroupState] `state:"nosave"`
+	// nrJobStuck counts the tasks that could not join the cgroup's CPU group.
+	nrJobStuck atomicbitops.Int64 `state:"nosave"`
+
 	// The field below counts the number of immediate children considered populated.
 	// It helps answer quickly if the subtree beneath a cgroup is considered populated.
 	// +checklocks:fs.tasksMu
@@ -317,6 +323,7 @@ func (c *cgroup) RmDir(ctx context.Context, name string, child kernfs.Inode) err
 	if m, ok := childCgroup.ctrls[kernel.Cgroup2Memory].(*memory); ok { // +checklocksforce: c.fs.treeMu is locked
 		m.detach()
 	}
+	childCgroup.closeCPUGroup()
 
 	// Walk up the ancestry to keep nrDescendants up to date.
 	for curr := c; curr != nil; curr = curr.parent {

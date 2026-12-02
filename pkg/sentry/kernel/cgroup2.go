@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/nsfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sync"
 )
 
@@ -136,6 +137,14 @@ type Cgroup2 interface {
 	// throttled by cpu.max, or nil if it is not throttled.
 	CPUThrottle() <-chan struct{}
 
+	// CPUPolicy returns the CPU limits that apply to the tasks of the
+	// cgroup, including the ones inherited from its ancestors.
+	CPUPolicy() Cgroup2CPUPolicy
+
+	// NoteCPUGroupStuck counts a task whose address space could not join the
+	// cgroup's CPU group because it is in another one (cpu.stat nr_job_stuck).
+	NoteCPUGroupStuck()
+
 	// IfBPF runs f if the cgroup has eBPF filters present.
 	//
 	// f may access the eBPF structure as read-only.
@@ -152,6 +161,18 @@ type Cgroup2 interface {
 	//
 	// WriteBPF returns the error returned by f.
 	WriteBPF(f func(*Cgroup2BPF, []*Cgroup2BPF) error) error
+}
+
+// Cgroup2CPUPolicy is what a cgroup asks of the platform and the scheduler
+// for its tasks.
+type Cgroup2CPUPolicy struct {
+	// Group is the platform CPU group the tasks' address spaces must join, or
+	// nil.
+	Group platform.CPUGroup
+
+	// CPUs is the set of CPUs the tasks may run on (cpuset.cpus.effective),
+	// or nil for no restriction.
+	CPUs []int
 }
 
 // Cgroup2FS is the public interface to cgroup2fs.
@@ -193,6 +214,12 @@ func (k *Kernel) AddCPUThrottled(delta int32) {
 	k.cpuThrottled.Add(delta)
 }
 
+// BumpCPUPolicy tells the tasks that a cgroup's CPU policy changed; they apply
+// it when they next return to application code.
+func (k *Kernel) BumpCPUPolicy() {
+	k.cpuPolicyGen.Add(1)
+}
+
 // Cgroup2FS returns the cgroup v2 filesystem singleton.
 func (k *Kernel) Cgroup2FS() Cgroup2FS {
 	return k.cgroupRegistry.v2fs.Impl().(Cgroup2FS)
@@ -203,6 +230,7 @@ func (t *Task) SetCgroup2(node Cgroup2) {
 	t.cgroup2Mu.Lock()
 	defer t.cgroup2Mu.Unlock()
 	t.cgroup2 = node
+	t.cpuPolicyDirty.Store(true)
 }
 
 // Cgroup2 returns t's cgroup v2 node.
@@ -368,6 +396,11 @@ func (t *Task) GetCgroupNamespace() *CgroupNamespace {
 		t.cgroupns.IncRef()
 	}
 	return t.cgroupns
+}
+
+// CPUPolicyGenForTest returns the generation of the cgroup CPU policies.
+func (k *Kernel) CPUPolicyGenForTest() uint64 {
+	return k.cpuPolicyGen.Load()
 }
 
 // CPUThrottledForTest returns the number of throttled cpu controllers.

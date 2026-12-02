@@ -269,7 +269,7 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	userUSec := cs.UserTime.Microseconds()
 	sysUSec := cs.SysTime.Microseconds()
 	nrPeriods, nrThrottled, throttledUSec := cstat.cc.throttleStats()
-	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec)
+	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\nnr_job_stuck %d\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec, cstat.cc.c.nrJobStuck.Load())
 	return nil
 }
 
@@ -292,7 +292,8 @@ func (cm *cpuMax) Generate(ctx context.Context, buf *bytes.Buffer) error {
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 //
-// The quota is enforced by the CPU clock ticker, see cpu_throttle.go.
+// The quota is enforced by the platform's CPU group, see cpu_group.go, or by
+// the CPU clock ticker, see cpu_throttle.go.
 func (cm *cpuMax) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if src.NumBytes() > 1024 {
 		return 0, linuxerr.EINVAL
@@ -331,6 +332,7 @@ func (cm *cpuMax) Write(ctx context.Context, _ *vfs.FileDescription, src usermem
 
 	cm.cc.maxUSec.Store(quota)
 	cm.cc.periodUSec.Store(period)
+	cm.cc.c.cpuLimitsChanged()
 	cm.cc.recheckThrottle()
 	return int64(len(buf)), nil
 }
@@ -348,7 +350,7 @@ func (cw *cpuWeight) Generate(ctx context.Context, buf *bytes.Buffer) error {
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 //
-// Note: Although cpu.weight is writable and remembers the value, nothing is enforced.
+// The weight is enforced by the platform's CPU group, if it has one.
 func (cw *cpuWeight) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if src.NumBytes() > 1024 {
 		return 0, linuxerr.EINVAL
@@ -366,6 +368,7 @@ func (cw *cpuWeight) Write(ctx context.Context, _ *vfs.FileDescription, src user
 		return 0, linuxerr.ERANGE
 	}
 	cw.cc.weight.Store(val)
+	cw.cc.c.cpuLimitsChanged()
 	return int64(len(buf)), nil
 }
 
