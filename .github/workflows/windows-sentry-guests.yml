@@ -28,11 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: test/guests
-      # The guests depend only on test/guests (bump v2 to rebuild: the base images float).
+      # The guests depend only on test/guests (bump v3 to rebuild: the base images float).
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v2-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v3-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: cache
         with:
@@ -50,6 +50,10 @@ jobs:
           gcc -nostdlib -static -no-pie -o out/hello_asm $G/hello.S
           gcc -nostdlib -static -no-pie -o out/bench_asm $G/bench.S
           gcc -nostdlib -static -no-pie -o out/getpid_asm $G/getpid.S
+          # Non-PIE executables linked by lld load at 0x200000, BOLT-ed ones (python-build-standalone)
+          # a page lower: Bun-compiled programs (Claude Code) and uv's Python.
+          gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x200000 -o out/lowbase_asm $G/hello.S
+          gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x1ff000 -o out/lowbase1ff_asm $G/hello.S
           docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all'
           (cd $G/gohello && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/hello_go .)
           (cd $G/gospin && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/gospin_go .)
@@ -81,7 +85,7 @@ jobs:
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v2-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v3-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: out
@@ -100,6 +104,8 @@ jobs:
             @{n='bench_asm'; out="bench done${nl}"; code=0},
             @{n='getpid_asm'; out="bench done${nl}"; code=0},
             @{n='hello_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
+            @{n='lowbase_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
+            @{n='lowbase1ff_asm'; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
@@ -241,6 +247,37 @@ jobs:
             if ($o -notmatch 'gopodman ok') { "===== limit run $i hung or failed" | Tee-Object -Append -FilePath hang.txt; $o | Tee-Object -Append -FilePath hang.txt }
             else { "limit run $i ok" | Tee-Object -Append -FilePath hang.txt }
           }
+      - name: Low-based executables (debug log)
+        if: always() && (env.ONLY == '' || contains(env.ONLY, 'lowbase'))
+        continue-on-error: true
+        env: {WINSTUB_DEBUG: "1"}
+        shell: pwsh
+        run: |
+          # What the stub process has below 4 MiB, and why a low-based executable fails.
+          . tools/windows/ci/leg.ps1
+          Set-Leg native
+          $o = & ./sentryguest.exe "-timeout=60s" out/lowbase_asm 2>&1 | Out-String
+          $o -split "`n" | Where-Object { $_ -match 'stub process uses|out of range|ENOMEM|out of memory|lowbase|MapFile|exec' } | Select-Object -First 60 | Tee-Object -Append -FilePath diag.txt
+      - name: Claude Code --version
+        if: always() && contains(env.ONLY, 'claude')
+        shell: pwsh
+        run: |
+          # The real Bun-compiled binary (a non-PIE executable at 0x200000, about 400 MB),
+          # no API key: --version only.
+          . tools/windows/ci/leg.ps1
+          $v = (Invoke-RestMethod https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/latest)
+          New-Item -ItemType Directory -Force claude | Out-Null
+          Invoke-WebRequest $v.dist.tarball -OutFile claude/c.tgz
+          tar -xzf claude/c.tgz -C claude
+          $fail = 0
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
+            Set-Leg $leg
+            "===== claude $leg" | Tee-Object -Append -FilePath guests-claude.txt
+            & ./sentryguest.exe "-tar=out/rootfs.tar" "-files=claude/package/claude:/bin/claude" "-timeout=300s" /bin/claude --version 2>&1 | Tee-Object -Append -FilePath guests-claude.txt
+            "exit: $LASTEXITCODE" | Tee-Object -Append -FilePath guests-claude.txt
+            if ($LASTEXITCODE -ne 0) { $fail = 1 }
+          }
+          exit $fail
       - name: Diagnose dlopen (debug log)
         if: always() && env.ONLY == ''
         continue-on-error: true
