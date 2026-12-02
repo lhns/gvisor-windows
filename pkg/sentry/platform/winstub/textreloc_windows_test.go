@@ -502,35 +502,28 @@ func stateAt(t *testing.T, mm *testMM, at []rng) patchState {
 	return s
 }
 
-// TestTextFixHeadDelta: a syscall split across two pieces mapped upper first, so
-// the lower one's patch rewrites the start of the upper one in place (fixHead). The
-// delta of that patch is taken at the same bases (the state must equal the space
-// that patched, and the syscalls run) and refused at other bases, where the piece
-// is patched again and the history goes on as that space's own.
+// TestTextFixHeadDelta: two pages mapped as one text, the lower one unmapped (the
+// upper one, starting with 05, keeps no original start) and a page ending with 0f
+// mapped below: that patch rewrites the start of the upper page in place
+// (fixHead, as in TestSplitSyscallAfterUnmap). Its delta is taken at the same bases
+// (the state must equal the space that patched, and the syscalls run) and refused
+// at other bases, where the page is patched again and must equal a fresh patch.
 func TestTextFixHeadDelta(t *testing.T) {
-	pad := func(head, tail []byte) []byte {
-		b := make([]byte, pageSz)
-		for i := range b {
-			b[i] = 0x90
-		}
-		copy(b, head)
-		copy(b[pageSz-len(tail):], tail)
-		return b
-	}
 	h := newHarness(t)
-	a := h.pages(pad([]byte{0xb8, 40, 0, 0, 0}, []byte{0x0f}), 1)
-	b := h.pages(pad([]byte{0x05, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05}, nil), 1)
+	two := h.pages(append(splitPage(nil, nil), splitPage([]byte{0x05, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05}, nil)...), 2)
+	low := h.pages(splitPage([]byte{0xb8, 41, 0, 0, 0}, []byte{0x0f}), 1)
 	place := func(mm *testMM, base uint64) {
 		t.Helper()
-		h.mapAt(mm, base+pageSz, b, rx)
-		h.mapAt(mm, base, a, rx)
+		h.mapAt(mm, base, two, rx)
+		mm.as.Unmap(hostarch.Addr(base), pageSz)
+		h.mapAt(mm, base, low, rx)
 	}
 	run := func(mm *testMM, base uint64) {
 		t.Helper()
 		c := h.p.NewContext(pkgcontext.Background())
 		defer c.Release()
 		ac := newAC(base, 0)
-		for _, want := range []uint64{40, 500} {
+		for _, want := range []uint64{41, 500} {
 			if nr := h.syscall(c, mm, ac); nr != want {
 				t.Fatalf("at %#x: syscall %d, want %d", base, nr, want)
 			}
@@ -553,7 +546,7 @@ func TestTextFixHeadDelta(t *testing.T) {
 	moved := h.newMM()
 	place(moved, other)
 	if n := h.p.texts.relocs.Load() - relocs; n != 1 {
-		t.Fatalf("%d relocated patches, want 1 (the upper piece; the lower one's delta ran fixHead)", n)
+		t.Fatalf("%d relocated patches, want 1 (the two pages; the lower page's delta ran fixHead)", n)
 	}
 	textCacheOn = false
 	fresh := h.newMM()
