@@ -1776,12 +1776,13 @@ func (d *dentry) checkPermissions(creds *auth.Credentials, ats vfs.AccessTypes) 
 	return vfs.GenericCheckPermissions(creds, ats, linux.FileMode(d.inode.mode.Load()), nil, auth.KUID(d.inode.uid.Load()), auth.KGID(d.inode.gid.Load()))
 }
 
-// Preconditions: d.inode.metadataMu must be locked.
-func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats vfs.AccessTypes) error {
+// xattrNamespaceRefused says whether the namespace of name is refused for every
+// access (checkXattrPermissions) whatever the credentials. Preconditions: none.
+func (d *dentry) xattrNamespaceRefused(name string) bool {
 	// Deny access to the "system" namespaces since applications may expect these
 	// to affect kernel behavior in unimplemented ways (b/148380782).
 	if strings.HasPrefix(name, linux.XATTR_SYSTEM_PREFIX) {
-		return linuxerr.EOPNOTSUPP
+		return true
 	}
 	// Disallow the "trusted" namespace because neither the gofer nor the sentry
 	// processes have the capability to set these. It requires CAP_SYS_ADMIN in
@@ -1791,6 +1792,14 @@ func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats
 	// namespaces are allowed there.
 	_, hostFolder := d.inode.impl.(hostInode)
 	if !hostFolder && strings.HasPrefix(name, linux.XATTR_TRUSTED_PREFIX) {
+		return true
+	}
+	return false
+}
+
+// Preconditions: d.inode.metadataMu must be locked.
+func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats vfs.AccessTypes) error {
+	if d.xattrNamespaceRefused(name) {
 		return linuxerr.EOPNOTSUPP
 	}
 	// Do not allow writes to the "security" namespace on the host filesystem.
@@ -2312,6 +2321,17 @@ func (d *dentry) listXattr(ctx context.Context, size uint64) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// gvisor-windows: list only what getxattr does not refuse. The host
+	// folder's ACLs show up as system.posix_acl_*; listing them made crun fail
+	// on "get xattr system.posix_acl_default: No data available". The check
+	// by namespace needs no credentials (list has none here).
+	kept := names[:0:0]
+	for _, n := range names {
+		if !d.xattrNamespaceRefused(n) {
+			kept = append(kept, n)
+		}
+	}
+	names = kept
 	if d.inode.cachedMetadataAuthoritative() {
 		d.inode.xattrCache.setList(names)
 	}
