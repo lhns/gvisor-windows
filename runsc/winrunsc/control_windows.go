@@ -268,12 +268,12 @@ func sandboxCmd(args []string) int {
 	go func() {
 		<-s.startedC()
 		if in.pf != nil {
-			if err := in.pf.start(); err != nil {
+			if err := in.pf.start(in.l); err != nil {
 				log.Warningf("%v", err)
 			}
 		}
 		if in.uf != nil {
-			if err := in.uf.start(); err != nil {
+			if err := in.uf.start(in.l); err != nil {
 				log.Warningf("%v", err)
 			}
 		}

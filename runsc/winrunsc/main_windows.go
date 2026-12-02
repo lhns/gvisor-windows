@@ -97,8 +97,8 @@ Global flags are runsc's, e.g. --root, --network=windows-nat --publish=8080:80
 
 func run(args []string) int {
 	config.RegisterFlags(flag.CommandLine)
-	flag.StringVar(&pipeForwardFlag, "pipe-forward", "", `GUESTPORT:PIPENAME: serve \.\pipe\PIPENAME (current user only) and relay it to a TCP port of the sandbox (needs --network=windows-nat)`)
-	flag.StringVar(&unixForwardFlag, "unix-forward", "", "GUESTPORT:PATH: listen on the AF_UNIX socket PATH of the host and relay it to a TCP port of the sandbox (the podman client cannot dial pipes)")
+	flag.StringVar(&pipeForwardFlag, "pipe-forward", "", `GUESTPORT:PIPENAME or /GUEST/SOCKET:PIPENAME: serve \.\pipe\PIPENAME (current user only) and relay it to a TCP port of the sandbox (needs --network=windows-nat) or a Unix socket in the container`)
+	flag.StringVar(&unixForwardFlag, "unix-forward", "", "GUESTPORT:PATH or /GUEST/SOCKET:PATH: listen on the AF_UNIX socket PATH of the host and relay it to a TCP port of the sandbox or a Unix socket in the container (the podman client cannot dial pipes)")
 	flag.BoolVar(&boot.WindowsNATHostLoopback, "host-loopback", false, "windows-nat: the guest reaches the host's 127.0.0.1 services at 10.0.2.2")
 	showVersion := flag.Bool("version", false, "show version and exit")
 	flag.CommandLine.Usage = usage
@@ -202,12 +202,12 @@ func runCmd(args []string) int {
 	}
 	l.ReleaseHeapWhenIdle()
 	if pf != nil {
-		if err := pf.start(); err != nil {
+		if err := pf.start(l); err != nil {
 			return fatalf("%v", err)
 		}
 	}
 	if uf != nil {
-		if err := uf.start(); err != nil {
+		if err := uf.start(l); err != nil {
 			return fatalf("%v", err)
 		}
 	}
@@ -330,21 +330,21 @@ func newInstance(id, bundle string, terminal bool) (ret *instance, code int) {
 
 	var pf *pipeForward
 	if pipeForwardFlag != "" {
-		if conf.Network != config.NetworkWindowsNAT {
-			return nil, fatalf("--pipe-forward needs --network=windows-nat")
-		}
 		if pf, err = parsePipeForward(pipeForwardFlag); err != nil {
 			return nil, fatalf("%v", err)
+		}
+		if pf.target.needsNAT() && conf.Network != config.NetworkWindowsNAT {
+			return nil, fatalf("--pipe-forward to a guest port needs --network=windows-nat")
 		}
 	}
 
 	var uf *unixForward
 	if unixForwardFlag != "" {
-		if conf.Network != config.NetworkWindowsNAT {
-			return nil, fatalf("--unix-forward needs --network=windows-nat")
-		}
 		if uf, err = parseUnixForward(unixForwardFlag); err != nil {
 			return nil, fatalf("%v", err)
+		}
+		if uf.target.needsNAT() && conf.Network != config.NetworkWindowsNAT {
+			return nil, fatalf("--unix-forward to a guest port needs --network=windows-nat")
 		}
 	}
 	in.l, in.spec, in.conf, in.pf, in.uf = l, spec, conf, pf, uf
