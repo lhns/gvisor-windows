@@ -177,3 +177,13 @@ Before, for comparison: rewrite-fxsave with default bounds spent 3203, 1945 and 
   | steady, after | 2.05x / 2.08x | 2.37x / 2.10x | 2.46x / 1.98x |
 
   The runners differ, and native moved by as much as the rewrite modes, so these rows show no gain of this node's own. They show that it stays within the limits.
+- **appspeed after the review fixes**, run [46851229855](https://github.com/lhns/gvisor-windows/actions/runs/46851229855), head `4f58e774e`.
+  - `stage2-check.py`: 0 FAIL. The CPU loop was 0.91x, 1.16x and 1.15x Linux runsc's.
+  - Postgres time-to-ready, raw against Linux runsc:
+
+    | | native | rewrite | rewrite-fxsave |
+    |---|---|---|---|
+    | after the pull | 1.91x | 2.21x | 2.22x |
+    | steady | 1.83x | 2.13x | 2.22x |
+
+  - The job is marked failed because the v0.3.0 release runsc (label `v030`, the first of the four runs) timed out (exit 124), with Java errors ("Could not find or load main class"). The branch's own three modes exited 0.
