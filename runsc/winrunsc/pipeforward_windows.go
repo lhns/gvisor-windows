@@ -8,7 +8,6 @@ package winrunsc
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 
 	"github.com/Microsoft/go-winio"
@@ -19,23 +18,20 @@ import (
 )
 
 // pipeForward serves \.\pipe\NAME for the current user only and relays each
-// connection to TCP port GUEST of the sandbox (ADR 0018). The engine in the
-// sandbox listens on a TCP port (podman system service tcp://0.0.0.0:8888),
-// which is the same arrangement as the Linux harness; a guest Unix socket
-// would need an in-Sentry dial and is left open.
+// connection to a TCP port of the sandbox or a Unix socket in the container
+// (ADR 0018, ADR 0037).
 type pipeForward struct {
-	guestPort uint16
-	name      string
+	target guestTarget
+	name   string
 }
 
-// parsePipeForward parses GUESTPORT:PIPENAME.
+// parsePipeForward parses GUESTPORT:PIPENAME or /GUEST/SOCKET:PIPENAME.
 func parsePipeForward(s string) (*pipeForward, error) {
-	p, name, ok := strings.Cut(s, ":")
-	port, err := strconv.ParseUint(p, 10, 16)
-	if !ok || err != nil || port == 0 || name == "" || strings.ContainsAny(name, `\/`) {
-		return nil, fmt.Errorf("invalid --pipe-forward %q, want GUESTPORT:PIPENAME", s)
+	t, name, ok := cutGuestTarget(s)
+	if !ok || strings.ContainsAny(name, `\/`) {
+		return nil, fmt.Errorf("invalid --pipe-forward %q, want GUESTPORT:PIPENAME or /GUEST/SOCKET:PIPENAME", s)
 	}
-	return &pipeForward{guestPort: uint16(port), name: name}, nil
+	return &pipeForward{target: t, name: name}, nil
 }
 
 // securityDescriptor allows the current user and nobody else: network logons
@@ -49,7 +45,7 @@ func securityDescriptor() (string, error) {
 	return fmt.Sprintf("D:P(D;;GA;;;NU)(A;;GA;;;%s)", u.User.Sid.String()), nil
 }
 
-func (f *pipeForward) start() error {
+func (f *pipeForward) start(ld *boot.Loader) error {
 	sd, err := securityDescriptor()
 	if err != nil {
 		return fmt.Errorf("reading the current user: %w", err)
@@ -63,7 +59,7 @@ func (f *pipeForward) start() error {
 	if err != nil {
 		return fmt.Errorf("creating %s: %w", path, err)
 	}
-	log.Infof("pipe %s (%s) forwards to guest port %d", path, sd, f.guestPort)
+	log.Infof("pipe %s (%s) forwards to %s", path, sd, f.target)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -71,14 +67,9 @@ func (f *pipeForward) start() error {
 				return
 			}
 			go func() {
-				nat := boot.WindowsNAT
-				if nat == nil {
-					c.Close()
-					return
-				}
-				g, err := nat.DialGuest(f.guestPort)
+				g, err := f.target.dial(ld)
 				if err != nil {
-					log.Warningf("pipe %s: dialing guest port %d: %v", f.name, f.guestPort, err)
+					log.Warningf("pipe %s: dialing %s: %v", f.name, f.target, err)
 					c.Close()
 					return
 				}
