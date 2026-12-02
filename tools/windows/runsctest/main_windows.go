@@ -1008,7 +1008,7 @@ func testOpenSSL() error {
 	// Handshakes with a public server first: what curl does in a container.
 	nr, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", "net", *katCap}, nil, "--network=windows-nat")
 	fmt.Printf("openssl net: exit %d err %v\n%s%s\n", nr.code, err, nr.stdout, tail(nr.stderr, 3000))
-	netBad := err != nil || strings.Count(nr.stdout, "Protocol version") != 5
+	netBad := err != nil || strings.Count(nr.stdout, "Protocol version") != 10
 	r, err := runsc("openssl", []string{"/bin/sh", "/ossl/kat.sh", "/ossl", fmt.Sprint(*katIters), *katCap}, nil, "--network=windows-nat") // (loopback needs a network stack)
 	if err != nil {
 		return fmt.Errorf("%v; stdout so far:\n%s\nstderr so far:\n%s", err, tail(r.stdout, 6000), tail(r.stderr, 4000))
@@ -1031,7 +1031,7 @@ func testOpenSSL() error {
 		return fmt.Errorf("%d of %d lines wrong, exit %d; stderr %q", bad, *katIters*len(exp), r.code, tail(r.stderr, 2000))
 	}
 	if netBad {
-		return fmt.Errorf("handshakes with 1.1.1.1 failed (the known answers match)")
+		return fmt.Errorf("handshakes with 1.1.1.1 or mirror.gcr.io failed (the known answers match)")
 	}
 	fmt.Printf("openssl: %d rounds of %d checks match\n", *katIters, len(exp))
 	return nil

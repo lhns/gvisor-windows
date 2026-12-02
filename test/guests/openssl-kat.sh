@@ -1,7 +1,7 @@
 #!/bin/sh
 # Known-answer checks of Alpine's OpenSSL (hand-written asm with data tables in .text,
 # CPUID dispatch), N rounds; the guests job records one round on Linux as the answer.
-# Usage: openssl-kat.sh DIR N|net [OPENSSL_ia32cap] (net: 5 handshakes with 1.1.1.1). DIR holds ld-musl, the libraries,
+# Usage: openssl-kat.sh DIR N|net [OPENSSL_ia32cap] (net: 5 handshakes with 1.1.1.1 and mirror.gcr.io). DIR holds ld-musl, the libraries,
 # openssl, the keys and the data (test/guests/build-openssl.sh).
 D=$1; N=$2
 [ -n "$3" ] && export OPENSSL_ia32cap=$3
@@ -27,6 +27,10 @@ round() {
   echo "rsa-sign $(o dgst -sha256 -sign $D/rsa.pem $D/data | h)"
   echo "rsa-verify $(o dgst -sha256 -verify $D/rsa.pub -signature $D/rsa.sig $D/data)"
   echo "ecdsa-verify $(o dgst -sha256 -verify $D/p256-a.pub -signature $D/ecdsa.sig $D/data)"
+  # Signatures made on Linux, as a server's CertificateVerify: curl failed with "bad signature".
+  for m in 0 1 2 3 4 5 6 7 8 9; do
+    echo "verify-$m $(o dgst -sha256 -verify $D/p256-a.pub -signature $D/m$m.p256 $D/m$m) $(o dgst -sha384 -verify $D/p384-a.pub -signature $D/m$m.p384 $D/m$m) $(o dgst -sha256 -sigopt rsa_padding_mode:pss -verify $D/rsa.pub -signature $D/m$m.pss $D/m$m)"
+  done
   o dgst -sha256 -sign $D/p256-a.pem -out /tmp/sig $D/data
   echo "ecdsa-roundtrip $(o dgst -sha256 -verify $D/p256-a.pub -signature /tmp/sig $D/data)"
   # Handshakes over loopback: ECDHE, RSA signatures, the AEADs and the record layer.
@@ -45,9 +49,11 @@ round() {
 if [ "$N" = net ]; then
   # Handshakes with a public server (the network check of the openssl case).
   for n in 1 2 3 4 5; do
-    o s_client -connect 1.1.1.1:443 -servername one.one.one.one -brief </dev/null >/tmp/cli 2>&1
-    echo "net $n rc=$? $(grep -E '^Protocol version:' /tmp/cli)"
-    grep -q '^Protocol version' /tmp/cli || cat /tmp/cli >&2
+    for h in 1.1.1.1:443/one.one.one.one mirror.gcr.io:443/mirror.gcr.io; do
+      o s_client -connect ${h%/*} -servername ${h#*/} -brief </dev/null >/tmp/cli 2>&1
+      echo "net $n ${h#*/} rc=$? $(grep -E '^Protocol version:' /tmp/cli)"
+      grep -q '^Protocol version' /tmp/cli || cat /tmp/cli >&2
+    done
   done
   exit 0
 fi

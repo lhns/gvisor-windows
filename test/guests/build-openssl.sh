@@ -5,7 +5,7 @@
 set -e
 O=$1/ossl; mkdir -p $O
 cp test/guests/openssl-kat.sh $O/kat.sh
-docker run --rm -v "$(cd $O && pwd):/k" alpine:3.22 sh -ec '
+docker run --rm -v "$(cd $O && pwd):/k" alpine:3.20 sh -ec '
   apk add -q openssl
   for f in /lib/ld-musl-x86_64.so.1 $(ldd /usr/bin/openssl | grep -o "/[^ ]*\.so[^ ]*"); do cp -L $f /k/; done
   cp /usr/bin/openssl /etc/ssl/openssl.cnf /k/
@@ -19,6 +19,12 @@ docker run --rm -v "$(cd $O && pwd):/k" alpine:3.22 sh -ec '
   openssl pkey -in rsa.pem -pubout -out rsa.pub
   openssl dgst -sha256 -sign rsa.pem -out rsa.sig data
   openssl dgst -sha256 -sign p256-a.pem -out ecdsa.sig data
+  for i in 0 1 2 3 4 5 6 7 8 9; do
+    head -c $((1000+i)) data >m$i
+    openssl dgst -sha256 -sign p256-a.pem -out m$i.p256 m$i
+    openssl dgst -sha384 -sign p384-a.pem -out m$i.p384 m$i
+    openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sign rsa.pem -out m$i.pss m$i
+  done
   openssl req -new -x509 -key rsa.pem -subj /CN=kat -days 36500 -out cert.pem
   sh /k/kat.sh /k 1 >/k/expected.txt
   chmod -R a+rX /k
