@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func listenUnixT(t *testing.T) (net.Listener, string) {
@@ -29,7 +31,8 @@ func listenUnixT(t *testing.T) (net.Listener, string) {
 
 // A client's data and half-close reach the server as data and EOF, every time
 // (the podman client's stdin EOF was lost about once in ten runs with Go's
-// overlapped reads, results 3t); the server's answer then reaches the client.
+// overlapped reads, and a blocking recv missed it too, results 3u); the server's
+// answer then reaches the client.
 func TestUnixHalfCloseEOF(t *testing.T) {
 	l, path := listenUnixT(t)
 	n := 2000
@@ -138,5 +141,33 @@ func TestUnixRelayKilledClient(t *testing.T) {
 	case <-relayed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the relay did not end within 5 s of the client's death")
+	}
+}
+
+// A read that waits on an idle connection costs little CPU (it polls every recvPoll ms).
+func TestUnixIdleReadCPU(t *testing.T) {
+	l, path := listenUnixT(t)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	go s.Read(make([]byte, 10))
+	cpu := func() time.Duration {
+		var cr, ex, k, u windows.Filetime
+		windows.GetProcessTimes(windows.CurrentProcess(), &cr, &ex, &k, &u)
+		return time.Duration(k.Nanoseconds() + u.Nanoseconds())
+	}
+	before := cpu()
+	time.Sleep(5 * time.Second)
+	used := cpu() - before
+	t.Logf("CPU of the process while one read waited 5 s: %v", used)
+	if used > 250*time.Millisecond {
+		t.Errorf("an idle read used %v of CPU in 5 s", used)
 	}
 }

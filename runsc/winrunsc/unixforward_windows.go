@@ -35,7 +35,7 @@ func parseUnixForward(s string) (*unixForward, error) {
 
 func (f *unixForward) start(ld *boot.Loader) error {
 	_ = os.Remove(f.path)
-	l, err := winnat.ListenUnix(f.path) // blocking socket calls: Go's overlapped reads lost a client's EOF (results 3t)
+	l, err := winnat.ListenUnix(f.path) // polled blocking reads: Windows AF_UNIX lost a waiting read's EOF wake-up (results 3u)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", f.path, err)
 	}

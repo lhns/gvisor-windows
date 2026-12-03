@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -21,10 +22,11 @@ import (
 // blocking socket calls instead of Go's overlapped I/O. With Go's net package a
 // read of an accepted connection sometimes never returned although the socket
 // held the peer's EOF (an overlapped MSG_PEEK saw it at once, and a read issued
-// again returned it): the completion was lost, so a client's half-close (the
-// podman client's stdin EOF) and even its exit never reached the guest
-// (results 3t). Here each read and write blocks on its own thread, and Close
-// cancels them. The sockets are not inheritable, so no child process (the
+// again returned it), so a client's half-close (the podman client's stdin EOF)
+// and even its exit never reached the guest (results 3u). A blocking receive
+// misses that wake-up too; so a read polls the socket every recvPoll ms and
+// receives only once it is readable. Reads and writes block on their own
+// threads, and Close ends them. The sockets are not inheritable, so no child process (the
 // platform's stub processes) keeps a connection open.
 func ListenUnix(path string) (net.Listener, error) {
 	h, err := windows.WSASocket(windows.AF_UNIX, windows.SOCK_STREAM, 0, nil, 0, windows.WSA_FLAG_NO_HANDLE_INHERIT)
@@ -42,7 +44,44 @@ func ListenUnix(path string) (net.Listener, error) {
 	return &unixListener{h: h, path: path}, nil
 }
 
-var procAccept = windows.NewLazySystemDLL("ws2_32.dll").NewProc("accept")
+var (
+	ws2         = windows.NewLazySystemDLL("ws2_32.dll")
+	procAccept  = ws2.NewProc("accept")
+	procWSAPoll = ws2.NewProc("WSAPoll")
+)
+
+// wsaPollFd is WSAPOLLFD.
+type wsaPollFd struct {
+	fd      windows.Handle
+	events  int16
+	revents int16
+}
+
+const pollRdNorm = 0x0100 // POLLRDNORM
+
+// recvPoll is how long a read waits before it asks the socket again: on
+// Windows AF_UNIX a receive (overlapped or blocking) that is already waiting
+// when the peer's shutdown arrives is sometimes not woken, while a new one
+// sees the EOF at once (results 3u).
+const recvPoll = 200 // ms
+
+// waitReadable returns once the socket has data, EOF or an error, polling
+// every recvPoll ms, or with net.ErrClosed once the conn is closed.
+func (c *unixHostConn) waitReadable() error {
+	for {
+		if c.closed.Load() {
+			return net.ErrClosed
+		}
+		fds := wsaPollFd{fd: c.h, events: pollRdNorm}
+		r, _, e := syscall.SyscallN(procWSAPoll.Addr(), uintptr(unsafe.Pointer(&fds)), 1, recvPoll)
+		if int32(r) > 0 {
+			return nil
+		}
+		if int32(r) < 0 {
+			return c.err("poll", e)
+		}
+	}
+}
 
 type unixListener struct {
 	h      windows.Handle
@@ -102,8 +141,8 @@ func (c *unixHostConn) Read(b []byte) (int, error) {
 	if len(b) > 1<<30 {
 		b = b[:1<<30]
 	}
-	if c.closed.Load() {
-		return 0, net.ErrClosed
+	if err := c.waitReadable(); err != nil {
+		return 0, err
 	}
 	wb := windows.WSABuf{Len: uint32(len(b)), Buf: &b[0]}
 	var n, flags uint32
