@@ -224,15 +224,24 @@ func TestVFSLinksAndSymlinks(t *testing.T) {
 // unlinkat without AT_REMOVEDIR first), as Podman does when it removes an image
 // layer with Debian's /usr/share/doc/<pkg> -> <other pkg> links (results 3r).
 func TestVFSRemoveTreeWithDirectorySymlink(t *testing.T) {
-	e := newEnv(t, HostFolderOptions{})
-	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t"), &vfs.MkdirOptions{Mode: 0o755}))
-	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base"), &vfs.MkdirOptions{Mode: 0o755}))
-	e.write("/t/gcc-12-base/copyright", "c", 0o644)
-	e.must("symlink", e.v.SymlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), "gcc-12-base"))
-	e.must("unlink the directory symlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1")))
-	e.must("unlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/gcc-12-base/copyright")))
-	e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base")))
-	e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t")))
+	for _, hf := range []HostFolderOptions{{}, {Watched: true}} {
+		e := newEnv(t, hf)
+		e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t"), &vfs.MkdirOptions{Mode: 0o755}))
+		e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base"), &vfs.MkdirOptions{Mode: 0o755}))
+		e.write("/t/gcc-12-base/copyright", "c", 0o644)
+		e.must("symlink", e.v.SymlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), "gcc-12-base"))
+		// os.RemoveAll opens an entry it could not unlink with O_DIRECTORY|O_NOFOLLOW: a link gives ELOOP.
+		if fd, err := e.v.OpenAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), &vfs.OpenOptions{Flags: linux.O_RDONLY | linux.O_DIRECTORY | linux.O_NOFOLLOW}); !linuxerr.Equals(linuxerr.ELOOP, err) {
+			t.Errorf("watched=%v: open of the link with O_DIRECTORY|O_NOFOLLOW: %v, want ELOOP", hf.Watched, err)
+			if fd != nil {
+				fd.DecRef(e.ctx)
+			}
+		}
+		e.must("unlink the directory symlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1")))
+		e.must("unlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/gcc-12-base/copyright")))
+		e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base")))
+		e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t")))
+	}
 }
 
 func TestVFSMetadataMknodXattr(t *testing.T) {
