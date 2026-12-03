@@ -17,14 +17,12 @@
 package winstub
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -263,7 +261,7 @@ func (sb *sandbox) build(stubPath string) error {
 	// A low-box token makes the kernel relocate the image: a fixed-base stub
 	// fails with {Illegal System DLL Relocation} (0xC0000269) on either creation.
 	if sb.variant.isAC() || sb.variant == sbLowbox || stubReloc {
-		if err := sb.writeReloc(stubPath); err != nil {
+		if err := sb.writeReloc(); err != nil {
 			return err
 		}
 	}
@@ -410,14 +408,14 @@ func (sb *sandbox) buildAC(stubPath string) error {
 // DLL Relocation}, results 3m); a relocatable copy starts. ASLR then places the
 // PEB, TEB and stack inside the guest range (results 3k) unless the reserved
 // creation (ADR 0035) keeps them out.
-func (sb *sandbox) writeReloc(stubPath string) error {
-	sb.acStub = strings.TrimSuffix(stubPath, ".exe") + "-ac.exe"
-	img := relocatableStub(stubImage())
-	if old, err := os.ReadFile(sb.acStub); err != nil || !bytes.Equal(old, img) {
-		if err := os.WriteFile(sb.acStub, img, 0o755); err != nil {
-			return fmt.Errorf("relocatable stub: %w", err)
-		}
+// It is kept like the stub itself (stubFile): a standard user may not write
+// next to a stub an administrator put in place.
+func (sb *sandbox) writeReloc() error {
+	p, err := stubFile(relocatableStub(stubImage()))
+	if err != nil {
+		return fmt.Errorf("relocatable stub: %w", err)
 	}
+	sb.acStub = p
 	return nil
 }
 
