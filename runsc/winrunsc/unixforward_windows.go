@@ -7,7 +7,6 @@ package winrunsc
 
 import (
 	"fmt"
-	"net"
 	"os"
 
 	"gvisor.dev/gvisor/pkg/log"
@@ -36,7 +35,7 @@ func parseUnixForward(s string) (*unixForward, error) {
 
 func (f *unixForward) start(ld *boot.Loader) error {
 	_ = os.Remove(f.path)
-	l, err := net.Listen("unix", f.path)
+	l, err := winnat.ListenUnix(f.path) // blocking socket calls: Go's overlapped reads lost a client's EOF (results 3t)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", f.path, err)
 	}
@@ -46,9 +45,6 @@ func (f *unixForward) start(ld *boot.Loader) error {
 			c, err := l.Accept()
 			if err != nil {
 				return
-			}
-			if uc, ok := c.(*net.UnixConn); ok {
-				c = newWatchConn(uc) // TEMPORARY (unixwatch_windows.go)
 			}
 			go func() {
 				g, err := f.target.dial(ld)

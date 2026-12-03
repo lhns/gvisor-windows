@@ -1,0 +1,142 @@
+// Copyright 2026 The gvisor-windows authors.
+// Licensed under the Apache License, Version 2.0.
+
+//go:build windows
+
+package winnat
+
+import (
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func listenUnixT(t *testing.T) (net.Listener, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "s.sock")
+	l, err := ListenUnix(path)
+	if err != nil {
+		t.Fatalf("ListenUnix: %v", err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return l, path
+}
+
+// A client's data and half-close reach the server as data and EOF, every time
+// (the podman client's stdin EOF was lost about once in ten runs with Go's
+// overlapped reads, results 3t); the server's answer then reaches the client.
+func TestUnixHalfCloseEOF(t *testing.T) {
+	l, path := listenUnixT(t)
+	n := 2000
+	if testing.Short() {
+		n = 200
+	}
+	for i := 0; i < n; i++ {
+		got := make(chan error, 1)
+		go func() {
+			s, err := l.Accept()
+			if err != nil {
+				got <- err
+				return
+			}
+			defer s.Close()
+			b, err := io.ReadAll(s)
+			if err == nil && string(b) != "hi\n" {
+				err = errors.New("read " + string(b))
+			}
+			if err == nil {
+				_, err = s.Write([]byte("ok"))
+			}
+			got <- err
+		}()
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatalf("iteration %d: dial: %v", i, err)
+		}
+		if _, err := c.Write([]byte("hi\n")); err != nil {
+			t.Fatalf("iteration %d: write: %v", i, err)
+		}
+		c.(*net.UnixConn).CloseWrite()
+		select {
+		case err := <-got:
+			if err != nil {
+				t.Fatalf("iteration %d: server: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("iteration %d: the server saw no EOF within 5 s", i)
+		}
+		c.Close()
+	}
+}
+
+// Close of a connection ends a read blocked in another goroutine.
+func TestUnixCloseUnblocksRead(t *testing.T) {
+	l, path := listenUnixT(t)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := s.Read(make([]byte, 10)); done <- err }()
+	time.Sleep(200 * time.Millisecond)
+	s.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("read after Close: %v, want net.ErrClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not end the blocked read")
+	}
+}
+
+// A client process killed while it sends ends the relay of its connection
+// within a few seconds, so relays cannot pile up.
+func TestUnixRelayKilledClient(t *testing.T) {
+	if p := os.Getenv("WINNAT_UNIX_CLIENT"); p != "" {
+		c, err := net.Dial("unix", p)
+		if err != nil {
+			os.Exit(2)
+		}
+		buf := make([]byte, 1024)
+		for {
+			if _, err := c.Write(buf); err != nil {
+				os.Exit(3)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	l, path := listenUnixT(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnixRelayKilledClient$")
+	cmd.Env = append(os.Environ(), "WINNAT_UNIX_CLIENT="+path)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := net.Pipe()
+	go io.Copy(io.Discard, b) // the guest side: takes everything, never closes
+	relayed := make(chan struct{})
+	go func() { Relay(s, a); close(relayed) }()
+	time.Sleep(500 * time.Millisecond)
+	cmd.Process.Kill()
+	cmd.Wait()
+	select {
+	case <-relayed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay did not end within 5 s of the client's death")
+	}
+}
