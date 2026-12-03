@@ -4238,7 +4238,7 @@
   folded: []
   overview: false
   plain: The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
-  notes: 'Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. Measured on security-boundary: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes.'
+  notes: Branch security-boundary, ADR 0040, on by default there (WINSTUB_SANDBOX=off restores the old start). Gates green except the speed run, under investigation. Merges after the coming release.
 - id: platform-stub-network-block
   title: Stubs without network access
   track: platform
@@ -4258,7 +4258,7 @@
   folded: []
   overview: false
   plain: Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver.
-  notes: Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary.
+  notes: 'Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. Measured on security-boundary: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes.'
 - id: platform-sentry-confinement
   title: Confine the engine process
   track: platform
