@@ -447,6 +447,42 @@ func TestUnmapAndRemap(t *testing.T) {
 	check(17, 0xA00F, true)
 }
 
+// TestLowGuestRange maps and reads guest memory at the bottom of the range that
+// the reserved stub creation gives the guest (ADR 0035; not with WINSTUB_RESERVE_CREATE=0): the stub's PEB and TEB
+// are not in it, its low area ends below it.
+func TestLowGuestRange(t *testing.T) {
+	if !reserveCreate {
+		t.Skip("WINSTUB_RESERVE_CREATE=0")
+	}
+	if stubasm.GuestMin != 0x1F0000 {
+		t.Fatalf("GuestMin %#x, want 0x1F0000", stubasm.GuestMin)
+	}
+	h := newHarness(t)
+	g := buildGuest()
+	mm := h.newMM()
+	h.setup(mm, g)
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	ac := newAC(g.readLoop, 0)
+	r := &ac.StateData().Regs
+	const base, end = 0x1F0000, 0x400000
+	n := int((end - base) / pageSz)
+	data := make([]byte, n*pageSz)
+	for i := 0; i < n; i++ {
+		binary.LittleEndian.PutUint64(data[i*pageSz:], uint64(0xC000+i))
+	}
+	h.mapAt(mm, base, h.pages(data, n), rw)
+	for _, page := range []int{0, (0x200000 - base) / pageSz, n / 2, n - 1} {
+		r.Rip, r.Rdi, r.Rax = g.readLoop, base+uint64(page)*pageSz, 0
+		if res := h.sw(c, mm, ac); res.err != nil {
+			t.Fatalf("read %#x: %v %+v", base+uint64(page)*pageSz, res.err, res.si)
+		}
+		if r.Rdi != uint64(0xC000+page) {
+			t.Fatalf("read %#x: got %#x, want %#x", base+uint64(page)*pageSz, r.Rdi, 0xC000+page)
+		}
+	}
+}
+
 // TestUnmapAcrossStubViews unmaps a range that reaches the end of the address
 // space, as the memory manager does when it invalidates the last pages of a heap:
 // the guest pages in it go, the stub's own views in the guest range (the %fs veneer

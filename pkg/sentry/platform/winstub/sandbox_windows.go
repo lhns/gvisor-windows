@@ -100,7 +100,7 @@ type securityCapabilities struct {
 	Reserved        uint32
 }
 
-// stubProc is what CreateProcess returned for a stub.
+// stubProc is a created stub: handles of the process and its main thread.
 type stubProc struct {
 	Process, Thread     uintptr
 	ProcessId, ThreadId uint32
@@ -147,6 +147,11 @@ func parseSandbox() (*sandbox, error) {
 	}
 	if !found {
 		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=%q: want one of %v", name, sandboxNames)
+	}
+	if sb.variant.isAC() && reserveCreate {
+		// NtCreateUserProcess has no AppContainer attribute (CreateProcess builds
+		// the lowbox token itself).
+		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=%s needs WINSTUB_RESERVE_CREATE=0 (ADR 0035)", name)
 	}
 	b2i := func(b bool) int {
 		if b {
@@ -537,9 +542,47 @@ func (sb *sandbox) sys32() *uint16 {
 	return cwd
 }
 
+// spawnReserved is spawn for the reserved creation (ADR 0035): the same inputs
+// as PS attributes of NtCreateUserProcess (ADR 0040), the job included, so the
+// stub is in it from the start. AppContainer variants do not get here
+// (parseSandbox).
+func (sb *sandbox) spawnReserved(stubPath string) (stubProc, error) {
+	var (
+		mit   = mitigationsAll
+		child = uint32(childProcessRestricted)
+		jobs  = [1]windows.Handle{sb.jobH}
+		extra []psAttribute
+	)
+	if sb.primary != 0 {
+		extra = append(extra, psAttribute{attribute: psAttrToken, size: unsafe.Sizeof(sb.primary), value: uintptr(sb.primary)})
+	}
+	if sb.mitigations {
+		extra = append(extra,
+			psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))},
+			psAttribute{attribute: psAttrChildProcessPolicy, size: unsafe.Sizeof(child), value: uintptr(unsafe.Pointer(&child))})
+	}
+	if sb.job {
+		extra = append(extra, psAttribute{attribute: psAttrJobList, size: unsafe.Sizeof(jobs), value: uintptr(unsafe.Pointer(&jobs[0]))})
+	}
+	cwd := ""
+	if c := sb.sys32(); c != nil {
+		cwd = windows.UTF16PtrToString(c)
+	}
+	pi, err := createStubReserved(stubPath, cwd, extra)
+	runtime.KeepAlive(&mit)
+	runtime.KeepAlive(&child)
+	runtime.KeepAlive(&jobs)
+	return pi, err
+}
+
 // create starts a stub process suspended under the debugger (the caller's
-// thread), as the variant prescribes.
+// thread), as the variant prescribes: by NtCreateUserProcess with the guest
+// range reserved (ADR 0035, the default) or by CreateProcess
+// (WINSTUB_RESERVE_CREATE=0).
 func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
+	if sb.plain() && reserveCreate {
+		return createStubReserved(stubPath, "", nil)
+	}
 	cl, _ := windows.UTF16PtrFromString(`"` + stubPath + `"`)
 	if sb.plain() {
 		var si windows.StartupInfo
@@ -556,11 +599,16 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 	if err := sb.init(stubPath); err != nil {
 		return fail(err)
 	}
-	p, err := sb.spawn(sb.stubOpts(stubPath))
+	if reserveCreate {
+		pi, err = sb.spawnReserved(stubPath)
+	} else {
+		var p windows.ProcessInformation
+		p, err = sb.spawn(sb.stubOpts(stubPath))
+		pi = stubProc{uintptr(p.Process), uintptr(p.Thread), p.ProcessId, p.ThreadId}
+	}
 	if err != nil {
 		return fail(err)
 	}
-	pi = stubProc{uintptr(p.Process), uintptr(p.Thread), p.ProcessId, p.ThreadId}
 	terminate := func(e error) (stubProc, error) {
 		pTerminateProcess.Call(pi.Process, 1)
 		pCloseHandle.Call(pi.Thread)
@@ -568,7 +616,10 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 		return fail(e)
 	}
 	jobNote := ""
-	if sb.job {
+	switch {
+	case sb.job && reserveCreate:
+		jobNote = " job assigned at creation"
+	case sb.job:
 		if err := windows.AssignProcessToJobObject(sb.jobH, windows.Handle(pi.Process)); err != nil {
 			jobNote = fmt.Sprintf(" job assignment failed: %v", err)
 		} else {

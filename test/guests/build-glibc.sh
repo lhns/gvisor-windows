@@ -48,4 +48,5 @@ mkdir -p $O/glibclibs
 for b in $O/hello_dyn $O/dlopen_glibc $O/threads_dyn; do
   ldd $b | grep -o '/[^ ]*' | while read l; do cp --parents -L "$l" $O/glibclibs/; done
 done
-cp --parents -L /lib/x86_64-linux-gnu/libm.so.6 /lib/x86_64-linux-gnu/libgcc_s.so.1 $O/glibclibs/
+# Bun-compiled programs (Claude Code, opencode) and python-build-standalone also link these stubs of glibc 2.34+.
+cp --parents -L /lib/x86_64-linux-gnu/libm.so.6 /lib/x86_64-linux-gnu/libgcc_s.so.1 /lib/x86_64-linux-gnu/libpthread.so.0 /lib/x86_64-linux-gnu/libdl.so.2 /lib/x86_64-linux-gnu/librt.so.1 /lib/x86_64-linux-gnu/libutil.so.1 $O/glibclibs/

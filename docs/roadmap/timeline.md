@@ -84,7 +84,7 @@ gantt
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-02
     Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-03
-    Large programs fail with out of memory :active, platform_large_exec_enomem, 2026-12-02, 2026-12-03
+    Programs based at 0x200000 fail with ou… :platform_large_exec_enomem, 2026-12-02, 2026-12-03
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
     A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-03
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02

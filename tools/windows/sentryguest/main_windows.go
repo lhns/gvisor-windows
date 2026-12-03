@@ -64,6 +64,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/strace"
 	_ "gvisor.dev/gvisor/pkg/sentry/syscalls/linux" // registers the syscall table
 	ktime "gvisor.dev/gvisor/pkg/sentry/time"
@@ -320,6 +321,9 @@ func main() {
 	<-streamDone
 	out := readAll(ctx, vfsObj, creds, root, "/stdout")
 	fmt.Print(string(out[streamed:]))
+	if big, low := winstub.FSVeneerPeaks(); big+low > 0 {
+		fmt.Fprintf(os.Stderr, "sentryguest: %%fs veneers used: big area %d bytes, low area %d of %d bytes\n", big, low, stubasm.FSVeneersSize)
+	}
 	fmt.Printf("sentryguest: exit status %v (code %d, signaled %v), init %v, run %v\n",
 		ws, ws.ExitStatus(), ws.Signaled(), tInit.Round(time.Millisecond), tRun.Round(time.Microsecond))
 	bad := false

@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'runsctest cases to run, e.g. erofs,hostfs (default: the whole suite)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave (default all)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) (default the three without)', default: ''}
       runsc_ref: {description: 'build runsc.exe from this commit instead (bisecting with this branch tests)', default: ''}
       env: {description: 'comma list of NAME=value for runsc (runsctest -env)', default: ''}
       kat_cap: {description: 'openssl: OPENSSL_ia32cap for the guest', default: ''}
@@ -86,8 +86,9 @@ jobs:
       matrix:
         mode: ${{ fromJSON(needs.guests.outputs.legs) }}
     env:
-      WINSTUB_FSMODE: ${{ matrix.mode == 'native' && 'native' || 'rewrite' }}
-      WINSTUB_FPMODE: ${{ matrix.mode == 'rewrite-fxsave' && 'fxsave' || '' }}
+      WINSTUB_FSMODE: ${{ startsWith(matrix.mode, 'native') && 'native' || 'rewrite' }}
+      WINSTUB_FPMODE: ${{ startsWith(matrix.mode, 'rewrite-fxsave') && 'fxsave' || '' }}
+      WINSTUB_RESERVE_CREATE: ${{ endsWith(matrix.mode, '-noreserve') && '0' || '' }}
     steps:
       - uses: actions/checkout@v4
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
@@ -151,7 +152,7 @@ jobs:
         if: inputs.only == ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-erofs','-image','C:\ci\work\rootfs.erofs','-only','erofs')) `
@@ -161,7 +162,7 @@ jobs:
         if: inputs.only == ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-hostfs','-only','hostfs,forward,sockfs,fchmod,strace,cfr,restart')) `
@@ -172,7 +173,7 @@ jobs:
         shell: pwsh
         run: |
           (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-avx512','-only','avx512')) `
@@ -192,7 +193,7 @@ jobs:
         if: inputs.only == ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-debian','-only','debian')) `
@@ -203,7 +204,7 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-case','-only','case')) `
@@ -215,7 +216,7 @@ jobs:
         continue-on-error: true
         run: |
           Get-Content guests\native.txt
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-bench','-only','bench')) `
@@ -225,7 +226,7 @@ jobs:
         if: inputs.only == ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-lifecycle','-only','lifecycle')) `
@@ -235,7 +236,7 @@ jobs:
         if: inputs.only == ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std')) `
@@ -245,7 +246,7 @@ jobs:
         if: inputs.only != ''
         shell: pwsh
         run: |
-          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }
+          $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
             -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std','-only','${{ inputs.only }}','-timeout','600s','-kat-iters','${{ inputs.kat_iters || '20' }}','-kat-cap','${{ inputs.kat_cap }}','-env','${{ inputs.env }}')) `

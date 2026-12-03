@@ -21,8 +21,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
+	"math/bits"
 	"os"
 	"sort"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -519,6 +521,7 @@ func (as *addressSpace) fsAlloc(n uint64) uint64 {
 		if ok {
 			va := as.gcur
 			as.gcur += n
+			notePeak(&fsPeakBig, as.gcur-stubasm.FSBig, "big", stubasm.FSPin-stubasm.FSBig)
 			return va
 		}
 	}
@@ -526,6 +529,7 @@ func (as *addressSpace) fsAlloc(n uint64) uint64 {
 	case as.fcur+n <= stubasm.FSVeneers+stubasm.FSVeneersSize:
 		va := as.fcur
 		as.fcur += n
+		notePeak(&fsPeakLow, as.fcur-stubasm.FSVeneers, "low", stubasm.FSVeneersSize)
 		return va
 	case as.ftop-n >= as.vcur:
 		// The area is full: take room from the end of the private syscall
@@ -534,6 +538,32 @@ func (as *addressSpace) fsAlloc(n uint64) uint64 {
 		return as.ftop
 	}
 	return 0
+}
+
+// The most %fs veneer bytes any address space of this Sentry has used in the
+// big and in the low area. The low area is used only when the big one is full
+// (or absent); ADR 0035 shrinks it.
+var fsPeakBig, fsPeakLow atomic.Uint64
+
+// FSVeneerPeaks returns the high-water marks of the big and the low %fs veneer
+// areas, in bytes.
+func FSVeneerPeaks() (big, low uint64) { return fsPeakBig.Load(), fsPeakLow.Load() }
+
+// notePeak raises *p to v, logging when the mark doubles (from 1 MiB for the big
+// area, from the first byte for the low one).
+func notePeak(p *atomic.Uint64, v uint64, area string, size uint64) {
+	for {
+		old := p.Load()
+		if v <= old {
+			return
+		}
+		if p.CompareAndSwap(old, v) {
+			if bits.Len64(v) > bits.Len64(old) && (area == "low" || v >= 1<<20) {
+				log.Printf("winstub: %%fs veneers: %s area high-water mark %d of %d bytes", area, v, size)
+			}
+			return
+		}
+	}
 }
 
 // fsPut writes veneer code at an address fsAlloc returned.
