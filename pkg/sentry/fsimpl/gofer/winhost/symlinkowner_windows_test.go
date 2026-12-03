@@ -78,3 +78,29 @@ func testSymlinkOwner(t *testing.T, emulate bool) {
 
 func TestSymlinkOwnerNative(t *testing.T)   { testSymlinkOwner(t, false) }
 func TestSymlinkOwnerEmulated(t *testing.T) { testSymlinkOwner(t, true) }
+
+// A chown that arrives with a mode change (a layer copy that chowns every
+// file: storage-chown-by-maps) must not fail on a native symlink: its mode is
+// meaningless, as on Linux. The owner is applied, the mode stays 0777.
+func TestSymlinkChownWithModeIgnoresMode(t *testing.T) {
+	fs, _ := newFS(t, Options{})
+	l := mustCreate(t, fs, fs.Root(), "cert.pem", Spec{Mode: SIFLNK | 0o777, Target: "certs/ca-certificates.crt"})
+	st, err := fs.Stat(l.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Native&attrReparse == 0 {
+		t.Skip("this user cannot create NTFS symlinks")
+	}
+	err = fs.SetAttr(l.ID, SetAttr{HasMode: true, Mode: 0o777, HasUID: true, UID: 100000, HasGID: true, GID: 100000})
+	if err != nil {
+		t.Fatalf("chown with a mode on a symlink: %v", err)
+	}
+	if err := fs.SetAttr(l.ID, SetAttr{HasMode: true, Mode: 0o600}); err != nil {
+		t.Fatalf("chmod of a symlink: %v", err)
+	}
+	st, err = fs.Stat(l.ID)
+	if err != nil || st.Mode != SIFLNK|0o777 || st.UID != 100000 || st.GID != 100000 {
+		t.Errorf("after: mode %#o owner %d:%d, %v; want 0777 link owned by 100000:100000", st.Mode, st.UID, st.GID, err)
+	}
+}

@@ -402,3 +402,83 @@ func OpenTree(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintpt
 
 	return uintptr(fd), nil, err
 }
+
+const (
+	mountSetAttrValidFlags = linux.AT_EMPTY_PATH | linux.AT_SYMLINK_NOFOLLOW | linux.AT_NO_AUTOMOUNT | linux.AT_RECURSIVE
+	// NODIRATIME is accepted and ignored, as it is by mount(2): directory
+	// atime updates are not observable here.
+	mountSetAttrValidAttrs = linux.MOUNT_ATTR_RDONLY | linux.MOUNT_ATTR_NOSUID | linux.MOUNT_ATTR_NODEV | linux.MOUNT_ATTR_NOEXEC | linux.MOUNT_ATTR__ATIME | linux.MOUNT_ATTR_NODIRATIME
+)
+
+// MountSetAttr implements Linux syscall mount_setattr(2).
+//
+// Attributes the Sentry cannot honour (MOUNT_ATTR_IDMAP, NOSYMFOLLOW) give
+// EINVAL rather than ENOSYS: callers such as crun fall back to mount(2) only
+// on those.
+func MountSetAttr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
+	dirfd := args[0].Int()
+	pathAddr := args[1].Pointer()
+	flags := args[2].Uint()
+	attrAddr := args[3].Pointer()
+	size := args[4].Uint64()
+
+	if flags&^uint32(mountSetAttrValidFlags) != 0 {
+		return 0, nil, linuxerr.EINVAL
+	}
+	if size > hostarch.PageSize {
+		return 0, nil, linuxerr.E2BIG
+	}
+	if size < linux.MOUNT_ATTR_SIZE_VER0 {
+		return 0, nil, linuxerr.EINVAL
+	}
+	// Like copy_struct_from_user: bytes beyond the known struct must be zero.
+	buf := make([]byte, size)
+	if _, err := t.CopyInBytes(attrAddr, buf); err != nil {
+		return 0, nil, err
+	}
+	for _, b := range buf[linux.MOUNT_ATTR_SIZE_VER0:] {
+		if b != 0 {
+			return 0, nil, linuxerr.E2BIG
+		}
+	}
+	set := hostarch.ByteOrder.Uint64(buf[0:])
+	clr := hostarch.ByteOrder.Uint64(buf[8:])
+	propagation := hostarch.ByteOrder.Uint64(buf[16:])
+	usernsFD := hostarch.ByteOrder.Uint64(buf[24:])
+
+	// Clearing NOSYMFOLLOW is a no-op: no mount has it. crun does it on every remount.
+	if set&^uint64(mountSetAttrValidAttrs) != 0 || clr&^uint64(mountSetAttrValidAttrs|linux.MOUNT_ATTR_NOSYMFOLLOW) != 0 || usernsFD != 0 {
+		return 0, nil, linuxerr.EINVAL
+	}
+	// The atime type is a value in a field: clearing it must clear all of it,
+	// and 0x70 is not a type. Setting a type implies clearing the old one.
+	if c := clr & linux.MOUNT_ATTR__ATIME; c != 0 && c != linux.MOUNT_ATTR__ATIME {
+		return 0, nil, linuxerr.EINVAL
+	}
+	if set&linux.MOUNT_ATTR__ATIME == linux.MOUNT_ATTR__ATIME {
+		return 0, nil, linuxerr.EINVAL
+	}
+	switch propagation {
+	case 0, linux.MS_SHARED, linux.MS_SLAVE, linux.MS_PRIVATE:
+	default:
+		return 0, nil, linuxerr.EINVAL
+	}
+
+	// CAP_SYS_ADMIN is checked by the VFS against the mount's namespace.
+	if err := t.LandlockDomain().CheckMountChange(); err != nil {
+		return 0, nil, err
+	}
+
+	path, err := copyInPath(t, pathAddr)
+	if err != nil {
+		return 0, nil, err
+	}
+	target, err := getTaskPathOperation(t, dirfd, path, shouldAllowEmptyPath(flags&linux.AT_EMPTY_PATH != 0), shouldFollowFinalSymlink(flags&linux.AT_SYMLINK_NOFOLLOW == 0), 0)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer target.Release(t)
+
+	attr := vfs.MountAttr{Set: set, Clr: clr, Propagation: uint32(propagation)}
+	return 0, nil, t.Kernel().VFS().SetMountAttrAt(t, t.Credentials(), &target.pop, &attr, flags&linux.AT_RECURSIVE != 0)
+}

@@ -94,6 +94,7 @@ const (
 	moptDisableFifoOpen          = "disable_fifo_open"
 	moptCharDevicePolicy         = "char_device_policy"
 	moptVirtualInodeNumbers      = "virtual_inode_numbers"
+	moptOwnerXattr               = "owner_xattr"
 
 	// Directfs options.
 	moptDirectfs = "directfs"
@@ -381,6 +382,11 @@ type filesystemOptions struct {
 	// precedence over disableFifoOpen.
 	emulateFifoOpen bool
 
+	// ownerXattr keeps owners the host cannot hold (unmapped ids of a rootless
+	// sandbox) in a private user xattr of directfs files and directories.
+	// See directfs_owner.go.
+	ownerXattr bool
+
 	// charDevicePolicy controls whether opens of character device files are
 	// dispatched to the sentry's device registry, passed through to the host
 	// via the gofer, or a combination of both.
@@ -657,6 +663,10 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 			return nil, nil, linuxerr.EINVAL
 		}
 		fsopts.directfs.enabled = true
+	}
+	if _, ok := mopts[moptOwnerXattr]; ok {
+		delete(mopts, moptOwnerXattr)
+		fsopts.ownerXattr = true
 	}
 	if _, ok := mopts[moptVirtualInodeNumbers]; ok {
 		delete(mopts, moptVirtualInodeNumbers)
@@ -1776,12 +1786,18 @@ func (d *dentry) checkPermissions(creds *auth.Credentials, ats vfs.AccessTypes) 
 	return vfs.GenericCheckPermissions(creds, ats, linux.FileMode(d.inode.mode.Load()), nil, auth.KUID(d.inode.uid.Load()), auth.KGID(d.inode.gid.Load()))
 }
 
-// Preconditions: d.inode.metadataMu must be locked.
-func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats vfs.AccessTypes) error {
+// xattrNamespaceRefused says whether the namespace of name is refused for every
+// access (checkXattrPermissions) whatever the credentials. Preconditions: none.
+func (d *dentry) xattrNamespaceRefused(name string) bool {
+	// The owner xattr of directfs_owner.go decides ownership: the application must
+	// never read, set (a setuid file given to root) or list it.
+	if name == ownerXattrName {
+		return true
+	}
 	// Deny access to the "system" namespaces since applications may expect these
 	// to affect kernel behavior in unimplemented ways (b/148380782).
 	if strings.HasPrefix(name, linux.XATTR_SYSTEM_PREFIX) {
-		return linuxerr.EOPNOTSUPP
+		return true
 	}
 	// Disallow the "trusted" namespace because neither the gofer nor the sentry
 	// processes have the capability to set these. It requires CAP_SYS_ADMIN in
@@ -1791,8 +1807,17 @@ func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats
 	// namespaces are allowed there.
 	_, hostFolder := d.inode.impl.(hostInode)
 	if !hostFolder && strings.HasPrefix(name, linux.XATTR_TRUSTED_PREFIX) {
+		return true
+	}
+	return false
+}
+
+// Preconditions: d.inode.metadataMu must be locked.
+func (d *dentry) checkXattrPermissions(creds *auth.Credentials, name string, ats vfs.AccessTypes) error {
+	if d.xattrNamespaceRefused(name) {
 		return linuxerr.EOPNOTSUPP
 	}
+	_, hostFolder := d.inode.impl.(hostInode)
 	// Do not allow writes to the "security" namespace on the host filesystem.
 	if !hostFolder && ats.MayWrite() && strings.HasPrefix(name, linux.XATTR_SECURITY_PREFIX) {
 		return linuxerr.EOPNOTSUPP
@@ -2312,14 +2337,33 @@ func (d *dentry) listXattr(ctx context.Context, size uint64) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// gvisor-windows: list only what getxattr does not refuse. The host
+	// folder's ACLs show up as system.posix_acl_*; listing them made crun fail
+	// on "get xattr system.posix_acl_default: No data available". The check
+	// by namespace needs no credentials (list has none here).
+	kept := names[:0:0]
+	for _, n := range names {
+		if !d.xattrNamespaceRefused(n) {
+			kept = append(kept, n)
+		}
+	}
+	names = kept
 	if d.inode.cachedMetadataAuthoritative() {
 		d.inode.xattrCache.setList(names)
 	}
 	return names, nil
 }
 
+// isPOSIXACL says whether name is one of the POSIX ACL xattrs. Remote files
+// never carry an ACL the sandbox applies, so reading or removing one reports
+// ENODATA, as Linux does for a file without an ACL (crun reads the default
+// ACL of volume directories), while setting one stays refused.
+func isPOSIXACL(name string) bool {
+	return name == linux.XATTR_NAME_POSIX_ACL_ACCESS || name == linux.XATTR_NAME_POSIX_ACL_DEFAULT
+}
+
 func (d *dentry) getXattr(ctx context.Context, creds *auth.Credentials, opts *vfs.GetXattrOptions) (string, error) {
-	if d.inode.isSynthetic() {
+	if d.inode.isSynthetic() || isPOSIXACL(opts.Name) {
 		return "", linuxerr.ENODATA
 	}
 	d.inode.metadataMu.Lock()
@@ -2369,6 +2413,9 @@ func (d *dentry) setXattr(ctx context.Context, creds *auth.Credentials, opts *vf
 func (d *dentry) removeXattr(ctx context.Context, creds *auth.Credentials, name string) error {
 	if d.inode.isSynthetic() {
 		return linuxerr.EPERM
+	}
+	if isPOSIXACL(name) {
+		return linuxerr.ENODATA
 	}
 	d.inode.metadataMu.Lock()
 	defer d.inode.metadataMu.Unlock()

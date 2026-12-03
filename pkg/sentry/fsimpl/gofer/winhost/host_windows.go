@@ -369,8 +369,8 @@ func (fs *FS) attrWith(h windows.Handle, meta func(windows.Handle) *Metadata) (A
 	isDir := bi.FileAttributes&attrDirectory != 0
 	if bi.FileAttributes&attrReparse != 0 {
 		var ti fileAttributeTagInfo
-		if err := getInfo(h, classAttributeTag, unsafe.Pointer(&ti), uint32(unsafe.Sizeof(ti))); err == nil && ti.ReparseTag == reparseTagSymlnk {
-			// An NTFS symlink: the target is in the reparse point, the owner
+		if err := getInfo(h, classAttributeTag, unsafe.Pointer(&ti), uint32(unsafe.Sizeof(ti))); err == nil && isLinkTag(ti.ReparseTag) {
+			// An NTFS symlink or junction: the target is in the reparse point, the owner
 			// (lchown) in the link's own stream if it has one.
 			a.Mode = SIFLNK | 0o777
 			a.UID, a.GID = fs.opts.UID, fs.opts.GID
@@ -680,7 +680,7 @@ func (fs *FS) Readlink(id ID) (string, error) {
 		return "", err
 	}
 	if bi.FileAttributes&attrReparse != 0 {
-		if t, ok := readNativeLink(h); ok {
+		if t, ok := fs.readNativeLink(h); ok {
 			return t, nil
 		}
 	}
@@ -690,23 +690,45 @@ func (fs *FS) Readlink(id ID) (string, error) {
 	return "", unix.EINVAL
 }
 
-// readNativeLink reads an NTFS symlink's target as a Linux path.
-func readNativeLink(h windows.Handle) (string, bool) {
+func isLinkTag(tag uint32) bool { return tag == reparseTagSymlnk || tag == reparseTagMountPoint }
+
+// reparseLink is the target of an NTFS symlink or junction as stored.
+type reparseLink struct {
+	tag      uint32
+	relative bool   // a symlink with a relative target
+	target   string // Windows path, NT prefix dropped
+}
+
+// readReparseLink reads the reparse point of h if it is a symlink or junction.
+func readReparseLink(h windows.Handle) (reparseLink, bool) {
 	buf := make([]byte, 16*1024)
 	var n uint32
 	if err := windows.DeviceIoControl(h, windows.FSCTL_GET_REPARSE_POINT, nil, 0, &buf[0], uint32(len(buf)), &n, nil); err != nil {
-		return "", false
+		return reparseLink{}, false
 	}
-	if n < 20 || *(*uint32)(unsafe.Pointer(&buf[0])) != reparseTagSymlnk {
-		return "", false
+	if n < 16 {
+		return reparseLink{}, false
 	}
 	// REPARSE_DATA_BUFFER: tag u32, length u16, reserved u16, then
-	// SubstituteNameOffset/Length, PrintNameOffset/Length (u16 each), Flags u32.
+	// SubstituteNameOffset/Length, PrintNameOffset/Length (u16 each); a symlink
+	// has Flags u32 next and the names at 20, a mount point (junction) has no
+	// Flags and the names at 16.
+	rl := reparseLink{tag: *(*uint32)(unsafe.Pointer(&buf[0]))}
+	pathBuf := 16
+	switch rl.tag {
+	case reparseTagSymlnk:
+		if n < 20 {
+			return reparseLink{}, false
+		}
+		pathBuf = 20
+		rl.relative = *(*uint32)(unsafe.Pointer(&buf[16]))&1 != 0
+	case reparseTagMountPoint:
+	default:
+		return reparseLink{}, false
+	}
 	u16 := func(o int) int { return int(*(*uint16)(unsafe.Pointer(&buf[o]))) }
 	subOff, subLen := u16(8), u16(10)
 	prnOff, prnLen := u16(12), u16(14)
-	flags := *(*uint32)(unsafe.Pointer(&buf[16]))
-	const pathBuf = 20
 	name := func(off, l int) string {
 		if l == 0 || pathBuf+off+l > len(buf) {
 			return ""
@@ -721,10 +743,93 @@ func readNativeLink(h windows.Handle) (string, bool) {
 	if s == "" {
 		s = name(subOff, subLen)
 	}
-	if flags&1 == 0 { // absolute: drop the NT prefix
+	if !rl.relative { // absolute: drop the NT prefix
 		s = strings.TrimPrefix(s, `\??\`)
 	}
-	return UnescapeName(strings.ReplaceAll(s, `\`, "/")), true
+	rl.target = s
+	return rl, true
+}
+
+// readNativeLink reads the target of an NTFS symlink or junction as a Linux
+// path (ADR 0039): inside this folder a relative path from the link's own
+// directory, else an absolute one the guest cannot resolve to the host.
+func (fs *FS) readNativeLink(h windows.Handle) (string, bool) {
+	rl, ok := readReparseLink(h)
+	if !ok {
+		return "", false
+	}
+	if rl.relative {
+		return UnescapeName(strings.ReplaceAll(rl.target, `\`, "/")), true
+	}
+	root, rerr := handlePath(fs.root)
+	link, lerr := handlePath(h)
+	if rerr != nil || lerr != nil {
+		root, link = "", ""
+	}
+	target := rl.target
+	if strings.Contains(target, "~") {
+		// A link made from a short (8.3) path: the folder's name is long.
+		if p, err := windows.UTF16PtrFromString(win32Path(target)); err == nil {
+			buf := make([]uint16, 1024)
+			if n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf))); err == nil && int(n) < len(buf) {
+				target = string(utf16.Decode(buf[:n])) // (mapLinkTarget drops the \\?\ prefix)
+			}
+		}
+	}
+	return mapLinkTarget(root, link, target), true
+}
+
+// mapLinkTarget maps the absolute Windows target of the link at host path
+// link to a Linux path. A target inside root is relative to the link's
+// directory, so that the guest resolves it inside the share. Any other is
+// absolute with the drive letter as the first component ("/c/dir"): it
+// resolves in the guest's own root, not on the host, as an absolute symlink
+// out of a bind mount does on Linux.
+func mapLinkTarget(root, link, target string) string {
+	split := func(p string) []string {
+		p = strings.TrimPrefix(strings.TrimPrefix(p, `\??\`), `\\?\`)
+		return strings.FieldsFunc(strings.ReplaceAll(p, "/", `\`), func(r rune) bool { return r == '\\' })
+	}
+	tc, rc, lc := split(target), split(root), split(link)
+	if len(lc) > 0 {
+		lc = lc[:len(lc)-1] // the link's directory
+	}
+	inside := func(c, base []string) bool {
+		if len(base) == 0 || len(c) < len(base) {
+			return false
+		}
+		for i := range base {
+			if !strings.EqualFold(c[i], base[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	if inside(tc, rc) && inside(lc, rc) {
+		tc, lc = tc[len(rc):], lc[len(rc):]
+		common := 0
+		for common < len(tc) && common < len(lc) && strings.EqualFold(tc[common], lc[common]) {
+			common++
+		}
+		var out []string
+		for range lc[common:] {
+			out = append(out, "..")
+		}
+		for _, c := range tc[common:] {
+			out = append(out, UnescapeName(c))
+		}
+		if len(out) == 0 {
+			return "."
+		}
+		return strings.Join(out, "/")
+	}
+	if len(tc) > 0 && len(tc[0]) == 2 && tc[0][1] == ':' {
+		tc[0] = strings.ToLower(tc[0][:1])
+	}
+	for i := range tc {
+		tc[i] = UnescapeName(tc[i])
+	}
+	return "/" + strings.Join(tc, "/")
 }
 
 // Link creates name in dir as a hard link to target.
@@ -811,6 +916,18 @@ func (fs *FS) Unlink(dir ID, name string, rmdir bool) error {
 		opts = windows.FILE_DIRECTORY_FILE
 	}
 	h, err := openChild(dh, name, deleteAccess|fileReadAttributes|fileWriteAttributes, opts)
+	if err == unix.EISDIR && !rmdir {
+		// A junction or directory symlink is a directory to NTFS: open it
+		// without the file-only option, and as a link only (the reparse
+		// point is deleted, never the target's contents; ADR 0039).
+		if lh, lerr := openChild(dh, name, deleteAccess|fileReadAttributes|fileWriteAttributes, 0); lerr == nil {
+			if fs.isNativeLink(lh) {
+				h, err = lh, nil
+			} else {
+				windows.CloseHandle(lh)
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -1085,7 +1202,7 @@ func (fs *FS) ReadDir(dir ID, fn func(Dirent) bool) error {
 				d := Dirent{Name: UnescapeName(name), ID: ID{Vol: fs.vol}}
 				copy(d.ID.File[:], e[72:88])
 				switch {
-				case attrs&attrReparse != 0 && tag == reparseTagSymlnk:
+				case attrs&attrReparse != 0 && isLinkTag(tag):
 					d.Type = 10 // DT_LNK
 				case attrs&attrDirectory != 0:
 					d.Type = 4 // DT_DIR
@@ -1156,10 +1273,11 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 	if s.HasMode || s.HasUID || s.HasGID {
 		fs.metaMu.Lock()
 		wrote, err := fs.updateMeta(id, h, func(m *Metadata) error {
-			if m.Mode&SIFMT == SIFLNK && fs.isNativeLink(h) {
-				if s.HasMode {
-					return unix.EOPNOTSUPP
-				}
+			if m.Mode&SIFMT == SIFLNK && s.HasMode && fs.isNativeLink(h) {
+				// The mode of a symlink means nothing (Linux ignores a chmod
+				// of one, and a layer copy sends one with every chown); a
+				// native link is always 0777.
+				s.HasMode = false
 			}
 			s.applyMeta(m)
 			return nil
@@ -1214,7 +1332,7 @@ func (fs *FS) isNativeLink(h windows.Handle) bool {
 	if getInfo(h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))) != nil || bi.FileAttributes&attrReparse == 0 {
 		return false
 	}
-	_, ok := readNativeLink(h)
+	_, ok := readReparseLink(h)
 	return ok
 }
 

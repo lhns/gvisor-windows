@@ -127,6 +127,14 @@ func (vfs *VirtualFilesystem) SetMountPropagationAt(ctx context.Context, creds *
 func (vfs *VirtualFilesystem) SetMountPropagation(mnt *Mount, propFlag uint32, recursive bool) error {
 	vfs.lockMounts()
 	defer vfs.unlockMounts(context.Background())
+	return vfs.setMountPropagationLocked(mnt, propFlag, recursive)
+}
+
+// setMountPropagationLocked is SetMountPropagation for callers that hold
+// vfs.mountMu.
+//
+// +checklocks:vfs.mountMu
+func (vfs *VirtualFilesystem) setMountPropagationLocked(mnt *Mount, propFlag uint32, recursive bool) error {
 	if propFlag == linux.MS_SHARED {
 		if err := vfs.allocMountGroupIDs(mnt, recursive); err != nil {
 			return err

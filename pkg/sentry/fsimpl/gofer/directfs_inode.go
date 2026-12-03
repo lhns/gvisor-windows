@@ -149,6 +149,7 @@ func (fs *filesystem) newDirectfsDentry(controlFD int) (*dentry, error) {
 		_ = unix.Close(controlFD)
 		return nil, err
 	}
+	fs.applyOwnerXattr(controlFD, &stat)
 	fileType := uint32(stat.Mode) & linux.FileTypeMask
 	isDir := fileType == linux.ModeDirectory
 	inoKey := inoKeyFromUnixStatx(&stat)
@@ -358,6 +359,7 @@ func (i *directfsInode) updateMetadataLocked(h handle) error {
 	if err != nil {
 		return err
 	}
+	i.fs.applyOwnerXattr(int(h.fd), &stat)
 	i.updateMetadataFromStatxLocked(&stat)
 	return nil
 }
@@ -497,7 +499,7 @@ func (i *directfsInode) setStatLocked(stat *linux.Statx) (failureMask uint32, fa
 		if stat.Mask&unix.STATX_GID != 0 {
 			gid = auth.KGID(stat.GID)
 		}
-		if err := fchown(i.controlFD, uid, gid); err != nil {
+		if err := i.chown(uid, gid); err != nil {
 			failureMask |= stat.Mask & (unix.STATX_UID | unix.STATX_GID)
 			failureErr = err
 		}
@@ -660,7 +662,7 @@ func (i *directfsInode) getCreatedChild(name string, uid auth.KUID, gid auth.KGI
 		return nil, err
 	}
 
-	if err := fchown(childFD, uid, gid); err != nil {
+	if err := i.fs.chownCreated(childFD, uid, gid); err != nil {
 		deleteChild()
 		_ = unix.Close(childFD)
 		return nil, err
@@ -886,6 +888,7 @@ func (i *directfsInode) restoreFile(ctx context.Context, controlFD int, opts *vf
 		}
 	}
 	if !i.cachedMetadataAuthoritative() {
+		i.fs.applyOwnerXattr(controlFD, &stat)
 		i.updateMetadataFromStatxLocked(&stat)
 	}
 
@@ -943,7 +946,9 @@ func doRevalidationDirectfs(ctx context.Context, vfsObj *vfs.VirtualFilesystem, 
 		}
 
 		// The file at this path hasn't changed. Just update cached metadata.
-		d.inode.impl.(*directfsInode).updateMetadataFromStatxLocked(&stat) // +checklocksforce: i.metadataMu is locked above.
+		child := d.inode.impl.(*directfsInode)
+		d.inode.fs.applyOwnerXattr(child.controlFD, &stat)
+		child.updateMetadataFromStatxLocked(&stat) // +checklocksforce: i.metadataMu is locked above.
 		d.inode.metadataMu.Unlock()
 
 		// Advance parent.
