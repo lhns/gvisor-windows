@@ -79,14 +79,14 @@ func (h *winHandle) WriteAt(p []byte, off int64) (int, error) { return h.host.Wr
 
 func (h *winHandle) Sync() error {
 	if h.dir {
-		return h.host.SyncDir(h.id, false)
+		return h.host.SyncDir(h.id)
 	}
 	return h.host.Sync(h.id)
 }
 
 func (h *winHandle) SyncData() error {
 	if h.dir {
-		return h.host.SyncDir(h.id, true)
+		return h.host.SyncDir(h.id)
 	}
 	return h.host.SyncData(h.id)
 }

@@ -144,8 +144,8 @@ func TestSyncAndSyncData(t *testing.T) {
 	}
 }
 
-// A directory's fsync and fdatasync each flush the directory once, through
-// SyncDir; a file's flush is not counted as one.
+// A directory sync flushes the directory once, through SyncDir, and leaves
+// the data-sync flush of files on; a file's flush is not counted as one.
 func TestSyncDir(t *testing.T) {
 	fs, _ := newFS(t, Options{})
 	d := mustCreate(t, fs, fs.Root(), "d", Spec{Mode: SIFDIR | 0o755})
@@ -160,17 +160,15 @@ func TestSyncDir(t *testing.T) {
 	if n := DirFlushes() - n0; n != 0 {
 		t.Errorf("a file's fdatasync counted %d directory flushes", n)
 	}
-	for _, dataOnly := range []bool{true, false} {
-		n0 := DirFlushes()
-		if err := fs.SyncDir(d.ID, dataOnly); err != nil {
-			t.Fatalf("SyncDir(dataOnly=%v): %v", dataOnly, err)
-		}
-		if n := DirFlushes() - n0; n != 1 {
-			t.Errorf("SyncDir(dataOnly=%v) flushed %d times, want 1", dataOnly, n)
-		}
+	n0 = DirFlushes()
+	if err := fs.SyncDir(d.ID); err != nil {
+		t.Fatalf("SyncDir: %v", err)
+	}
+	if n := DirFlushes() - n0; n != 1 {
+		t.Errorf("SyncDir flushed %d times, want 1", n)
 	}
 	if fs.ntfs && noDataSync.Load() {
-		t.Errorf("the data-sync flush of a directory was refused on NTFS")
+		t.Errorf("the data-sync flush of files was turned off")
 	}
 }
 

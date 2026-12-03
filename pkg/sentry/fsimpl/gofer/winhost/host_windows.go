@@ -1478,9 +1478,12 @@ type Statfs struct {
 }
 
 // SyncDir flushes a directory (fsync or fdatasync of a directory fd: SQLite's
-// unix VFS does one after it creates a journal). Its own handle and counters
-// keep it apart from the file flushes in GVISOR_PROFSTATS.
-func (fs *FS) SyncDir(id ID, dataOnly bool) error {
+// unix VFS does one after it creates a journal). Both are a plain flush:
+// FLUSH_FLAGS_FILE_DATA_SYNC_ONLY "is not valid with volume or directory
+// handles" (NtFlushBuffersFileEx docs), and a refusal would turn off the
+// data-sync flush of files for the whole process (flushDataSync). Its own
+// handle and counter keep it apart from file flushes in GVISOR_PROFSTATS.
+func (fs *FS) SyncDir(id ID) error {
 	h, err := fs.openID(id, fileWriteData)
 	if err != nil {
 		// A directory the guest may not write has nothing to flush.
@@ -1488,23 +1491,10 @@ func (fs *FS) SyncDir(id ID, dataOnly bool) error {
 	}
 	defer fs.closeID(id, h)
 	dirFlushes.Add(1)
-	var t0 int64
 	if profkeys.On {
-		t0 = profkeys.Now()
+		defer hostCall("FlushFileBuffers (SyncDir)", profkeys.Now())
 	}
-	if dataOnly && fs.ntfs {
-		if ok, err := flushDataSync(h); ok {
-			if profkeys.On {
-				hostCall("NtFlushBuffersFileEx data-sync (SyncDir)", t0)
-			}
-			return err
-		}
-	}
-	err = toErrno(windows.FlushFileBuffers(h))
-	if profkeys.On {
-		hostCall("FlushFileBuffers (SyncDir)", t0)
-	}
-	return err
+	return toErrno(windows.FlushFileBuffers(h))
 }
 
 // dirFlushes counts directory flushes that reached the host.
