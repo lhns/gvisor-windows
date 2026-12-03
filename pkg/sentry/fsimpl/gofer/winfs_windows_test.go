@@ -230,9 +230,10 @@ func TestVFSRemoveTreeWithDirectorySymlink(t *testing.T) {
 		e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base"), &vfs.MkdirOptions{Mode: 0o755}))
 		e.write("/t/gcc-12-base/copyright", "c", 0o644)
 		e.must("symlink", e.v.SymlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), "gcc-12-base"))
-		// os.RemoveAll opens an entry it could not unlink with O_DIRECTORY|O_NOFOLLOW: a link gives ELOOP.
-		if fd, err := e.v.OpenAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), &vfs.OpenOptions{Flags: linux.O_RDONLY | linux.O_DIRECTORY | linux.O_NOFOLLOW}); !linuxerr.Equals(linuxerr.ELOOP, err) {
-			t.Errorf("watched=%v: open of the link with O_DIRECTORY|O_NOFOLLOW: %v, want ELOOP", hf.Watched, err)
+		// os.RemoveAll opens an entry it could not unlink with O_DIRECTORY|O_NOFOLLOW: a link gives ENOTDIR,
+		// as on Linux (ELOOP would do too), so it is not descended into.
+		if fd, err := e.v.OpenAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), &vfs.OpenOptions{Flags: linux.O_RDONLY | linux.O_DIRECTORY | linux.O_NOFOLLOW}); !linuxerr.Equals(linuxerr.ENOTDIR, err) && !linuxerr.Equals(linuxerr.ELOOP, err) {
+			t.Errorf("watched=%v: open of the link with O_DIRECTORY|O_NOFOLLOW: %v, want ENOTDIR", hf.Watched, err)
 			if fd != nil {
 				fd.DecRef(e.ctx)
 			}
