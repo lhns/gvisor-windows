@@ -233,6 +233,8 @@ func TestStubEscape(t *testing.T) {
 	mm := h.newMM()
 	g := newNTGuest(t, h, mm)
 	create, openProc, openKey := ntFn(t, "NtCreateFile"), ntFn(t, "NtOpenProcess"), ntFn(t, "NtOpenKey")
+	// An LPAC stub is off the network and the machine's registry as well.
+	lpac := h.p.sandbox.variant == sbLowbox
 
 	// createFile calls NtCreateFile(&handle, access, oa, &iosb, 0, attrs, share 3, disposition, options, ea, eaLen).
 	createFile := func(path string, access uint32, disposition, options uint32, ea []byte) (uint32, int) {
@@ -311,7 +313,7 @@ func TestStubEscape(t *testing.T) {
 		}, nil)
 	})
 	t.Run("hklm", func(t *testing.T) {
-		g.probe(t, "hklm", false, func() (uint32, int) {
+		g.probe(t, "hklm", lpac, func() (uint32, int) {
 			return openKeyPath(`\Registry\Machine\SOFTWARE\Microsoft\Windows NT\CurrentVersion`)
 		}, nil)
 	})
@@ -329,7 +331,7 @@ func TestStubEscape(t *testing.T) {
 	}()
 	// Opening an AFD endpoint proves nothing about reaching the network: log only.
 	t.Run("afd_socket", func(t *testing.T) {
-		g.probe(t, "afd_socket", false, func() (uint32, int) {
+		g.probe(t, "afd_socket", lpac, func() (uint32, int) {
 			return createFile(`\Device\Afd\Endpoint`, genericRead|genericWrite|synchronize, fileOpenIf, 0, afdEA)
 		}, nil)
 	})
@@ -408,6 +410,9 @@ func TestStubEscape(t *testing.T) {
 		// only for the probe's validation run.
 		if expectOpen() && !accepted {
 			t.Errorf("afd_connect accepted = %v, want true", accepted)
+		}
+		if lpac && accepted {
+			t.Errorf("afd_connect: the LPAC stub connected")
 		}
 	})
 	t.Run("pipe", func(t *testing.T) {

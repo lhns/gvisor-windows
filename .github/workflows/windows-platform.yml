@@ -23,7 +23,7 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
-  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData
+  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLowboxProbe,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -136,29 +136,51 @@ jobs:
         run: |
           . $PWD/../../../../tools/windows/ci/leg.ps1
           $root = (Resolve-Path ../../../..).Path
-          $runs = @(@('off', 0, 0, ''), @('off', 0, 0, 'open'), @('lockdown-noimp', 0, 0, ''))
-          foreach ($v in 'low', 'lockdown', 'appcontainer', 'lpac') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '') } } }
-          $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe)$'
-          $keep = 'ESCAPE|ACPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
+          # A row: variant, mitigations, job, escape expectation, extra variables (lowbox knobs,
+          # the relocatable-image controls; lowbox_windows.go).
+          $runs = @(@('off', 0, 0, '', @{}), @('off', 0, 0, 'open', @{}), @('lockdown-noimp', 0, 0, '', @{}))
+          foreach ($v in 'low', 'lockdown', 'appcontainer', 'lpac') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '', @{}) } } }
+          # Controls: the relocatable image on CreateProcess, without an AppContainer.
+          $runs += , @('off', 0, 0, 'open', @{ WINSTUB_STUB_RELOC = '1'; WINSTUB_RESERVE_CREATE = '0' })
+          $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1'; WINSTUB_RESERVE_CREATE = '0' })
+          foreach ($b in 'lockdown', 'self') { foreach ($sid in 'as', 'engine') { foreach ($d in '0', '1') {
+            $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_BASE = $b; WINSTUB_LOWBOX_SID = $sid; WINSTUB_LOWBOX_DIR = $d })
+          } } }
+          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1' })
+          $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe|TestStubLowboxProbe)$'
+          $keep = 'ESCAPE|ACPROBE|LBPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
+          $n = 0
           foreach ($r in $runs) {
-            $v, $m, $j, $expect = $r
+            $v, $m, $j, $expect, $more = $r
+            $n++
             $tag = if ($expect) { "$v-expect-$expect" } else { $v }
+            $tag = "$n-$tag"
             foreach ($as in 'admin', 'user') {
-              # AppContainer stubs need CreateProcess (no lowbox attribute for NtCreateUserProcess, ADR 0035).
+              # The CreateProcess AppContainer variants cannot use NtCreateUserProcess (ADR 0035).
               $rsv = if ($v -in 'appcontainer', 'lpac') { '0' } else { '' }
-              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv }
+              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv;
+                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_TRACE = '' }
+              foreach ($k in $more.Keys) { $vars[$k] = $more[$k] }
+              $desc = ($more.Keys | Sort-Object | ForEach-Object { "$_=$($more[$_])" }) -join ' '
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
-              $a = @("-test.run=$test", '-test.v=true', '-test.timeout=3m')
-              if ($as -eq 'admin') {
-                foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value $vars[$k] }
-                & C:\ci\bin\winstub.test.exe @a 2>&1 | Out-File -FilePath $out -Encoding utf8
-                $rc = $LASTEXITCODE
-              } else {
-                & "$root/tools/windows/ci/run-as-standard-user.ps1" -GrantPath C:\ci\bin -Environment $vars -Program C:\ci\bin\winstub.test.exe -Arguments $a *>&1 | Out-File -FilePath $out -Encoding utf8
-                $rc = $LASTEXITCODE
+              # The same start, traced (WINSTUB_TRACE): where the time of a new stub goes.
+              $tvars = $vars.Clone(); $tvars['WINSTUB_TRACE'] = '1'
+              foreach ($pass in @(@($vars, @("-test.run=$test", '-test.v=true', '-test.timeout=3m'), $out), @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-m$m-j$j-$as-trace.txt"))) {
+                $pv, $a, $po = $pass
+                if ($as -eq 'admin') {
+                  foreach ($k in $pv.Keys) { Set-Item -Path "env:$k" -Value $pv[$k] }
+                  & C:\ci\bin\winstub.test.exe @a 2>&1 | Out-File -FilePath $po -Encoding utf8
+                  $rc = $LASTEXITCODE
+                } else {
+                  & "$root/tools/windows/ci/run-as-standard-user.ps1" -GrantPath C:\ci\bin -Environment $pv -Program C:\ci\bin\winstub.test.exe -Arguments $a *>&1 | Out-File -FilePath $po -Encoding utf8
+                  $rc = $LASTEXITCODE
+                }
+                if ($po -eq $out) { $mainrc = $rc }
               }
-              "SANDBOX variant=$tag m=$m j=$j as=$as exit=$rc" | Tee-Object -Append -FilePath $root/sandbox.txt
+              foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value '' }
+              "SANDBOX variant=$tag m=$m j=$j $desc as=$as exit=$mainrc" | Tee-Object -Append -FilePath $root/sandbox.txt
               Select-String -Path $out -Pattern $keep | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
+              Select-String -Path "$root/sandbox-$tag-m$m-j$j-$as-trace.txt" -Pattern 'STUBSTART' | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
             }
           }
           # Second pass, admin only: the whole suite under lockdown with mitigations and the job.

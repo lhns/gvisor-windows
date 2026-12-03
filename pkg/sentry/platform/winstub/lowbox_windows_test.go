@@ -1,0 +1,147 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build windows && amd64
+
+package winstub
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// TestStubLowboxProbe: which ways of making an LPAC stub on the reserved
+// creation reach the loader breakpoint, and how fast. Log only: one LBPROBE
+// line per combination of base token, image, named-object directory and grant.
+func TestStubLowboxProbe(t *testing.T) {
+	if !reserveCreate {
+		t.Skip("needs the reserved creation")
+	}
+	dir := t.TempDir()
+	sys, _ := windows.GetSystemDirectory()
+	n := 0
+	for _, base := range []string{"self", "lockdown"} {
+		for _, reloc := range []bool{false, true} {
+			for _, mkdir := range []bool{false, true} {
+				for _, grant := range []bool{false, true} {
+					n++
+					img := stubImage()
+					if reloc {
+						img = relocatableStub(img)
+					}
+					path := filepath.Join(dir, fmt.Sprintf("lbprobe-%d.exe", n))
+					res := lowboxProbeRow(path, img, sys, base, mkdir, grant)
+					t.Logf("LBPROBE base=%s reloc=%v dir=%v grant=%v %s", base, reloc, mkdir, grant, res)
+				}
+			}
+		}
+	}
+}
+
+func lowboxProbeRow(path string, img []byte, cwd, base string, mkdir, grant bool) string {
+	if err := os.WriteFile(path, img, 0o755); err != nil {
+		return "err=write: " + err.Error()
+	}
+	if grant {
+		if err := grantRX(path, mustSid(sidAllRestrictedAppPackages)); err != nil {
+			return "err=grant: " + err.Error()
+		}
+	}
+	sb := &sandbox{variant: sbLowbox, lb: lowboxOpts{dir: mkdir}}
+	if base == "lockdown" {
+		ld := &sandbox{variant: sbLockdown}
+		if err := ld.buildLockdown(); err != nil {
+			return "err=lockdown: " + err.Error()
+		}
+		sb.lbBase, sb.lbImpBase = ld.primary, ld.imp
+	} else {
+		self, err := selfToken()
+		if err != nil {
+			return "err=" + err.Error()
+		}
+		sb.lbBase = self
+	}
+	defer sb.close()
+	t0 := qpc()
+	l, err := sb.newLowbox()
+	if err != nil {
+		return "err=tokens: " + err.Error()
+	}
+	defer l.close()
+	tTok := qpc() - t0
+
+	ch := make(chan string, 1)
+	go func() {
+		runtime.LockOSThread() // the debugger thread; it ends with the goroutine
+		optOut := uint32(allAppPackagesOptOut)
+		extra := []psAttribute{
+			{attribute: psAttrToken, size: unsafe.Sizeof(l.primary), value: uintptr(l.primary)},
+			{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))},
+		}
+		t1 := qpc()
+		pi, err := createStubReserved(path, cwd, extra)
+		runtime.KeepAlive(&optOut)
+		tCreate := qpc() - t1
+		if err != nil {
+			ch <- fmt.Sprintf("err=%v tokens=%.3fms", err, float64(tTok)/1e6)
+			return
+		}
+		defer pCloseHandle.Call(pi.Process)
+		defer pCloseHandle.Call(pi.Thread)
+		defer pTerminateProcess.Call(pi.Process, 1)
+		if l.imp != 0 {
+			h := windows.Handle(pi.Thread)
+			if err := windows.SetThreadToken(&h, l.imp); err != nil {
+				ch <- "err=SetThreadToken: " + err.Error()
+				return
+			}
+		}
+		pResumeThread.Call(pi.Thread)
+		var ev debugEvent
+		dlls := 0
+		for {
+			if r, _, _ := pWaitDebugEvent.Call(ev.base(), 10000); r == 0 {
+				ch <- fmt.Sprintf("err=no debug event in 10 s dlls=%d", dlls)
+				return
+			}
+			switch ev.code() {
+			case 1:
+				if ev.u32(16) == excBreakpoint {
+					ch <- fmt.Sprintf("ok loader-bp tokens=%.3fms create=%.3fms bp=%.3fms dlls=%d", float64(tTok)/1e6, float64(tCreate)/1e6, float64(qpc()-t1)/1e6, dlls)
+					return
+				}
+				pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), dbgNotHandled)
+				continue
+			case 3, 6:
+				if h := uintptr(ev.u64(16)); h != 0 {
+					pCloseHandle.Call(h)
+				}
+				if ev.code() == 6 {
+					dlls++
+				}
+			case 5:
+				ch <- fmt.Sprintf("err=exited exit=%#x dlls=%d create=%.3fms", ev.u32(16), dlls, float64(tCreate)/1e6)
+				return
+			}
+			pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), dbgContinue)
+		}
+	}()
+	return <-ch
+}
