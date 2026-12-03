@@ -27,6 +27,7 @@ Nodes: `fs-engine-space-reserve-build` (here), `engine-linux-full-store-recovery
 - **Probe rows.** The fill jobs run twice: reserve off (rows `fill.*`, zero free, as before) and reserve on (rows `reserve.*`).
   - The reserve rows add `reserve.share.left` and `reserve.store.left`: kept if at least 128 MiB is free right after the fill.
   - `reserve.share.api.create` is gated, since the engine's create must work.
+  - `reserve.share.api.run` runs a container while the volume sits at the reserve. On ours `run` works (linux-engine, windows-native). On the ext4-reserve baseline it fails inside crun (`open //run/.containerenv: No such file or directory`, run 47166387940), though `create` works there; the cause is not investigated. The table lists this as an accepted difference: keeping `run` working is what the reserve is for.
 - **Free space right after the container's fill:**
 
 | target | share fill | store fill |
@@ -50,5 +51,6 @@ Nodes: `fs-engine-space-reserve-build` (here), `engine-linux-full-store-recovery
 | podman-portable 47156436124 | diagnosis (log off the volume, root FD watcher) | free 0 after the delete; the Sentry holds `/share/fill` and `fill2` `(deleted)` |
 | podman-portable 47159916768 | red: new probes, runsc pinned at 6daea92d5 | linux-engine `fill.share.recover` and `fill.store.*` fail. Reserve rows on linux-engine and windows-native: `left used`, `engine dead`, `create ENOSPC`. linux-podman with the ext4 reserve: `kept`, `alive`, `ok` |
 | podman-portable 47159933880 | green: runsc `space-reserve` | every fill and reserve row matches linux-podman on all three targets; table: no gaps |
+| podman-portable 47166387940 | the pinned runsc, with the new `run` row | one gap: `reserve.share.api.run` ok on ours, fail on the baseline (above); accepted |
 | gvisor-windows 47158917382, 47160781719 | windows-fs | green, new tests pass (also as a standard user) |
 | gvisor-windows 47158924479, 47158930691, 47158937353, 47159040193 | windows-runsc, windows-sentry-guests, windows-platform, podman-windows (native, rewrite, rewrite-fxsave) | green |
