@@ -88,6 +88,7 @@ const (
 	moptCache                    = "cache"
 	moptDcache                   = "dcache"
 	moptReserve                  = "reserve"
+	moptParkHandles              = "park-handles"
 	moptForcePageCache           = "force_page_cache"
 	moptLimitHostFDTranslation   = "limit_host_fd_translation"
 	moptOverlayfsStaleRead       = "overlayfs_stale_read"
@@ -116,7 +117,7 @@ const (
 )
 
 // SupportedMountOptions is the set of mount options that can be set externally.
-var SupportedMountOptions = []string{moptOverlayfsStaleRead, moptDisableFileHandleSharing, moptDcache, moptReserve}
+var SupportedMountOptions = []string{moptOverlayfsStaleRead, moptDisableFileHandleSharing, moptDcache, moptReserve, moptParkHandles}
 
 const (
 	defaultMaxCachedDentries  = 1000
@@ -350,6 +351,12 @@ type filesystemOptions struct {
 	// reserve is the number of bytes of free space kept for writers with
 	// CAP_SYS_RESOURCE (0: none). See docs/adr/0044 and reserve.go.
 	reserve uint64
+
+	// noFileCache drops a regular file's dentry, and with it its host FDs, as
+	// soon as no reference is left, instead of caching it (gvisor-windows:
+	// mount option park-handles=off on Linux, ADR 0045). A file deleted on
+	// the host then frees its space once no guest process has it open.
+	noFileCache bool
 
 	// If forcePageCache is true, host FDs may not be used for application
 	// memory mappings even if available; instead, the client must perform its
@@ -614,6 +621,19 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 			return nil, nil, linuxerr.EINVAL
 		}
 		fsopts.reserve = reserve
+	}
+
+	// gvisor-windows: park-handles=off (ADR 0045).
+	if v, ok := mopts[moptParkHandles]; ok {
+		delete(mopts, moptParkHandles)
+		switch v {
+		case "off":
+			fsopts.noFileCache = true
+		case "on":
+		default:
+			ctx.Warningf("gofer.FilesystemType.GetFilesystem: invalid %s=%s", moptParkHandles, v)
+			return nil, nil, linuxerr.EINVAL
+		}
 	}
 
 	// Parse the default UID and GID.
@@ -2121,7 +2141,8 @@ func (d *dentry) checkCachingLocked(ctx context.Context, renameMuWriteLocked, ke
 		}
 		return
 	}
-	if d.vfsd.IsEvictable() {
+	// gvisor-windows: park-handles=off drops unused regular files (ADR 0045).
+	if d.vfsd.IsEvictable() || (d.inode.fs.opts.noFileCache && d.inode.isRegularFile()) {
 		d.cachingMu.Unlock()
 		// Attempt to evict.
 		if renameMuWriteLocked {

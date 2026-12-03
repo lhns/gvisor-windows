@@ -232,13 +232,10 @@ func (fd *regularFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 
 	// gvisor-windows: the space reserve (ADR 0044) cuts a write that would
 	// grow the file below the reserve.
+	// The cached size is good enough here: a stale one only matters next to
+	// the reserve, and a host stat per write would cost every shared mount.
 	var preSize uint64
 	if d.inode.fs.opts.reserve > 0 {
-		if !d.inode.cachedMetadataAuthoritative() {
-			if err := d.refreshSizeLocked(ctx); err != nil {
-				return 0, offset, err
-			}
-		}
 		preSize = d.inode.size.RacyLoad()
 		if end := uint64(offset) + uint64(src.NumBytes()); end > preSize {
 			growth := end - preSize

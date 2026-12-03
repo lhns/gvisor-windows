@@ -294,6 +294,7 @@ func (f *filesystemOptions) StateFields() []string {
 		"dfltgid",
 		"dcache",
 		"reserve",
+		"noFileCache",
 		"forcePageCache",
 		"limitHostFDTranslation",
 		"overlayfsStaleRead",
@@ -317,14 +318,15 @@ func (f *filesystemOptions) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(4, &f.dfltgid)
 	stateSinkObject.SaveUint64(5, &f.dcache)
 	stateSinkObject.SaveUint64(6, &f.reserve)
-	stateSinkObject.SaveBool(7, &f.forcePageCache)
-	stateSinkObject.SaveBool(8, &f.limitHostFDTranslation)
-	stateSinkObject.SaveBool(9, &f.overlayfsStaleRead)
-	stateSinkObject.SaveBool(10, &f.regularFilesUseSpecialFileFD)
-	stateSinkObject.SaveBool(11, &f.disableFifoOpen)
-	stateSinkObject.SaveInt(12, (*int)(&f.charDevicePolicy))
-	stateSinkObject.SaveBool(13, &f.virtualInodeNumbers)
-	stateSinkObject.Save(14, &f.directfs)
+	stateSinkObject.SaveBool(7, &f.noFileCache)
+	stateSinkObject.SaveBool(8, &f.forcePageCache)
+	stateSinkObject.SaveBool(9, &f.limitHostFDTranslation)
+	stateSinkObject.SaveBool(10, &f.overlayfsStaleRead)
+	stateSinkObject.SaveBool(11, &f.regularFilesUseSpecialFileFD)
+	stateSinkObject.SaveBool(12, &f.disableFifoOpen)
+	stateSinkObject.SaveInt(13, (*int)(&f.charDevicePolicy))
+	stateSinkObject.SaveBool(14, &f.virtualInodeNumbers)
+	stateSinkObject.Save(15, &f.directfs)
 }
 
 func (f *filesystemOptions) afterLoad(context.Context) {}
@@ -338,14 +340,15 @@ func (f *filesystemOptions) StateLoad(ctx context.Context, stateSourceObject sta
 	stateSourceObject.Load(4, &f.dfltgid)
 	stateSourceObject.LoadUint64(5, &f.dcache)
 	stateSourceObject.LoadUint64(6, &f.reserve)
-	stateSourceObject.LoadBool(7, &f.forcePageCache)
-	stateSourceObject.LoadBool(8, &f.limitHostFDTranslation)
-	stateSourceObject.LoadBool(9, &f.overlayfsStaleRead)
-	stateSourceObject.LoadBool(10, &f.regularFilesUseSpecialFileFD)
-	stateSourceObject.LoadBool(11, &f.disableFifoOpen)
-	stateSourceObject.LoadInt(12, (*int)(&f.charDevicePolicy))
-	stateSourceObject.LoadBool(13, &f.virtualInodeNumbers)
-	stateSourceObject.Load(14, &f.directfs)
+	stateSourceObject.LoadBool(7, &f.noFileCache)
+	stateSourceObject.LoadBool(8, &f.forcePageCache)
+	stateSourceObject.LoadBool(9, &f.limitHostFDTranslation)
+	stateSourceObject.LoadBool(10, &f.overlayfsStaleRead)
+	stateSourceObject.LoadBool(11, &f.regularFilesUseSpecialFileFD)
+	stateSourceObject.LoadBool(12, &f.disableFifoOpen)
+	stateSourceObject.LoadInt(13, (*int)(&f.charDevicePolicy))
+	stateSourceObject.LoadBool(14, &f.virtualInodeNumbers)
+	stateSourceObject.Load(15, &f.directfs)
 }
 
 func (c *charDevicePolicy) StateTypeName() string {
