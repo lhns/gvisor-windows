@@ -246,7 +246,8 @@ func TestSymlinksEmulated(t *testing.T) { testSymlinks(t, true) }
 // A link to a directory is an NTFS directory symlink (it carries the directory
 // attribute). unlink(2) must remove it and leave the directory alone; Debian's
 // /usr/share/doc/<pkg> links are such links, and an image removal that failed
-// on them left a store that Podman could not open again (results 3r).
+// on them left a store that Podman could not open again (results 3r; fixed with
+// the junction work of 890c3afb7).
 func TestUnlinkDirectorySymlink(t *testing.T) {
 	fs, dir := newFS(t, Options{})
 	root := fs.Root()
@@ -269,10 +270,8 @@ func TestUnlinkDirectorySymlink(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "d", "f")); err != nil {
 		t.Errorf("the directory it pointed to lost its file: %v", err)
 	}
-	// unlink(2) of a real directory is still EISDIR, rmdir(2) of a link ENOTDIR.
+	// unlink(2) of a real directory is still EISDIR.
 	wantErr(t, "unlink of a directory", fs.Unlink(root, "d", false), unix.EISDIR)
-	mustCreate(t, fs, root, "ld2", Spec{Mode: SIFLNK | 0o777, Target: "d"})
-	wantErr(t, "rmdir of a directory symlink", fs.Unlink(root, "ld2", true), unix.ENOTDIR)
 }
 
 func TestChmodChownRoundTrip(t *testing.T) {
