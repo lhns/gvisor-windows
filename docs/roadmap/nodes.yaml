@@ -4122,8 +4122,7 @@
   state: done
   outcome: unrated
   evidence:
-  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
-  - docs/adr/0038-container-resource-limits-in-the-sentry.md
+  - docs/adr/0036-handle-parking-per-mount.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4131,11 +4130,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: '2026-12-03'
+  end: '2026-12-02'
   folded: []
   overview: false
   plain: A host-folder mount option park-handles=on|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
-  notes: 'Branch adr-memory-limit (both repos), ADR 0038 (Proposed); merges after the coming release. Merged head 6f7800a06: memory (charge, OOM kill), pids, CPU through job objects, file cache bound, stored io. All gates green on it: ci 46963835295, podman-windows 46963841699 (3 modes), podman-portable ci 46963849237, oom/node/mariadb workloads 46963857435 (3 modes). Open for the owner: --cpu-shares has no measurable effect, and unenforced flags cannot warn through stock Podman. Merged into windows 2026-12-03 (merge train, with adr-memory-limit-warn), ADR 0038 accepted. --cpu-shares is enforced (job weight, podman-portable run 47016100213), and unenforced flags print a line on the container''s stderr.'
+  notes: Merged 7fa8ff68f; gates 46887520123, 46887582994, 46887646659, 46887719958. runsc's own default stays on.
 - id: sentry-container-resource-limits
   title: Container resource limits enforced
   track: sentry
@@ -4143,9 +4142,8 @@
   state: done
   outcome: unrated
   evidence:
-  - https://github.com/lhns/podman-portable/actions/runs/46963857435
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
-  - https://github.com/lhns/podman-portable/actions/runs/47016100213
+  - docs/adr/0038-container-resource-limits-in-the-sentry.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4157,12 +4155,34 @@
   folded: []
   overview: false
   plain: The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container.
-  notes: 'Owner 2026-12-02 (advisor''s design). Built on branch adr-memory-limit (merged head 6f7800a06), ADR 0038. Probe 46898218203: one hard-capped job gave 0.54 cores for 0.5. Built: a job per cgroup with a CPU setting (pkg/sentry/platform CPUGroups, winstub cpujob_windows.go), joined before a task returns to application code; jobbed stubs are not recycled. oom run 46963857435: --cpus 0.5 and 1.5 with 1 and 4 busy processes within 5 % in all modes (0.514 to 1.549 cores); --cpuset-cpus 0 gives nproc 1 and 0.96 to 0.98 cores. Gap: a getppid loop under --cpus 0.5 keeps 0.5 cores in its stubs while runsc.exe uses 7.3 to 7.8 s over 12 s (13 s uncapped). --cpu-shares 400 against 800 gave ratios 0.97 to 1.12 (0.5 wanted) with weight-based, min/max rate control and a common parent job: not honoured on the runners, cause not found; kept as a measurement. Correction 2026-12-03: --cpu-shares is enforced. Measured as CPU time of each container''s stubs (run 47016100213), 400 against 800 split 0.44 to 0.58 (0.5 expected), on one CPU and on all; without shares 0.98 to 1.02. The earlier check compared work counts instead of CPU time and was wrong. Merged into windows with the merge train.'
+  notes: 'Branch adr-memory-limit (both repos), ADR 0038 (Proposed); merges after the coming release. Merged head 6f7800a06: memory (charge, OOM kill), pids, CPU through job objects, file cache bound, stored io. All gates green on it: ci 46963835295, podman-windows 46963841699 (3 modes), podman-portable ci 46963849237, oom/node/mariadb workloads 46963857435 (3 modes). Open for the owner: --cpu-shares has no measurable effect, and unenforced flags cannot warn through stock Podman. Merged into windows 2026-12-03 (merge train, with adr-memory-limit-warn), ADR 0038 accepted. --cpu-shares is enforced (job weight, podman-portable run 47016100213), and unenforced flags print a line on the container''s stderr. Gates on the merged head 9463a61a1: windows-platform 47099709917, windows-sentry-guests 47099723405, windows-runsc 47099731061, windows-fs 47099737235, windows-net 47099755453, podman-windows 47099773030 (3 modes), ci 47099762759 (second attempt; the first lost both nginx steps to a failed image pull); podman-portable ci 47100721825, isolation-probes 47100728554, workloads 47100735153 (cpu-shares A/B 0.47 to 0.52).'
 - id: sentry-cpu-limit-job-objects
   title: CPU limits through Windows jobs
   track: sentry
   kind: feature
-  state: in-progress
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/46963857435
+  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  - https://github.com/lhns/podman-portable/actions/runs/47016100213
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-owner-fix-isolation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-03'
+  folded: []
+  overview: false
+  plain: Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
+  notes: 'Owner 2026-12-02 (advisor''s design). Built on branch adr-memory-limit (merged head 6f7800a06), ADR 0038. Probe 46898218203: one hard-capped job gave 0.54 cores for 0.5. Built: a job per cgroup with a CPU setting (pkg/sentry/platform CPUGroups, winstub cpujob_windows.go), joined before a task returns to application code; jobbed stubs are not recycled. oom run 46963857435: --cpus 0.5 and 1.5 with 1 and 4 busy processes within 5 % in all modes (0.514 to 1.549 cores); --cpuset-cpus 0 gives nproc 1 and 0.96 to 0.98 cores. Gap: a getppid loop under --cpus 0.5 keeps 0.5 cores in its stubs while runsc.exe uses 7.3 to 7.8 s over 12 s (13 s uncapped). --cpu-shares 400 against 800 gave ratios 0.97 to 1.12 (0.5 wanted) with weight-based, min/max rate control and a common parent job: not honoured on the runners, cause not found; kept as a measurement. Correction 2026-12-03: --cpu-shares is enforced. Measured as CPU time of each container''s stubs (run 47016100213), 400 against 800 split 0.44 to 0.58 (0.5 expected), on one CPU and on all; without shares 0.98 to 1.02. The earlier check compared work counts instead of CPU time and was wrong. Merged into windows with the merge train.'
+- id: sentry-file-cache-bound
+  title: Bounded file cache returned when idle
+  track: sentry
+  kind: feature
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/actions/runs/46963857435
@@ -4174,13 +4194,13 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
-  plain: Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
-  notes: 'Owner 2026-12-02 (advisor''s design). Built on branch adr-memory-limit (merged head 6f7800a06), ADR 0038. Probe 46898218203: one hard-capped job gave 0.54 cores for 0.5. Built: a job per cgroup with a CPU setting (pkg/sentry/platform CPUGroups, winstub cpujob_windows.go), joined before a task returns to application code; jobbed stubs are not recycled. oom run 46963857435: --cpus 0.5 and 1.5 with 1 and 4 busy processes within 5 % in all modes (0.514 to 1.549 cores); --cpuset-cpus 0 gives nproc 1 and 0.96 to 0.98 cores. Gap: a getppid loop under --cpus 0.5 keeps 0.5 cores in its stubs while runsc.exe uses 7.3 to 7.8 s over 12 s (13 s uncapped). --cpu-shares 400 against 800 gave ratios 0.97 to 1.12 (0.5 wanted) with weight-based, min/max rate control and a common parent job: not honoured on the runners, cause not found; kept as a measurement.'
-- id: sentry-file-cache-bound
-  title: Bounded file cache returned when idle
+  plain: The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
+  notes: 'Owner 2026-12-02 (advisor''s pick instead of a default memory limit per container). Built on branch adr-memory-limit (merged head 6f7800a06): a page-cache counter in pgalloc, a bound (RUNSC_FILE_CACHE_MAX, default a quarter of physical memory) that starts evictions, eviction when the Sentry is quiet (ADR 0033 detector), and closing of 2 MiB sections freed across release passes. Red 46913036185 (+1548 to +1785 MB held). oom run 46963857435: commit back within +35 to +129 MB 60 s after a 2 GB write and read (host commit drifts by -193 to +234 MB on its own, so the check allows 250); a 512 MB bound kept growth at +392 to +499 MB; dirty data kept across eviction; node and mariadb unchanged. Merged into windows 2026-12-03 (merge train step 2), ADR 0038 accepted.'
+- id: sentry-unenforced-limit-warning
+  title: Warn about limits not enforced
   track: sentry
   kind: feature
   state: done
@@ -4198,33 +4218,13 @@
   end: '2026-12-03'
   folded: []
   overview: false
-  plain: The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
-  notes: 'Owner 2026-12-02. Branch adr-memory-limit. Finding: stock Podman 6.2.0 has no route for such a warning. It checks only swap and realtime CPU before create (pkg/specgen/generate/validate_linux.go), passes every other limit to crun, and the Docker-compatible API answers create with an empty Warnings list. Back to the owner: accept silently (as built), fail the start (no io controller), or a line in the container''s own stderr (ADR 0038, Owner picks). Still unenforced after the CPU jobs: block I/O limits, --memory-reservation, and in effect --cpu-shares. Built as (w3) on branch adr-memory-limit-warn and merged 2026-12-03: at the container''s first exec the Sentry writes one line per unenforced setting to its stderr (--memory-reservation, --blkio-weight, --blkio-weight-device, block I/O device limits), seen by podman run, podman logs and the Docker API; --cpu-shares does not warn (enforced). oom workload checks warn-*.'
-- id: sentry-unenforced-limit-warning
-  title: Warn about limits not enforced
-  track: sentry
-  kind: feature
-  state: done
-  outcome: unrated
-  evidence:
-  - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
-  verdict_quote: ''
-  headline: ''
-  depends_on:
-  - ops-owner-fix-isolation
-  replaced_by: []
-  lane: windows-ci
-  start: '2026-12-02'
-  end: '2026-12-03'
-  folded: []
-  overview: false
   plain: Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
-  notes: 'Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merges after the coming release. Open beyond this node: only an AppContainer stub would close the network; the stub image fails to start in one ({Illegal System DLL Relocation}), so a relocatable stub was tried: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. Merged into windows 2026-12-03 (merge train step 3), with a test that per-cgroup CPU jobs nest under the lockdown job and still cap.'
+  notes: 'Owner 2026-12-02. Branch adr-memory-limit. Finding: stock Podman 6.2.0 has no route for such a warning. It checks only swap and realtime CPU before create (pkg/specgen/generate/validate_linux.go), passes every other limit to crun, and the Docker-compatible API answers create with an empty Warnings list. Back to the owner: accept silently (as built), fail the start (no io controller), or a line in the container''s own stderr (ADR 0038, Owner picks). Still unenforced after the CPU jobs: block I/O limits, --memory-reservation, and in effect --cpu-shares. Built as (w3) on branch adr-memory-limit-warn and merged 2026-12-03: at the container''s first exec the Sentry writes one line per unenforced setting to its stderr (--memory-reservation, --blkio-weight, --blkio-weight-device, block I/O device limits), seen by podman run, podman logs and the Docker API; --cpu-shares does not warn (enforced). oom workload checks warn-*.'
 - id: platform-stub-lockdown-token
   title: Stubs run under a lockdown token
   track: platform
   kind: feature
-  state: in-progress
+  state: done
   outcome: successful
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
@@ -4237,11 +4237,11 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
-  notes: 'Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merges after the coming release.'
+  notes: 'Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merges after the coming release. Open beyond this node: only an AppContainer stub would close the network; the stub image fails to start in one ({Illegal System DLL Relocation}), so a relocatable stub was tried: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. Merged into windows 2026-12-03 (merge train step 3), with a test that per-cgroup CPU jobs nest under the lockdown job and still cap.'
 - id: platform-stub-network-block
   title: Stubs without network access
   track: platform
