@@ -80,6 +80,10 @@ const (
 	mitImageNoLowLabel    = uint64(1) << 56
 	mitImagePreferSys32   = uint64(1) << 60
 	mitigationsAll        = mitWin32kDisable | mitExtensionDisable | mitFontDisable | mitImageNoRemote | mitImageNoLowLabel | mitImagePreferSys32
+	// A relocatable image turns on bottom-up and high-entropy ASLR, which puts the
+	// PEB, TEB and stack anywhere in the guest range (results 3v); off, they land
+	// where the fixed-base stub's do. (*_ALWAYS_OFF)
+	mitASLROff = uint64(2)<<16 | uint64(2)<<20
 	extendedStartupInfo   = 0x00080000 // EXTENDED_STARTUPINFO_PRESENT (winbase.h)
 	hrErrorAlreadyExists  = 0x800700B7 // HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)
 	uiLimitAll            = windows.JOB_OBJECT_UILIMIT_DESKTOP | windows.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | windows.JOB_OBJECT_UILIMIT_EXITWINDOWS | windows.JOB_OBJECT_UILIMIT_GLOBALATOMS | windows.JOB_OBJECT_UILIMIT_HANDLES | windows.JOB_OBJECT_UILIMIT_READCLIPBOARD | windows.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | windows.JOB_OBJECT_UILIMIT_WRITECLIPBOARD
@@ -486,6 +490,19 @@ type spawnOpts struct {
 	token   windows.Token // 0: CreateProcess
 	// The attributes the variant sets (see create).
 	mitigations, ac, lpac bool
+	aslrOff               bool // the relocatable image
+}
+
+// mitigationValue is the mitigation policy for a stub (0: no attribute).
+func mitigationValue(mitigations, aslrOff bool) uint64 {
+	var m uint64
+	if mitigations {
+		m = mitigationsAll
+	}
+	if aslrOff {
+		m |= mitASLROff
+	}
+	return m
 }
 
 // spawn is CreateProcess[AsUser] with the attribute list o asks for.
@@ -495,14 +512,17 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 	flags := o.flags
 	// Attribute values must stay alive until CreateProcess returns.
 	var (
-		mit    = mitigationsAll
+		mit    = mitigationValue(o.mitigations, o.aslrOff)
 		child  = uint32(childProcessRestricted)
 		optOut = uint32(allAppPackagesOptOut)
 		caps   = securityCapabilities{AppContainerSid: sb.acSid}
 		n      uint32
 	)
+	if mit != 0 {
+		n++
+	}
 	if o.mitigations {
-		n += 2
+		n++
 	}
 	if o.ac {
 		n++
@@ -524,10 +544,12 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 			}
 			return nil
 		}
-		if o.mitigations {
+		if mit != 0 {
 			if err := upd(windows.PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, unsafe.Pointer(&mit), unsafe.Sizeof(mit)); err != nil {
 				return p, err
 			}
+		}
+		if o.mitigations {
 			if err := upd(procThreadAttrChildProcess, unsafe.Pointer(&child), unsafe.Sizeof(child)); err != nil {
 				return p, err
 			}
@@ -561,7 +583,7 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
 	return spawnOpts{cmdline: `"` + sb.imagePath(stubPath) + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary,
-		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC}
+		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: sb.acStub != ""}
 }
 
 // sys32 is the stub's working directory (nil if the variant keeps the caller's).
@@ -583,7 +605,7 @@ func (sb *sandbox) sys32() *uint16 {
 // get here (parseSandbox); lowbox passes its token and LPAC.
 func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bool) (stubProc, error) {
 	var (
-		mit    = mitigationsAll
+		mit    = mitigationValue(sb.mitigations, sb.acStub != "")
 		child  = uint32(childProcessRestricted)
 		optOut = uint32(allAppPackagesOptOut)
 		jobs   = [1]windows.Handle{sb.jobH}
@@ -595,10 +617,11 @@ func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bo
 	if lpac {
 		extra = append(extra, psAttribute{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))})
 	}
+	if mit != 0 {
+		extra = append(extra, psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))})
+	}
 	if sb.mitigations {
-		extra = append(extra,
-			psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))},
-			psAttribute{attribute: psAttrChildProcessPolicy, size: unsafe.Sizeof(child), value: uintptr(unsafe.Pointer(&child))})
+		extra = append(extra, psAttribute{attribute: psAttrChildProcessPolicy, size: unsafe.Sizeof(child), value: uintptr(unsafe.Pointer(&child))})
 	}
 	if sb.job {
 		extra = append(extra, psAttribute{attribute: psAttrJobList, size: unsafe.Sizeof(jobs), value: uintptr(unsafe.Pointer(&jobs[0]))})
