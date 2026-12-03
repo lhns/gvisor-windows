@@ -228,12 +228,12 @@ gantt
     Speed verdict in CI :ops_stage2_verdict, 2026-12-01, 2026-12-01
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
-    Clean up the port's own code :active, ops_cleanup_port_code, 2026-12-01, 2026-12-03
+    Clean up the port's own code :ops_cleanup_port_code, 2026-12-01, 2026-12-03
     Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-03
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
     First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
-    Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-03
+    Merge the finished branches :active, ops_integration_v070, 2026-12-03, 2026-12-03
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-03
 ```
 

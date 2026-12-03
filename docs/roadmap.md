@@ -227,8 +227,7 @@ flowchart TB
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
-| Clean up the port's own code | ▶ in progress | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
-| Merge the finished branches | ○ next | The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0. |
+| Merge the finished branches | ▶ in progress | The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0. |
 | Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
 <!-- END GENERATED: plain-words -->
 
@@ -241,7 +240,6 @@ flowchart TB
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
 - `platform-stub-network-block`: Stubs without network access
 - `platform-sentry-confinement`: Confine the engine process
-- `ops-integration-v070`: Merge the finished branches
 - `platform-fde-decoder-resync`: Restart decoding at function starts
 - `ops-stale-branches`: Delete merged branches
 - `fs-dir-fsync-cost`: Fewer flushes per database commit
@@ -252,8 +250,8 @@ flowchart TB
 <!-- BEGIN GENERATED: running -->
 **windows-ci**
 
-- `ops-cleanup-port-code`: Clean up the port's own code
 - `platform-windows-security-boundary`: A real security boundary on Windows
+- `ops-integration-v070`: Merge the finished branches
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -281,7 +279,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 43 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 44 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -319,6 +317,7 @@ Generated on 2026-12-03.
 - `fs-layer-missing-files`: Image layer saved with missing files (✔ fixed). On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed. In CI a pull killed mid-unpack never left such a layer, on the current build or on v0.5.0 (v0.4.0 and older not run); closed as not reproduced, cause on the dev VM unknown.
 - `fs-unlink-directory-symlink`: Unlink of a directory symlink fails (✔ fixed). Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand; releases v0.5.0 and v0.6.0 have it, windows has the fix since 41b4a33e2.
 - `fs-watch-test-flaky`: Watcher test fails now and then (✔ fixed). TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back.
+- `ops-cleanup-port-code`: Clean up the port's own code (✔ done · unrated). A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
 - `platform-docker-run-hang-clean-machine`: docker run hung after start (✔ fixed). Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.
@@ -560,5 +559,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 29 nodes (25 done, 1 in progress, 3 next)
+- [ops - operations](roadmap/tracks/ops.md): 29 nodes (26 done, 1 in progress, 2 next)
 <!-- END GENERATED: tracks -->
