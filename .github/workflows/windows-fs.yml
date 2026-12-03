@@ -57,8 +57,7 @@ jobs:
             echo "== $f: exit $([ $f = repeat-gofer.log ] && echo $rc1 || echo $rc2)"
             grep -E "^(FAIL|ok|panic)" $f | head -20
             # Each failed iteration in full (all its output since its RUN line).
-            awk '/^=== RUN/{b=""} {b=b $0 "
-"} /^--- FAIL/{printf "%s", b; b=""}' $f | head -400
+            awk '/^=== RUN/{b=""} {b=b $0 ORS} /^--- FAIL/{printf "%s", b; b=""}' $f | head -400
             grep -E "^--- (PASS|FAIL)" $f | awk '{print $2, $3}' | sort | uniq -c
           done
           [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]
