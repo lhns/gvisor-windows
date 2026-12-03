@@ -32,8 +32,8 @@ flowchart TB
     ops_perf_levers_go{{"✔ Build the speed<br/>levers"}}
     ops_cleanup_port_code["▶ Clean up the port's<br/>own code"]
     ops_owner_fix_isolation{{"✔ Fix every isolation<br/>gap"}}
-    ops_stage2_final_run[/"○ Final speed run in<br/>CI"/]
-    ops_stage1_dev_vm_new_pin[/"○ Apps checked on the<br/>dev VM again"/]
+    ops_stage2_final_run[/"✔ Final speed run in<br/>CI"/]
+    ops_stage1_dev_vm_new_pin[/"✔ Apps checked on the<br/>dev VM again"/]
     ops_pg_after_pull_reported{{"✔ First postgres start<br/>after a pull reported"}}
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
@@ -89,11 +89,10 @@ flowchart TB
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds,ops_stage2_pg_gate_corrected,ops_perf_levers_go,ops_owner_fix_isolation,ops_pg_after_pull_reported decided
-    class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure succ
+    class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure,ops_stage2_final_run succ
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
-    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync unrated
+    class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_stage1_dev_vm_new_pin unrated
     class ops_cleanup_port_code inprog
-    class ops_stage2_final_run,ops_stage1_dev_vm_new_pin next
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -126,8 +125,8 @@ flowchart TB
 | `ops-perf-levers-go` | Build the speed levers | owner-decision | owner | done | n/a | 2026-12-01 | 2026-12-01 | ops-stage2-vm-fsync |  |  |  | docs/results/3d-stage2-verdict.md |
 | `ops-cleanup-port-code` | Clean up the port's own code | tooling | windows-ci | in-progress | unrated | 2026-12-01 |  | fs-fsync-flush-fix |  |  |  |  |
 | `ops-owner-fix-isolation` | Fix every isolation gap | owner-decision | owner | done | n/a | 2026-12-02 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
-| `ops-stage2-final-run` | Final speed run in CI | experiment | windows-ci | next | unrated | 2026-12-02 |  | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md |
-| `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again | experiment | windows-local | next | unrated | 2026-12-02 |  | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md |
+| `ops-stage2-final-run` | Final speed run in CI | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-03 | ops-stage2-verdict |  |  | 0 FAIL in every mode | docs/results/3d-stage2-verdict.md; docs/results/3o-release-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/47012754600 |
+| `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again | experiment | windows-local | done | unrated | 2026-12-02 | 2026-12-03 | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md; docs/results/3o-release-verdict.md |
 | `ops-pg-after-pull-reported` | First postgres start after a pull reported | owner-decision | owner | done | n/a | 2026-12-02 | 2026-12-02 | ops-stage2-verdict |  |  |  | tools/windows/bench/stage2-check.py |
 
 ### Details per node
@@ -158,8 +157,8 @@ flowchart TB
 | `ops-perf-levers-go` | Build the speed levers |  |  | The owner decided to build the flush fix and the write-handle cache together, and then the further speed levers: patch results kept across starts, returning idle memory, and an unwatched engine store. | Decided 2026-12-01 after the dev VM fsync measurement; Fable (the advisor) gives the designs. A Defender exclusion stays the owner's own A/B and is not built. |  |  |  |  |
 | `ops-cleanup-port-code` | Clean up the port's own code |  |  | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. | Plan from Fable, 2026-12-01: three reviewer areas with disjoint files (platform and mm; winhost and gofer; winrunsc, tools, tests, workflows); findings sorted by the coordinator, applied on branch cleanup with a failing CI test first for each bug fix; before the release only bugs and code changed since v0.3.0. Starts after fsync-flush is merged. |  |  |  |  |
 | `ops-owner-fix-isolation` | Fix every isolation gap |  |  | The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported. | Decided 2026-12-02 after a review with Fable of what the sandbox does not isolate compared with Podman on Linux. |  |  |  |  |
-| `ops-stage2-final-run` | Final speed run in CI |  |  | The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. | Waits for the re-placing merge and the engine-bug merges that change speed. Unblocked 2026-12-02: the release's gvisor-windows changes are merged (7fa8ff68f, pinned in podman-portable 1a4ebc2). |  |  |  |  |
-| `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again |  |  | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. | Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build. |  |  |  |  |
+| `ops-stage2-final-run` | Final speed run in CI | every gated speed row passes in every mode (0 FAIL) | 0 FAIL in every mode | The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. | Waits for the re-placing merge and the engine-bug merges that change speed. Unblocked 2026-12-02: the release's gvisor-windows changes are merged (7fa8ff68f, pinned in podman-portable 1a4ebc2). |  |  |  |  |
+| `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again |  |  | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. | Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build. 2026-12-03 on the release build dev-65d0660b: Java, postgres with container and engine restart and port, nginx all pass; fsync 0.91x/0.87x a Windows flush; Defender silent. |  |  |  |  |
 | `ops-pg-after-pull-reported` | First postgres start after a pull reported |  |  | The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode. | Final speed run 46932294552 on 2029983f3 (Windows CPU 1.28-1.59x slower than the Linux one): after the pull native 2.47x, rewrite 3.26x, rewrite-fxsave 3.78x (CPU-corrected 1.93x, 2.05x, 2.38x); steady 2.41x, 2.75x, 2.72x. The samples are bimodal (5-6 s or 9-12 s) with or without the lockdown; the extra time is Windows still writing the pulled image to disk (results 3b). |  |  |  |  |
 
 ### Folded items per node

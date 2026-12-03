@@ -4017,18 +4017,20 @@
   title: Final speed run in CI
   track: ops
   kind: experiment
-  state: next
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - docs/results/3d-stage2-verdict.md
-  verdict_quote: ''
-  headline: ''
+  - docs/results/3o-release-verdict.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47012754600
+  verdict_quote: every gated speed row passes in every mode (0 FAIL)
+  headline: 0 FAIL in every mode
   depends_on:
   - ops-stage2-verdict
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
@@ -4037,10 +4039,11 @@
   title: Apps checked on the dev VM again
   track: ops
   kind: experiment
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3d-stage2-verdict.md
+  - docs/results/3o-release-verdict.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4048,11 +4051,11 @@
   replaced_by: []
   lane: windows-local
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
-  notes: 'Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build.'
+  notes: 'Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build. 2026-12-03 on the release build dev-65d0660b: Java, postgres with container and engine restart and port, nginx all pass; fsync 0.91x/0.87x a Windows flush; Defender silent.'
 - id: platform-fs-indirect-branch
   title: Calls through %fs memory run unrewritten
   track: platform
