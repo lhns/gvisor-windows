@@ -215,7 +215,6 @@ flowchart TB
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
-| Image layer saved with missing files | ⚠ open | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
 | Watcher test fails now and then | ⚠ open | TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait. |
 | Engine API fails on a full disk | ⚠ open | When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering. |
@@ -251,10 +250,6 @@ flowchart TB
 - `fs-watch-test-flaky`: Watcher test fails now and then
 - `fs-full-disk-api-error`: Engine API fails on a full disk
 - `ops-stale-branches`: Delete merged branches
-
-**windows-local**
-
-- `fs-layer-missing-files`: Image layer saved with missing files
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -291,7 +286,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 34 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 36 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -323,6 +318,8 @@ Generated on 2026-12-03.
 - `sentry-linux-owner-xattr`: Rootless Linux keeps owners in xattr (✔ done · successful). With runsc --rootless the owner of a file or directory the host cannot hold (chown to another id, files a non-root user creates) is kept in the host xattr user.gvisor.owner, which the application can never see or set.
 - `sentry-mount-setattr`: mount_setattr(2) sets mount attributes (✔ done · successful). mount_setattr changes read-only, nosuid, nodev, noexec and atime on a path or a detached mount, recursively with AT_RECURSIVE, and sets propagation. Attributes the Sentry cannot honour (id-mapped mounts) give EINVAL, so crun falls back to mount(2); podman run --uidmap now works.
 - `sentry-posix-acl-enodata`: POSIX ACL reads give ENODATA (✔ done · successful). getxattr and removexattr of system.posix_acl_access or system.posix_acl_default on gofer mounts (volumes, the share, the store) give ENODATA, as Linux does for a file without an ACL, instead of EOPNOTSUPP; setting an ACL stays refused.
+- `fs-layer-missing-files`: Image layer saved with missing files (✔ fixed). On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed. In CI, a pull killed mid-unpack never left such a layer, on the current build or on the v0.5.0 build of that day; the cause on the dev VM is not known.
+- `fs-unlink-directory-symlink`: Unlink of a directory symlink fails (✔ fixed). Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
 - `platform-large-exec-enomem`: Programs based at 0x200000 fail with out of memory (✔ fixed). Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
@@ -557,7 +554,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
 - [platform - platform](roadmap/tracks/platform.md): 79 nodes (63 done, 2 in progress, 5 next, 7 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 34 nodes (28 done, 1 in progress, 3 next, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 35 nodes (30 done, 1 in progress, 2 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
