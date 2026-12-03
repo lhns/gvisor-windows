@@ -47,6 +47,9 @@ func (f *unixForward) start(ld *boot.Loader) error {
 			if err != nil {
 				return
 			}
+			if uc, ok := c.(*net.UnixConn); ok {
+				c = newWatchConn(uc) // TEMPORARY (unixwatch_windows.go)
+			}
 			go func() {
 				g, err := f.target.dial(ld)
 				if err != nil {

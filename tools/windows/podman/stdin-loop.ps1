@@ -47,7 +47,9 @@ for ($i = 1; $i -le $Count -and $hang -lt $MaxHangs; $i++) {
     $hang++
     "HANG $i after $Timeout s; out '$((Get-Content -Raw $o) -replace '\s+$')' err '$((Get-Content -Raw $e) -replace '\s+$')'" | Tee-Object -Append $log
     if ($hang -eq 1) { Dump-Hang $i }
-    $p.Kill($true); $p.WaitForExit(10000) | Out-Null
+    $p.Kill($true); $exited = $p.WaitForExit(10000)
+    $left = @(Get-Process -Name podman, docker -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Id)" })
+    "  killed: exited=$exited, client processes left: $($left -join ', ')" | Tee-Object -Append $log
     continue
   }
   $secs += ((Get-Date) - $t0).TotalSeconds
