@@ -1122,6 +1122,31 @@ func (mh *memoryHigh) StateLoad(ctx context.Context, stateSourceObject state.Sou
 	stateSourceObject.Load(0, &mh.m)
 }
 
+func (ml *memoryLow) StateTypeName() string {
+	return "pkg/sentry/fsimpl/cgroup2fs.memoryLow"
+}
+
+func (ml *memoryLow) StateFields() []string {
+	return []string{
+		"m",
+	}
+}
+
+func (ml *memoryLow) beforeSave() {}
+
+// +checklocksignore
+func (ml *memoryLow) StateSave(stateSinkObject state.Sink) {
+	ml.beforeSave()
+	stateSinkObject.Save(0, &ml.m)
+}
+
+func (ml *memoryLow) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (ml *memoryLow) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &ml.m)
+}
+
 func (mo *memoryOOMGroup) StateTypeName() string {
 	return "pkg/sentry/fsimpl/cgroup2fs.memoryOOMGroup"
 }
@@ -1360,6 +1385,7 @@ func init() {
 	state.RegisterNoHooks((*memoryStat)(nil))
 	state.RegisterNoHooks((*memoryMax)(nil))
 	state.RegisterNoHooks((*memoryHigh)(nil))
+	state.RegisterNoHooks((*memoryLow)(nil))
 	state.RegisterNoHooks((*memoryOOMGroup)(nil))
 	state.RegisterNoHooks((*pids)(nil))
 	state.RegisterNoHooks((*pidsEvents)(nil))

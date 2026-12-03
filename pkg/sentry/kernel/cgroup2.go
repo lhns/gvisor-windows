@@ -141,6 +141,10 @@ type Cgroup2 interface {
 	// cgroup, including the ones inherited from its ancestors.
 	CPUPolicy() Cgroup2CPUPolicy
 
+	// UnenforcedWarnings returns, once per cgroup, a line for each setting of
+	// the cgroup that is stored but not enforced (see task_warn.go), or nil.
+	UnenforcedWarnings() []string
+
 	// NoteCPUGroupStuck counts a task whose address space could not join the
 	// cgroup's CPU group because it is in another one (cpu.stat nr_job_stuck).
 	NoteCPUGroupStuck()
