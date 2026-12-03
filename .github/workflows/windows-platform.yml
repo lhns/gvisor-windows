@@ -165,7 +165,10 @@ jobs:
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
               # The same start, traced (WINSTUB_TRACE): where the time of a new stub goes.
               $tvars = $vars.Clone(); $tvars['WINSTUB_TRACE'] = '1'
-              foreach ($pass in @(@($vars, @("-test.run=$test", '-test.v=true', '-test.timeout=3m'), $out), @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-m$m-j$j-$as-trace.txt"))) {
+              # (Admin only: each standard-user run makes a user and a profile.)
+              $passes = @(, @($vars, @("-test.run=$test", '-test.v=true', '-test.timeout=3m'), $out))
+              if ($as -eq 'admin') { $passes += , @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-m$m-j$j-$as-trace.txt") }
+              foreach ($pass in $passes) {
                 $pv, $a, $po = $pass
                 if ($as -eq 'admin') {
                   foreach ($k in $pv.Keys) { Set-Item -Path "env:$k" -Value $pv[$k] }
@@ -180,7 +183,7 @@ jobs:
               foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value '' }
               "SANDBOX variant=$tag m=$m j=$j $desc as=$as exit=$mainrc" | Tee-Object -Append -FilePath $root/sandbox.txt
               Select-String -Path $out -Pattern $keep | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
-              Select-String -Path "$root/sandbox-$tag-m$m-j$j-$as-trace.txt" -Pattern 'STUBSTART' | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
+              Select-String -Path "$root/sandbox-$tag-m$m-j$j-$as-trace.txt" -Pattern 'STUBSTART' -ErrorAction SilentlyContinue | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
             }
           }
           # Second pass, admin only: the whole suite under lockdown with mitigations and the job.

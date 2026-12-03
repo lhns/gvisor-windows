@@ -260,7 +260,9 @@ func (sb *sandbox) build(stubPath string) error {
 		runtime.KeepAlive(lim)
 		runtime.KeepAlive(ui)
 	}
-	if sb.variant.isAC() || stubReloc {
+	// A low-box token makes the kernel relocate the image: a fixed-base stub
+	// fails with {Illegal System DLL Relocation} (0xC0000269) on either creation.
+	if sb.variant.isAC() || sb.variant == sbLowbox || stubReloc {
 		if err := sb.writeReloc(stubPath); err != nil {
 			return err
 		}

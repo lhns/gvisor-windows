@@ -167,16 +167,25 @@ func (sb *sandbox) newLowbox() (*lowboxSet, error) {
 		return nil, err
 	}
 	if sb.lbImpBase != 0 {
-		if l.imp, err = lowboxToken(sb.lbImpBase, sid, handles); err != nil {
+		// NtCreateLowBoxToken returns a primary token; the thread needs an
+		// impersonation one.
+		t, err := lowboxToken(sb.lbImpBase, sid, handles)
+		if err != nil {
 			l.close()
 			return nil, fmt.Errorf("impersonation: %w", err)
+		}
+		err = windows.DuplicateTokenEx(t, windows.TOKEN_ALL_ACCESS, nil, windows.SecurityImpersonation, windows.TokenImpersonation, &l.imp)
+		t.Close()
+		if err != nil {
+			l.close()
+			return nil, fmt.Errorf("impersonation: DuplicateTokenEx: %w", err)
 		}
 	}
 	Trace("lowbox: tokens for %s in %.3fms", sid, float64(qpc()-t0)/1e6)
 	return l, nil
 }
 
-// buildLowbox prepares the base tokens and lets LPAC processes run the stub.
+// buildLowbox prepares the base tokens.
 func (sb *sandbox) buildLowbox(stubPath string) error {
 	sb.lb = parseLowboxOpts()
 	if sb.lb.lockdownBase {
@@ -192,14 +201,8 @@ func (sb *sandbox) buildLowbox(stubPath string) error {
 		}
 		sb.lbBase = self
 	}
-	t0 := qpc()
-	if err := grantRX(sb.imagePath(stubPath), mustSid(sidAllRestrictedAppPackages)); err != nil {
-		// A stub in a folder the user cannot change (runsc next to an
-		// administrator's install) keeps its DACL; the start shows whether it
-		// needs the grant.
-		Trace("lowbox: grant: %v", err)
-	}
-	Trace("lowbox: grant in %.3fms", float64(qpc()-t0)/1e6)
+	// No grant on the image: the reserved creation opens it as the engine
+	// (results 3v, TestStubLowboxProbe).
 	if !sb.lb.sidPerAS {
 		l, err := sb.newLowbox()
 		if err != nil {
