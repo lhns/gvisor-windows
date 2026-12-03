@@ -3980,8 +3980,9 @@
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
   verdict_quote: ''
-  headline: ''
+  headline: Stubs locked down; network, kernel surface and engine rights open
   depends_on:
   - ops-owner-fix-isolation
   replaced_by: []
@@ -3991,7 +3992,7 @@
   folded: []
   overview: false
   plain: 'Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder.'
-  notes: 'Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user''s rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated.'
+  notes: 'Layers: platform-stub-lockdown-token (built), platform-stub-network-block, platform-sentry-confinement, platform-hypervisor-backend. Before: the README said it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user''s rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated.'
 - id: fs-handles-on-shares-decision
   title: Parked handles on shared folders
   track: fs
@@ -4203,7 +4204,7 @@
   title: Warn about limits not enforced
   track: sentry
   kind: feature
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
@@ -4214,21 +4215,23 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
-  notes: 'Owner 2026-12-02. Branch adr-memory-limit. Finding: stock Podman 6.2.0 has no route for such a warning. It checks only swap and realtime CPU before create (pkg/specgen/generate/validate_linux.go), passes every other limit to crun, and the Docker-compatible API answers create with an empty Warnings list. Back to the owner: accept silently (as built), fail the start (no io controller), or a line in the container''s own stderr (ADR 0038, Owner picks). Still unenforced after the CPU jobs: block I/O limits, --memory-reservation, and in effect --cpu-shares.'
+  notes: 'Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merges after the coming release. Open beyond this node: only an AppContainer stub would close the network; the stub image fails to start in one ({Illegal System DLL Relocation}), so a relocatable stub was tried: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. Merged into windows 2026-12-03 (merge train step 3), with a test that per-cgroup CPU jobs nest under the lockdown job and still cap.'
 - id: platform-stub-lockdown-token
   title: Stubs run under a lockdown token
   track: platform
   kind: feature
   state: in-progress
-  outcome: unrated
+  outcome: successful
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
-  verdict_quote: ''
-  headline: ''
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/adr/0040-stub-processes-run-under-a-lockdown-token.md
+  verdict_quote: 'A guest that reaches the Windows API directly can no longer open the user''s files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged'
+  headline: Stubs locked down, no speed cost
   depends_on:
   - ops-owner-fix-isolation
   replaced_by: []
@@ -4238,7 +4241,7 @@
   folded: []
   overview: false
   plain: The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
-  notes: 'Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. Measured on security-boundary: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes.'
+  notes: 'Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merges after the coming release.'
 - id: platform-stub-network-block
   title: Stubs without network access
   track: platform
@@ -4247,6 +4250,7 @@
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4258,7 +4262,7 @@
   folded: []
   overview: false
   plain: Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver.
-  notes: Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary.
+  notes: 'Measured (46901820973): a relocatable copy of the stub starts in an LPAC AppContainer and every probe is denied, the socket included; the fixed-base stub is refused ({Illegal System DLL Relocation}). Cost: about 210 ms per new stub instead of 4-6 ms, not explained yet; needs ADR 0035 (ASLR puts the PEB in the guest range) and one AppContainer per engine. Next: find the 210 ms, then decide; the other way is a firewall rule for the stub executable (admin once).'
 - id: platform-sentry-confinement
   title: Confine the engine process
   track: platform
@@ -4267,6 +4271,7 @@
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4278,7 +4283,7 @@
   folded: []
   overview: false
   plain: The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files.
-  notes: 'Options measured or estimated on branch security-boundary: an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers.'
+  notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers.'
 - id: platform-hypervisor-backend
   title: A hypervisor-based platform
   track: platform
@@ -4287,6 +4292,7 @@
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
+  - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
   verdict_quote: ''
   headline: ''
   depends_on:

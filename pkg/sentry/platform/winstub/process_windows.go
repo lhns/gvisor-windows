@@ -343,12 +343,17 @@ func (p *Platform) newAS() (*addressSpace, error) {
 	deadline := time.Now().Add(5 * time.Second) // (NewAddressSpace tries again)
 	for atomic.LoadUint32(anchor.u32(stubasm.PgStubSlp)) == 0 {
 		if as.dead.Load() || time.Now().After(deadline) {
+			code := exitCodeOf(as.h) // before Release closes the handle; 0x103: still running
 			as.Release()
-			return nil, fmt.Errorf("winstub: the stub did not start")
+			return nil, fmt.Errorf("winstub: the stub did not start (exit %#x)", code)
 		}
 		time.Sleep(200 * time.Microsecond)
 	}
 	Trace("as: anchor parked")
+	if err := as.p.lockDown(as); err != nil {
+		as.Release()
+		return nil, err
+	}
 	if as.p.tripwire {
 		if st := uint32(*anchor.u64(stubasm.PgICBStat)); st != 0 {
 			log.Printf("winstub: the instrumentation callback could not be registered: NtSetInformationProcess = %#x", st)
@@ -363,18 +368,15 @@ func (as *addressSpace) mapSys(lo, size uint64, sec uintptr, secOff uint64, prot
 }
 
 func (as *addressSpace) start() error {
-	cl, _ := syscall.UTF16PtrFromString(`"` + as.p.stubPath + `"`)
-	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi syscall.ProcessInformation
-	const createSuspended, debugOnlyThis, noWindow = 0x4, 0x2, 0x08000000
-	if err := syscall.CreateProcess(nil, cl, nil, nil, false, createSuspended|debugOnlyThis|noWindow, nil, nil, &si, &pi); err != nil {
-		return fmt.Errorf("CreateProcess: %w", err)
-	}
-	as.h, as.hMain, as.wpid = uintptr(pi.Process), uintptr(pi.Thread), pi.ProcessId
-	fail := func(err error) error {
-		pTerminateProcess.Call(as.h, 1)
+	pi, err := as.p.createStub()
+	if err != nil {
 		return err
+	}
+	as.h, as.hMain, as.wpid = pi.Process, pi.Thread, pi.ProcessId
+	fail := func(err error) error {
+		code := exitCodeOf(as.h) // 0x103: still running
+		pTerminateProcess.Call(as.h, 1)
+		return fmt.Errorf("%w (stub exit %#x)", err, code)
 	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
@@ -406,7 +408,6 @@ func (as *addressSpace) start() error {
 		}
 		return s, ptr(b), nil
 	}
-	var err error
 	if as.areaSec, as.areaView, err = section(stubasm.AreaHi-stubasm.AreaLo, false); err != nil {
 		return fail(fmt.Errorf("stub area: %w", err))
 	}

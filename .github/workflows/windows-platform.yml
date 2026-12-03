@@ -23,6 +23,7 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
+  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -56,7 +57,7 @@ jobs:
           $env:WINSTUB_RELOC_BINARIES = (@($py.FullName) + (Get-ChildItem C:/elfs | Where-Object { $_.Name -ne $py.Name } | ForEach-Object { $_.FullName })) -join ' '
           "reloc binaries: $env:WINSTUB_RELOC_BINARIES"
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-          $all = 'TestSyscallsFaultsInterrupt','TestExecuteFault','TestUnmapAndRemap','TestUnmapAcrossStubViews','TestNewThreadsAndSpeed','TestForkedAddressSpace','TestWriteExecute','TestFPState','TestSyscallLatency','TestStubStart','TestStubStartExperiment','TestScanDifferential','TestSplitFSAt','TestFSVeneerBranch','TestPinAddr','TestFSBranchWindow','TestPlanPinnedAvail','TestFSPinnedExhausted','TestFSPinnedReplacesCached','TestFSInterruptPinnedAndBranch','TestSplitSyscall','TestInterruptStorm','TestMapNonSectionFile','TestMemoryRelease','TestSplitSyscallAfterUnmap','TestOversubscribed','TestShareReadOnlySection','TestManyThreads','TestVeneerSurvivesNewAddressSpace','TestFSVeneerEncoding','TestScanFS','TestFSBranchVeneer','TestFSVeneerVEX','TestFSInstructions','TestFSInterrupt','TestFSSpeed','TestAVX512State','TestFSInstructionAfterSplit','TestFSReturnIntoWindow','TestFSFaultUnderJump','TestTripwire','TestSeamRedecode','TestTextCache','TestTextCacheBytes','TestTextRelocate','TestTextRelocateBinaries','TestTextFixHeadDelta','TestTextHitFault','TestSharedVeneerReclaim','TestTextRelocateOntoAnother','TestRecycle','TestCPUJob','TestCPUJobUnrelated','TestJobRate','TestEntryAfterPadding','TestFSDifferential','TestFSDifferentialInterrupt','TestFSSeam','TestFSSeamBinary','TestDecodeBoundaries','TestFSRealWindows','TestTextData','TestTextDataSeams','TestFSUnsure','TestFSUnsureSites','TestFSUnsureCache','TestFSUnsureSeams','TestFSUnsureFault','TestFSUnsureELF','FuzzFSUnsure','TestLooksLikeData','FuzzLooksLikeData'
+          $all = $env:ALL_TESTS -split ','
           $sel = if ($env:ONLY) { $all | Where-Object { $_ -match $env:ONLY } } else { $all }
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
@@ -123,6 +124,61 @@ jobs:
               & C:\ci\bin\winstub.test.exe @a 2>&1 | Select-String "LATENCY" | Tee-Object -Append -FilePath ../../../../tuning.txt
             }
           }
+      - name: Sandbox variants
+        # Which token, AppContainer, mitigation and job configurations the stub
+        # survives, and what a guest reaches under each (WINSTUB_SANDBOX, sandbox_windows.go).
+        # Also for `-f only=Stub` dispatches.
+        if: always() && contains(env.LEGS, 'native') && (env.ONLY == '' || contains(env.ONLY, 'Stub'))
+        continue-on-error: true
+        timeout-minutes: 240
+        shell: pwsh
+        working-directory: pkg/sentry/platform/winstub
+        run: |
+          . $PWD/../../../../tools/windows/ci/leg.ps1
+          $root = (Resolve-Path ../../../..).Path
+          $runs = @(@('off', 0, 0, ''), @('off', 0, 0, 'open'), @('lockdown-noimp', 0, 0, ''))
+          foreach ($v in 'low', 'lockdown', 'appcontainer', 'lpac') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '') } } }
+          $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe)$'
+          $keep = 'ESCAPE|ACPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
+          foreach ($r in $runs) {
+            $v, $m, $j, $expect = $r
+            $tag = if ($expect) { "$v-expect-$expect" } else { $v }
+            foreach ($as in 'admin', 'user') {
+              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect }
+              $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
+              $a = @("-test.run=$test", '-test.v=true', '-test.timeout=3m')
+              if ($as -eq 'admin') {
+                foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value $vars[$k] }
+                & C:\ci\bin\winstub.test.exe @a 2>&1 | Out-File -FilePath $out -Encoding utf8
+                $rc = $LASTEXITCODE
+              } else {
+                & "$root/tools/windows/ci/run-as-standard-user.ps1" -GrantPath C:\ci\bin -Environment $vars -Program C:\ci\bin\winstub.test.exe -Arguments $a *>&1 | Out-File -FilePath $out -Encoding utf8
+                $rc = $LASTEXITCODE
+              }
+              "SANDBOX variant=$tag m=$m j=$j as=$as exit=$rc" | Tee-Object -Append -FilePath $root/sandbox.txt
+              Select-String -Path $out -Pattern $keep | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
+            }
+          }
+          # Second pass, admin only: the whole suite under lockdown with mitigations and the job.
+          $all = $env:ALL_TESTS -split ','
+          $full = @{ WINSTUB_SANDBOX = 'lockdown'; WINSTUB_SANDBOX_MITIGATIONS = '1'; WINSTUB_SANDBOX_JOB = '1'; WINSTUB_ESCAPE_EXPECT = '' }
+          foreach ($k in $full.Keys) { Set-Item -Path "env:$k" -Value $full[$k] }
+          foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
+            Set-Leg $leg
+            $out = "$root/sandbox-lockdown-full-$leg.txt"
+            "SANDBOX full lockdown m=1 j=1 leg=$leg" | Tee-Object -Append -FilePath $root/sandbox.txt
+            foreach ($t in $all) {
+              "===== $t" | Out-File -Append -FilePath $out -Encoding utf8
+              $a = @(("-test.run=^" + $t + [char]36), '-test.v=true', '-test.timeout=3m')
+              & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Variable o | Out-File -Append -FilePath $out -Encoding utf8
+              $rc = $LASTEXITCODE
+              "exit: $rc" | Out-File -Append -FilePath $out -Encoding utf8
+              $lines = $o | ForEach-Object { "$_" } | Where-Object { $_ -match "^--- (PASS|FAIL): $t |instrumentation callback could not be registered|TRIPWIRE" }
+              "FULL leg=$leg $t exit=$rc" | Tee-Object -Append -FilePath $root/sandbox.txt
+              $lines | Tee-Object -Append -FilePath $root/sandbox.txt
+            }
+          }
+          Get-Content $root/sandbox.txt
       - name: Summary
         if: always()
         shell: pwsh
@@ -134,4 +190,10 @@ jobs:
           path: |
             tests-*.txt
             tuning.txt
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sandbox-variants
+          path: sandbox*.txt
           if-no-files-found: ignore
