@@ -214,9 +214,7 @@ flowchart TB
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI). |
-| Container resource limits enforced | ▶ in progress | The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container. |
-| CPU limits through Windows jobs | ○ next | Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode. |
-| Bounded file cache returned when idle | ○ next | The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed. |
+| CPU limits through Windows jobs | ▶ in progress | Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode. |
 | Warn about limits not enforced | ○ next | Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
@@ -249,8 +247,6 @@ flowchart TB
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-rx-anon-data-patched`: Data in mprotected anonymous code patched
-- `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs
-- `sentry-file-cache-bound`: Bounded file cache returned when idle
 - `sentry-unenforced-limit-warning`: Warn about limits not enforced
 - `platform-stub-network-block`: Stubs without network access
 - `platform-sentry-confinement`: Confine the engine process
@@ -273,7 +269,7 @@ flowchart TB
 
 - `ops-cleanup-port-code`: Clean up the port's own code
 - `platform-windows-security-boundary`: A real security boundary on Windows
-- `sentry-container-resource-limits`: Container resource limits enforced
+- `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs
 - `platform-stub-lockdown-token`: Stubs run under a lockdown token
 <!-- END GENERATED: running -->
 
@@ -302,7 +298,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 28 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 30 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -321,7 +317,6 @@ Generated on 2026-12-03.
 - `platform-pg-first-run-after-pull`: Slow first runs after a pull (✔ done · successful). The first one or two postgres starts after an image pull are slow because the disk is still writing the pulled image: about 300 MB of cached writes drain for 16 to 24 s, and initdb's 1060 file syncs wait behind them.
 - `fs-dangling-symlink-owner`: Owner of a dangling symlink (✔ fixed). Changing the owner of a symlink on a Windows folder (chown -h) went through the link: for a link whose target does not exist it failed, so images with such links did not unpack, and on a share the error was hidden. The owner is now stored on the link itself.
 - `fs-handles-on-shares-decision`: Parked handles on shared folders (✔ done · n/a). The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store.
-- `fs-park-handles-per-mount`: Parked handles per mount (✔ done · unrated). A host-folder mount option park-handles=on\|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
 - `ops-owner-fix-isolation`: Fix every isolation gap (✔ done · n/a). The owner decided that every gap found in container isolation, resource limits and the Windows security boundary gets fixed, not only reported.
 - `ops-pg-after-pull-reported`: First postgres start after a pull reported (✔ done · n/a). The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode.
 - `platform-cheap-text-relocation`: Cheaper re-placing of patched code (✔ done · mixed). The patched-code cache now keeps only what each patch changed, so moving a kept patch to where a program lands is about three times cheaper in the rewrite modes and a postgres start spends less than two thirds of the time it did on patching.
@@ -334,9 +329,12 @@ Generated on 2026-12-03.
 - `sentry-linux-owner-xattr`: Rootless Linux keeps owners in xattr (✔ done · successful). With runsc --rootless the owner of a file or directory the host cannot hold (chown to another id, files a non-root user creates) is kept in the host xattr user.gvisor.owner, which the application can never see or set.
 - `sentry-mount-setattr`: mount_setattr(2) sets mount attributes (✔ done · successful). mount_setattr changes read-only, nosuid, nodev, noexec and atime on a path or a detached mount, recursively with AT_RECURSIVE, and sets propagation. Attributes the Sentry cannot honour (id-mapped mounts) give EINVAL, so crun falls back to mount(2); podman run --uidmap now works.
 - `sentry-posix-acl-enodata`: POSIX ACL reads give ENODATA (✔ done · successful). getxattr and removexattr of system.posix_acl_access or system.posix_acl_default on gofer mounts (volumes, the share, the store) give ENODATA, as Linux does for a file without an ACL, instead of EOPNOTSUPP; setting an ACL stays refused.
+- `fs-park-handles-per-mount`: Parked handles per mount (✔ done · unrated). A host-folder mount option park-handles=on\|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
 - `platform-scan-patches-tables-in-text`: OpenSSL tables in text get patched (✔ fixed). HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
+- `sentry-container-resource-limits`: Container resource limits enforced (✔ done · unrated). The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container.
+- `sentry-file-cache-bound`: Bounded file cache returned when idle (✔ done · unrated). The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
 
 </details>
 
@@ -561,7 +559,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
 - [platform - platform](roadmap/tracks/platform.md): 79 nodes (61 done, 4 in progress, 5 next, 7 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (21 done, 1 in progress, 4 next, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (23 done, 1 in progress, 2 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 34 nodes (28 done, 1 in progress, 3 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)

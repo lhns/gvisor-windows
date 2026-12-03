@@ -24,8 +24,8 @@ import (
 // lines to the container's stderr.
 
 // cpuWeightEnforced says whether cpu.weight (--cpu-shares) has an effect: it
-// does, as a Windows job weight (measured, ADR 0038). Flip
-// it to make cpu.weight warn again.
+// does, as a Windows job weight (measured, ADR 0038). Return false to make
+// cpu.weight warn again.
 func cpuWeightEnforced() bool { return true }
 
 // UnenforcedWarnings implements kernel.Cgroup2.UnenforcedWarnings. It looks at

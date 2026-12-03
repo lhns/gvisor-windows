@@ -115,9 +115,9 @@ gantt
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
     Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-03
-    Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-03
+    Container resource limits enforced :sentry_container_resource_limits, 2026-12-02, 2026-12-03
     CPU limits through Windows jobs :active, sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
-    Bounded file cache returned when idle :active, sentry_file_cache_bound, 2026-12-02, 2026-12-03
+    Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-03
     Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-03
     keyctl returns Linux's results :sentry_keyctl_linux_errors, 2026-12-02, 2026-12-02
     POSIX ACL reads give ENODATA :sentry_posix_acl_enodata, 2026-12-02, 2026-12-02
@@ -155,7 +155,7 @@ gantt
     Unwatched engine store :crit, fs_store_unwatched, 2026-12-01, 2026-12-01
     Owner of a dangling symlink :fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
     Parked handles on shared folders :fs_handles_on_shares_decision, 2026-12-02, 2026-12-02
-    Parked handles per mount :fs_park_handles_per_mount, 2026-12-02, 2026-12-02
+    Parked handles per mount :fs_park_handles_per_mount, 2026-12-02, 2026-12-03
     Watcher test fails now and then :fs_watch_test_flaky, 2026-12-03, 2026-12-03
     Engine API fails on a full disk :fs_full_disk_api_error, 2026-12-03, 2026-12-03
     section net - network
