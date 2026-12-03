@@ -382,6 +382,14 @@ func (as *addressSpace) start() error {
 	defer as.mu.Unlock()
 	Trace("start: CreateProcess done")
 	used := queryUsed(as.h, stubasm.ReserveMin, stubasm.ReserveMax)
+	// What the kernel placed at creation must lie outside the guest range or in
+	// its hole: a Windows build that places it elsewhere would hand the guest
+	// addresses that are taken.
+	for _, u := range used {
+		if u.hi > stubasm.GuestMin && u.lo < stubasm.GuestMax && !(u.lo >= uint64(holeStart) && u.hi <= uint64(holeEnd)) {
+			return fail(fmt.Errorf("the stub process uses %v, inside the guest range", u))
+		}
+	}
 	if debugEnabled {
 		for _, u := range used {
 			if u.lo < 0x1000000 {

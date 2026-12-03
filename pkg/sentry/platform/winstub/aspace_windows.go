@@ -851,9 +851,9 @@ func (as *addressSpace) markDead() {
 }
 
 // reserveHoles reserves, through the memory manager, the guest-range addresses
-// Windows keeps for itself (KUSER_SHARED_DATA at 0x7FFE0000 and one more page
-// below 0x7FFEC000 whose position differs per process), the way systrap reserves
-// its usertrap table.
+// Windows keeps for itself (KUSER_SHARED_DATA at 0x7FFE0000, one more page below
+// 0x7FFEC000 whose position differs per process, and the stub's PEB, TEB and
+// stack block at 0x80000000), the way systrap reserves its usertrap table.
 func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryManager) {
 	if as.holesDone.Swap(true) {
 		return
@@ -887,7 +887,10 @@ func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryMana
 
 const (
 	holeStart hostarch.Addr = 0x7FFE0000
-	holeEnd   hostarch.Addr = 0x7FFF0000
+	// holeEnd also covers the 2 MiB block at 0x80000000 where the kernel puts the
+	// PEB, first TEB and stack of a stub created with the low range reserved
+	// (create_windows.go).
+	holeEnd hostarch.Addr = 0x8020_0000
 	holeName                = "[winstub-reserved]"
 )
 

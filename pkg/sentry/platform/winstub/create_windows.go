@@ -28,12 +28,15 @@ import (
 
 // Creating the stub process with the guest range reserved (ADR 0035).
 //
-// CreateProcess lets the kernel put the stub's PEB and first TEB in a 2 MiB
-// reservation at the lowest free 2 MiB-aligned address, 0x200000, where non-PIE
-// executables linked by lld load. NtCreateUserProcess with
-// PsAttributeMemoryReserve reserves [0x200000,0x7FFE0000) and
-// [0x80000000,ReserveMax) first, so the PEB and TEB land at ReserveMax, above the
-// guest range; the reservations are released before the placeholders are made.
+// CreateProcess lets the kernel put the stub's PEB, first TEB and stack in a
+// 2 MiB reservation at the lowest free 2 MiB-aligned address, 0x200000, where
+// non-PIE executables linked by lld load. NtCreateUserProcess with
+// PsAttributeMemoryReserve reserves [0x200000,0x7FFE0000) first, so that block
+// lands at 0x80000000, next to KUSER_SHARED_DATA, inside the hole the guest never
+// gets (holeStart, holeEnd); the reservation is released before the placeholders
+// are made. Reserving up to ReserveMax instead would push the block out of the
+// guest range, but the kernel's cost grows with the reserved size: about 140 ms
+// per stub for [0x80000000,ReserveMax), 0.5 ms for the low range alone.
 // It is the default and gives the guest [0x1F0000,0x400000) as well
 // (stubasm.LowGuest); WINSTUB_RESERVE_CREATE=0 goes back to CreateProcess and a
 // guest range from 0x400000. The layout of the native
@@ -99,13 +102,11 @@ const (
 	psCreateSuccess  = 6
 )
 
-// stubReserve is what the kernel reserves before it places the PEB and TEB:
-// everything the guest may use above the stub's low area, except the 2 MiB that
-// hold KUSER_SHARED_DATA (a reservation over it fails with
-// STATUS_CONFLICTING_ADDRESSES).
-var stubReserve = [2]psMemoryReserve{
+// stubReserve is what the kernel reserves before it places the PEB, TEB and
+// stack: the guest range below KUSER_SHARED_DATA (a reservation over that fails
+// with STATUS_CONFLICTING_ADDRESSES).
+var stubReserve = [1]psMemoryReserve{
 	{0x200000, 0x7FFE_0000 - 0x200000},
-	{0x8000_0000, uintptr(stubasm.ReserveMax) - 0x8000_0000},
 }
 
 // createStubReserved creates the stub suspended and debugged by the calling
