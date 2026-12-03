@@ -142,7 +142,7 @@ type addressSpace struct {
 	tails     map[uint64][]byte // original last bytes of the text ranges mapped, by end address
 	tailExact map[uint64]bool   // the tail starts on an instruction boundary the decoder found
 	heads     map[uint64][]byte // original first bytes of text mapped with nothing below it, by start address (reseam)
-	textData  map[uint64][]rng  // data ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
+	textData  map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
 	privs     []*privSection
 	edges     map[uint64]edge
 	// What relocating the patch state must change (textreloc_windows.go).
@@ -192,7 +192,7 @@ func newAddressSpace(p *Platform) *addressSpace {
 		p: p, loopDone: make(chan struct{}), started: make(chan error, 1),
 		histOK: true,
 		vcur: stubasm.Veneers, siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{},
-		ud2Sites: map[uint64]bool{}, fcur: stubasm.FSVeneers, ftop: stubasm.VeneersShared, fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, fsWhy: map[uint64]string{}, fsHits: map[uint64]uint32{}, tails: map[uint64][]byte{}, tailExact: map[uint64]bool{}, heads: map[uint64][]byte{}, textData: map[uint64][]rng{}, byTid: map[uint32]*thread{}, edges: map[uint64]edge{},
+		ud2Sites: map[uint64]bool{}, fcur: stubasm.FSVeneers, ftop: stubasm.VeneersShared, fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, fsWhy: map[uint64]string{}, fsHits: map[uint64]uint32{}, tails: map[uint64][]byte{}, tailExact: map[uint64]bool{}, heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, byTid: map[uint32]*thread{}, edges: map[uint64]edge{},
 	}
 }
 
@@ -334,14 +334,14 @@ func (as *addressSpace) removeRange(lo, hi uint64) error {
 		return nil
 	}
 	// The piece left above hi keeps its data ranges.
-	var dataAbove []rng
+	var dataAbove textInfo
 	for _, v := range as.views[i:j] {
 		if d, ok := as.textData[v.lo]; ok && v.hi > hi {
-			dataAbove = shiftData(d, hi-v.lo)
+			dataAbove = d.shifted(hi - v.lo)
 		}
 	}
 	changed := as.purgeSites(lo, hi)
-	if dataAbove != nil {
+	if !dataAbove.empty() {
 		as.textData[hi] = dataAbove
 	}
 	for k, e := range as.edges {
@@ -492,11 +492,11 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText).
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data []hostarch.AddrRange) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -597,7 +597,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		// The same bytes patched after the same history before: take the result.
 		t0 := qpc()
 		k := as.textKeyFor(lo, hi)
-		rel := relData(lo, hi, data)
+		rel := textInfo{relData(lo, hi, data), relData(lo, hi, unsure)}
 		k.data = dataKey(rel)
 		want := as.basesWith(k, lo)
 		e := as.textLookup(k, content, want)
@@ -668,7 +668,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		t1 := qpc()
 		st := as.patchText(content, lo, hi, rel)
 		t2 := qpc()
-		debugf("text %#x-%#x: %+v (fs veneers: %d of %d bytes)", lo, hi, st, as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
+		debugf("text %#x-%#x: %+v unsure ranges %d (fs veneers: %d of %d bytes)", lo, hi, st, len(rel.unsure), as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
 		ps, err := as.newPrivate(content)
 		if err == nil {
 			v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}
@@ -905,7 +905,8 @@ const (
 //
 // data are the data ranges of the piece (offsets in it, ADR 0029): they are decoded
 // as nops (the kept head and tail bytes too) and no patch touches them.
-func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) siteStats {
+func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) siteStats {
+	data := ti.data
 	saved := maskData(content, 0, data)
 	defer unmaskData(content, 0, data, saved)
 	as.jot(mTextData, lo)
@@ -914,8 +915,8 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) sit
 	as.jot(mTailExact, hi)
 	as.jot(mEdges, lo)
 	as.jot(mEdges, hi)
-	if data != nil {
-		as.textData[lo] = data
+	if !ti.empty() {
+		as.textData[lo] = ti
 	} else {
 		delete(as.textData, lo)
 	}
@@ -960,7 +961,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, data []rng) sit
 	if stop < len(buf) {
 		splitBytes = append([]byte(nil), buf[stop:]...)
 	}
-	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil))
+	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), ti.noFS(len(pre)))
 	if splitBytes != nil {
 		buf[stop] = 0xCC
 		as.fsSplit[bufBase+uint64(stop)] = splitBytes
@@ -1076,7 +1077,8 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 		return false
 	}
 	// The kept bytes have the piece's data as nops (patchText): so do these.
-	data := as.textData[lo]
+	ti := as.textData[lo]
+	data := ti.data
 	raw := append([]byte(nil), cur...)
 	maskData(cur, 0, data)
 	// Patches are the bytes that differ from the original: runs of them. Every run
@@ -1113,8 +1115,8 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 		}
 	}
 	as.purgeSites(lo, lo+uint64(end))
-	if data != nil {
-		as.textData[lo] = data // (the piece stays)
+	if !ti.empty() {
+		as.textData[lo] = ti // (the piece stays)
 		as.jot(mTextData, lo)
 	}
 	buf := append(append([]byte(nil), tail...), orig...)
@@ -1122,7 +1124,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	if !exact {
 		zone = zoneContext
 	}
-	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep))
+	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep), ti.noFS(len(tail)))
 	debugf("reseam %#x: tail % x | head % x | patched %+v exact %v", lo, tail[max(0, len(tail)-16):], orig[:24], rst, exact)
 	fix := append([]byte(nil), buf[len(tail):len(tail)+end]...)
 	for _, r := range data {
@@ -1158,9 +1160,10 @@ func (as *addressSpace) fixHead(a uint64) bool {
 		return false
 	}
 	orig := append([]byte(nil), buf...)
-	data := as.textData[a]
+	ti := as.textData[a]
+	data := ti.data
 	saved := maskData(buf, 0, data)
-	as.patchCode(buf, v.lo, 1, 0, 0, len(buf), keepData(0, data, nil))
+	as.patchCode(buf, v.lo, 1, 0, 0, len(buf), keepData(0, data, nil), ti.noFS(0))
 	unmaskData(buf, 0, data, saved)
 	buf[0] = 0x0B
 	if err := as.ownPriv(v); err != nil {

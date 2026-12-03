@@ -428,9 +428,10 @@ type AddressSpace interface {
 // (gvisor-windows: winstub, ADR 0029). MapFileText is MapFile for an executable
 // mapping of which data (address ranges inside it, sorted and disjoint) is known
 // not to be code: an ELF file's tables and read-only data in its executable
-// segment.
+// segment. unsure (same form) is code that may hold data too, where an %fs
+// instruction is not to be rewritten: the bytes no unwind information covers.
 type TextDataMapper interface {
-	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data []hostarch.AddrRange) error
+	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error
 }
 
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.

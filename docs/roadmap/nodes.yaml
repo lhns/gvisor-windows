@@ -4312,3 +4312,24 @@
   overview: false
   plain: The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode.
   notes: 'Final speed run 46932294552 on 2029983f3 (Windows CPU 1.28-1.59x slower than the Linux one): after the pull native 2.47x, rewrite 3.26x, rewrite-fxsave 3.78x (CPU-corrected 1.93x, 2.05x, 2.38x); steady 2.41x, 2.75x, 2.72x. The samples are bimodal (5-6 s or 9-12 s) with or without the lockdown; the extra time is Windows still writing the pulled image to disk (results 3b).'
+- id: platform-scan-patches-tables-in-text
+  title: OpenSSL tables in text get patched
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3n-tls-in-rewrite.md
+  - docs/adr/0042-data-in-code-gaps-is-not-patched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-scan-patches-elf-data
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-02'
+  end: '2026-12-03'
+  folded: []
+  overview: false
+  plain: HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
+  notes: 'Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766.'

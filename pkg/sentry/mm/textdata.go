@@ -18,7 +18,9 @@
 package mm
 
 import (
+	"container/list"
 	"io"
+	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -37,25 +39,98 @@ import (
 // platforms that patch code (winstub).
 var TextDataHints bool
 
-// textDataOf returns the data ranges of the ELF file behind id, or nil.
+// textDataKey identifies a file's content for textDataCache: the same library is
+// mapped again by every process.
+type textDataKey struct {
+	devMajor, devMinor uint32
+	ino, size          uint64
+	mtimeSec           int64
+	mtimeNsec          uint32
+}
+
+// textDataCacheSize bounds the files textDataCache remembers (least recently used out).
+const textDataCacheSize = 256
+
+var textDataCache struct {
+	mu  sync.Mutex
+	m   map[textDataKey]*list.Element
+	lru list.List // of *textDataEntry, most recent first
+}
+
+type textDataEntry struct {
+	key textDataKey
+	td  *memmap.TextData // nil: nothing to report
+}
+
+func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) {
+	c := &textDataCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[k]
+	if !ok {
+		return nil, false
+	}
+	c.lru.MoveToFront(e)
+	return e.Value.(*textDataEntry).td, true
+}
+
+func storeTextData(k textDataKey, td *memmap.TextData) {
+	c := &textDataCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[textDataKey]*list.Element{}
+	}
+	if e, ok := c.m[k]; ok {
+		c.lru.MoveToFront(e)
+		return
+	}
+	c.m[k] = c.lru.PushFront(&textDataEntry{k, td})
+	if c.lru.Len() > textDataCacheSize {
+		old := c.lru.Back()
+		c.lru.Remove(old)
+		delete(c.m, old.Value.(*textDataEntry).key)
+	}
+}
+
+// textDataOf returns the data ranges of the ELF file behind id, or nil. The result
+// is remembered by the file's identity (device, inode, size, modification time):
+// finding it reads parts of the file.
 func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData {
 	fd, ok := id.(*vfs.FileDescription)
 	if !ok {
 		return nil
 	}
-	st, err := fd.Stat(ctx, vfs.StatOptions{Mask: linux.STATX_SIZE})
+	const need = linux.STATX_SIZE | linux.STATX_INO | linux.STATX_MTIME
+	st, err := fd.Stat(ctx, vfs.StatOptions{Mask: need})
 	if err != nil || st.Mask&linux.STATX_SIZE == 0 {
 		return nil
 	}
-	rs := elfdata.Ranges(fdReader{ctx, fd}, int64(st.Size))
-	if rs == nil {
-		return nil
+	var key textDataKey
+	cacheable := st.Mask&need == need
+	if cacheable {
+		key = textDataKey{st.DevMajor, st.DevMinor, st.Ino, st.Size, st.Mtime.Sec, st.Mtime.Nsec}
+		if td, ok := cachedTextData(key); ok {
+			return td
+		}
 	}
-	td := &memmap.TextData{Ranges: make([]memmap.MappableRange, len(rs))}
-	for i, r := range rs {
-		td.Ranges[i] = memmap.MappableRange{Start: r.Start, End: r.End}
+	data, unsure := elfdata.Analyze(fdReader{ctx, fd}, int64(st.Size))
+	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure)}
+	if td.Ranges == nil && td.FSUnsure == nil {
+		td = nil
+	}
+	if cacheable {
+		storeTextData(key, td)
 	}
 	return td
+}
+
+func mappableRanges(rs []elfdata.Range) []memmap.MappableRange {
+	var out []memmap.MappableRange
+	for _, r := range rs {
+		out = append(out, memmap.MappableRange{Start: r.Start, End: r.End})
+	}
+	return out
 }
 
 type fdReader struct {
@@ -90,14 +165,18 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			lo := pma.textOff + uint64(ar.Start-pseg.Start())
 			hi := lo + uint64(ar.Length())
-			var data []hostarch.AddrRange
-			for _, r := range td.Ranges {
-				if s, e := max(r.Start, lo), min(r.End, hi); s < e {
-					data = append(data, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
+			in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
+				var out []hostarch.AddrRange
+				for _, r := range rs {
+					if s, e := max(r.Start, lo), min(r.End, hi); s < e {
+						out = append(out, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
+					}
 				}
+				return out
 			}
-			if data != nil {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data)
+			data, unsure := in(td.Ranges), in(td.FSUnsure)
+			if data != nil || unsure != nil {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure)
 			}
 		}
 	}

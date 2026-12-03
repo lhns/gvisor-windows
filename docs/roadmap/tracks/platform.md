@@ -80,6 +80,7 @@ flowchart TB
     platform_stub_network_block["○ Stubs without<br/>network access"]
     platform_sentry_confinement["○ Confine the engine<br/>process"]
     platform_hypervisor_backend["⏸ A hypervisor-based<br/>platform"]
+    platform_scan_patches_tables_in_text>"✔ OpenSSL tables in<br/>text get patched"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -162,11 +163,11 @@ flowchart TB
     platform_windows_security_boundary ~~~ platform_stub_network_block
     platform_fs_indirect_branch ~~~ platform_sentry_confinement
     platform_stub_lockdown_token ~~~ platform_hypervisor_backend
-    platform_stub_network_block ~~~ platform_64k_mapping_conflicts
-    platform_sentry_confinement ~~~ platform_hardware_acceleration
-    platform_hypervisor_backend ~~~ platform_binary_translation_fallback
+    platform_stub_network_block ~~~ platform_scan_patches_tables_in_text
+    platform_sentry_confinement ~~~ platform_64k_mapping_conflicts
+    platform_hypervisor_backend ~~~ platform_hardware_acceleration
+    platform_scan_patches_tables_in_text ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
-    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -201,6 +202,7 @@ flowchart TB
     platform_windows_engine_memory --> platform_idle_memory_return
     platform_patch_cache --> platform_engine_start_patch_cache
     platform_fs_base_repair --> platform_fs_indirect_branch
+    platform_scan_patches_elf_data --> platform_scan_patches_tables_in_text
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
@@ -219,7 +221,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return,platform_fsrealwindows_flaky,platform_fs_indirect_branch succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_idle_memory_return,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_scan_patches_tables_in_text succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
@@ -312,6 +314,7 @@ flowchart TB
 | `platform-stub-network-block` | Stubs without network access | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `platform-sentry-confinement` | Confine the engine process | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `platform-hypervisor-backend` | A hypervisor-based platform | feature | windows-ci | parked | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
+| `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-03 | platform-scan-patches-elf-data |  |  |  | docs/results/3n-tls-in-rewrite.md; docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 
 ### Details per node
 
@@ -392,6 +395,7 @@ flowchart TB
 | `platform-stub-network-block` | Stubs without network access |  |  | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. | Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. |  |  |  |  |
 | `platform-sentry-confinement` | Confine the engine process |  |  | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. | Options measured or estimated on branch security-boundary: an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. |  |  |  |  |
 | `platform-hypervisor-backend` | A hypervisor-based platform |  |  | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. | Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. |  |  |  |  |
+| `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched |  |  | HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage. | Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766. |  |  |  |  |
 
 ### Folded items per node
 
