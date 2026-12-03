@@ -65,7 +65,7 @@ jobs:
           docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c             'apk add --no-cache gcc musl-dev >/dev/null && gcc -O1 -fstack-protector-all -o out/hello_musl test/guests/hello.c && cp -L /lib/ld-musl-x86_64.so.1 out/ld-musl'
           R=root
           mkdir -p $R/bin $R/lib $R/lib64 $R/t
-          cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl $R/bin/
+          cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/seqclose out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl $R/bin/
           cp out/libplug.so out/libnosep.so $R/lib/
           cp out/ld-musl $R/lib/ld-musl-x86_64.so.1
           ln -s ld-musl-x86_64.so.1 $R/lib/libc.musl-x86_64.so.1
@@ -147,7 +147,10 @@ jobs:
             @{n='clocks'; a=@('/bin/clocks'); noout=$true; code=0},
             @{n='threads_static'; a=@('/bin/threads'); out="threads: counter=160000 idsum=28 main_tls=1${nl}"; code=0},
             @{n='threads_dyn'; a=@('/bin/threads_dyn'); out="threads: counter=160000 idsum=28 main_tls=1${nl}"; code=0},
-            @{n='go_stress'; a=@('/bin/gostress'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
+            @{n='go_stress'; a=@('/bin/gostress'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0},
+            @{n='seqclose'; a=@('/bin/seqclose','2000'); out="seqclose ok 2000${nl}"; code=0; tmo='600s'},
+            @{n='seqclose_exit'; a=@('/bin/seqclose','2000','exitonly'); out="seqclose ok 2000${nl}"; code=0; tmo='600s'},
+            @{n='seqclose_block'; a=@('/bin/seqclose','2000','blocking'); out="seqclose ok 2000${nl}"; code=0; tmo='600s'}
           )
           foreach ($t in $tcases) { $t.tar = $true }
           $cases += $tcases
@@ -158,7 +161,7 @@ jobs:
             Set-Leg $leg
             "##### leg $leg" | Tee-Object -Append -FilePath guests-$leg.txt
             foreach ($c in $cases) {
-              $a = @("-code=$($c.code)", "-timeout=120s")
+              $a = @("-code=$($c.code)", "-timeout=$(if ($c.tmo) {$c.tmo} else {'120s'})")
               if (-not $c.noout) { $a += "-check", "-out=$($c.out)" }
               if ($c.flags) { $a += $c.flags }
               if ($c.tar) { $a += "-tar=out/rootfs.tar"; $a += $c.a } elseif ($c.img) { $a += "out/$($c.img)" } else { $a += "out/$($c.n)" }
