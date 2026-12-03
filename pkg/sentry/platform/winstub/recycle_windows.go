@@ -45,7 +45,7 @@ func (p *Platform) release(as *addressSpace) {
 	// Its owner's threads are gone: other address spaces may have its shared
 	// veneers' space (now, not after the emptying in the background).
 	as.dropVeneers()
-	if !recycleOn || as.dead.Load() || as.released.Load() {
+	if !recycleOn || as.dead.Load() || as.released.Load() || as.cpuJob.Load() != nil {
 		as.kill()
 		return
 	}

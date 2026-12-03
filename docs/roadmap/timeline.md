@@ -116,8 +116,8 @@ gantt
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
     Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-03
     Container resource limits enforced :active, sentry_container_resource_limits, 2026-12-02, 2026-12-03
-    CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
-    Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-03
+    CPU limits through Windows jobs :active, sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
+    Bounded file cache returned when idle :active, sentry_file_cache_bound, 2026-12-02, 2026-12-03
     Warn about limits not enforced :sentry_unenforced_limit_warning, 2026-12-02, 2026-12-03
     keyctl returns Linux's results :sentry_keyctl_linux_errors, 2026-12-02, 2026-12-02
     POSIX ACL reads give ENODATA :sentry_posix_acl_enodata, 2026-12-02, 2026-12-02

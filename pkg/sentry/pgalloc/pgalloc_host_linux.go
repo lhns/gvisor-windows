@@ -139,3 +139,6 @@ func (c *chunkInfo) hostEnsure(fr memmap.FileRange) {}
 func (f *MemoryFile) decommitRetained(fr memmap.FileRange) error {
 	return f.decommitFile(fr)
 }
+
+// hostReleaseFree does nothing on Linux: decommit returns the pages themselves.
+func (f *MemoryFile) hostReleaseFree(fr memmap.FileRange) {}

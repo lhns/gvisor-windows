@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"gvisor.dev/gvisor/pkg/log"
 )
 
 // The Go runtime keeps freed heap and returns it to Windows over minutes, so an
@@ -48,14 +50,49 @@ func IdleHeapReleases() (n, mb uint64) {
 	return idleHeapReleases.Load(), idleHeapReleasedMB.Load()
 }
 
-// ReleaseHeapWhenIdle starts returning the free heap after each busy period.
+// ReleaseHeapWhenIdle starts returning the free heap, and evicting the file
+// cache (gvisor-windows ADR 0038), after each busy period.
 func (l *Loader) ReleaseHeapWhenIdle() {
 	d := idleHeapWindow()
 	if d <= 0 {
 		return
 	}
 	t := time.NewTicker(d)
-	go idleHeapLoop(func() bool { <-t.C; return true }, heapSample, l.freeOSMemory, uint64(d.Seconds()*idleHeapQuietRate))
+	go idleHeapLoop(func() bool { <-t.C; return true }, heapSample, l.evictFileCache, l.freeOSMemory, uint64(d.Seconds()*idleHeapQuietRate))
+}
+
+// The file cache (gofer pages the guest read) is evicted when the Sentry is
+// quiet, if at least fileCacheEvictMin of it is held: its pages are committed
+// host memory that nothing else gives back (docs/adr/0038).
+const fileCacheEvictMin = 16 << 20
+
+var fileCacheEvictions, fileCacheEvictedMB atomic.Uint64
+
+// FileCacheEvictions returns how often the file cache was evicted when the
+// Sentry was quiet, and how much (MB, the cache held before each).
+func FileCacheEvictions() (n, mb uint64) {
+	return fileCacheEvictions.Load(), fileCacheEvictedMB.Load()
+}
+
+// evictFileCache evicts the evictable file cache and waits until its pages are
+// back at Windows (the memory file's releaser closes the 2 MiB sections it
+// covers entirely; the rest stays committed).
+func (l *Loader) evictFileCache() {
+	mf := l.k.MemoryFile()
+	before := mf.PageCacheBytes()
+	if before < fileCacheEvictMin {
+		return
+	}
+	start := time.Now()
+	extents := mf.HostMemoryStats().LiveExtents
+	mf.StartEvictions()
+	mf.WaitForEvictions()
+	released := mf.WaitForRelease(30 * time.Second)
+	after := mf.HostMemoryStats()
+	fileCacheEvictions.Add(1)
+	fileCacheEvictedMB.Add(before >> 20)
+	log.Infof("file cache evicted when quiet: %d MB held before, %d MB after; %d extents committed before, %d after (%d MB); released=%v in %v",
+		before>>20, mf.PageCacheBytes()>>20, extents, after.LiveExtents, after.LiveExtents*2, released, time.Since(start).Round(time.Millisecond))
 }
 
 // heapSample returns the bytes allocated so far and the free heap the runtime
@@ -68,8 +105,9 @@ func heapSample() (allocs, free uint64) {
 
 // idleHeapLoop samples at each tick (until tick returns false): a window with at
 // most quiet bytes allocated is quiet, and after idleHeapQuiet quiet windows in a
-// row the free heap is released once.
-func idleHeapLoop(tick func() bool, sample func() (allocs, free uint64), release func(), quiet uint64) {
+// row the file cache is evicted (evict decides whether there is any) and then the
+// free heap is released once.
+func idleHeapLoop(tick func() bool, sample func() (allocs, free uint64), evict, release func(), quiet uint64) {
 	last, _ := sample()
 	n, done := 0, false
 	for tick() {
@@ -82,6 +120,8 @@ func idleHeapLoop(tick func() bool, sample func() (allocs, free uint64), release
 		last = a
 		if n >= idleHeapQuiet && !done {
 			done = true
+			evict()
+			_, free = sample() // (eviction frees heap too)
 			if free >= idleHeapMin {
 				release()
 				idleHeapReleases.Add(1)

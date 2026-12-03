@@ -110,6 +110,9 @@ type addressSpace struct {
 	wpid     uint32
 	dead     atomic.Bool
 	released atomic.Bool
+	// cpuJob is the CPU group the stub joined (cpujob_windows.go): it cannot leave
+	// it, so it is not recycled.
+	cpuJob atomic.Pointer[cpuJob]
 	loopDone chan struct{}
 	started  chan error
 

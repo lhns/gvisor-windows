@@ -31,6 +31,9 @@ func NewASPool(p Platform, spares int) Platform {
 	return pp
 }
 
+// Unwrap returns the platform the pool wraps.
+func (p *poolPlatform) Unwrap() Platform { return p.Platform }
+
 // NewAddressSpace implements Platform.NewAddressSpace.
 func (p *poolPlatform) NewAddressSpace(opts AddressSpaceOptions) (AddressSpace, error) {
 	if opts != (AddressSpaceOptions{}) {

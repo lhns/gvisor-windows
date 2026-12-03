@@ -904,7 +904,9 @@ func (i *inode) Evict(ctx context.Context, er pgalloc.EvictableRange) {
 			continue
 		}
 		if err := fsutil.SyncDirty(ctx, mgapMR, &i.cache, &i.dirty, i.size.Load(), mf, h.writeFromBlocksAt); err != nil {
+			// Keep what could not be written back: dropping it would lose it.
 			log.Warningf("Failed to writeback cached data %v: %v", mgapMR, err)
+			continue
 		}
 		i.cache.Drop(mgapMR, mf)
 		i.dirty.KeepClean(mgapMR)

@@ -236,6 +236,10 @@ func (k *Kernel) runCPUClockTicker() {
 		incTasks = make([]*Task, k.applicationCores)
 	)
 	concurrencyCount := k.ConcurrencyCount()
+	// lastTick is the wall time of the previous tick. cpu.max charges the time
+	// that really passed, not linux.ClockTick: timers fire late (Windows) and a
+	// fixed charge would under-count.
+	lastTick := time.Now()
 
 	for {
 		// Stop CPU clocks while nothing is running.
@@ -251,6 +255,7 @@ func (k *Kernel) runCPUClockTicker() {
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
+			lastTick = time.Now().Add(-linux.ClockTick)
 		}
 
 		// Wait for the next CPU clock tick.
@@ -263,6 +268,9 @@ func (k *Kernel) runCPUClockTicker() {
 
 		// Advance the "kernel CPU clock".
 		k.cpuClock.Add(linux.ClockTick.Nanoseconds())
+		tickNow := time.Now()
+		tickElapsed := min(max(tickNow.Sub(lastTick), time.Millisecond), 10*linux.ClockTick)
+		lastTick = tickNow
 
 		// Advance CPU clocks. gVisor generally has no knowledge of when sentry
 		// or application code is actually running on a CPU (due to Go and/or
@@ -330,6 +338,25 @@ func (k *Kernel) runCPUClockTicker() {
 				t.tg.appSysCPUClockLast.Store(t)
 				t.tg.appSysCPUClock.Add(linux.ClockTick)
 				userSysTickInc++
+			}
+			// Count the tick against the task's cpu cgroup (cpu.max).
+			if cg := t.Cgroup2(); cg != nil {
+				cg.ChargeCPU(tickElapsed)
+			}
+		}
+		if k.cpuThrottled.Load() != 0 {
+			// Stop running application code of throttled cgroups; tasks
+			// that are not running it wait in runApp.execute. Interrupt
+			// rather than Preempt: not every platform acts on Preempt
+			// (winstub does not), and only a return to the Sentry gets the
+			// task to runApp.execute.
+			for _, t := range allTasks {
+				if t.TaskGoroutineState() != TaskGoroutineRunningApp {
+					continue
+				}
+				if cg := t.Cgroup2(); cg != nil && cg.CPUThrottle() != nil {
+					t.p.Interrupt()
+				}
 			}
 		}
 		if userTickInc != 0 {

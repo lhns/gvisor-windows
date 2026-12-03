@@ -705,8 +705,23 @@ type Task struct {
 	// cgroup2Mu protects the cgroup2 field.
 	cgroup2Mu cgroup2Mutex `state:"nosave"`
 
+	// cpuPolicySeen is the Kernel.cpuPolicyGen the task last applied its
+	// cgroup's CPU policy at, with cpuPolicyAS the address space it applied
+	// it to; cpuPolicyDirty is set when the task changes cgroup. See
+	// task_cpupolicy.go. cpuPolicyAS and cpuPolicyWarned are exclusive to the
+	// task goroutine.
+	cpuPolicySeen   atomicbitops.Uint64   `state:"nosave"`
+	cpuPolicyDirty  atomicbitops.Bool     `state:"nosave"`
+	cpuPolicyAS     platform.AddressSpace `state:"nosave"`
+	cpuPolicyWarned bool                  `state:"nosave"`
+
 	// memCgID is the memory cgroup id.
 	memCgID atomicbitops.Uint32
+
+	// memCgWaitSince is the monotonic time at which the task first waited for
+	// the memory cgroup OOM killer in its current fault (see handleMemCgLimit),
+	// or 0. Only used by the task goroutine.
+	memCgWaitSince int64 `state:"nosave"`
 
 	// userCounters is a pointer to a set of user counters.
 	//

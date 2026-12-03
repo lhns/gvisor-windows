@@ -35,6 +35,8 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/abi/linux/errno"
+	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/log"
@@ -178,6 +180,20 @@ type MemoryFile struct {
 	nextCommitScan      time.Time
 	ongoingCommitScan   atomicbitops.Bool
 	isSaving            bool
+
+	// memCgCharger, if set, is told about every allocation and release of
+	// charged pages (see MemCgCharger). It is set once at boot, before any
+	// task allocates, and is not saved.
+	memCgCharger atomic.Pointer[MemCgCharger]
+
+	// pageCacheBytes is the size of the used pages of kind usage.PageCache:
+	// added at Allocate, subtracted when the pages become waste. If
+	// pageCacheMax is not 0 and pageCacheBytes passes it, Allocate starts
+	// evictions, at most once per fileCacheEvictInterval (nextCacheEvict, unix
+	// nanoseconds). Not saved.
+	pageCacheBytes atomic.Int64
+	pageCacheMax   atomic.Uint64
+	nextCacheEvict atomic.Int64
 
 	// evictable maps EvictableMemoryUsers to eviction state.
 	//
@@ -529,6 +545,40 @@ func (f *MemoryFile) releaserDestroyLocked() {
 	f.hostDestroy()
 }
 
+// ErrMemCgLimit is returned by Allocate when charging the allocation to its
+// memory cgroup would exceed the limit of the cgroup or of an ancestor. It has
+// the errno ENOMEM, so unhandled it reaches the application as ENOMEM, but a
+// caller that can wait for the OOM killer (the fault handler) can tell it apart.
+var ErrMemCgLimit = errors.New(errno.ENOMEM, "memory cgroup limit reached")
+
+// MemCgCharger accounts the memory of a MemoryFile to memory cgroups and
+// enforces their limits. Both methods are called with MemoryFile and
+// MemoryManager locks held (Uncharge with MemoryFile.mu), so they must not
+// block, take any lock that can be held around a memory allocation, or call
+// back into the MemoryFile.
+type MemCgCharger interface {
+	// TryCharge adds n bytes to the charge of memory cgroup memCgID and its
+	// ancestors, or returns ErrMemCgLimit if that would exceed a limit.
+	TryCharge(memCgID uint32, n uint64) error
+
+	// Uncharge removes n bytes charged by TryCharge.
+	Uncharge(memCgID uint32, n uint64)
+}
+
+// SetMemCgCharger sets the charger of f. It must be called before the first
+// allocation that has a memory cgroup.
+func (f *MemoryFile) SetMemCgCharger(c MemCgCharger) {
+	f.memCgCharger.Store(&c)
+}
+
+// memCgCharged returns whether pages of the given kind owned by memCgID count
+// against the memory cgroup. Page cache of files (gofer, erofs) is not charged:
+// nothing reclaims it at a limit, and Linux does not OOM-kill for it. System is
+// the kind of waste pages.
+func memCgCharged(kind usage.MemoryKind, memCgID uint32) bool {
+	return memCgID != 0 && kind != usage.System && kind != usage.PageCache
+}
+
 // AllocOpts are options used in MemoryFile.Allocate.
 type AllocOpts struct {
 	// Kind is the allocation's memory accounting type.
@@ -632,9 +682,27 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 		huge:       opts.Huge && f.opts.ExpectHugepages,
 	}
 
+	// Charge before taking pages. From here on the pages carry the charge
+	// (memAcct has the kind and memCgID) until DecRef makes them waste.
+	var charger MemCgCharger
+	if memCgCharged(opts.Kind, opts.MemCgID) {
+		if cp := f.memCgCharger.Load(); cp != nil {
+			charger = *cp
+			if err := charger.TryCharge(opts.MemCgID, length); err != nil {
+				return memmap.FileRange{}, err
+			}
+		}
+	}
+
 	fr, err := f.findAllocatableAndMarkUsed(&alloc)
 	if err != nil {
+		if charger != nil {
+			charger.Uncharge(opts.MemCgID, length)
+		}
 		return fr, err
+	}
+	if opts.Kind == usage.PageCache {
+		f.addPageCache(length)
 	}
 
 	// gvisor-windows: pages of a Windows section must be committed before they
@@ -1303,6 +1371,14 @@ func (f *MemoryFile) DecRef(fr memmap.FileRange) {
 				// released.
 				f.memAcct.MutateFullRange(wasteFR, func(maseg memAcctIterator) bool {
 					ma := maseg.ValuePtr()
+					if memCgCharged(ma.kind, ma.memCgID) {
+						if cp := f.memCgCharger.Load(); cp != nil {
+							(*cp).Uncharge(ma.memCgID, maseg.Range().Length())
+						}
+					}
+					if ma.kind == usage.PageCache {
+						f.pageCacheBytes.Add(-int64(maseg.Range().Length()))
+					}
 					if !f.opts.DisableMemoryAccounting && ma.knownCommitted {
 						usage.MemoryAccounting.Move(maseg.Range().Length(), usage.System, ma.kind, ma.memCgID)
 					}
@@ -1407,6 +1483,7 @@ func (f *MemoryFile) releaseLocked(fr memmap.FileRange, huge bool) {
 		f.decommitOrManuallyZero(fr)
 		f.mu.Lock()
 		f.unfreeSmall.RemoveFullRange(fr)
+		f.hostReleaseFree(fr)
 		return
 	}
 
@@ -2006,6 +2083,51 @@ func (f *MemoryFile) startEvictionGoroutineLocked(user EvictableMemoryUser, info
 // allocations.
 func (f *MemoryFile) WaitForEvictions() {
 	f.evictionWG.Wait()
+}
+
+// fileCacheEvictInterval is the shortest time between two evictions started
+// because the file cache passed its bound.
+const fileCacheEvictInterval = 250 * time.Millisecond
+
+// PageCacheBytes returns the size of the used pages of kind usage.PageCache.
+func (f *MemoryFile) PageCacheBytes() uint64 {
+	return uint64(max(f.pageCacheBytes.Load(), 0))
+}
+
+// SetPageCacheMax sets the size of the page cache above which Allocate starts
+// evicting evictable memory (0: no bound).
+func (f *MemoryFile) SetPageCacheMax(n uint64) {
+	f.pageCacheMax.Store(n)
+}
+
+func (f *MemoryFile) addPageCache(n uint64) {
+	total := f.pageCacheBytes.Add(int64(n))
+	if limit := f.pageCacheMax.Load(); limit == 0 || uint64(max(total, 0)) <= limit {
+		return
+	}
+	now := time.Now().UnixNano()
+	next := f.nextCacheEvict.Load()
+	if now < next || !f.nextCacheEvict.CompareAndSwap(next, now+int64(fileCacheEvictInterval)) {
+		return
+	}
+	// Not under f.mu or the caller's locks: Evict takes the file's own.
+	go f.StartEvictions() // S/R-SAFE: f.evictionWG (not saved on Windows, the only user)
+}
+
+// WaitForRelease blocks until the releaser has no waste pages left to release,
+// or timeout has passed, and returns whether it is done.
+func (f *MemoryFile) WaitForRelease(timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); ; time.Sleep(20 * time.Millisecond) {
+		f.mu.Lock()
+		busy := f.haveWaste
+		f.mu.Unlock()
+		if !busy {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
 }
 
 type unwasteSetFunctions struct{}
