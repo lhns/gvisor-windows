@@ -4645,3 +4645,22 @@
   overview: false
   plain: Containers writing to the share get ENOSPC before the volume's last bytes are used, so Podman can still record exit codes and podman info keeps answering when a container fills the disk.
   notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI.'
+- id: fs-dir-fsync-cost
+  title: Fewer flushes per database commit
+  track: fs
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/workloads.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost.
+  notes: 'From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut.'
