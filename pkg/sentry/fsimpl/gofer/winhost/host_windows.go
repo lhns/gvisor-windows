@@ -1477,6 +1477,42 @@ type Statfs struct {
 	NameLength                      uint32
 }
 
+// SyncDir flushes a directory (fsync or fdatasync of a directory fd: SQLite's
+// unix VFS does one after it creates a journal). Its own handle and counters
+// keep it apart from the file flushes in GVISOR_PROFSTATS.
+func (fs *FS) SyncDir(id ID, dataOnly bool) error {
+	h, err := fs.openID(id, fileWriteData)
+	if err != nil {
+		// A directory the guest may not write has nothing to flush.
+		return nil
+	}
+	defer fs.closeID(id, h)
+	dirFlushes.Add(1)
+	var t0 int64
+	if profkeys.On {
+		t0 = profkeys.Now()
+	}
+	if dataOnly && fs.ntfs {
+		if ok, err := flushDataSync(h); ok {
+			if profkeys.On {
+				hostCall("NtFlushBuffersFileEx data-sync (SyncDir)", t0)
+			}
+			return err
+		}
+	}
+	err = toErrno(windows.FlushFileBuffers(h))
+	if profkeys.On {
+		hostCall("FlushFileBuffers (SyncDir)", t0)
+	}
+	return err
+}
+
+// dirFlushes counts directory flushes that reached the host.
+var dirFlushes atomic.Uint64
+
+// DirFlushes is the number of directory flushes that reached the host (tests).
+func DirFlushes() uint64 { return dirFlushes.Load() }
+
 // Statfs reports the volume's space.
 func (fs *FS) Statfs() (Statfs, error) {
 	p, err := windows.UTF16PtrFromString(fs.path)

@@ -144,6 +144,36 @@ func TestSyncAndSyncData(t *testing.T) {
 	}
 }
 
+// A directory's fsync and fdatasync each flush the directory once, through
+// SyncDir; a file's flush is not counted as one.
+func TestSyncDir(t *testing.T) {
+	fs, _ := newFS(t, Options{})
+	d := mustCreate(t, fs, fs.Root(), "d", Spec{Mode: SIFDIR | 0o755})
+	f := mustCreate(t, fs, d.ID, "f-journal", Spec{Mode: 0o644})
+	if _, err := fs.WriteAt(f.ID, []byte("journal"), 0); err != nil {
+		t.Fatal(err)
+	}
+	n0 := DirFlushes()
+	if err := fs.SyncData(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := DirFlushes() - n0; n != 0 {
+		t.Errorf("a file's fdatasync counted %d directory flushes", n)
+	}
+	for _, dataOnly := range []bool{true, false} {
+		n0 := DirFlushes()
+		if err := fs.SyncDir(d.ID, dataOnly); err != nil {
+			t.Fatalf("SyncDir(dataOnly=%v): %v", dataOnly, err)
+		}
+		if n := DirFlushes() - n0; n != 1 {
+			t.Errorf("SyncDir(dataOnly=%v) flushed %d times, want 1", dataOnly, n)
+		}
+	}
+	if fs.ntfs && noDataSync.Load() {
+		t.Errorf("the data-sync flush of a directory was refused on NTFS")
+	}
+}
+
 // Replacing a written file by rename does not fall back to delete + rename,
 // and renaming the directory of a written file works at once.
 func TestWriteCacheRenames(t *testing.T) {

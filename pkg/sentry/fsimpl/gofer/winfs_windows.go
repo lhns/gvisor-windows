@@ -71,12 +71,26 @@ func (i *winInode) noteWrite(now int64) {
 type winHandle struct {
 	host *winhost.FS
 	id   winhost.ID
+	dir  bool
 }
 
 func (h *winHandle) ReadAt(p []byte, off int64) (int, error)  { return h.host.ReadAt(h.id, p, off) }
 func (h *winHandle) WriteAt(p []byte, off int64) (int, error) { return h.host.WriteAt(h.id, p, off) }
-func (h *winHandle) Sync() error                              { return h.host.Sync(h.id) }
-func (h *winHandle) SyncData() error                          { return h.host.SyncData(h.id) }
+
+func (h *winHandle) Sync() error {
+	if h.dir {
+		return h.host.SyncDir(h.id, false)
+	}
+	return h.host.Sync(h.id)
+}
+
+func (h *winHandle) SyncData() error {
+	if h.dir {
+		return h.host.SyncDir(h.id, true)
+	}
+	return h.host.SyncData(h.id)
+}
+
 func (h *winHandle) Allocate(mode, offset, length uint64) error {
 	return h.host.Allocate(h.id, uint32(mode), offset, length)
 }
@@ -264,7 +278,7 @@ func (fs *filesystem) newWinDentry(host *winhost.FS, a *winhost.Attr) (*dentry, 
 		func() *inode {
 			temp.i.host = host
 			temp.i.id = a.ID
-			temp.i.hh = &winHandle{host: host, id: a.ID}
+			temp.i.hh = &winHandle{host: host, id: a.ID, dir: isDir}
 			i := &temp.i.inode
 			i.fs = fs
 			i.inoKey = key
