@@ -216,6 +216,7 @@ flowchart TB
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
 | Reserve room for the engine on a full disk | ○ next | Containers writing to the share get ENOSPC before the volume's last bytes are used, so Podman can still record exit codes and podman info keeps answering when a container fills the disk. |
+| Fewer flushes per database commit | ○ next | A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -246,6 +247,7 @@ flowchart TB
 - `platform-fde-decoder-resync`: Restart decoding at function starts
 - `ops-stale-branches`: Delete merged branches
 - `fs-engine-space-reserve-build`: Reserve room for the engine on a full disk
+- `fs-dir-fsync-cost`: Fewer flushes per database commit
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -554,7 +556,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
 - [platform - platform](roadmap/tracks/platform.md): 79 nodes (64 done, 2 in progress, 4 next, 7 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 37 nodes (33 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 38 nodes (33 done, 1 in progress, 2 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

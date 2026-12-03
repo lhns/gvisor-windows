@@ -44,6 +44,7 @@ flowchart TB
     fs_full_disk_api_error>"✔ Engine API fails on<br/>a full disk"]
     fs_engine_space_reserve{{"✔ Keep room for the<br/>engine on a full disk"}}
     fs_unlink_directory_symlink>"✔ Unlink of a<br/>directory symlink<br/>fails"]
+    fs_dir_fsync_cost["○ Fewer flushes per<br/>database commit"]
     fs_handle_release_on_oplock["⏸ Release parked<br/>handles on request"]
     fs_engine_space_reserve_build["○ Reserve room for the<br/>engine on a full disk"]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
@@ -80,10 +81,10 @@ flowchart TB
     fs_handles_on_shares_decision ~~~ fs_full_disk_api_error
     fs_park_handles_per_mount ~~~ fs_engine_space_reserve
     fs_watch_test_flaky ~~~ fs_unlink_directory_symlink
-    fs_full_disk_api_error ~~~ fs_handle_release_on_oplock
-    fs_engine_space_reserve ~~~ fs_engine_space_reserve_build
+    fs_full_disk_api_error ~~~ fs_dir_fsync_cost
+    fs_engine_space_reserve ~~~ fs_handle_release_on_oplock
     fs_unlink_directory_symlink ~~~ fs_engine_space_reserve_build
-    fs_handle_release_on_oplock ~~~ fs_engine_space_reserve_build
+    fs_dir_fsync_cost ~~~ fs_engine_space_reserve_build
     fs_compat_layer_not_boundary --> fs_windows_directfs
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
@@ -119,8 +120,8 @@ flowchart TB
     class fs_persistent_storage_impl,fs_host_handle_cache,fs_park_handles_per_mount unrated
     class fs_host_open_cost waiting
     class fs_store_unwatched dead
+    class fs_dir_fsync_cost,fs_engine_space_reserve_build next
     class fs_handle_release_on_oplock parked
-    class fs_engine_space_reserve_build next
 ```
 <!-- END GENERATED: track-fs -->
 
@@ -166,6 +167,7 @@ flowchart TB
 | `fs-engine-space-reserve` | Keep room for the engine on a full disk | owner-decision | owner | done | n/a | 2026-12-03 | 2026-12-03 | fs-full-disk-api-error |  |  |  | docs/results/3q-full-disk-api.md |
 | `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk | feature | windows-ci | next | unrated |  |  | fs-engine-space-reserve |  |  |  | docs/results/3q-full-disk-api.md |
 | `fs-unlink-directory-symlink` | Unlink of a directory symlink fails | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3s-killed-unpack.md |
+| `fs-dir-fsync-cost` | Fewer flushes per database commit | feature | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/workloads.md |
 
 ### Details per node
 
@@ -208,6 +210,7 @@ flowchart TB
 | `fs-engine-space-reserve` | Keep room for the engine on a full disk |  |  | When a container fills the volume of the share and the store, Podman cannot record exit codes and podman info fails until space is freed, on Linux as on Windows; the owner decides whether the share should stop short of the last bytes (a reserve, as ext4 keeps for root) so the engine keeps answering. | Possible form: host-folder mount option reserve=<bytes> on the share (ENOSPC once free space would fall below it), none on the store; needs an ADR. Evidence: results 3q. Owner decided 2026-12-03: build a reserve (node fs-engine-space-reserve-build). |  |  |  |  |
 | `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk |  |  | Containers writing to the share get ENOSPC before the volume's last bytes are used, so Podman can still record exit codes and podman info keeps answering when a container fills the disk. | Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. |  |  |  |  |
 | `fs-unlink-directory-symlink` | Unlink of a directory symlink fails |  |  | Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand; releases v0.5.0 and v0.6.0 have it, windows has the fix since 41b4a33e2. | unlink(2) of an NTFS directory symlink returned EISDIR: winhost.Unlink opened it with FILE_NON_DIRECTORY_FILE. Podman moves a removed layer into overlay/tempdirs and its next start failed with 'recover stale temp dirs ... is a directory' (podman-portable workloads run 47115906513, pin 4fc00e2f4: 2028 engine starts in one job). Fixed upstream by 890c3afb7 (junction work, merged with 41b4a33e2) without a test; tests from branch defects-2: winhost TestUnlinkDirectorySymlink, gofer TestVFSRemoveTreeWithDirectorySymlink. Red windows-fs 47128943949 (4193bd973), green 47131052197 (own fix) and 47135742705 (rebased on upstream's). podman-portable layerkill check restart-after-removing-*: green runs 47131438891, 47134593449. Final layerkill run 47152093593: the engine restarts after removing each image in all three modes. |  |  |  |  |
+| `fs-dir-fsync-cost` | Fewer flushes per database commit |  |  | A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost. | From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut. |  |  |  |  |
 
 ### Folded items per node
 
