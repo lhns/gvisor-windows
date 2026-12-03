@@ -1,6 +1,6 @@
 # 3r: A pull killed mid-unpack, and image removal with directory symlinks
 
-Verdict: a pull killed mid-unpack did not leave a layer that the store counts as complete but that lacks files. On the current build that held at 264 kill points in all three modes. On the v0.5.0 build of 2026-11-29 it held at the 44 points it could test (nginx:alpine; its python points could not restart, see below). So the dev VM's broken Alpine layers are not explained, and node `fs-layer-missing-files` stays not reproduced. Its check is kept as workload `layerkill`.
+Verdict: a pull killed mid-unpack did not leave a layer that the store counts as complete but that lacks files. On the current build that held at 396 kill points in all three modes. On the v0.5.0 build of 2026-11-29 it held at the 44 points it could test (nginx:alpine; its python points could not restart, see below). So the dev VM's broken Alpine layers are not explained, and node `fs-layer-missing-files` stays not reproduced. Its check is kept as workload `layerkill`.
 
 The matrix found a different bug. Removing an image whose layers hold links to directories (Debian's `/usr/share/doc/<pkg>` links) failed on those links, and every later engine start then refused the store. `windows` already has the fix (890c3afb7, from the junction work) but had no test for it; this branch adds them. Alpine's layers have no such links, so this bug does not explain the dev VM's layers either.
 
@@ -23,6 +23,7 @@ Images: nginx:alpine (8 layers, 2118 paths) and python:3.12-slim (4 layers, 5566
 |---|---|---|---|---|---|---|---|
 | 47131438891 | gvisor-windows 3fd057005 (this branch's own unlink fix), 3 modes | 132 | 116 | 68 | 12 | 130 | 2: the registry refused the re-pull (429) |
 | 47134593449 | gvisor-windows adff1bf0e (`windows`), 3 modes | 132 | 113 | 70 | 15 | 126 | 6: the registry refused the re-pull (429) |
+| 47152093593 | gvisor-windows adff1bf0e, final script, 3 modes | 132 | 115 | 70 | 13 | 129 | 3 INFRA: the registry refused the re-pull (429) |
 | 47138589745 | podman-portable v0.5.0 (gvisor-windows 09d5132a0), native and rewrite-fxsave | 88 | 44 | 28 | 10 | nginx: 44 of 44 | python: 44 of 44 could not restart (the unlink bug below) |
 
 - **The diff folders:** no layer's diff folder on Windows ever had fewer entries than after a clean pull.
@@ -54,7 +55,7 @@ The engine log reported the open with `O_DIRECTORY|O_NOFOLLOW` failing with EISD
 
 In podman-portable, layerkill now checks `restart-after-removing-<image>`: the engine must start again after the image is removed.
 - Red: run 47115906513 (pin 4fc00e2f4, no restart at all) and v0.5.0 in run 47138589745 (`runsc exited (exit status 125)` after removing python:3.12-slim).
-- Green: runs 47131438891 and 47134593449.
+- Green: runs 47131438891, 47134593449 and 47152093593 (every image, every mode).
 - That check first passed by mistake, because the workloads' `Restart-Engine` also returned the launcher's output. It now returns only whether the engine answers.
 
 ## Does it explain the dev VM's missing files?
