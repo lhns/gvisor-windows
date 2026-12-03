@@ -1,6 +1,6 @@
 # 0035. The stub process is created with the guest range reserved
 
-- Status: Accepted (by the owner, 2026-12-02, after the dev VM check: Stage 1 app check passed, Defender reported nothing, Windows 10.0.26300)
+- Status: Accepted (by the owner, 2026-12-02, after the dev VM check: Stage 1 app check passed, Defender reported nothing, Windows 10.0.26300); the reservations amended by ADR 0043 (only the low range, the PEB block in the hole at 0x80000000)
 - Date: 2026-12-02
 
 ## Context

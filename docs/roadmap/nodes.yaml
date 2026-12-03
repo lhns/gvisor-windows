@@ -3943,6 +3943,7 @@
   - https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md
   - docs/results/3k-large-exec-enomem.md
   - docs/adr/0035-stub-process-created-with-the-guest-range-reserved.md
+  - docs/adr/0043-stub-creation-reserves-only-the-low-range.md
   verdict_quote: 'the cause is the load address, not the size.'
   headline: ''
   depends_on: []
@@ -3953,7 +3954,7 @@
   folded: []
   overview: false
   plain: Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
-  notes: 'Branch engine-exec-enomem, results 3k, ADR 0035 (accepted 2026-12-02 after the dev VM check). NtCreateUserProcess with the guest range reserved, GuestMin 0x1F0000, on by default; WINSTUB_RESERVE_CREATE=0 is the old path. claude --version and uv''s Python run in all three modes, opencode natively; opencode in rewrite mode needs platform-fs-indirect-branch. Merges after the coming release. Merged into windows 2026-12-03 (merge train step 4) on top of the stub lockdown (ADR 0040): one createStub; the reserved creation passes the lockdown token, mitigations, child-process policy and job list as PS attributes and sets the start-up impersonation token before resume. AppContainer variants need WINSTUB_RESERVE_CREATE=0.'
+  notes: 'Branch engine-exec-enomem, results 3k, ADR 0035 (accepted 2026-12-02 after the dev VM check). NtCreateUserProcess with the guest range reserved, GuestMin 0x1F0000, on by default; WINSTUB_RESERVE_CREATE=0 is the old path. claude --version and uv''s Python run in all three modes, opencode natively; opencode in rewrite mode needs platform-fs-indirect-branch. Merges after the coming release. Merged into windows 2026-12-03 (merge train step 4) on top of the stub lockdown (ADR 0040): one createStub; the reserved creation passes the lockdown token, mitigations, child-process policy and job list as PS attributes and sets the start-up impersonation token before resume. AppContainer variants need WINSTUB_RESERVE_CREATE=0. Stub start cost: the upper reservation made each stub start 285 to 304 ms (openssl timed out); reserving only the low range and keeping the PEB block in the hole at 0x80000000 (ADR 0043) brings it back to 4 to 7 ms (platform 47122745280, runsc 47122759963).'
 - id: platform-fsrealwindows-flaky
   title: Real-DLL patch test fails sometimes
   track: platform
