@@ -1,6 +1,6 @@
-# 3p: why Java was slower in native mode than in the rewrite modes
+# 3r: why Java was slower in native mode than in the rewrite modes
 
-Verdict: native mode lost the guest threads' %fs bases at every debug event of another thread, and each lost base cost one more debug event, which stopped the other threads again. In a warm javac of Check.java that was 6,900 to 8,100 %fs repairs on top of about 2,200 other debug events. 99.7 % of them came after another thread's event, not after plain descheduling. The platform now reloads the base of every other thread in guest code while the process is stopped at a debug event (`preRepairOthers`). Repairs fall to 24 to 91 per run, and native javac and jshell are now as fast as the rewrite modes or faster: SPEEDROW.
+Verdict: native mode lost the guest threads' %fs bases at every debug event of another thread, and each lost base cost one more debug event, which stopped the other threads again. In a warm javac of Check.java that was 6,900 to 8,100 %fs repairs on top of about 2,200 other debug events. 99.7 % of them came after another thread's event, not after plain descheduling. The platform now reloads the base of every other thread in guest code while the process is stopped at a debug event (`preRepairOthers`). Repairs fall to 24 to 91 per run, and native javac and jshell are now as fast as the rewrite modes or faster: in the speed run 47101891530, javac of Check.java 1.84x gVisor on Linux native against 1.86x rewrite and 1.88x rewrite-fxsave (2.82x native before, run 47012754600), jshell 1.69x against 1.82x and 1.87x (2.64x before).
 
 ## Where native mode spent the time
 
@@ -50,11 +50,20 @@ The debug events' handler time per run is higher than in rewrite mode (417 again
 
 ## Speed (appspeed, official)
 
-SPEEDSECTION
+Speed run 47101891530 (windows-profile appspeed and pgstart, on f48697757; stage2-check 0 FAIL), raw factor over gVisor on Linux, median of 3:
+
+| row | native | rewrite | rewrite-fxsave | native before (47012754600) |
+|---|---|---|---|---|
+| java -version | 3.44x | 5.22x | 5.67x | 3.67x |
+| javac of Check.java | 1.84x | 1.86x | 1.88x | 2.82x |
+| javac of the test program | 1.79x | 1.89x | 1.90x | 2.40x |
+| jshell -q | 1.69x | 1.82x | 1.87x | 2.64x |
+
+The two runs used different runners; the native-over-rewrite order is what changed: native was 1.4-1.5x the rewrite modes before and is now at or below them.
 
 ## CI on the change
 
-GATESECTION
+All on f48697757: windows-platform 47101869446, windows-sentry-guests 47101874758, windows-runsc 47101880223, podman-windows (native, rewrite, rewrite-fxsave, with the Java check) 47101885972, windows-profile 47101891530. All success.
 
 ## Open
 

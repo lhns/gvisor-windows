@@ -88,7 +88,7 @@ type Platform struct {
 	nRecycled, nRecycleFail atomic.Uint64
 	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 	// preRepair (native mode): at each debug event, the other threads in guest code
-	// continue through their %fs repair routine (results 3p; WINSTUB_FSPREREPAIR=0 turns it off).
+	// continue through their %fs repair routine (results 3r; WINSTUB_FSPREREPAIR=0 turns it off).
 	preRepair bool
 }
 

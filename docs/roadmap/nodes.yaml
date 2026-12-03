@@ -4377,21 +4377,23 @@
   title: Java slower in native than rewrite
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3o-release-verdict.md
+  - docs/results/3r-java-native-speed.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47101891530
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known.
-  notes: Final speed run 47012754600 (results 3o). Diagnose first.
+  notes: 'Final speed run 47012754600 (results 3o). Diagnose first. Cause: native mode lost the other guest threads'' %fs bases at every debug event, and each repair was another debug event (99.7% of repairs after another thread''s event). Fix: preRepairOthers reloads them while the process is stopped (WINSTUB_FSPREREPAIR=0 turns it off). javac Check.java native 2.82x -> 1.84x gVisor on Linux, below rewrite (1.86x).'
 - id: fs-watch-test-flaky
   title: Watcher test fails now and then
   track: fs

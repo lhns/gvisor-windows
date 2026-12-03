@@ -822,7 +822,7 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64) bool 
 // debug event. Stopping and resuming a thread can drop its %fs base; without this
 // its next %fs access faults, which is one more debug event, which stops the
 // others again: 99 % of the repairs of a JVM run came after another thread's event
-// (results 3p). Threads are chosen as interrupt chooses them.
+// (results 3r). Threads are chosen as interrupt chooses them.
 func (as *addressSpace) preRepairOthers(skip uint32) {
 	as.tmu.Lock()
 	ts := as.preBuf[:0]
