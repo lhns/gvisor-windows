@@ -50,7 +50,7 @@ func newReserveEnv(t *testing.T, reserve, avail uint64) *reserveEnv {
 	return e
 }
 
-func TestReserveDisabled(t *testing.T) {
+func TestVFSReserveDisabled(t *testing.T) {
 	e := newReserveEnv(t, 0, 0)
 	n, err := e.r.allow(e.user, 123)
 	if n != 123 || err != nil || e.calls != 0 {
@@ -58,7 +58,7 @@ func TestReserveDisabled(t *testing.T) {
 	}
 }
 
-func TestReservePartialAndENOSPC(t *testing.T) {
+func TestVFSReservePartialAndENOSPC(t *testing.T) {
 	e := newReserveEnv(t, 100*mib, 10*gib)
 	for _, ctx := range []context.Context{e.user, e.nonRoot} {
 		if n, err := e.r.allow(ctx, 5*mib); n != 5*mib || err != nil {
@@ -95,7 +95,7 @@ func TestReservePartialAndENOSPC(t *testing.T) {
 	}
 }
 
-func TestReserveRefreshRules(t *testing.T) {
+func TestVFSReserveRefreshRules(t *testing.T) {
 	e := newReserveEnv(t, 100*mib, 10*gib)
 	e.r.allow(e.user, 1)
 	if e.calls != 1 {
@@ -125,7 +125,7 @@ func TestReserveRefreshRules(t *testing.T) {
 	}
 }
 
-func TestReserveAdmittedLowersEstimate(t *testing.T) {
+func TestVFSReserveAdmittedLowersEstimate(t *testing.T) {
 	e := newReserveEnv(t, 100*mib, 100*mib+2*gib)
 	e.r.allow(e.user, 1)
 	calls := e.calls
@@ -151,7 +151,7 @@ func TestReserveAdmittedLowersEstimate(t *testing.T) {
 	}
 }
 
-func TestReserveCapabilityBypass(t *testing.T) {
+func TestVFSReserveCapabilityBypass(t *testing.T) {
 	e := newReserveEnv(t, 100*mib, 0)
 	if n, err := e.r.allow(e.engine, 5*mib); n != 5*mib || err != nil {
 		t.Errorf("engine allow on a full volume = %d, %v; want all", n, err)
@@ -167,7 +167,7 @@ func TestReserveCapabilityBypass(t *testing.T) {
 	}
 }
 
-func TestReserveStatfsErrorAllows(t *testing.T) {
+func TestVFSReserveStatfsErrorAllows(t *testing.T) {
 	e := newReserveEnv(t, 100*mib, 0)
 	e.err = errors.New("boom")
 	for i := 0; i < 3; i++ {
