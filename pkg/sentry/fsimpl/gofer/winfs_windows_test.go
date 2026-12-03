@@ -220,6 +220,21 @@ func TestVFSLinksAndSymlinks(t *testing.T) {
 	}
 }
 
+// The guest removes a tree holding a link to a sibling directory (os.RemoveAll:
+// unlinkat without AT_REMOVEDIR first), as Podman does when it removes an image
+// layer with Debian's /usr/share/doc/<pkg> -> <other pkg> links (results 3r).
+func TestVFSRemoveTreeWithDirectorySymlink(t *testing.T) {
+	e := newEnv(t, HostFolderOptions{})
+	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t"), &vfs.MkdirOptions{Mode: 0o755}))
+	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base"), &vfs.MkdirOptions{Mode: 0o755}))
+	e.write("/t/gcc-12-base/copyright", "c", 0o644)
+	e.must("symlink", e.v.SymlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1"), "gcc-12-base"))
+	e.must("unlink the directory symlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/libgcc-s1")))
+	e.must("unlink", e.v.UnlinkAt(e.ctx, e.creds, e.pop("/t/gcc-12-base/copyright")))
+	e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t/gcc-12-base")))
+	e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/t")))
+}
+
 func TestVFSMetadataMknodXattr(t *testing.T) {
 	e := newEnv(t, HostFolderOptions{})
 	e.write("/f", "", 0o644)
