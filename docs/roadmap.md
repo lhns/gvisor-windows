@@ -206,7 +206,6 @@ flowchart TB
 | Confine the engine process | ○ next | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. |
 | A hypervisor-based platform | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
 | Restart decoding at function starts | ⚠ open | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. |
-| Java slower in native than rewrite | ⚠ open | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. |
 | Fused relocate and apply | ⏸ parked | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
@@ -247,7 +246,6 @@ flowchart TB
 - `platform-sentry-confinement`: Confine the engine process
 - `ops-integration-v070`: Merge the finished branches
 - `platform-fde-decoder-resync`: Restart decoding at function starts
-- `platform-java-native-slower`: Java slower in native than rewrite
 - `fs-watch-test-flaky`: Watcher test fails now and then
 - `fs-full-disk-api-error`: Engine API fails on a full disk
 - `ops-stale-branches`: Delete merged branches
@@ -291,7 +289,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 34 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 35 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -325,6 +323,7 @@ Generated on 2026-12-03.
 - `sentry-posix-acl-enodata`: POSIX ACL reads give ENODATA (✔ done · successful). getxattr and removexattr of system.posix_acl_access or system.posix_acl_default on gofer mounts (volumes, the share, the store) give ENODATA, as Linux does for a file without an ACL, instead of EOPNOTSUPP; setting an ACL stays refused.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
+- `platform-java-native-slower`: Java slower in native than rewrite (✔ fixed). javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known.
 - `platform-large-exec-enomem`: Programs based at 0x200000 fail with out of memory (✔ fixed). Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
 - `platform-scan-patches-tables-in-text`: OpenSSL tables in text get patched (✔ fixed). HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
 - `platform-stub-lockdown-token`: Stubs run under a lockdown token (✔ done · successful). The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
@@ -555,7 +554,7 @@ Generated on 2026-12-03.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
-- [platform - platform](roadmap/tracks/platform.md): 79 nodes (63 done, 2 in progress, 5 next, 7 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 79 nodes (64 done, 2 in progress, 4 next, 7 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 34 nodes (28 done, 1 in progress, 3 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

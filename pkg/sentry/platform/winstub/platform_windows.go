@@ -88,6 +88,9 @@ type Platform struct {
 	nRecycled, nRecycleFail atomic.Uint64
 	sandbox  *sandbox // how stub processes are created (WINSTUB_SANDBOX)
 	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
+	// preRepair (native mode): at each debug event, the other threads in guest code
+	// continue through their %fs repair routine (results 3r; WINSTUB_FSPREREPAIR=0 turns it off).
+	preRepair bool
 }
 
 // New creates the platform.
@@ -170,6 +173,7 @@ func New(opts platform.Options) (*Platform, error) {
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		nSpares:   envInt("WINSTUB_SPARES", 0),
 		tripwire:  os.Getenv("WINSTUB_TRIPWIRE") != "0", // on in releases too (owner, 2026-11-30)
+		preRepair: !rewrite && os.Getenv("WINSTUB_FSPREREPAIR") != "0",
 	}, nil
 }
 
