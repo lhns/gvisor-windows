@@ -223,8 +223,7 @@ flowchart TB
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Image layer saved with missing files | ⚠ open | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
-| Watcher test fails now and then | ⚠ open | TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait. |
-| Engine API fails on a full disk | ⚠ open | When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering. |
+| Keep room for the engine on a full disk | ○ next | When a container fills the volume of the share and the store, Podman cannot record exit codes and podman info fails until space is freed, on Linux as on Windows; the owner decides whether the share should stop short of the last bytes (a reserve, as ext4 keeps for root) so the engine keeps answering. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -257,8 +256,6 @@ flowchart TB
 - `ops-integration-v070`: Merge the finished branches
 - `platform-fde-decoder-resync`: Restart decoding at function starts
 - `platform-java-native-slower`: Java slower in native than rewrite
-- `fs-watch-test-flaky`: Watcher test fails now and then
-- `fs-full-disk-api-error`: Engine API fails on a full disk
 - `ops-stale-branches`: Delete merged branches
 
 **windows-local**
@@ -289,6 +286,7 @@ flowchart TB
 
 <!-- BEGIN GENERATED: waiting-on-owner -->
 - `ops-run-on-a-work-machine`: Try it on a real work machine
+- `fs-engine-space-reserve`: Keep room for the engine on a full disk
 <!-- END GENERATED: waiting-on-owner -->
 
 ## Timeline
@@ -302,7 +300,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 28 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 30 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -334,6 +332,8 @@ Generated on 2026-12-03.
 - `sentry-linux-owner-xattr`: Rootless Linux keeps owners in xattr (✔ done · successful). With runsc --rootless the owner of a file or directory the host cannot hold (chown to another id, files a non-root user creates) is kept in the host xattr user.gvisor.owner, which the application can never see or set.
 - `sentry-mount-setattr`: mount_setattr(2) sets mount attributes (✔ done · successful). mount_setattr changes read-only, nosuid, nodev, noexec and atime on a path or a detached mount, recursively with AT_RECURSIVE, and sets propagation. Attributes the Sentry cannot honour (id-mapped mounts) give EINVAL, so crun falls back to mount(2); podman run --uidmap now works.
 - `sentry-posix-acl-enodata`: POSIX ACL reads give ENODATA (✔ done · successful). getxattr and removexattr of system.posix_acl_access or system.posix_acl_default on gofer mounts (volumes, the share, the store) give ENODATA, as Linux does for a file without an ACL, instead of EOPNOTSUPP; setting an ACL stays refused.
+- `fs-full-disk-api-error`: Engine API fails on a full disk (✔ fixed). Filled to the last byte, the engine answers like Podman on Linux: ps, inspect and logs work, create gives ENOSPC, and info fails on Linux too. The earlier difference came from the space each file system leaves after a 1 MiB fill (ext4 188 KB, NTFS 80 KB).
+- `fs-watch-test-flaky`: Watcher test fails now and then (✔ fixed). TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
 - `platform-scan-patches-tables-in-text`: OpenSSL tables in text get patched (✔ fixed). HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
@@ -562,7 +562,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
 - [platform - platform](roadmap/tracks/platform.md): 79 nodes (61 done, 4 in progress, 5 next, 7 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (21 done, 1 in progress, 4 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 34 nodes (28 done, 1 in progress, 3 next, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 35 nodes (30 done, 1 in progress, 2 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

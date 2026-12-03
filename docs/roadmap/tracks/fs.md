@@ -40,8 +40,8 @@ flowchart TB
     fs_dangling_symlink_owner>"✔ Owner of a dangling<br/>symlink"]
     fs_handles_on_shares_decision{{"✔ Parked handles on<br/>shared folders"}}
     fs_park_handles_per_mount["✔ Parked handles per<br/>mount"]
-    fs_watch_test_flaky>"⚠ Watcher test fails<br/>now and then"]
-    fs_full_disk_api_error>"⚠ Engine API fails on<br/>a full disk"]
+    fs_watch_test_flaky>"✔ Watcher test fails<br/>now and then"]
+    fs_full_disk_api_error>"✔ Engine API fails on<br/>a full disk"]
     fs_handle_release_on_oplock["⏸ Release parked<br/>handles on request"]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
     fs_persistent_image_storage ~~~ fs_windows_directfs
@@ -107,10 +107,10 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import,fs_handles_on_shares_decision decided
     class fs_persistent_image_storage,fs_attribute_cache mixed
-    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_fsync_flush_fix,fs_dangling_symlink_owner succ
+    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_fsync_flush_fix,fs_dangling_symlink_owner,fs_watch_test_flaky,fs_full_disk_api_error succ
     class fs_persistent_storage_impl,fs_host_handle_cache,fs_park_handles_per_mount unrated
     class fs_host_open_cost waiting
-    class fs_layer_missing_files,fs_watch_test_flaky,fs_full_disk_api_error finding
+    class fs_layer_missing_files finding
     class fs_store_unwatched dead
     class fs_handle_release_on_oplock parked
 ```
@@ -153,8 +153,9 @@ flowchart TB
 | `fs-handles-on-shares-decision` | Parked handles on shared folders | owner-decision | owner | done | n/a | 2026-12-02 | 2026-12-02 | fs-host-handle-cache |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 | `fs-handle-release-on-oplock` | Release parked handles on request | feature | windows-ci | parked | unrated |  |  | fs-host-handle-cache |  |  |  | docs/adr/0036-handle-parking-per-mount.md |
 | `fs-park-handles-per-mount` | Parked handles per mount | feature | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 | fs-host-handle-cache |  |  |  | docs/adr/0036-handle-parking-per-mount.md |
-| `fs-watch-test-flaky` | Watcher test fails now and then | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
-| `fs-full-disk-api-error` | Engine API fails on a full disk | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
+| `fs-watch-test-flaky` | Watcher test fails now and then | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3p-watch-test-flake.md |
+| `fs-full-disk-api-error` | Engine API fails on a full disk | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3q-full-disk-api.md |
+| `fs-engine-space-reserve` | Keep room for the engine on a full disk | owner-decision | owner | next | n/a |  |  | fs-full-disk-api-error |  |  |  | docs/results/3q-full-disk-api.md |
 
 ### Details per node
 
@@ -192,8 +193,9 @@ flowchart TB
 | `fs-handles-on-shares-decision` | Parked handles on shared folders |  |  | The owner decides whether parked host handles stay on folders shared with Windows, where a Windows safe save of a file a container reads every 0.5 s is refused, or only on the engine's own store. | agent-workspace's own launcher gets Access is denied on most launches (its move onto shared\.last-harness); ADR 0032 cost. Measured in podman-portable docs/agent-workspace.md. Decided 2026-12-02: the owner left the choice to the advisor, who chose short handles on shares by default (podman-portable --share-handles short; parked stays the opt-in), with parked handles kept on the engine store. |  |  |  |  |
 | `fs-handle-release-on-oplock` | Release parked handles on request |  |  | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. | Would remove the ADR 0032 cost on shares without giving up parking (ADR 0036 makes parking a per-mount option meanwhile). Open: the oplock break must be served without blocking the guest call that uses the handle, and closing a written handle must still set its write time. |  |  |  |  |
 | `fs-park-handles-per-mount` | Parked handles per mount |  |  | A host-folder mount option park-handles=on\|off decides whether file handles are kept open after use; podman-portable turns it off on the shared folder by default, so Windows editors can replace files a container reads. | Merged 7fa8ff68f; gates 46887520123, 46887582994, 46887646659, 46887719958. runsc's own default stays on. |  |  |  |  |
-| `fs-watch-test-flaky` | Watcher test fails now and then |  |  | TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait. | Seen on runs 46896864397 and 46857168563. |  |  |  |  |
-| `fs-full-disk-api-error` | Engine API fails on a full disk |  |  | When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering. | From the isolation probes (fill.share.engine). |  |  |  |  |
+| `fs-watch-test-flaky` | Watcher test fails now and then |  |  | TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back. | Seen on runs 46896864397 and 46857168563. Branch fs-defects-1 (results 3p). Baseline 7/2000 failures, all create-not-seen (run 47099151659). Pending-time bug red in 47100624642 (TestWriteCachePendingTimeAfterWindowsWrite), fixed by stampPending. Green: 47101922926 (2000 of 2000). windows-fs takes repeat and shards on dispatch. |  |  |  |  |
+| `fs-full-disk-api-error` | Engine API fails on a full disk |  |  | Filled to the last byte, the engine answers like Podman on Linux: ps, inspect and logs work, create gives ENOSPC, and info fails on Linux too. The earlier difference came from the space each file system leaves after a 1 MiB fill (ext4 188 KB, NTFS 80 KB). | From the isolation probes (fill.share.engine). Premise refuted: run 47101464505 (zero free) vs 47099623804 (1 MiB fill), podman-portable branch fs-defects-1 (probe rows fill.share.api.*, the fill now leaves 0 bytes). version fails only through the remote client (accepted difference). Keeping info alive needs room reserved for the engine: owner decision fs-engine-space-reserve. Open: the Linux engine did not recover after a zero-free fill. |  |  |  |  |
+| `fs-engine-space-reserve` | Keep room for the engine on a full disk |  |  | When a container fills the volume of the share and the store, Podman cannot record exit codes and podman info fails until space is freed, on Linux as on Windows; the owner decides whether the share should stop short of the last bytes (a reserve, as ext4 keeps for root) so the engine keeps answering. | Possible form: host-folder mount option reserve=<bytes> on the share (ENOSPC once free space would fall below it), none on the store; needs an ADR. Evidence: results 3q. |  |  |  |  |
 
 ### Folded items per node
 

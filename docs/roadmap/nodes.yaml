@@ -4396,40 +4396,42 @@
   title: Watcher test fails now and then
   track: fs
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3o-release-verdict.md
+  - docs/results/3p-watch-test-flake.md
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
-  plain: TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait.
-  notes: Seen on runs 46896864397 and 46857168563.
+  plain: 'TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back.'
+  notes: 'Seen on runs 46896864397 and 46857168563. Branch fs-defects-1 (results 3p). Baseline 7/2000 failures, all create-not-seen (run 47099151659). Pending-time bug red in 47100624642 (TestWriteCachePendingTimeAfterWindowsWrite), fixed by stampPending. Green: 47101922926 (2000 of 2000). windows-fs takes repeat and shards on dispatch.'
 - id: fs-full-disk-api-error
   title: Engine API fails on a full disk
   track: fs
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3o-release-verdict.md
+  - docs/results/3q-full-disk-api.md
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
-  plain: When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering.
-  notes: From the isolation probes (fill.share.engine).
+  plain: 'Filled to the last byte, the engine answers like Podman on Linux: ps, inspect and logs work, create gives ENOSPC, and info fails on Linux too. The earlier difference came from the space each file system leaves after a 1 MiB fill (ext4 188 KB, NTFS 80 KB).'
+  notes: 'From the isolation probes (fill.share.engine). Premise refuted: run 47101464505 (zero free) vs 47099623804 (1 MiB fill), podman-portable branch fs-defects-1 (probe rows fill.share.api.*, the fill now leaves 0 bytes). version fails only through the remote client (accepted difference). Keeping info alive needs room reserved for the engine: owner decision fs-engine-space-reserve. Open: the Linux engine did not recover after a zero-free fill.'
 - id: platform-fused-relocation
   title: Fused relocate and apply
   track: platform
@@ -4587,3 +4589,23 @@
   overview: false
   plain: A dummy link discards what is sent to it and never receives, with a random MAC and MTU 1500, as Linux's dummy driver.
   notes: "Probe info.priv.dummy-link ok on the Linux engine and windows-native (46949717364). Still different from Linux: the dummy NIC is Ethernet with address resolution, not NOARP, and is created like bridge and veth (up).'"
+- id: fs-engine-space-reserve
+  title: Keep room for the engine on a full disk
+  track: fs
+  kind: owner-decision
+  state: next
+  outcome: n/a
+  evidence:
+  - docs/results/3q-full-disk-api.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-full-disk-api-error
+  replaced_by: []
+  lane: owner
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: When a container fills the volume of the share and the store, Podman cannot record exit codes and podman info fails until space is freed, on Linux as on Windows; the owner decides whether the share should stop short of the last bytes (a reserve, as ext4 keeps for root) so the engine keeps answering.
+  notes: 'Possible form: host-folder mount option reserve=<bytes> on the share (ENOSPC once free space would fall below it), none on the store; needs an ADR. Evidence: results 3q.'

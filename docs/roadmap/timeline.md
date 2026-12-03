@@ -232,5 +232,5 @@ gantt
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-03
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `fs-engine-space-reserve`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
