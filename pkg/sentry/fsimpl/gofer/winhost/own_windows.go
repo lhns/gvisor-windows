@@ -152,6 +152,16 @@ func (fs *FS) isSelfSig(id ID, cur sig) bool {
 	return ok && s == cur
 }
 
+// isForeignSig says whether the file's state differs from the one our last
+// change left (false if none is recorded).
+func (fs *FS) isForeignSig(id ID, cur sig) bool {
+	o := &fs.shadow.own
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	s, ok := o.sigs[id]
+	return ok && s != cur
+}
+
 // noteOwnWrite records, through h and before it is closed, the state a change
 // of the file's data left it in: noteSelf without an open of its own. NTFS
 // stamps the write time of a written handle when it is closed, which would

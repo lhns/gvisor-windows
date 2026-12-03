@@ -251,7 +251,7 @@ func (fs *FS) removeIfEmpty(k ckey, e *writeEntry) {
 // closeParked applies pend (if any) as the write time through w and closes it.
 func (fs *FS) closeParked(w *writeHandle, pend int64) {
 	if pend != 0 {
-		fs.stamp(w, pend)
+		fs.stampPending(w, pend)
 	}
 	if profkeys.On {
 		defer hostCall("CloseHandle (closeWrite)", profkeys.Now())
@@ -275,6 +275,23 @@ func (fs *FS) stamp(w *writeHandle, t int64) {
 	if fs.watching.Load() {
 		fs.noteSelfHandle(w.id, w.h)
 	}
+}
+
+// stampPending applies a pending write time t, unless the file was changed
+// through another handle since (a Windows program's write): that change has a
+// newer time, or a state other than the one our last write left. Applying t
+// would move its time back and record its state as ours, so the watch would
+// drop it (TestWriteCachePendingTimeAfterWindowsWrite).
+func (fs *FS) stampPending(w *writeHandle, t int64) {
+	var bi fileBasicInfo
+	var si fileStandardInfo
+	if getInfo(w.h, classBasic, unsafe.Pointer(&bi), uint32(unsafe.Sizeof(bi))) == nil &&
+		getInfo(w.h, classStandard, unsafe.Pointer(&si), uint32(unsafe.Sizeof(si))) == nil {
+		if bi.LastWriteTime > unixNsToFt(t) || fs.isForeignSig(w.id, sig{mtime: bi.LastWriteTime, size: si.EndOfFile}) {
+			return
+		}
+	}
+	fs.stamp(w, t)
 }
 
 // wrote records a write through w that changed the file.
@@ -429,7 +446,7 @@ func (fs *FS) evictWrites(all bool) {
 	c.mu.Unlock()
 	for _, j := range jobs {
 		if j.keep {
-			fs.stamp(j.w, j.pend)
+			fs.stampPending(j.w, j.pend)
 			fs.closeWrite(j.w)
 		} else {
 			fs.closeParked(j.w, j.pend)

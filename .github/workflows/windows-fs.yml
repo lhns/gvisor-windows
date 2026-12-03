@@ -63,7 +63,7 @@ jobs:
           [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "windows-fs-logs-${{ matrix.shard }}", path: "pkg/sentry/fsimpl/gofer/**/*.log", retention-days: 14}
+        with: {name: "windows-fs-logs-${{ matrix.shard }}", path: "*.log", retention-days: 14}
   directfs-user:
     runs-on: windows-latest
     steps:
