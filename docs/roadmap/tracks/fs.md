@@ -9,16 +9,13 @@ Scope: host files, bind mounts, image storage.
 <!-- BEGIN GENERATED: track-fs -->
 ```mermaid
 flowchart TB
-    fs_compat_layer_not_boundary{{"✔ Compatibility layer,<br/>not security boundary"}}
     fs_persistent_image_storage[/"✔ Test persistent<br/>image storage"/]
     fs_windows_directfs["✔ Open Windows files<br/>directly"]
     fs_change_notifications["✔ Windows changes<br/>reach the guest"]
     fs_linux_metadata_on_ntfs["✔ Linux file metadata<br/>on NTFS"]
     fs_handles_do_not_block_users["✔ Files stay editable<br/>on Windows"]
-    fs_persistent_storage_choice{{"✔ Choose the<br/>persistent storage"}}
-    fs_safe_save_keeps_metadata>"✔ Editor safe-saves<br/>keep Linux metadata"]
-    fs_rootfs_import{{"✔ Bring container<br/>images onto NTFS"}}
     fs_root_filesystem_source["✔ Root filesystem from<br/>an erofs image"]
+    fs_safe_save_keeps_metadata>"✔ Editor safe-saves<br/>keep Linux metadata"]
     fs_attribute_cache["✔ Faster stat walks on<br/>host folders"]
     fs_flaky_negative_cache_test>"✔ Flaky negative-cache<br/>test on host folders"]
     fs_standard_user_delete_rights>"✔ Deletes fail for<br/>standard users"]
@@ -33,30 +30,26 @@ flowchart TB
     fs_overlay_native_diff>"✔ Fast layer diffs<br/>with overlay"]
     fs_layers_empty_on_slow_host>"✔ Empty file read<br/>during a replace"]
     fs_host_open_cost[/"⏳ Fewer host opens per<br/>file"/]
-    fs_layer_missing_files>"⚠ Image layer saved<br/>with missing files"]
+    fs_layer_missing_files>"✔ Image layer saved<br/>with missing files"]
     fs_fsync_flush_fix["✔ Faster durable<br/>writes on host folders"]
     fs_host_handle_cache["✔ Reuse host file<br/>handles"]
     fs_store_unwatched["✖ Unwatched engine<br/>store"]
     fs_dangling_symlink_owner>"✔ Owner of a dangling<br/>symlink"]
-    fs_handles_on_shares_decision{{"✔ Parked handles on<br/>shared folders"}}
     fs_park_handles_per_mount["✔ Parked handles per<br/>mount"]
     fs_watch_test_flaky>"✔ Watcher test fails<br/>now and then"]
     fs_full_disk_api_error>"✔ Engine API fails on<br/>a full disk"]
-    fs_engine_space_reserve{{"✔ Keep room for the<br/>engine on a full disk"}}
     fs_engine_space_reserve_build["✔ Reserve room for the<br/>engine on a full disk"]
+    fs_unlink_directory_symlink>"✔ Unlink of a<br/>directory symlink<br/>fails"]
+    fs_dir_fsync_cost["○ Fewer flushes per<br/>database commit"]
     fs_handle_release_on_oplock["⏸ Release parked<br/>handles on request"]
-    fs_compat_layer_not_boundary ~~~ fs_windows_directfs
-    fs_persistent_image_storage ~~~ fs_windows_directfs
-    fs_windows_directfs ~~~ fs_change_notifications
+    fs_persistent_image_storage ~~~ fs_change_notifications
     fs_windows_directfs ~~~ fs_linux_metadata_on_ntfs
     fs_windows_directfs ~~~ fs_handles_do_not_block_users
-    fs_change_notifications ~~~ fs_persistent_storage_choice
+    fs_change_notifications ~~~ fs_root_filesystem_source
     fs_linux_metadata_on_ntfs ~~~ fs_safe_save_keeps_metadata
-    fs_handles_do_not_block_users ~~~ fs_rootfs_import
-    fs_persistent_storage_choice ~~~ fs_root_filesystem_source
-    fs_safe_save_keeps_metadata ~~~ fs_attribute_cache
-    fs_rootfs_import ~~~ fs_flaky_negative_cache_test
-    fs_root_filesystem_source ~~~ fs_standard_user_delete_rights
+    fs_handles_do_not_block_users ~~~ fs_attribute_cache
+    fs_root_filesystem_source ~~~ fs_flaky_negative_cache_test
+    fs_safe_save_keeps_metadata ~~~ fs_standard_user_delete_rights
     fs_attribute_cache ~~~ fs_case_sensitivity_without_admin
     fs_flaky_negative_cache_test ~~~ fs_persistent_storage_impl
     fs_standard_user_delete_rights ~~~ fs_unix_sockets_on_host_folders
@@ -71,31 +64,29 @@ flowchart TB
     fs_overlay_native_diff ~~~ fs_layer_missing_files
     fs_layers_empty_on_slow_host ~~~ fs_fsync_flush_fix
     fs_host_open_cost ~~~ fs_host_handle_cache
-    fs_layer_missing_files ~~~ fs_store_unwatched
-    fs_fsync_flush_fix ~~~ fs_dangling_symlink_owner
-    fs_host_handle_cache ~~~ fs_handles_on_shares_decision
-    fs_store_unwatched ~~~ fs_park_handles_per_mount
-    fs_dangling_symlink_owner ~~~ fs_watch_test_flaky
-    fs_handles_on_shares_decision ~~~ fs_full_disk_api_error
-    fs_park_handles_per_mount ~~~ fs_engine_space_reserve
-    fs_watch_test_flaky ~~~ fs_engine_space_reserve
-    fs_full_disk_api_error ~~~ fs_engine_space_reserve
-    fs_engine_space_reserve ~~~ fs_engine_space_reserve_build
-    fs_engine_space_reserve ~~~ fs_handle_release_on_oplock
-    fs_compat_layer_not_boundary --> fs_windows_directfs
+    fs_layer_missing_files ~~~ fs_host_handle_cache
+    fs_fsync_flush_fix ~~~ fs_host_handle_cache
+    fs_host_handle_cache ~~~ fs_store_unwatched
+    fs_host_handle_cache ~~~ fs_dangling_symlink_owner
+    fs_host_handle_cache ~~~ fs_park_handles_per_mount
+    fs_store_unwatched ~~~ fs_watch_test_flaky
+    fs_dangling_symlink_owner ~~~ fs_full_disk_api_error
+    fs_park_handles_per_mount ~~~ fs_full_disk_api_error
+    fs_watch_test_flaky ~~~ fs_engine_space_reserve_build
+    fs_full_disk_api_error ~~~ fs_unlink_directory_symlink
+    fs_full_disk_api_error ~~~ fs_dir_fsync_cost
+    fs_engine_space_reserve_build ~~~ fs_handle_release_on_oplock
+    fs_unlink_directory_symlink ~~~ fs_handle_release_on_oplock
+    fs_dir_fsync_cost ~~~ fs_handle_release_on_oplock
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
     fs_windows_directfs --> fs_handles_do_not_block_users
-    fs_windows_directfs --> fs_persistent_storage_choice
     fs_windows_directfs --> fs_root_filesystem_source
-    fs_rootfs_import --> fs_root_filesystem_source
     fs_change_notifications --> fs_attribute_cache
-    fs_persistent_storage_choice --> fs_persistent_storage_impl
+    fs_windows_directfs --> fs_persistent_storage_impl
     fs_host_handle_cache --> fs_store_unwatched
-    fs_host_handle_cache --> fs_handles_on_shares_decision
     fs_host_handle_cache --> fs_park_handles_per_mount
-    fs_full_disk_api_error --> fs_engine_space_reserve
-    fs_engine_space_reserve --> fs_engine_space_reserve_build
+    fs_full_disk_api_error --> fs_engine_space_reserve_build
     fs_host_handle_cache --> fs_handle_release_on_oplock
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
@@ -111,13 +102,12 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import,fs_handles_on_shares_decision,fs_engine_space_reserve decided
     class fs_persistent_image_storage,fs_attribute_cache mixed
-    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_fsync_flush_fix,fs_dangling_symlink_owner,fs_watch_test_flaky,fs_full_disk_api_error succ
+    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_root_filesystem_source,fs_safe_save_keeps_metadata,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_layer_missing_files,fs_fsync_flush_fix,fs_dangling_symlink_owner,fs_watch_test_flaky,fs_full_disk_api_error,fs_unlink_directory_symlink succ
     class fs_persistent_storage_impl,fs_host_handle_cache,fs_park_handles_per_mount,fs_engine_space_reserve_build unrated
     class fs_host_open_cost waiting
-    class fs_layer_missing_files finding
     class fs_store_unwatched dead
+    class fs_dir_fsync_cost next
     class fs_handle_release_on_oplock parked
 ```
 <!-- END GENERATED: track-fs -->
@@ -151,7 +141,7 @@ flowchart TB
 | `fs-overlay-native-diff` | Fast layer diffs with overlay | defect | windows-ci | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/2r-step5-overlay.md; docs/results/2s-overlay-default.md; docs/adr/0021-overlay-storage-driver.md |
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace | defect | windows-local | done | unrated | 2026-11-27 | 2026-11-27 |  |  |  |  | docs/results/1p-rewrite-heap.md |
 | `fs-host-open-cost` | Fewer host opens per file | experiment | windows-local | in-progress | unrated | 2026-11-29 |  | workloads-slow-cold-pull |  |  |  | docs/results/2u-host-opens.md; https://github.com/lhns/gvisor-windows/actions/runs/46211298615; https://github.com/lhns/gvisor-windows/actions/runs/46211344760 |
-| `fs-layer-missing-files` | Image layer saved with missing files | defect | windows-local | next | unrated | 2026-12-01 |  |  |  |  |  |  |
+| `fs-layer-missing-files` | Image layer saved with missing files | defect | windows-local | done | unrated | 2026-12-01 | 2026-12-03 |  |  |  |  | docs/results/3s-killed-unpack.md |
 | `fs-fsync-flush-fix` | Faster durable writes on host folders | feature | windows-ci | done | successful | 2026-12-01 | 2026-12-01 | ops-perf-levers-go |  |  | dev VM fdatasync 2.26x -> 0.77x a Windows flush | docs/results/3f-fsync-flush.md; docs/adr/0032-parked-host-handles-and-data-sync-flush.md; https://github.com/lhns/gvisor-windows/actions/runs/46654775039; https://github.com/lhns/gvisor-windows/actions/runs/46672299670 |
 | `fs-host-handle-cache` | Reuse host file handles | feature | windows-ci | done | unrated | 2026-12-01 | 2026-12-01 | ops-perf-levers-go |  |  |  | docs/results/3f-fsync-flush.md; docs/adr/0032-parked-host-handles-and-data-sync-flush.md; https://github.com/lhns/gvisor-windows/actions/runs/46654775039 |
 | `fs-store-unwatched` | Unwatched engine store | feature | windows-ci | abandoned | dead-end | 2026-12-01 | 2026-12-01 | ops-perf-levers-go, fs-host-handle-cache |  |  |  | docs/results/3g-patch-cache.md |
@@ -162,7 +152,9 @@ flowchart TB
 | `fs-watch-test-flaky` | Watcher test fails now and then | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3p-watch-test-flake.md |
 | `fs-full-disk-api-error` | Engine API fails on a full disk | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3q-full-disk-api.md |
 | `fs-engine-space-reserve` | Keep room for the engine on a full disk | owner-decision | owner | done | n/a | 2026-12-03 | 2026-12-03 | fs-full-disk-api-error |  |  |  | docs/results/3q-full-disk-api.md |
-| `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk | feature | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 | fs-engine-space-reserve |  |  |  | docs/results/3q-full-disk-api.md; docs/adr/0044-space-reserve-for-the-engine.md; docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md; docs/results/3s-space-reserve-and-full-share-recovery.md |
+| `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk | feature | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 | fs-engine-space-reserve |  |  |  | docs/results/3q-full-disk-api.md; docs/adr/0044-space-reserve-for-the-engine.md; docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md; docs/results/3t-space-reserve-and-full-share-recovery.md |
+| `fs-unlink-directory-symlink` | Unlink of a directory symlink fails | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3s-killed-unpack.md |
+| `fs-dir-fsync-cost` | Fewer flushes per database commit | feature | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/workloads.md |
 
 ### Details per node
 
@@ -192,7 +184,7 @@ flowchart TB
 | `fs-overlay-native-diff` | Fast layer diffs with overlay |  |  | With overlay, c/storage's native-diff probe fails ("opaque flag erroneously copied up"), so it computes layer diffs the slow way. | Fixed: the overlay forced userxattr on gofer uppers, so trusted.overlay.opaque was copied up; podman info now reports Native Overlay Diff true. |  |  |  |  |
 | `fs-layers-empty-on-slow-host` | Empty file read during a replace |  |  | On the slow development VM, aptrename saw an empty layers.json in 2 of 5 runs while another process replaced it, which atomic replace should rule out. | Not reproduced with the final build: aptrename 200 rounds passed 5 of 5 on the VM (rewrite plus fxsave, runsc.exe from ci run 46041024959); the 2 of 5 were on an intermediate build. |  |  |  |  |
 | `fs-host-open-cost` | Fewer host opens per file |  |  | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. | Branch host-opens: create takes its parent from the directory-handle cache and does not read back the stream it wrote; the stream (or the defaults) is remembered by file ID for 200 ms, so a no-op chown or chmod opens nothing; writes and attribute changes record their own-change state through their own handle; refused directory renames are retried for about 0.6 s. Keeping the create handle open for 200 ms (2.3 opens per file) was reverted: Windows programs could not open or replace the file. Counted by TestVFSHostOpensPerOp (windows-fs); podman-windows step times unchanged in CI, as expected at 0.1 ms per open. Fixed when: the cold debian pull and the 4236-file unpack of results 2t are measured on the VM against the original runsc of the same build on the same day. |  | a Defender exclusion on the development VM (no engine starts there) |  |  |
-| `fs-layer-missing-files` | Image layer saved with missing files |  |  | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. | Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. |  |  |  |  |
+| `fs-layer-missing-files` | Image layer saved with missing files |  |  | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed. In CI a pull killed mid-unpack never left such a layer, on the current build or on v0.5.0 (v0.4.0 and older not run); closed as not reproduced, cause on the dev VM unknown. | Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. Not reproduced (results 3s): workload layerkill (podman-portable) kills runsc.exe during a pull at 22 points per image (keyed to the k-th layer record or a time), restarts the engine and compares the image with a clean pull. Current build: 264 kills in 3 modes (runs 47131438891, 47134593449), 229 before the pull ended, 27 with a layer marked incomplete; every image complete except 8 registry refusals. v0.5.0 (09d5132a0, run 47138589745): nginx:alpine 44 of 44 complete; python:3.12-slim could not restart after its removal (node fs-unlink-directory-symlink). Alpine layers hold no directory links, so that bug does not explain the dev VM. Open: other interruptions (a killed rmi or build). Final run 47152093593 (pin adff1bf0e, 3 modes): 132 more kills, 0 FAIL, 3 registry refusals; 396 kills in all on the current build. |  |  |  |  |
 | `fs-fsync-flush-fix` | Faster durable writes on host folders | on the dev VM, where the limit was missed (2.26x and 2.12x), fdatasync now costs 0.77x and fsync 0.95x a plain Windows flush | dev VM fdatasync 2.26x -> 0.77x a Windows flush | A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write. | Branch fsync-flush; results 3f. Target: at most 2x a plain Windows flush on the dev VM and in CI. CI, run 46672299670. pgstart: fdatasync 0.50x to 0.91x a plain flush and fsync 1.02x to 1.47x (medians of 10 sets). appspeed check: fdatasync 0.49x to 0.95x and fsync 0.98x to 1.44x, all PASS. Rebased run 46712547626 (61b5678e2): fdatasync 0.45x to 0.88x and fsync 0.86x to 1.38x, all PASS. The data-sync flag alone bought nothing (run 46654775039: 1.05x against 1.02x), because each write still set the time; with parked handles it halves fdatasync. Open: the dev VM after-measurement (coordinator). |  |  |  |  |
 | `fs-host-handle-cache` | Reuse host file handles |  |  | Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename. | Branch fsync-flush, ADR 0032, results 3f. Each host write paid about 0.5 ms of open, close and metadata calls around a 0.12 ms write on the dev VM. In CI, host opens behind write + sync fell from 2.1 to about 0.01 per op (synctrace). pgbench -i -s 5 went from 4.32 s to 2.22 s and TPC-B from 485 to 909 tps (run 46654775039). Unpack and small-file writes were unchanged, as only a second use parks a handle. Cost: for up to about 1 s after a file's second use, a Windows program cannot open it exclusively or replace it by rename (MoveFileEx). Renaming its folder still works, because the handles are opened by ID. |  |  |  |  |
 | `fs-store-unwatched` | Unwatched engine store | mounting the engine's store without the watch would save at most about 1.4% of a postgres start, so it is not built |  | The engine's own image and volume store is mounted without watching for changes made from Windows, so writes there skip the write-time set and the change stream; shared folders keep watching. | Branch store-unwatched, after fsync-flush is merged (same code). First: why the store is watched today. |  |  |  |  |
@@ -203,7 +195,9 @@ flowchart TB
 | `fs-watch-test-flaky` | Watcher test fails now and then |  |  | TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back. | Seen on runs 46896864397 and 46857168563. Branch fs-defects-1 (results 3p). Baseline 7/2000 failures, all create-not-seen (run 47099151659). Pending-time bug red in 47100624642 (TestWriteCachePendingTimeAfterWindowsWrite), fixed by stampPending. Green: 47101922926 (2000 of 2000). windows-fs takes repeat and shards on dispatch. |  |  |  |  |
 | `fs-full-disk-api-error` | Engine API fails on a full disk |  |  | Filled to the last byte, the engine answers like Podman on Linux: ps, inspect and logs work, create gives ENOSPC, and info fails on Linux too. The earlier difference came from the space each file system leaves after a 1 MiB fill (ext4 188 KB, NTFS 80 KB). | From the isolation probes (fill.share.engine). Premise refuted: run 47101464505 (zero free) vs 47099623804 (1 MiB fill), podman-portable branch fs-defects-1 (probe rows fill.share.api.*, the fill now leaves 0 bytes). version fails only through the remote client (accepted difference). Keeping info alive needs room reserved for the engine: owner decision fs-engine-space-reserve. Open: the Linux engine did not recover after a zero-free fill. |  |  |  |  |
 | `fs-engine-space-reserve` | Keep room for the engine on a full disk |  |  | When a container fills the volume of the share and the store, Podman cannot record exit codes and podman info fails until space is freed, on Linux as on Windows; the owner decides whether the share should stop short of the last bytes (a reserve, as ext4 keeps for root) so the engine keeps answering. | Possible form: host-folder mount option reserve=<bytes> on the share (ENOSPC once free space would fall below it), none on the store; needs an ADR. Evidence: results 3q. Owner decided 2026-12-03: build a reserve (node fs-engine-space-reserve-build). |  |  |  |  |
-| `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk |  |  | Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks. | Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3s): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps). |  |  |  |  |
+| `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk |  |  | Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks. | Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024. |  |  |  |  |
+| `fs-unlink-directory-symlink` | Unlink of a directory symlink fails |  |  | Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand; releases v0.5.0 and v0.6.0 have it, windows has the fix since 41b4a33e2. | unlink(2) of an NTFS directory symlink returned EISDIR: winhost.Unlink opened it with FILE_NON_DIRECTORY_FILE. Podman moves a removed layer into overlay/tempdirs and its next start failed with 'recover stale temp dirs ... is a directory' (podman-portable workloads run 47115906513, pin 4fc00e2f4: 2028 engine starts in one job). Fixed upstream by 890c3afb7 (junction work, merged with 41b4a33e2) without a test; tests from branch defects-2: winhost TestUnlinkDirectorySymlink, gofer TestVFSRemoveTreeWithDirectorySymlink. Red windows-fs 47128943949 (4193bd973), green 47131052197 (own fix) and 47135742705 (rebased on upstream's). podman-portable layerkill check restart-after-removing-*: green runs 47131438891, 47134593449. Final layerkill run 47152093593: the engine restarts after removing each image in all three modes. |  |  |  |  |
+| `fs-dir-fsync-cost` | Fewer flushes per database commit |  |  | A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost. | From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut. |  |  |  |  |
 
 ### Folded items per node
 

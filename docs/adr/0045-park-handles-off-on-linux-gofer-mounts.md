@@ -5,7 +5,7 @@
 - Extends: ADR 0036 (the option, Windows host-folder mounts only) to the gofer mounts of runsc on Linux
 
 ## Context
-- **The Linux engine did not recover from a full share** (podman-portable rows `fill.share.recover`, `fill.store.*`; results 3s). After a container filled the share and exited, deleting the fill files on the host freed nothing: `df` stayed at 0.
+- **The Linux engine did not recover from a full share** (podman-portable rows `fill.share.recover`, `fill.store.*`; results 3t). After a container filled the share and exited, deleting the fill files on the host freed nothing: `df` stayed at 0.
 - **The sandbox held them open.** A watcher on the runner listed the Sentry's FDs: a read and a write FD of `/share/fill` and `/share/fill2`, both `(deleted)`, long after the container had ended (run 47156436124).
 - **Why:** a gofer dentry keeps its host FDs until it is destroyed, and a dentry nobody uses stays in the dentry cache (up to 1000 per mount). A file deleted from outside keeps its blocks until that FD closes; on Linux without gVisor it frees at once, since no process holds it.
 - **Windows does not have this:** a Windows host-folder inode holds no handle at all, and the share already parks none (ADR 0036).

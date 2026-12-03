@@ -1,4 +1,4 @@
-# 3s: a space reserve for the engine, and the Linux engine on a full share
+# 3t: a space reserve for the engine, and the Linux engine on a full share
 
 Verdict: with the reserve (ADR 0044, 256 MiB by default), a container that fills the volume gets ENOSPC with 256 MiB still free. The engine then answers `info`, `version`, `ps`, `create` and `run`, and everything works again after the files are deleted. This matches rootful Podman on an ext4 volume that reserves 256 MiB for `CAP_SYS_RESOURCE`, on all three targets.
 

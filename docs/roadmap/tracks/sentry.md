@@ -37,7 +37,7 @@ flowchart TB
     sentry_mount_setattr[/"✔ mount_setattr(2)<br/>sets mount attributes"/]
     sentry_dummy_link[/"✔ Dummy network<br/>interfaces"/]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
-    sentry_go_fault_recovery ~~~ sentry_windows_build
+    sentry_go_fault_recovery ~~~ sentry_unix_shim
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
     sentry_windows_build ~~~ sentry_fault_recovery
@@ -66,6 +66,7 @@ flowchart TB
     sentry_linux_owner_xattr ~~~ sentry_event_loop_iocp
     sentry_mount_setattr ~~~ sentry_event_loop_iocp
     sentry_dummy_link ~~~ sentry_event_loop_iocp
+    sentry_go_fault_recovery --> sentry_unix_shim
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery

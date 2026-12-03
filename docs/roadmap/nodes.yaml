@@ -3652,20 +3652,21 @@
   title: Image layer saved with missing files
   track: fs
   kind: defect
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - docs/results/3s-killed-unpack.md
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-local
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
-  plain: 'On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine.'
-  notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete.'
+  plain: On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed. In CI a pull killed mid-unpack never left such a layer, on the current build or on v0.5.0 (v0.4.0 and older not run); closed as not reproduced, cause on the dev VM unknown.
+  notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. Not reproduced (results 3s): workload layerkill (podman-portable) kills runsc.exe during a pull at 22 points per image (keyed to the k-th layer record or a time), restarts the engine and compares the image with a clean pull. Current build: 264 kills in 3 modes (runs 47131438891, 47134593449), 229 before the pull ended, 27 with a layer marked incomplete; every image complete except 8 registry refusals. v0.5.0 (09d5132a0, run 47138589745): nginx:alpine 44 of 44 complete; python:3.12-slim could not restart after its removal (node fs-unlink-directory-symlink). Alpine layers hold no directory links, so that bug does not explain the dev VM. Open: other interruptions (a killed rmi or build). Final run 47152093593 (pin adff1bf0e, 3 modes): 132 more kills, 0 FAIL, 3 registry refusals; 396 kills in all on the current build.'
 - id: ops-stage2-vm-fsync
   title: Durable write on the dev VM
   track: ops
@@ -4635,7 +4636,7 @@
   - docs/results/3q-full-disk-api.md
   - docs/adr/0044-space-reserve-for-the-engine.md
   - docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md
-  - docs/results/3s-space-reserve-and-full-share-recovery.md
+  - docs/results/3t-space-reserve-and-full-share-recovery.md
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4647,4 +4648,42 @@
   folded: []
   overview: false
   plain: Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks.
-  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3s): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps).'
+  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024.'
+- id: fs-unlink-directory-symlink
+  title: Unlink of a directory symlink fails
+  track: fs
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3s-killed-unpack.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: '2026-12-03'
+  folded: []
+  overview: false
+  plain: Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand; releases v0.5.0 and v0.6.0 have it, windows has the fix since 41b4a33e2.
+  notes: 'unlink(2) of an NTFS directory symlink returned EISDIR: winhost.Unlink opened it with FILE_NON_DIRECTORY_FILE. Podman moves a removed layer into overlay/tempdirs and its next start failed with ''recover stale temp dirs ... is a directory'' (podman-portable workloads run 47115906513, pin 4fc00e2f4: 2028 engine starts in one job). Fixed upstream by 890c3afb7 (junction work, merged with 41b4a33e2) without a test; tests from branch defects-2: winhost TestUnlinkDirectorySymlink, gofer TestVFSRemoveTreeWithDirectorySymlink. Red windows-fs 47128943949 (4193bd973), green 47131052197 (own fix) and 47135742705 (rebased on upstream''s). podman-portable layerkill check restart-after-removing-*: green runs 47131438891, 47134593449. Final layerkill run 47152093593: the engine restarts after removing each image in all three modes.'
+- id: fs-dir-fsync-cost
+  title: Fewer flushes per database commit
+  track: fs
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/blob/main/docs/workloads.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost.
+  notes: 'From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut.'

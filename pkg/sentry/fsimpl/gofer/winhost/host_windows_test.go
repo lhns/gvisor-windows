@@ -243,6 +243,37 @@ func testSymlinks(t *testing.T, emulate bool) {
 func TestSymlinksNative(t *testing.T)   { testSymlinks(t, false) }
 func TestSymlinksEmulated(t *testing.T) { testSymlinks(t, true) }
 
+// A link to a directory is an NTFS directory symlink (it carries the directory
+// attribute). unlink(2) must remove it and leave the directory alone; Debian's
+// /usr/share/doc/<pkg> links are such links, and an image removal that failed
+// on them left a store that Podman could not open again (results 3s; fixed with
+// the junction work of 890c3afb7).
+func TestUnlinkDirectorySymlink(t *testing.T) {
+	fs, dir := newFS(t, Options{})
+	root := fs.Root()
+	d := mustCreate(t, fs, root, "d", Spec{Mode: SIFDIR | 0o755})
+	mustCreate(t, fs, d.ID, "f", Spec{Mode: 0o644})
+	mustCreate(t, fs, root, "ld", Spec{Mode: SIFLNK | 0o777, Target: "d"})
+	fi, err := os.Lstat(filepath.Join(dir, "ld"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Skip("this user cannot create NTFS symlinks: emulated links were used")
+	}
+	if err := fs.Unlink(root, "ld", false); err != nil {
+		t.Fatalf("unlink of a directory symlink: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "ld")); !os.IsNotExist(err) {
+		t.Errorf("the link is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "d", "f")); err != nil {
+		t.Errorf("the directory it pointed to lost its file: %v", err)
+	}
+	// unlink(2) of a real directory is still EISDIR.
+	wantErr(t, "unlink of a directory", fs.Unlink(root, "d", false), unix.EISDIR)
+}
+
 func TestChmodChownRoundTrip(t *testing.T) {
 	fs, dir := newFS(t, Options{UID: 1000, GID: 1000})
 	root := fs.Root()
