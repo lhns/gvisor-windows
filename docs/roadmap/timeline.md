@@ -20,6 +20,7 @@ gantt
     Container lifecycle commands on Windows :runsc_windows_lifecycle_commands, 2026-11-27, 2026-11-27
     Piped input never ends compose run :runsc_stdin_eof_compose, 2026-12-02, 2026-12-02
     Forward the API to a socket :runsc_forward_to_unix_socket, 2026-12-02, 2026-12-02
+    Socket forward lost the end of input :runsc_unix_forward_eof, 2026-12-03, 2026-12-03
     section platform - platform
     Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26

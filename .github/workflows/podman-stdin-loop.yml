@@ -1,0 +1,83 @@
+# podman-portable's step 8 hang (`docker run -i --rm alpine cat` with stdin from a file did not exit, about 1 in
+# 13 acceptances): tools/windows/podman/stdin-loop.ps1 runs that command 200 times per platform mode and client
+# path and dumps the state of the first hang (results 3u). Dispatch it on a branch.
+name: podman-stdin-loop
+on:
+  workflow_dispatch:
+    inputs:
+      modes: {description: 'comma list: native, rewrite, rewrite-fxsave', default: 'native,rewrite,rewrite-fxsave'}
+      arms: {description: 'comma list: podman-unix, docker-pipe (a -tcp suffix forwards guest TCP 8888; the docker CLI cannot dial unix sockets on Windows)', default: 'podman-unix,docker-pipe,podman-unix-tcp'}
+      count: {description: 'runs per job', default: '200'}
+concurrency:
+  group: podman-stdin-loop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PODMAN_VERSION: "6.2.0"
+  DOCKER_VERSION: "27.3.1"
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      modes: ${{ steps.p.outputs.modes }}
+      arms: ${{ steps.p.outputs.arms }}
+    steps:
+      - id: p
+        run: |
+          j() { echo "$1" | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/'; }
+          echo "modes=$(j '${{ inputs.modes || 'native,rewrite,rewrite-fxsave' }}')" >> $GITHUB_OUTPUT
+          echo "arms=$(j '${{ inputs.arms || 'podman-unix,docker-pipe,podman-unix-tcp' }}')" >> $GITHUB_OUTPUT
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "${{ env.PODMAN_VERSION }}"}
+  loop:
+    needs: [image, plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(needs.plan.outputs.modes) }}
+        arm: ${{ fromJSON(needs.plan.outputs.arms) }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "${{ env.PODMAN_VERSION }}", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - name: Clients
+        shell: pwsh
+        run: |
+          $t = 'C:\ci\tools'; New-Item -ItemType Directory -Force $t | Out-Null
+          Invoke-WebRequest "https://github.com/containers/podman/releases/download/v$env:PODMAN_VERSION/podman-remote-release-windows_amd64.zip" -OutFile $t\podman.zip
+          Expand-Archive $t\podman.zip $t\podman
+          Invoke-WebRequest "https://download.docker.com/win/static/stable/x86_64/docker-$env:DOCKER_VERSION.zip" -OutFile $t\docker.zip
+          Expand-Archive $t\docker.zip $t\docker
+          New-Item -ItemType Directory -Force "$t\dockercfg" | Out-Null
+      - name: Loop as a standard user
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Copy-Item podman.erofs C:\ci\podman.erofs
+          icacls C:\ci /grant 'Users:(OI)(CI)M' /Q
+          New-Item -ItemType Directory -Force C:\ci\std\engine\storage | Out-Null
+          & tools/windows/ci/run-as-standard-user.ps1 `
+            -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+            -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\stdin-loop.ps1",'-Root','C:\ci','-FsMode','${{ matrix.mode }}','-Arm','${{ matrix.arm }}','-Count','${{ inputs.count || '200' }}' `
+            -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std -TimeoutSeconds 6600
+      - name: Result
+        shell: pwsh
+        run: |
+          Get-Content C:\ci\std\results\loop.log -ErrorAction SilentlyContinue
+          $t = Get-Content -Raw C:\ci\std\results\steps.txt -ErrorAction SilentlyContinue
+          "$t" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          if ($t -notmatch 'hang=0 fail=0 of [1-9]') { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stdin-loop-${{ matrix.mode }}-${{ matrix.arm }}
+          path: |
+            C:\ci\std\results
+            C:\ci\std\engine\logs

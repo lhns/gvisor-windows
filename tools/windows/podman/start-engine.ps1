@@ -29,6 +29,7 @@ param(
   [switch]$StaticOnTmpfs,
   [switch]$Quiet,                                 # end-user run: no --debug logs, engine-env probe or hang dump
   [string]$Podman,                                # podman.exe, to wait for the engine
+  [switch]$GuestSocket,                           # serve /run/podman/podman.sock and forward that (ADR 0037, as podman-portable) instead of TCP 8888
   [int]$TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
@@ -117,12 +118,13 @@ function Start-Engine {
   # (the default, ADR 0021) removes it from the engine's writable root (the image keeps it, as the Linux harness image does).
   if ($Quiet) { $probe = '' }
   if ($StorageDriver -eq 'overlay' -or $env:ENGINE_NO_FUSE_OVERLAYFS) { $probe += 'rm -f /usr/bin/fuse-overlayfs /usr/sbin/fuse-overlayfs; ' }
+  $listen, $target = if ($GuestSocket) { 'unix:///run/podman/podman.sock', '/run/podman/podman.sock' } else { 'tcp://0.0.0.0:8888', '8888' }
   $spec = [ordered]@{
     ociVersion = '1.0.2'
     process    = [ordered]@{
       terminal     = $false
       user         = @{ uid = 0; gid = 0 }
-      args         = @('sh', '-c', ($probe + 'mkdir -p /run/podman /run/containers/storage; exec podman --log-level=info system service --time=0 tcp://0.0.0.0:8888'))
+      args         = @('sh', '-c', ($probe + "mkdir -p /run/podman /run/containers/storage; exec podman --log-level=info system service --time=0 $listen"))
       env          = @('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root', 'TERM=xterm', 'container=podman', 'CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf',
         # The image bakes storage.conf; the driver under test comes from here (c/storage: STORAGE_DRIVER overrides the file, as in the Linux harness).
         "STORAGE_DRIVER=$StorageDriver")
@@ -154,7 +156,7 @@ function Start-Engine {
   $sock = Join-Path $sockDir 'podman.sock'
   $sock | Set-Content (Join-Path $Work 'sock.path')
   $debugFlags = if ($Quiet) { @() } else { @('--debug', "--debug-log=$logs\") }
-  $runscArgs = $debugFlags + @('--network=windows-nat', '--overlay2=root:memory', '--in-sandbox-cgroup=v2', "--pipe-forward=8888:$pipe", "--unix-forward=8888:$sock") + @($env:RUNSC_EXTRA_FLAGS -split ' ' | Where-Object { $_ }) + @('run', '-bundle', $bundle, "podman-$Name")
+  $runscArgs = $debugFlags + @('--network=windows-nat', '--overlay2=root:memory', '--in-sandbox-cgroup=v2', "--pipe-forward=${target}:$pipe", "--unix-forward=${target}:$sock") + @($env:RUNSC_EXTRA_FLAGS -split ' ' | Where-Object { $_ }) + @('run', '-bundle', $bundle, "podman-$Name")
   $stamp = Get-Date -Format "HHmmss"
   # A sandbox still alive after 6 minutes (an acceptance takes about 5) writes the stacks of its goroutines and the
   # winstub state (hang hunt, runsc/winrunsc); the file is uploaded with the logs.

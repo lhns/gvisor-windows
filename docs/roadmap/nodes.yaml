@@ -3633,21 +3633,22 @@
   title: docker run hung after start
   track: platform
   kind: defect
-  state: parked
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3e-engine-hang.md
+  - docs/results/3u-unix-forward-eof.md
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-01'
-  end: ''
+  end: '2026-12-03'
   folded: []
   overview: false
   plain: 'Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.'
-  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable''s own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. Parked 2026-12-02: its only step (engine logs and a hang dump on failure) landed in podman-portable; it resumes when the hang recurs.'
+  notes: 'podman-portable run 46514590915 attempt 1 (pin 45b330f1a), clean-machine-test.ps1 line 155, after docker compose version at 21:57:09. Not the control-pipe hang (no memdump on that path). Correction to results 3e, which names the stuck call docker.exe over the named pipe: podman-portable''s own cleanup found that its docker shim runs podman over the unix socket, so the stuck client was podman over the socket. Next: the clean-machine job uploads the engine log folder on failure and starts the engine with RUNSC_HANG_DUMP; done when the cause is known, or when the job has run long enough without a hang. Parked 2026-12-02: its only step (engine logs and a hang dump on failure) landed in podman-portable; it resumes when the hang recurs. 2026-12-03: closed as most likely the same defect as runsc-unix-forward-eof (results 3u): its client was podman over the unix socket, whose forward lost the client''s EOF. Not proven, since no engine log was kept; reopen if the hang recurs on a build with the fix.'
 - id: fs-layer-missing-files
   title: Image layer saved with missing files
   track: fs
@@ -4688,3 +4689,24 @@
   overview: false
   plain: A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost.
   notes: 'From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut.'
+- id: runsc-unix-forward-eof
+  title: Socket forward lost the end of input
+  track: runsc
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/results/3u-unix-forward-eof.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47165350492
+  - https://github.com/lhns/gvisor-windows/actions/runs/47190983338
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: '2026-12-03'
+  folded: []
+  overview: false
+  plain: 'docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer''s shutdown, so runsc''s unix socket forward never passed the client''s end of input to the engine. The forward now polls the socket before each receive.'
+  notes: 'Cause: a receive already waiting on the accepted host AF_UNIX connection is sometimes not woken by the client''s shutdown(SD_SEND), with Go''s overlapped reads and with blocking recv alike; a new receive sees the EOF. Fix: winnat.ListenUnix (blocking calls, WSAPoll every 200 ms before a receive, non-inheritable sockets). Red: podman-stdin-loop 47165350492 (podman over the socket hung 3 of 29 and 3 of 19; the pipe 0 of 600), watchdog 47168312369, blocking-only unit test 47174236649. Green: windows-net 47190983338; loop and gates in results 3u.'
