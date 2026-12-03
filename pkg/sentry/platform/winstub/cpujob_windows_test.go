@@ -207,16 +207,23 @@ func TestCPUJobInSandbox(t *testing.T) {
 		ft := func(f windows.Filetime) int64 { return int64(f.HighDateTime)<<32 | int64(f.LowDateTime) }
 		return time.Duration((ft(k) + ft(u)) * 100)
 	}
-	// cores runs the loop for 4 s and returns the stub's CPU time per second.
-	cores := func() float64 {
+	run := func(d time.Duration) {
 		t.Helper()
-		c0, w0 := cpu(), time.Now()
-		for time.Since(w0) < 4*time.Second {
+		for w0 := time.Now(); time.Since(w0) < d; {
 			ac.StateData().Regs.Rip = textBase
 			if nr := h.syscall(c, mm, ac); nr != 39 {
 				t.Fatalf("guest returned with syscall %d, want 39", nr)
 			}
 		}
+	}
+	// cores runs the loop for 1 s unmeasured (Windows applies a new cap from its
+	// next rate interval), then for 6 s, and returns the stub's CPU time per
+	// second of the 6 s.
+	cores := func() float64 {
+		t.Helper()
+		run(time.Second)
+		c0, w0 := cpu(), time.Now()
+		run(6 * time.Second)
 		return (cpu() - c0).Seconds() / time.Since(w0).Seconds()
 	}
 
