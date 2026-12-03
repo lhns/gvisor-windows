@@ -273,6 +273,41 @@ func TestWriteCacheWatch(t *testing.T) {
 	}
 }
 
+// A Windows write made while a guest write's time is pending stays a
+// Windows change when the pending time is applied (here at once, as the
+// evictor may do any time): it is reported, and its newer write time is kept
+// rather than moved back to the guest's.
+func TestWriteCachePendingTimeAfterWindowsWrite(t *testing.T) {
+	fs, dir := newFS(t, Options{})
+	var c changes
+	if err := fs.Watch(c.add); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	a := mustCreate(t, fs, fs.Root(), "g", Spec{Mode: 0o644})
+	for _, s := range []string{"one", "two", "333"} { // the third leaves its time pending
+		if _, err := fs.WriteAt(a.ID, []byte(s), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fs.pendingWrite(a.ID) == 0 {
+		t.Fatal("no pending write time")
+	}
+	time.Sleep(50 * time.Millisecond)
+	p := filepath.Join(dir, "g")
+	if err := os.WriteFile(p, []byte("windows wrote this"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	winTime := winMtime(t, p)
+	fs.evictWrites(true)
+	if mt := winMtime(t, p); mt.Before(winTime) {
+		t.Errorf("Windows mtime moved back from %v to %v by the guest's pending time", winTime, mt)
+	}
+	if _, ok := c.waitFor("g", Modified); !ok {
+		t.Errorf("a Windows write was not reported when the guest's pending time was applied right after it")
+	}
+}
+
 // A read through a parked handle sees a Windows write made meanwhile.
 func TestReadCacheSeesWindowsWrite(t *testing.T) {
 	fs, dir := newFS(t, Options{})

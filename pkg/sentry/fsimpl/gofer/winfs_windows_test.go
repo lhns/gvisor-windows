@@ -393,25 +393,27 @@ func TestVFSWindowsChangesReachGuest(t *testing.T) {
 	if got, _ := e.read("/watched"); got != "0123456789" {
 		t.Errorf("content = %q", got)
 	}
+	created := time.Now()
 	os.WriteFile(filepath.Join(e.dir, "created"), []byte("x"), 0o666)
+	// The modify shows as two events (one per watch), so wait for the
+	// create itself: counting events stopped before it arrived.
 	var events []string
-	for time.Since(start) < 2500*time.Millisecond {
-		events = append(events, inotifyNames(e, ifd)...)
-		if len(events) >= 2 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Logf("inotify events: %v", events)
 	sawModify, sawCreate := false, false
-	for _, ev := range events {
-		if strings.HasSuffix(ev, ":watched") && strings.HasPrefix(ev, "0x2:") {
-			sawModify = true
+	for time.Since(created) < 2*time.Second && !(sawModify && sawCreate) {
+		for _, ev := range inotifyNames(e, ifd) {
+			events = append(events, fmt.Sprintf("%s@%v", ev, time.Since(created).Round(time.Millisecond)))
+			if strings.HasSuffix(ev, ":watched") && strings.HasPrefix(ev, "0x2:") {
+				sawModify = true
+			}
+			if strings.HasSuffix(ev, ":created") && strings.HasPrefix(ev, "0x100:") {
+				sawCreate = true
+			}
 		}
-		if strings.HasSuffix(ev, ":created") && strings.HasPrefix(ev, "0x100:") {
-			sawCreate = true
+		if !(sawModify && sawCreate) {
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
+	t.Logf("inotify events (time after the create): %v", events)
 	if !sawModify || !sawCreate {
 		t.Errorf("modify seen: %v, create seen: %v", sawModify, sawCreate)
 	}

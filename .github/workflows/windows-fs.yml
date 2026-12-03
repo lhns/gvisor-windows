@@ -5,7 +5,12 @@ on:
   workflow_call:
     inputs:
       prebuilt: {type: boolean, default: false}
+      repeat: {type: string, default: "20"}
+      shards: {type: string, default: '["1"]'}
   workflow_dispatch:
+    inputs:
+      repeat: {description: "repetitions of the watcher-driven cache tests per shard", default: "20"}
+      shards: {description: "JSON list of shard names; each runs the directfs job (the repeat check hunts rare flakes)", default: '["1"]'}
 
 concurrency:
   group: windows-fs-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
@@ -14,6 +19,10 @@ concurrency:
 jobs:
   directfs:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards || '["1"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/winbin
@@ -40,17 +49,23 @@ jobs:
         shell: bash
         run: |
           set +e
-          (cd pkg/sentry/fsimpl/gofer && C:/ci/bin/gofer.test.exe -test.count=20 -test.v -test.timeout=600s -test.run 'TestVFSNegativeCacheAndQuickChange|TestVFSWindowsChangesReachGuest') > repeat-gofer.log 2>&1
+          n=${{ inputs.repeat || 20 }}
+          (cd pkg/sentry/fsimpl/gofer && C:/ci/bin/gofer.test.exe -test.count=$n -test.v -test.timeout=$((60 + n * 3))s -test.run 'TestVFSNegativeCacheAndQuickChange|TestVFSWindowsChangesReachGuest') > repeat-gofer.log 2>&1
           rc1=$?
           (cd pkg/sentry/fsimpl/gofer/winhost && C:/ci/bin/winhost.test.exe -test.count=10 -test.v -test.timeout=600s -test.run 'TestWatch') > repeat-winhost.log 2>&1
           rc2=$?
           # Which tests failed, and how often each passed.
           for f in repeat-gofer.log repeat-winhost.log; do
             echo "== $f: exit $([ $f = repeat-gofer.log ] && echo $rc1 || echo $rc2)"
-            grep -E "^\s*--- FAIL|_test.go:[0-9]+:|^(FAIL|ok|panic)" $f | head -60
-            grep -E "^--- PASS" $f | awk '{print $3}' | sort | uniq -c
+            grep -E "^(FAIL|ok|panic)" $f | head -20
+            # Each failed iteration in full (all its output since its RUN line).
+            awk '/^=== RUN/{b=""} {b=b $0 ORS} /^--- FAIL/{printf "%s", b; b=""}' $f | head -400
+            grep -E "^--- (PASS|FAIL)" $f | awk '{print $2, $3}' | sort | uniq -c
           done
           [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "windows-fs-logs-${{ matrix.shard }}", path: "*.log", retention-days: 14}
   directfs-user:
     runs-on: windows-latest
     steps:

@@ -158,6 +158,7 @@ gantt
     Parked handles per mount :fs_park_handles_per_mount, 2026-12-02, 2026-12-02
     Watcher test fails now and then :fs_watch_test_flaky, 2026-12-03, 2026-12-03
     Engine API fails on a full disk :fs_full_disk_api_error, 2026-12-03, 2026-12-03
+    Keep room for the engine on a full disk :fs_engine_space_reserve, 2026-12-03, 2026-12-03
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -232,5 +233,5 @@ gantt
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-03
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `fs-engine-space-reserve-build`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
