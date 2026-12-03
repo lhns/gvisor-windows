@@ -1,6 +1,6 @@
 # 0045. park-handles=off on Linux gofer mounts
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-03)
 - Date: 2026-12-03
 - Extends: ADR 0036 (the option, Windows host-folder mounts only) to the gofer mounts of runsc on Linux
 

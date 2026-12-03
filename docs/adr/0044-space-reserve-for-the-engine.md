@@ -1,6 +1,6 @@
 # 0044. A space reserve that only the engine may use
 
-- Status: Proposed (owner decision `fs-engine-space-reserve`, 2026-12-03, was to build a reserve; this ADR proposes its form)
+- Status: Accepted (owner, 2026-12-03)
 - Date: 2026-12-03
 
 ## Context

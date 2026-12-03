@@ -4637,6 +4637,7 @@
   - docs/adr/0044-space-reserve-for-the-engine.md
   - docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md
   - docs/results/3t-space-reserve-and-full-share-recovery.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47175023280
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -4648,7 +4649,7 @@
   folded: []
   overview: false
   plain: Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks.
-  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024.'
+  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024. ADR 0044 and ADR 0045 accepted by the owner 2026-12-03; windows-fs 47175023280. Merged into windows with the merge train for v0.7.0.'
 - id: fs-unlink-directory-symlink
   title: Unlink of a directory symlink fails
   track: fs
