@@ -34,7 +34,7 @@ func TestUnenforcedWarnings(t *testing.T) {
 	if got := c.UnenforcedWarnings(); got != nil {
 		t.Fatalf("defaults warn: %q", got)
 	}
-	cpuOf(parent).weight.Store(500) // inherited settings are not the container's
+	cpuOf(parent).weight.Store(500)
 	if got := c.UnenforcedWarnings(); got != nil {
 		t.Fatalf("parent's weight warns: %q", got)
 	}
@@ -44,7 +44,6 @@ func TestUnenforcedWarnings(t *testing.T) {
 	io.weight = 300
 	io.max["8:0"] = "rbps=1000"
 	want := []string{
-		"gvisor-windows: --cpu-shares is not enforced\n",
 		"gvisor-windows: --memory-reservation is not enforced\n",
 		"gvisor-windows: --blkio-weight is not enforced\n",
 		"gvisor-windows: block I/O device limits are not enforced\n",

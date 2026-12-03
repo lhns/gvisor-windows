@@ -23,9 +23,10 @@ import (
 // asks UnenforcedWarnings at the first exec of a container and prints the
 // lines to the container's stderr.
 
-// cpuWeightEnforced says whether cpu.weight (--cpu-shares) has an effect. Flip
-// it when the platform's job weights are shown to work.
-func cpuWeightEnforced() bool { return false }
+// cpuWeightEnforced says whether cpu.weight (--cpu-shares) has an effect: it
+// does, as a Windows job weight (measured, ADR 0038). Flip
+// it to make cpu.weight warn again.
+func cpuWeightEnforced() bool { return true }
 
 // UnenforcedWarnings implements kernel.Cgroup2.UnenforcedWarnings. It looks at
 // the settings of the cgroup itself, not at the ones it inherits.
