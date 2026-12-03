@@ -87,6 +87,8 @@ const (
 	moptDfltGID                  = "dfltgid"
 	moptCache                    = "cache"
 	moptDcache                   = "dcache"
+	moptReserve                  = "reserve"
+	moptParkHandles              = "park-handles"
 	moptForcePageCache           = "force_page_cache"
 	moptLimitHostFDTranslation   = "limit_host_fd_translation"
 	moptOverlayfsStaleRead       = "overlayfs_stale_read"
@@ -115,7 +117,7 @@ const (
 )
 
 // SupportedMountOptions is the set of mount options that can be set externally.
-var SupportedMountOptions = []string{moptOverlayfsStaleRead, moptDisableFileHandleSharing, moptDcache}
+var SupportedMountOptions = []string{moptOverlayfsStaleRead, moptDisableFileHandleSharing, moptDcache, moptReserve, moptParkHandles}
 
 const (
 	defaultMaxCachedDentries  = 1000
@@ -214,6 +216,10 @@ type filesystem struct {
 	// client is the LISAFS client used for communicating with the server. client
 	// is immutable.
 	client *lisafs.Client `state:"nosave"`
+
+	// space is the space reserve (opts.reserve > 0), set up by spaceOnce.
+	space     spaceReserve `state:"nosave"`
+	spaceOnce sync.Once    `state:"nosave"`
 
 	// hostRelease releases a host-folder mount (gvisor-windows).
 	hostRelease func() `state:"nosave"`
@@ -341,6 +347,16 @@ type filesystemOptions struct {
 	// dcache is the maximum number of dentries that can be cached. This is
 	// effective only if globalDentryCache is not being used.
 	dcache uint64
+
+	// reserve is the number of bytes of free space kept for writers with
+	// CAP_SYS_RESOURCE (0: none). See docs/adr/0044 and reserve.go.
+	reserve uint64
+
+	// noFileCache drops a regular file's dentry, and with it its host FDs, as
+	// soon as no reference is left, instead of caching it (gvisor-windows:
+	// mount option park-handles=off on Linux, ADR 0045). A file deleted on
+	// the host then frees its space once no guest process has it open.
+	noFileCache bool
 
 	// If forcePageCache is true, host FDs may not be used for application
 	// memory mappings even if available; instead, the client must perform its
@@ -593,6 +609,30 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 		}
 		if dcache >= 0 {
 			fsopts.dcache = uint64(dcache)
+		}
+	}
+
+	// Parse the space reserve.
+	if reserveStr, ok := mopts[moptReserve]; ok {
+		delete(mopts, moptReserve)
+		reserve, err := strconv.ParseUint(reserveStr, 10, 64)
+		if err != nil {
+			ctx.Warningf("gofer.FilesystemType.GetFilesystem: invalid reserve: %s=%s", moptReserve, reserveStr)
+			return nil, nil, linuxerr.EINVAL
+		}
+		fsopts.reserve = reserve
+	}
+
+	// gvisor-windows: park-handles=off (ADR 0045).
+	if v, ok := mopts[moptParkHandles]; ok {
+		delete(mopts, moptParkHandles)
+		switch v {
+		case "off":
+			fsopts.noFileCache = true
+		case "on":
+		default:
+			ctx.Warningf("gofer.FilesystemType.GetFilesystem: invalid %s=%s", moptParkHandles, v)
+			return nil, nil, linuxerr.EINVAL
 		}
 	}
 
@@ -1642,6 +1682,24 @@ func (d *dentry) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs
 			if err := d.prepareSetStat(ctx, stat); err != nil {
 				return err
 			}
+			// gvisor-windows: the space reserve (ADR 0044) stops a truncate
+			// that grows the file.
+			var preSize uint64
+			if stat.Mask&linux.STATX_SIZE != 0 && d.inode.fs.opts.reserve > 0 {
+				if !d.inode.cachedMetadataAuthoritative() {
+					if err := d.refreshSizeLocked(ctx); err != nil {
+						return err
+					}
+				}
+				preSize = d.inode.size.RacyLoad()
+				if stat.Size > preSize {
+					if allowed, err := d.inode.fs.reserveAllow(ctx, stat.Size-preSize); err != nil {
+						return err
+					} else if allowed < stat.Size-preSize {
+						return linuxerr.ENOSPC
+					}
+				}
+			}
 			d.inode.handleMu.RLock()
 			if stat.Mask&linux.STATX_SIZE != 0 {
 				// d.inode.dataMu must be held around the update to both the remote
@@ -1661,6 +1719,9 @@ func (d *dentry) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs
 			}
 			if stat.Mask&linux.STATX_SIZE != 0 {
 				if failureMask&linux.STATX_SIZE == 0 {
+					if stat.Size > preSize {
+						d.inode.fs.reserveAdmit(stat.Size - preSize)
+					}
 					// d.inode.size should be kept up to date, and privatized
 					// copy-on-write mappings of truncated pages need to be
 					// invalidated, even if InteropModeShared is in effect.
@@ -1718,7 +1779,7 @@ func (d *dentry) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs
 
 // doAllocate performs an allocate operation on d. Note that d.inode.metadataMu will
 // be held when allocate is called.
-func (d *dentry) doAllocate(ctx context.Context, offset, length uint64, allocate func() error) error {
+func (d *dentry) doAllocate(ctx context.Context, offset, length uint64, grows bool, allocate func() error) error {
 	d.inode.metadataMu.Lock()
 	defer d.inode.metadataMu.Unlock()
 
@@ -1728,9 +1789,30 @@ func (d *dentry) doAllocate(ctx context.Context, offset, length uint64, allocate
 		return nil
 	}
 
+	var preSize uint64
+	if grows && d.inode.fs.opts.reserve > 0 {
+		preSize = d.inode.size.RacyLoad()
+		if !d.inode.cachedMetadataAuthoritative() {
+			if err := d.refreshSizeLocked(ctx); err != nil {
+				return err
+			}
+			preSize = d.inode.size.RacyLoad()
+		}
+		if size > preSize {
+			if allowed, err := d.inode.fs.reserveAllow(ctx, size-preSize); err != nil {
+				return err
+			} else if allowed < size-preSize {
+				return linuxerr.ENOSPC
+			}
+		}
+	}
+
 	err := allocate()
 	if err != nil {
 		return err
+	}
+	if grows && size > preSize {
+		d.inode.fs.reserveAdmit(size - preSize)
 	}
 	d.inode.updateSizeLocked(size)
 	if d.inode.cachedMetadataAuthoritative() {
@@ -2059,7 +2141,8 @@ func (d *dentry) checkCachingLocked(ctx context.Context, renameMuWriteLocked, ke
 		}
 		return
 	}
-	if d.vfsd.IsEvictable() {
+	// gvisor-windows: park-handles=off drops unused regular files (ADR 0045).
+	if d.vfsd.IsEvictable() || (d.inode.fs.opts.noFileCache && d.inode.isRegularFile()) {
 		d.cachingMu.Unlock()
 		// Attempt to evict.
 		if renameMuWriteLocked {

@@ -32,6 +32,10 @@ type HostFolderOptions struct {
 	// sensitive (needs Windows 10 1803 or later).
 	CaseSensitive bool
 
+	// Reserve is the number of bytes of free space kept for writers with
+	// CAP_SYS_RESOURCE (mount option reserve=, ADR 0044). 0: none.
+	Reserve uint64
+
 	// NoParkHandles keeps no host handle open between calls (mount option
 	// park-handles=off, ADR 0036).
 	NoParkHandles bool

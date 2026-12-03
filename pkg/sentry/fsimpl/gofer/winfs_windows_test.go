@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fspath"
-	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/gofer/winhost"
+	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
@@ -717,5 +718,92 @@ func TestVFSFifoSharedAcrossMounts(t *testing.T) {
 		t.Errorf("a socket file of a host folder opened")
 	} else if !linuxerr.Equals(linuxerr.ENXIO, err) {
 		t.Errorf("opening a socket file: %v, want ENXIO", err)
+	}
+}
+
+// reserveWriter returns a context whose task has root's credentials, with
+// CAP_SYS_RESOURCE or without it.
+func (e *env) reserveWriter(withCap bool) context.Context {
+	c := auth.NewRootCredentials(auth.NewRootUserNamespace())
+	if !withCap {
+		c.EffectiveCaps.Clear(linux.CAP_SYS_RESOURCE)
+	}
+	return auth.ContextWithCredentials(e.ctx, c)
+}
+
+func freeDiskBytes(t *testing.T, dir string) uint64 {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var avail, total, free uint64
+	if err := windows.GetDiskFreeSpaceEx(p, &avail, &total, &free); err != nil {
+		t.Fatalf("GetDiskFreeSpaceEx: %v", err)
+	}
+	return avail
+}
+
+// reserveOps tries the operations the reserve stops, as the writer of ctx, on
+// a folder with "/f" holding 10 bytes. It returns the error of each.
+func (e *env) reserveOps(ctx context.Context, tag string) map[string]error {
+	e.t.Helper()
+	res := map[string]error{}
+	fd, err := e.v.OpenAt(ctx, e.creds, e.pop("/f"), &vfs.OpenOptions{Flags: linux.O_RDWR})
+	e.must("open /f ("+tag+")", err)
+	defer fd.DecRef(ctx)
+	_, res["overwrite"] = fd.PWrite(ctx, usermem.BytesIOSequence([]byte("abcde")), 0, vfs.WriteOptions{})
+	_, res["grow"] = fd.PWrite(ctx, usermem.BytesIOSequence([]byte("0123456789")), 10, vfs.WriteOptions{})
+	res["truncate"] = fd.SetStat(ctx, vfs.SetStatOptions{Stat: linux.Statx{Mask: linux.STATX_SIZE, Size: 1 << 20}})
+	res["fallocate"] = fd.Allocate(ctx, 0, 0, 1<<20)
+	cfd, err := e.v.OpenAt(ctx, e.creds, e.pop("/new-"+tag), &vfs.OpenOptions{Flags: linux.O_CREAT | linux.O_WRONLY, Mode: 0o644})
+	if err == nil {
+		cfd.DecRef(ctx)
+	}
+	res["create"] = err
+	res["mkdir"] = e.v.MkdirAt(ctx, e.creds, e.pop("/dir-"+tag), &vfs.MkdirOptions{Mode: 0o755})
+	res["symlink"] = e.v.SymlinkAt(ctx, e.creds, e.pop("/sym-"+tag), "f")
+	return res
+}
+
+func TestVFSSpaceReserveFullVolume(t *testing.T) {
+	dir := t.TempDir()
+	seed := newEnv(t, HostFolderOptions{Path: dir})
+	seed.write("/f", "0123456789", 0o644)
+	// A reserve above the free space makes the volume count as full.
+	e := newEnv(t, HostFolderOptions{Path: dir, Reserve: freeDiskBytes(t, dir) + 1<<30})
+
+	got := e.reserveOps(e.reserveWriter(false), "user")
+	if err := got["overwrite"]; err != nil {
+		t.Errorf("overwrite inside the size: %v, want ok", err)
+	}
+	for _, op := range []string{"grow", "truncate", "fallocate", "create", "mkdir", "symlink"} {
+		if !linuxerr.Equals(linuxerr.ENOSPC, got[op]) {
+			t.Errorf("%s without CAP_SYS_RESOURCE: %v, want ENOSPC", op, got[op])
+		}
+	}
+	if st, err := e.stat("/f"); err != nil || st.Size != 10 {
+		t.Errorf("size after refused growth = %d, %v; want 10", st.Size, err)
+	}
+
+	for op, err := range e.reserveOps(e.reserveWriter(true), "engine") {
+		if err != nil {
+			t.Errorf("%s with CAP_SYS_RESOURCE: %v, want ok", op, err)
+		}
+	}
+}
+
+func TestVFSSpaceReserveFarBelowFree(t *testing.T) {
+	dir := t.TempDir()
+	seed := newEnv(t, HostFolderOptions{Path: dir})
+	seed.write("/f", "0123456789", 0o644)
+	e := newEnv(t, HostFolderOptions{Path: dir, Reserve: 1 << 20})
+	if free := freeDiskBytes(t, dir); free < 2<<30 {
+		t.Skipf("volume has %d bytes free, need 2 GiB", free)
+	}
+	for op, err := range e.reserveOps(e.reserveWriter(false), "user") {
+		if err != nil {
+			t.Errorf("%s with a reserve far below the free space: %v, want ok", op, err)
+		}
 	}
 }

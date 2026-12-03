@@ -159,6 +159,7 @@ gantt
     Watcher test fails now and then :fs_watch_test_flaky, 2026-12-03, 2026-12-03
     Engine API fails on a full disk :fs_full_disk_api_error, 2026-12-03, 2026-12-03
     Keep room for the engine on a full disk :fs_engine_space_reserve, 2026-12-03, 2026-12-03
+    Reserve room for the engine on a full d… :fs_engine_space_reserve_build, 2026-12-03, 2026-12-03
     Unlink of a directory symlink fails :fs_unlink_directory_symlink, 2026-12-03, 2026-12-03
     Fewer flushes per database commit :fs_dir_fsync_cost, 2026-12-03, 2026-12-03
     section net - network
@@ -235,5 +236,5 @@ gantt
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-03
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `fs-engine-space-reserve-build`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

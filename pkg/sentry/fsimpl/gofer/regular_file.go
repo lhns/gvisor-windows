@@ -102,7 +102,7 @@ func (fd *regularFileFD) OnClose(ctx context.Context) error {
 // Allocate implements vfs.FileDescriptionImpl.Allocate.
 func (fd *regularFileFD) Allocate(ctx context.Context, mode, offset, length uint64) error {
 	d := fd.dentry()
-	return d.doAllocate(ctx, offset, length, func() error {
+	return d.doAllocate(ctx, offset, length, mode&linux.FALLOC_FL_PUNCH_HOLE == 0, func() error {
 		return d.inode.allocate(ctx, mode, offset, length)
 	})
 }
@@ -230,6 +230,29 @@ func (fd *regularFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 	}
 	src = src.TakeFirst64(limit)
 
+	// gvisor-windows: the space reserve (ADR 0044) cuts a write that would
+	// grow the file below the reserve.
+	// The cached size is good enough here: a stale one only matters next to
+	// the reserve, and a host stat per write would cost every shared mount.
+	var preSize uint64
+	if d.inode.fs.opts.reserve > 0 {
+		preSize = d.inode.size.RacyLoad()
+		if end := uint64(offset) + uint64(src.NumBytes()); end > preSize {
+			growth := end - preSize
+			allowed, err := d.inode.fs.reserveAllow(ctx, growth)
+			if err != nil {
+				return 0, offset, err
+			}
+			if allowed < growth {
+				keep := int64(preSize+allowed) - offset
+				if keep <= 0 {
+					return 0, offset, linuxerr.ENOSPC
+				}
+				src = src.TakeFirst64(keep)
+			}
+		}
+	}
+
 	if d.inode.fs.opts.interop != InteropModeShared {
 		// Compare Linux's mm/filemap.c:__generic_file_write_iter() =>
 		// file_update_time(). This is d.touchCMtime(), but without locking
@@ -253,6 +276,9 @@ func (fd *regularFileFD) pwrite(ctx context.Context, src usermem.IOSequence, off
 	}
 
 	n, err := src.CopyInTo(ctx, rw)
+	if d.inode.fs.opts.reserve > 0 && uint64(offset+n) > preSize {
+		d.inode.fs.reserveAdmit(uint64(offset+n) - preSize)
+	}
 	if err != nil {
 		return n, offset + n, err
 	}

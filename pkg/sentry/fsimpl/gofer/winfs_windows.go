@@ -116,6 +116,7 @@ func (fstype FilesystemType) getHostFolderFilesystem(ctx context.Context, vfsObj
 	fsopts.dfltuid = auth.KUID(hf.UID)
 	fsopts.dfltgid = auth.KGID(hf.GID)
 	fsopts.forcePageCache = true
+	fsopts.reserve = hf.Reserve
 	fsopts.disableFifoOpen = true
 	fsopts.emulateFifoOpen = true // a Windows folder cannot hold a FIFO; the pipe lives in the Sentry
 	fsopts.charDevicePolicy = charDevEmulatedOnly

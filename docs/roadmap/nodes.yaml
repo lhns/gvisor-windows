@@ -4630,22 +4630,25 @@
   title: Reserve room for the engine on a full disk
   track: fs
   kind: feature
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3q-full-disk-api.md
+  - docs/adr/0044-space-reserve-for-the-engine.md
+  - docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md
+  - docs/results/3t-space-reserve-and-full-share-recovery.md
   verdict_quote: ''
   headline: ''
   depends_on:
   - fs-engine-space-reserve
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: '2026-12-03'
+  end: '2026-12-03'
   folded: []
   overview: false
-  plain: Containers writing to the share get ENOSPC before the volume's last bytes are used, so Podman can still record exit codes and podman info keeps answering when a container fills the disk.
-  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI.'
+  plain: Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks.
+  notes: 'Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024.'
 - id: fs-unlink-directory-symlink
   title: Unlink of a directory symlink fails
   track: fs
