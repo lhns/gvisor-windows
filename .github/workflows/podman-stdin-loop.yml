@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       modes: {description: 'comma list: native, rewrite, rewrite-fxsave', default: 'native,rewrite,rewrite-fxsave'}
-      arms: {description: 'comma list: podman-unix, docker-pipe, docker-unix (a -tcp suffix forwards guest TCP 8888)', default: 'podman-unix,docker-pipe,docker-unix'}
+      arms: {description: 'comma list: podman-unix, docker-pipe (a -tcp suffix forwards guest TCP 8888; the docker CLI cannot dial unix sockets on Windows)', default: 'podman-unix,docker-pipe,podman-unix-tcp'}
       count: {description: 'runs per job', default: '200'}
 concurrency:
   group: podman-stdin-loop-${{ github.ref }}
@@ -27,7 +27,7 @@ jobs:
         run: |
           j() { echo "$1" | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/'; }
           echo "modes=$(j '${{ inputs.modes || 'native,rewrite,rewrite-fxsave' }}')" >> $GITHUB_OUTPUT
-          echo "arms=$(j '${{ inputs.arms || 'podman-unix,docker-pipe,docker-unix' }}')" >> $GITHUB_OUTPUT
+          echo "arms=$(j '${{ inputs.arms || 'podman-unix,docker-pipe,podman-unix-tcp' }}')" >> $GITHUB_OUTPUT
   image:
     runs-on: ubuntu-latest
     steps:

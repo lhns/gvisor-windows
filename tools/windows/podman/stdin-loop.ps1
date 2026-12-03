@@ -2,8 +2,8 @@
 # started by start-engine.ps1 (podman-portable's step 8 hang, 1 in about 13 acceptances). On the first hang it writes
 # the Sentry's goroutines, the guest's processes and sockets and the engine's container list; at the end, if anything
 # hung, podman's own goroutines (SIGQUIT to the engine, into its log). Arms: podman-unix (the launcher's docker shim:
-# podman.exe over the unix socket), docker-pipe (docker CLI over the named pipe), docker-unix (docker CLI over the
-# socket); a "-tcp" suffix forwards guest TCP 8888 instead of the guest socket /run/podman/podman.sock.
+# podman.exe over the unix socket) and docker-pipe (docker CLI over the named pipe; it cannot dial unix sockets on
+# Windows); a "-tcp" suffix forwards guest TCP 8888 instead of the guest socket /run/podman/podman.sock.
 param([Parameter(Mandatory)][string]$Root, [string]$FsMode = 'native', [string]$Arm = 'podman-unix', [int]$Count = 200, [int]$Timeout = 45, [int]$MaxHangs = 3)
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"
@@ -24,7 +24,6 @@ $in = "$out\stdin.txt"; [IO.File]::WriteAllText($in, "hi`n")
 $exe, $argv = switch -Wildcard ($Arm) {
   'podman-unix*' { $podman, @('--url', $purl) }
   'docker-pipe*' { $docker, @('-H', 'npipe:////./pipe/podman-ci') }
-  'docker-unix*' { $docker, @('-H', $purl) }
   default { throw "unknown arm $Arm" }
 }
 $argv += @('run', '-i', '--rm', $alpine, 'cat')
