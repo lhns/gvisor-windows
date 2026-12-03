@@ -104,6 +104,10 @@ type thread struct {
 	lastRepairAddr uint64
 	repairN        int
 	repairSince    time.Time
+	// evMark: the address space's debug event count when the thread last came back
+	// from the Sentry or had its %fs base repaired (GVISOR_PROFSTATS: was the base
+	// lost with or without another debug event in between).
+	evMark atomic.Uint64
 }
 
 func (t *thread) u64(off int) *uint64 { return (*uint64)(unsafe.Add(t.page, off)) }
@@ -534,6 +538,9 @@ func (as *addressSpace) debugLoop() {
 		case 5: // EXIT_PROCESS
 			exited = true
 		}
+		if as.p.preRepair && !exited {
+			as.preRepairOthers(ev.tid())
+		}
 		cr, _, ce := pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), uintptr(status))
 		if profkeys.On {
 			profkeys.Count("winstub event: "+as.evClass, qpc()-tEv)
@@ -609,6 +616,13 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		return dbgContinue
 	}
 	rip := *ctx.u64(ctxRipOff)
+	if rip == t.addr+stubasm.PgRepair && as.p.preRepair {
+		// preRepairOthers sent the thread to its repair routine while this event
+		// was pending: the event belongs to the instruction it came from.
+		rip = *t.u64(stubasm.PgRetRIP)
+		*ctx.u64(ctxRipOff) = rip
+		ctx.set(t.hThread)
+	}
 	if parked {
 		as.setClass("while parked")
 		// An interrupt captured the thread (saved its registers and redirected
@@ -632,7 +646,14 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		kind, addr := ev.u64(48), ev.u64(56)
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
 			if as.repairFS(t, ctx, rip, addr) {
-				as.setClass("av: %%fs base repaired (native)")
+				if profkeys.On {
+					if as.nEvents.Load()-1 == t.evMark.Load() {
+						as.setClass("av: %%fs base repaired (native), no other event since the thread's last return")
+					} else {
+						as.setClass("av: %%fs base repaired (native), after other events")
+					}
+				}
+				t.evMark.Store(as.nEvents.Load())
 				return dbgContinue
 			}
 		}
@@ -794,6 +815,54 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64) bool 
 	// The thread continues at the faulting instruction and faults again: another try.
 	as.nFSRepairFail.Add(1)
 	return true
+}
+
+// preRepairOthers (native mode, WINSTUB_FSPREREPAIR=1) sends every other thread
+// that runs guest code to its %fs repair routine while the process is stopped at a
+// debug event. Stopping and resuming a thread can drop its %fs base; without this
+// its next %fs access faults, which is one more debug event, which stops the
+// others again. Threads are chosen as interrupt chooses them.
+func (as *addressSpace) preRepairOthers(skip uint32) {
+	as.tmu.Lock()
+	ts := as.preBuf[:0]
+	for tid, t := range as.byTid {
+		if tid != skip && t.idx != 0 && t.started {
+			ts = append(ts, t)
+		}
+	}
+	as.preBuf = ts
+	as.tmu.Unlock()
+	if as.preCtx == nil {
+		as.preCtx = newCtxBuf()
+	}
+	ctx := as.preCtx
+	for _, t := range ts {
+		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 {
+			continue
+		}
+		if !t.stopMu.TryLock() {
+			continue
+		}
+		t.mu.Lock()
+		parked := t.parked
+		t.mu.Unlock()
+		if !parked && ctx.get(t.hThread, ctxControlInt) {
+			rip := *ctx.u64(ctxRipOff)
+			inStub := rip >= stubasm.StubCode && rip < stubasm.StubCode+stubasm.StubCodeSize
+			if !inStub && rip < stubasm.CtlBase && rip >= stubasm.AreaLo {
+				*t.u64(stubasm.PgRetRIP) = rip
+				*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
+				if ctx.set(t.hThread) {
+					as.nFSPreRepair.Add(1)
+					if profkeys.On {
+						profkeys.Count("winstub %fs base reloaded ahead of a fault (native)", 0)
+					}
+				}
+			}
+		}
+		t.stopMu.Unlock()
+	}
+	ts = ts[:0]
 }
 
 // fsBaseLost tells whether the access violation at addr, in the instruction at rip,

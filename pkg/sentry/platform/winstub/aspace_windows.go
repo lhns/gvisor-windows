@@ -162,6 +162,9 @@ type addressSpace struct {
 	// debug-event counts: events handled, %fs instructions run by the debugger, stops moved out of a veneer
 	nEvents, nFSInline, nFSFix           atomic.Uint64
 	nFSRepair, nFSGenuine, nFSRepairFail atomic.Uint64 // %fs bases restored by the repair routine, faults it reported
+	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
+	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
+	preCtx                               *ctxBuf
 	evClass                              string        // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread

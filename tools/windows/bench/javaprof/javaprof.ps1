@@ -1,7 +1,7 @@
 # Windows half of the Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md), as the standard CI user: each step
 # of step.sh in its own `runsc.exe run` on the javaprof erofs root, with GVISOR_PROFSTATS=1, so every JVM run gets its
 # own counters (debug events by kind, MapFile, syscalls). A step is name:variant[:flags] with flags
-# joined by '+': warm (see step.sh), noprof (a control run without GVISOR_PROFSTATS). Writes
+# joined by '+': warm (see step.sh), noprof (a control run without GVISOR_PROFSTATS), K=V (set for this step's runsc.exe only). Writes
 # <Out>\<mode>\<step>.{out,err} and appends "JP <mode> <step> <ms>" lines to <Out>\jp-windows.txt.
 # $env:JAVAPROF_EXTRA: comma list of K=V set for runsc.exe (diagnostic WINSTUB_ variables).
 param([Parameter(Mandatory)][string]$Runsc, [Parameter(Mandatory)][string]$Image, [Parameter(Mandatory)][string]$Work,
@@ -32,6 +32,8 @@ foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
     $fl = "$flags" -split '\+'
     if ($fl -contains 'noprof') { Remove-Item Env:GVISOR_PROFSTATS -ErrorAction SilentlyContinue } else { $env:GVISOR_PROFSTATS = '1' }
     $warm = if ($fl -contains 'warm') { 'warm' } else { '' }
+    $stepEnv = @($fl | Where-Object { $_ -like '*=*' })
+    foreach ($kv in $stepEnv) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v }
     $n++
     $bundle = New-Item -ItemType Directory -Force (Join-Path $Work "b$n")
     $spec = [ordered]@{
@@ -57,6 +59,7 @@ foreach ($mode in ($Modes -split ',' | Where-Object { $_ })) {
     "JP $mode $s $v wall=$($wall.ToString('F1', [cultureinfo]::InvariantCulture))" | Tee-Object -Append (Join-Path $Out 'jp-windows.txt')
     Select-String -Path (Join-Path $od "$tag.out") -Pattern '^(OUT|NOTE)' | ForEach-Object { "  $($_.Line)" }
     Remove-Item -Recurse -Force $bundle -ErrorAction SilentlyContinue
+    foreach ($kv in $stepEnv) { Remove-Item "Env:$(($kv -split '=', 2)[0])" -ErrorAction SilentlyContinue }
   }
 }
 exit 0
