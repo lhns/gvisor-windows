@@ -241,6 +241,7 @@ func testSymlinks(t *testing.T, emulate bool) {
 }
 
 func TestSymlinksNative(t *testing.T)   { testSymlinks(t, false) }
+func TestSymlinksEmulated(t *testing.T) { testSymlinks(t, true) }
 
 // A link to a directory is an NTFS directory symlink (it carries the directory
 // attribute). unlink(2) must remove it and leave the directory alone; Debian's
@@ -273,7 +274,6 @@ func TestUnlinkDirectorySymlink(t *testing.T) {
 	mustCreate(t, fs, root, "ld2", Spec{Mode: SIFLNK | 0o777, Target: "d"})
 	wantErr(t, "rmdir of a directory symlink", fs.Unlink(root, "ld2", true), unix.ENOTDIR)
 }
-func TestSymlinksEmulated(t *testing.T) { testSymlinks(t, true) }
 
 func TestChmodChownRoundTrip(t *testing.T) {
 	fs, dir := newFS(t, Options{UID: 1000, GID: 1000})
