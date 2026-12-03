@@ -43,6 +43,10 @@ type memory struct {
 	// highBytes is the memory limit representing the memory.high limit.
 	// +checkatomic
 	highBytes atomicbitops.Int64
+	// lowBytes is the memory.low setting (--memory-reservation). It is stored
+	// only, and warned about at the start of the container (warn.go). Not saved.
+	// +checkatomic
+	lowBytes atomicbitops.Int64 `state:"nosave"`
 	// oomGroup is the memory.oom.group setting.
 	// +checkatomic
 	oomGroup atomicbitops.Bool
@@ -117,13 +121,14 @@ func (m *memory) interfaceFiles() []interfaceFile {
 		{name: "memory.stat", source: &memoryStat{m: m}, perm: 0444},
 		{name: "memory.max", source: &memoryMax{m: m}, perm: 0644},
 		{name: "memory.high", source: &memoryHigh{m: m}, perm: 0644},
+		{name: "memory.low", source: &memoryLow{m: m}, perm: 0644},
 		{name: "memory.oom.group", source: &memoryOOMGroup{m: m}, perm: 0644, nsDelegatable: true},
 	}
 }
 
 // interfaceFileNames implements controller.interfaceFileNames.
 func (m *memory) interfaceFileNames() []string {
-	return []string{"memory.events", "memory.current", "memory.stat", "memory.max", "memory.high", "memory.oom.group"}
+	return []string{"memory.events", "memory.current", "memory.stat", "memory.max", "memory.high", "memory.low", "memory.oom.group"}
 }
 
 // +stateify savable
@@ -235,6 +240,41 @@ func (mh *memoryHigh) Write(ctx context.Context, _ *vfs.FileDescription, src use
 		return 0, linuxerr.EINVAL
 	}
 	mh.m.highBytes.Store(val)
+	return int64(len(buf)), nil
+}
+
+// memoryLow is memory.low: stored only, nothing is enforced.
+//
+// +stateify savable
+type memoryLow struct {
+	m *memory
+}
+
+// Generate implements vfs.DynamicBytesSource.Generate.
+func (ml *memoryLow) Generate(ctx context.Context, buf *bytes.Buffer) error {
+	val := ml.m.lowBytes.Load()
+	if val == math.MaxInt64 {
+		buf.WriteString("max\n")
+	} else {
+		fmt.Fprintf(buf, "%d\n", val)
+	}
+	return nil
+}
+
+// Write implements vfs.WritableDynamicBytesSource.Write.
+func (ml *memoryLow) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
+	if src.NumBytes() > 1024 {
+		return 0, linuxerr.EINVAL
+	}
+	buf := make([]byte, src.NumBytes())
+	if _, err := src.CopyIn(ctx, buf); err != nil {
+		return 0, err
+	}
+	val, err := parseMemoryLimit(strings.TrimSpace(string(buf)))
+	if err != nil {
+		return 0, linuxerr.EINVAL
+	}
+	ml.m.lowBytes.Store(val)
 	return int64(len(buf)), nil
 }
 

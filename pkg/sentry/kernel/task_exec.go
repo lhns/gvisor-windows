@@ -400,6 +400,7 @@ func (r *runExecveAfterSiblingExitStop) execute(t *Task) taskRunState {
 	t.p.FullStateChanged()
 
 	t.ptraceExec(oldTID)
+	t.warnUnenforced()
 	return (*runSyscallExit)(nil)
 }
 
