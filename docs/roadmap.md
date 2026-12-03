@@ -199,7 +199,6 @@ flowchart TB
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
 | Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Data in mprotected anonymous code patched | ⚠ open | Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did. |
-| docker run hung after start | ⏸ parked | Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept. |
 | Engine start patch state on disk | ⏸ parked | The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
 | Stubs without network access | ○ next | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. |
@@ -282,7 +281,7 @@ Generated on 2026-12-03.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 41 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 43 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -322,10 +321,12 @@ Generated on 2026-12-03.
 - `fs-watch-test-flaky`: Watcher test fails now and then (✔ fixed). TestVFSWindowsChangesReachGuest failed about once in 300 runs because the test stopped reading events after two, and one Windows write already gives two; it now waits for the create event itself (0 failures in 2000 repeats). Checking the other suspects found a real bug, fixed too: a guest write time applied late could hide a Windows write and set its time back.
 - `ops-stage1-dev-vm-new-pin`: Apps checked on the dev VM again (✔ done · unrated). Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin.
 - `ops-stage2-final-run`: Final speed run in CI (✔ done · successful). The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor.
+- `platform-docker-run-hang-clean-machine`: docker run hung after start (✔ fixed). Once in podman-portable CI, a docker run through the launcher, seconds after the launcher had started the engine, did not return for 35 minutes; the rerun passed and no engine log was kept.
 - `platform-java-native-slower`: Java slower in native than rewrite (✔ fixed). javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known.
 - `platform-large-exec-enomem`: Programs based at 0x200000 fail with out of memory (✔ fixed). Claude Code, opencode and the Python uv downloads load at 0x200000, where Windows keeps each stub's PEB and TEB, so starting them fails with ENOMEM in every mode; their size is not the cause.
 - `platform-scan-patches-tables-in-text`: OpenSSL tables in text get patched (✔ fixed). HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
 - `platform-stub-lockdown-token`: Stubs run under a lockdown token (✔ done · successful). The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
+- `runsc-unix-forward-eof`: Socket forward lost the end of input (✔ fixed). docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer's shutdown, so runsc's unix socket forward never passed the client's end of input to the engine. The forward now polls the socket before each receive.
 - `sentry-container-resource-limits`: Container resource limits enforced (✔ done · unrated). The Sentry enforces --memory (out-of-memory kill), --pids-limit and --cpus inside the sandbox and reports real use to podman stats; CPU caps move to Windows job objects per container.
 - `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs (✔ done · unrated). Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
 - `sentry-file-cache-bound`: Bounded file cache returned when idle (✔ done · unrated). The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
@@ -552,8 +553,8 @@ Generated on 2026-12-03.
 <!-- BEGIN GENERATED: tracks -->
 Each track has its own page with its tree, node table and per-node details.
 
-- [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
-- [platform - platform](roadmap/tracks/platform.md): 79 nodes (64 done, 2 in progress, 4 next, 7 parked, 2 abandoned)
+- [runsc - runsc](roadmap/tracks/runsc.md): 9 nodes (9 done)
+- [platform - platform](roadmap/tracks/platform.md): 79 nodes (65 done, 2 in progress, 4 next, 6 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (34 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
