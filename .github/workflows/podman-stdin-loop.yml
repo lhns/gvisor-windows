@@ -1,10 +1,8 @@
 # podman-portable's step 8 hang (`docker run -i --rm alpine cat` with stdin from a file did not exit, about 1 in
 # 13 acceptances): tools/windows/podman/stdin-loop.ps1 runs that command 200 times per platform mode and client
-# path and dumps the state of the first hang. Runs on pushes to stdin-hang; elsewhere dispatch it.
+# path and dumps the state of the first hang (results 3u). Dispatch it on a branch.
 name: podman-stdin-loop
 on:
-  push:
-    branches: [stdin-hang]
   workflow_dispatch:
     inputs:
       modes: {description: 'comma list: native, rewrite, rewrite-fxsave', default: 'native,rewrite,rewrite-fxsave'}
