@@ -1,6 +1,6 @@
 # 0043. Stub creation reserves only the low guest range
 
-- Status: Proposed (built and gated on the merge train, 2026-12-03; amends the reservations of ADR 0035, the coordinator and owner decide)
+- Status: Accepted (owner, 2026-12-03; amends the reservations of ADR 0035)
 - Date: 2026-12-03
 
 ## Context
