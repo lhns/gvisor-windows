@@ -9,8 +9,9 @@
  *                at 0 and at a negative static TLS offset) and must give what the same
  *                loads in the binary's own text give.
  *   jitdata rx   the same blob in anonymous memory written and then made read-execute
- *                with mprotect: that memory is still scanned as text (not covered by
- *                ADR 0030); prints whether the blob changed.
+ *                with mprotect: that memory is still scanned as text (ADR 0047: jit.c's
+ *                jit1 runs a syscall from such memory); prints whether the blob changed.
+ *                A known failure.
  */
 #include <stdio.h>
 #include <string.h>

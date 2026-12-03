@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // OpenCounts counts the NT opens (NtCreateFile) of the host layer by kind.
@@ -55,8 +56,13 @@ func noteWatchOpen() {
 	}
 }
 
+// openKeys are the GVISOR_PROFSTATS keys of the kinds of OpenCounts, so that a
+// workload's opens can be counted outside the tests (the watch's opens are under
+// "relative to a directory" there).
+var openKeys = [...]string{"winhost NtCreateFile: by file ID", "winhost NtCreateFile: relative to a directory", "winhost NtCreateFile: metadata stream", "winhost NtCreateFile: absolute path"}
+
 func noteOpen(root windows.Handle, us *windows.NTUnicodeString, options uint32, err error) {
-	if !countOpens.Load() {
+	if !countOpens.Load() && !profkeys.On {
 		return
 	}
 	k := 3
@@ -67,6 +73,15 @@ func noteOpen(root windows.Handle, us *windows.NTUnicodeString, options uint32, 
 		k = 2
 	case root != 0:
 		k = 1
+	}
+	if profkeys.On {
+		profkeys.Count(openKeys[k], 0)
+		if err != nil {
+			profkeys.Count("winhost NtCreateFile: failed", 0)
+		}
+	}
+	if !countOpens.Load() {
+		return
 	}
 	openCounts[k].Add(1)
 	if err != nil {
