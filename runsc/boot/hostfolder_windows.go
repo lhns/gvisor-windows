@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/gofer"
 )
 
@@ -64,7 +65,7 @@ func isHostFolderOption(o string) bool {
 	case "emulate-symlinks", "case-sensitive", "cache=exclusive", "cache=watched", "cache=shared", "park-handles=on", "park-handles=off":
 		return true
 	}
-	for _, p := range []string{"owner=", "file-mode=", "dir-mode="} {
+	for _, p := range []string{"owner=", "file-mode=", "dir-mode=", "reserve="} {
 		if strings.HasPrefix(o, p) {
 			return true
 		}
@@ -77,6 +78,8 @@ func isHostFolderOption(o string) bool {
 // case-sensitive, cache=watched (trust the change watch, faster, with holes)
 // and cache=exclusive. The default revalidates on every use. park-handles=off
 // keeps no host handle open between calls (ADR 0036; the default is on).
+// reserve=BYTES keeps that much free space for writers with CAP_SYS_RESOURCE
+// (ADR 0044; default 0: none).
 func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -100,6 +103,12 @@ func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 				} else {
 					hf.DirMode = uint32(m)
 				}
+			}
+		case strings.HasPrefix(o, "reserve="):
+			if n, err := strconv.ParseUint(strings.TrimPrefix(o, "reserve="), 10, 64); err == nil {
+				hf.Reserve = n
+			} else {
+				log.Warningf("ignoring invalid mount option %q", o)
 			}
 		case o == "emulate-symlinks":
 			hf.EmulateSymlinks = true

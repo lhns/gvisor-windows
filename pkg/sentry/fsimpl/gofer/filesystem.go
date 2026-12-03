@@ -536,6 +536,10 @@ func (fs *filesystem) doCreateAt(ctx context.Context, rp *vfs.ResolvingPath, dir
 	// No cached dentry exists; however, in InteropModeShared there might still be
 	// an existing file at name. Just attempt the file creation RPC anyways. If a
 	// file does exist, the RPC will fail with EEXIST like we would have.
+	// gvisor-windows: the space reserve (ADR 0044) stops creates.
+	if _, err := fs.reserveAllow(ctx, 0); err != nil {
+		return err
+	}
 	child, err := createInRemoteDir(parent, name, &ds)
 	if err != nil {
 		return err
@@ -1386,6 +1390,11 @@ func (d *dentry) createAndOpenChildLocked(ctx context.Context, rp *vfs.Resolving
 	kgid := creds.FilesystemKGID
 	if d.inode.mode.Load()&linux.S_ISGID != 0 {
 		kgid = auth.KGID(d.inode.gid.Load())
+	}
+
+	// gvisor-windows: the space reserve (ADR 0044) stops creates.
+	if _, err := d.inode.fs.reserveAllow(ctx, 0); err != nil {
+		return nil, err
 	}
 
 	child, h, err := d.openCreate(ctx, name, opts.Flags&linux.O_ACCMODE, opts.Mode, creds.FilesystemKUID, kgid, true /* createDentry */)
