@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
@@ -157,9 +158,12 @@ const (
 
 // sitesAt reports whether scanning code finds a site (syscall or %fs instruction)
 // at each of offs: the decoder is in step with the embedded instructions.
-func sitesAt(code []byte, offs ...int) bool {
+func sitesAt(code []byte, offs ...int) bool { return sitesAtStops(code, nil, offs...) }
+
+// sitesAtStops is sitesAt for a scan with forced decoder boundaries.
+func sitesAtStops(code []byte, stops []int, offs ...int) bool {
 	have := map[int]bool{}
-	for _, s := range scanText(code, 0, true).sites {
+	for _, s := range scanText(code, 0, true, stops).sites {
 		have[s.off] = true
 	}
 	for _, o := range offs {
@@ -287,9 +291,8 @@ func TestFSUnsureCache(t *testing.T) {
 
 // TestFSUnsureSeams: a table across three pages mapped one page at a time, the
 // highest first (reseam and fixHead repatch the seams, with the unsure range of
-// each piece) stays as it is. The embedded sites are away from the seams: a site
-// within 128 bytes of the end of its piece has no look at what is beyond it and
-// counts as code.
+// each piece) stays as it is. The embedded sites are away from the seams (more than
+// 128 bytes): the sites near a seam are TestFSUnsurePieceEdge's.
 func TestFSUnsureSeams(t *testing.T) {
 	const size = 0x2e00 // the table: [0x100,0x2f00)
 	tab := makeTable(t, size, []tableEmbed{
@@ -377,4 +380,205 @@ func TestFSUnsureFault(t *testing.T) {
 	run("whole piece")
 	mm.as.Unmap(textBase, pageSz)
 	run("after the unmap of the first page")
+}
+
+// The page of TestFSUnsureResync: two ranges no FDE covers, [rsLo1,rsHi1) and
+// [rsLo2,rsHi2), each a table ending in `48 b8` (movabs $imm64,%rax: the decoder
+// takes the 8 bytes after it) followed by the code of a function: at rsHi1
+// `mov $39,%eax; syscall; jmp rsHi2`, at rsHi2 an %fs load into rdi, syscall 500 and
+// a fault at 0x800000. The movabs swallows the syscall and the %fs load.
+const (
+	rsLo1, rsHi1 = 0x100, 0x200
+	rsLo2, rsHi2 = 0x300, 0x400
+)
+
+var resyncStops = []int{rsHi1, rsHi2}
+
+func resyncPageOf(tab1, tab2 []byte) []byte {
+	fsLoad := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax
+	page := bytes.Repeat([]byte{0xcc}, pageSz)
+	copy(page[rsLo1:], tab1)
+	copy(page[rsLo2:], tab2)
+	o := rsHi1
+	o += copy(page[o:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05}) // syscall 39
+	page[o] = 0xe9
+	binary.LittleEndian.PutUint32(page[o+1:], uint32(rsHi2-(o+5)))
+	o = rsHi2
+	o += copy(page[o:], fsLoad)
+	o += copy(page[o:], []byte{0x48, 0x89, 0xc7})                          // mov rdi,rax
+	o += copy(page[o:], []byte{0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05})           // syscall 500
+	copy(page[o:], []byte{0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x80, 0x00}) // mov rax,[0x800000]
+	return page
+}
+
+// TestFSUnsureResync: the end of a table can decode as an instruction that runs into
+// the function after the range and swallows its first instructions, a real syscall
+// and %fs load among them. The decoder resumes at the end of each range (scanText's
+// stops), so both are found, patched before anything runs (an unpatched syscall
+// would enter the NT kernel), and run; the tables stay as they are.
+func TestFSUnsureResync(t *testing.T) {
+	end := []byte{0x48, 0xb8}
+	cc := bytes.Repeat([]byte{0xcc}, 0x100)
+	// Tables that make the decoder miss the sites without the stops.
+	tab := func(site int, other func(tab []byte) []byte) []byte {
+		return append(makeTable(t, 0xfe, nil, func(tab []byte) bool {
+			p := other(append(slices.Clone(tab), end...))
+			return !sitesAt(p, site) && sitesAtStops(p, resyncStops, site)
+		}), end...)
+	}
+	tab1 := tab(rsHi1+5, func(tab []byte) []byte { return resyncPageOf(tab, cc) })
+	tab2 := tab(rsHi2, func(tab []byte) []byte { return resyncPageOf(cc, tab) })
+	page := resyncPageOf(tab1, tab2)
+	if sitesAt(page, rsHi1+5) || sitesAt(page, rsHi2) {
+		t.Fatal("the test page does not swallow the sites without the stops")
+	}
+	if !sitesAtStops(page, resyncStops, rsHi1+5, rsHi2) {
+		t.Fatal("the test page does not show the sites with the stops")
+	}
+	h := newHarness(t)
+	unsure := []hostarch.AddrRange{
+		{Start: textBase + rsLo1, End: textBase + rsHi1},
+		{Start: textBase + rsLo2, End: textBase + rsHi2},
+	}
+	for i := 0; i < 2; i++ { // (the second space takes the patches from the cache)
+		mm := h.newMM()
+		h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+		as := mm.as.(*addressSpace)
+		if err := as.MapFileText(textBase, h.mf, h.pages(page, 1), rx, false, nil, unsure); err != nil {
+			t.Fatalf("MapFileText: %v", err)
+		}
+		b, ok := as.readStub(textBase, pageSz)
+		if !ok {
+			t.Fatal("cannot read the text")
+		}
+		// Before anything runs: an unpatched syscall enters NT, the tripwire kills.
+		if bytes.Equal(b[rsHi1:rsHi1+7], page[rsHi1:rsHi1+7]) {
+			t.Fatalf("space %d: the syscall after the first table is not patched: % x", i, b[rsHi1:rsHi1+7])
+		}
+		if h.p.fsRewrite && bytes.Equal(b[rsHi2:rsHi2+9], page[rsHi2:rsHi2+9]) {
+			t.Fatalf("space %d: the %%fs load after the second table is not patched: % x", i, b[rsHi2:rsHi2+9])
+		}
+		if !bytes.Equal(b[rsLo1:rsHi1], tab1) || !bytes.Equal(b[rsLo2:rsHi2], tab2) {
+			t.Fatalf("space %d: a table changed", i)
+		}
+		c := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(textBase+rsHi1, 0)
+		ac.StateData().Regs.Fs_base = tlsBase
+		for _, want := range []uint64{39, 500} {
+			if nr := h.syscall(c, mm, ac); nr != want {
+				t.Fatalf("space %d: syscall %d, want %d", i, nr, want)
+			}
+		}
+		if got := ac.StateData().Regs.Rdi; got != 0x1111 {
+			t.Fatalf("space %d: %%fs:0x28 = %#x, want 0x1111", i, got)
+		}
+		if res := h.sw(c, mm, ac); res.err != platform.ErrContextSignal || res.si.Addr() != 0x800000 {
+			t.Fatalf("space %d: got %v (si %+v), want the fault at 0x800000", i, res.err, res.si)
+		}
+		c.Release()
+	}
+}
+
+// The table of TestFSUnsurePieceEdge, over two pages.
+const peLo, peHi = 0x100, 0x1f00
+
+var peEmbeds = []tableEmbed{
+	{0xfd0 - peLo, embSyscall, 0, 2},
+	{0xfe0 - peLo, embFSLoad, 0, len(embFSLoad)},
+	{0xffc - peLo, embFSLoad, 0, len(embFSLoad)}, // split by the seam
+	{0x1020 - peLo, embSyscall, 0, 2},
+	{0x1040 - peLo, embFSLoad, 0, len(embFSLoad)},
+}
+
+// peEdgeJudged reports whether patchCode judges the embedded sites of the table as
+// data in every way the two pieces can arrive (it applies dataAround to the buffers
+// patchText and reseam give it, taking the original tail below as its last 128
+// bytes).
+func peEdgeJudged(tab []byte) bool {
+	text := make([]byte, 2*pageSz)
+	copy(text[peLo:], tab)
+	const w = dataWindow
+	look := func(buf []byte, lo, hi, off, n int, cutLo, cutHi bool) bool {
+		return dataAround(buf, lo, hi, off, off+n, cutLo, cutHi, n > 2)
+	}
+	if p := splitFSAt(text[:pageSz], scanText(text[:pageSz], 0, true, nil).end15); p != 0xffc {
+		return false // the decoder is not in step with the split %fs load
+	}
+	for _, e := range peEmbeds[:2] { // below the seam
+		below, n := e.off+peLo, e.n
+		// The lower piece first; the higher one first (its head is above).
+		if !look(text[:pageSz], peLo, pageSz, below, n, false, true) ||
+			!look(append(slices.Clone(text[:pageSz]), text[pageSz:pageSz+w+16]...), peLo, pageSz+w+16, below, n, false, true) {
+			return false
+		}
+	}
+	for _, e := range peEmbeds[3:] { // above the seam
+		above, n := e.off+peLo, e.n
+		// The higher piece first; the lower one first (its tail is below); reseam.
+		if !look(text[pageSz:], 0, peHi-pageSz, above-pageSz, n, true, false) ||
+			!look(text[pageSz-w:], 0, w+peHi-pageSz, above-pageSz+w, n, true, false) ||
+			!look(text[pageSz-w:pageSz+576], 0, w+peHi-pageSz, above-pageSz+w, n, true, false) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestFSUnsurePieceEdge: a table across the seam of two pieces, with a syscall look-alike
+// and an %fs load within 128 bytes below the seam, the same above it and an %fs load
+// split by the seam, stays as it is, whichever piece is mapped first and also when the
+// patches come from the text cache. The side of a site that ends at the seam is
+// short: it needs one bad instruction for a syscall and none for an %fs
+// instruction (dataAround), where the piece above or below is mapped already, its
+// bytes make the side full. The table is chosen so that the rule holds at each of the
+// ways the pieces arrive (peEdgeJudged), which is the rule's limit: a table with no
+// bad instruction in the 40 bytes next to the seam would be patched.
+func TestFSUnsurePieceEdge(t *testing.T) {
+	tab := makeTable(t, peHi-peLo, peEmbeds, peEdgeJudged)
+	text := make([]byte, 2*pageSz)
+	copy(text[peLo:], tab)
+	h := newHarness(t)
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		for i := 0; i < 2; i++ { // (the second space takes the patches from the cache)
+			mm := h.newMM()
+			as := mm.as.(*addressSpace)
+			var mapped []int
+			for _, p := range order {
+				lo, hi := max(peLo, p*pageSz), min(peHi, (p+1)*pageSz)
+				unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
+				if err := as.MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure); err != nil {
+					t.Fatalf("MapFileText(page %d): %v", p, err)
+				}
+				mapped = append(mapped, p)
+				for _, q := range mapped {
+					lo, hi := max(peLo, q*pageSz), min(peHi, (q+1)*pageSz)
+					b, ok := as.readStub(textBase+uint64(lo), hi-lo)
+					if !ok {
+						t.Fatalf("order %v space %d: cannot read page %d", order, i, q)
+					}
+					for k := range b {
+						if b[k] != text[lo+k] {
+							t.Fatalf("order %v space %d after mapping page %d: the table changed in page %d at %#x (%#x, was %#x)", order, i, p, q, lo+k, b[k], text[lo+k])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestScanCacheStops: scans of the same bytes with other stops are other scans.
+func TestScanCacheStops(t *testing.T) {
+	var c scanCache
+	code := swallowCode()
+	plain, cut := c.scan(code, 0, true, nil), c.scan(code, 0, true, []int{18})
+	if plain == cut || len(plain.sites) != 0 || len(cut.sites) != 1 {
+		t.Fatalf("scans without and with the stop: %d and %d sites (same scan %v)", len(plain.sites), len(cut.sites), plain == cut)
+	}
+	if c.scan(code, 0, true, nil) != plain || c.scan(code, 0, true, []int{18}) != cut {
+		t.Error("a scan with the same bytes and stops is not served from the cache")
+	}
+	if other := c.scan(code, 0, true, []int{16}); other == cut || other == plain {
+		t.Error("a scan with other stops was served from another entry")
+	}
 }

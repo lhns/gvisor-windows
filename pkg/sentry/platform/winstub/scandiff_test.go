@@ -121,7 +121,7 @@ func TestScanDifferential(t *testing.T) {
 					runtime.GOMAXPROCS(c.procs)
 					scanMinChunk, scanHead = c.chunk, c.h
 					t0 := time.Now()
-					got := scanText(code, from, wantFS)
+					got := scanText(code, from, wantFS, nil)
 					if c.name == "default" {
 						tnew += time.Since(t0)
 					}
@@ -142,12 +142,12 @@ func TestScanDifferential(t *testing.T) {
 				for i := range list {
 					list[i].off += from
 				}
-				if want, got := splitFSAtOld(piece, list, from), splitFSAt(piece, scanText(piece, from, true).end15); want != got {
+				if want, got := splitFSAtOld(piece, list, from), splitFSAt(piece, scanText(piece, from, true, nil).end15); want != got {
 					t.Fatalf("%s cut at %d from %d: split at %d, want %d", name, cut, from, got, want)
 				}
 			}
 		}
-		t.Logf("%s: %d bytes, %d sites", name, len(code), len(scanText(code, 0, true).sites))
+		t.Logf("%s: %d bytes, %d sites", name, len(code), len(scanText(code, 0, true, nil).sites))
 	}
 	t.Logf("SCAN old %v, new %v (default configuration, all texts)", told, tnew)
 }

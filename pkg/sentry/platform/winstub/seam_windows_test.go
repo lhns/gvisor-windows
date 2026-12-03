@@ -242,7 +242,7 @@ func TestFSSeamBinary(t *testing.T) {
 	if len(code) == 0 || vaddr%pageSz != 0 {
 		t.Fatalf("no text segment (%d bytes at %#x)", len(code), vaddr)
 	}
-	truth := scanText(code, 0, true)
+	truth := scanText(code, 0, true, nil)
 	pages := (len(code) + pageSz - 1) / pageSz
 	nearSite := make([]bool, len(code))
 	for _, st := range truth.sites {

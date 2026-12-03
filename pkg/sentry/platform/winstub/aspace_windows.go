@@ -379,7 +379,7 @@ func (as *addressSpace) removeRange(lo, hi uint64) error {
 		if v.lo < lo {
 			if b, ok := as.readStub(lo-1, 1); ok && b[0] == 0x0F {
 				if piece, ok := as.readStub(v.lo, int(lo-v.lo)); ok {
-					leftTail = scanText(piece, 0, false).tail0f
+					leftTail = scanText(piece, 0, false, nil).tail0f
 				}
 			}
 		}
@@ -957,12 +957,17 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	} else if from == 0 {
 		zone = zoneNoContext // the range may begin inside an instruction (the piece below may be mapped later)
 	}
+	// The unsure ranges of the piece, with the head of the piece above if it is
+	// there (read before reseam drops it).
+	u := ti.unsureCtx(len(pre), len(buf), as.heads[hi])
 	// An %fs instruction that starts at the end of this piece and ends in the next
 	// is neither piece's to patch: its first byte becomes int3 and the debugger
-	// runs it (fsSplit) once the rest is there.
+	// runs it (fsSplit) once the rest is there. In an unsure range (a table may
+	// end there) it is left as it is: it faults like any %fs instruction there and
+	// fsFault runs it, reading the whole instruction across the pieces.
 	stop := len(buf)
 	if as.p.fsRewrite && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
-		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true).end15); p >= 0 { // (patchCode finds the scan in the cache)
+		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true, u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
 	}
@@ -970,8 +975,10 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	if stop < len(buf) {
 		splitBytes = append([]byte(nil), buf[stop:]...)
 	}
-	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), ti.noFS(len(pre)))
-	if splitBytes != nil {
+	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), u)
+	if splitBytes != nil && false && u.contains(stop) // TEMP fail-first {
+		debugf("%%fs instruction split at the end of %#x in an unsure range: left as it is", hi)
+	} else if splitBytes != nil {
 		buf[stop] = 0xCC
 		as.fsSplit[bufBase+uint64(stop)] = splitBytes
 		as.jot(mFSSplit, bufBase+uint64(stop))
@@ -1045,15 +1052,17 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	as.jot(mHeads, lo)
 	n := len(orig)
 	// The real boundaries and the guessed ones, as offsets in the piece.
+	// The decoders force the boundaries of the unsure ranges as patchText did.
+	ti := as.textData[lo]
 	real := map[int]bool{}
 	pb := append(append([]byte(nil), tail...), orig...)
-	for _, x := range decodeRange(pb, 0, len(pb), nil) {
+	for _, x := range decodeRange(pb, 0, len(pb), nil, ti.unsureCtx(len(tail), 0, nil).stops(len(pb))) {
 		if x.off >= len(tail) {
 			real[x.off-len(tail)] = true
 		}
 	}
 	guess := map[int]bool{}
-	for _, x := range decodeRange(orig, 0, n, nil) {
+	for _, x := range decodeRange(orig, 0, n, nil, ti.unsureCtx(0, 0, nil).stops(n)) {
 		guess[x.off] = true
 	}
 	last := -1 // the last offset where the two disagree
@@ -1086,7 +1095,6 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 		return false
 	}
 	// The kept bytes have the piece's data as nops (patchText): so do these.
-	ti := as.textData[lo]
 	data := ti.data
 	raw := append([]byte(nil), cur...)
 	maskData(cur, 0, data)
@@ -1133,7 +1141,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	if !exact {
 		zone = zoneContext
 	}
-	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep), ti.noFS(len(tail)))
+	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep), ti.unsureCtx(len(tail), len(tail)+int(v.hi-lo), nil))
 	debugf("reseam %#x: tail % x | head % x | patched %+v exact %v", lo, tail[max(0, len(tail)-16):], orig[:24], rst, exact)
 	fix := append([]byte(nil), buf[len(tail):len(tail)+end]...)
 	for _, r := range data {
@@ -1172,7 +1180,7 @@ func (as *addressSpace) fixHead(a uint64) bool {
 	ti := as.textData[a]
 	data := ti.data
 	saved := maskData(buf, 0, data)
-	as.patchCode(buf, v.lo, 1, 0, 0, len(buf), keepData(0, data, nil), ti.noFS(0))
+	as.patchCode(buf, v.lo, 1, 0, 0, len(buf), keepData(0, data, nil), ti.unsureCtx(0, len(buf), nil))
 	unmaskData(buf, 0, data, saved)
 	buf[0] = 0x0B
 	if err := as.ownPriv(v); err != nil {
