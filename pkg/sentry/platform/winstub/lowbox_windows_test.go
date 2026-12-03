@@ -25,11 +25,15 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 )
 
 // TestStubLowboxProbe: which ways of making an LPAC stub on the reserved
-// creation reach the loader breakpoint, and how fast. Log only: one LBPROBE
-// line per combination of base token, image, named-object directory and grant.
+// creation reach the loader breakpoint, how fast, and what the kernel placed in
+// the guest range at creation. Log only: one LBPROBE line per combination of
+// base token, image and mitigation policy (no named-object directory and no
+// grant: neither is needed, results 3v).
 func TestStubLowboxProbe(t *testing.T) {
 	if !reserveCreate {
 		t.Skip("needs the reserved creation")
@@ -39,23 +43,21 @@ func TestStubLowboxProbe(t *testing.T) {
 	n := 0
 	for _, base := range []string{"self", "lockdown"} {
 		for _, reloc := range []bool{false, true} {
-			for _, mkdir := range []bool{false, true} {
-				for _, grant := range []bool{false, true} {
-					n++
-					img := stubImage()
-					if reloc {
-						img = relocatableStub(img)
-					}
-					path := filepath.Join(dir, fmt.Sprintf("lbprobe-%d.exe", n))
-					res := lowboxProbeRow(path, img, sys, base, mkdir, grant)
-					t.Logf("LBPROBE base=%s reloc=%v dir=%v grant=%v %s", base, reloc, mkdir, grant, res)
+			for _, mit := range []uint64{0, mitForceRelocOff, mitASLROff, mitForceRelocOff | mitASLROff} {
+				n++
+				img := stubImage()
+				if reloc {
+					img = relocatableStub(img)
 				}
+				path := filepath.Join(dir, fmt.Sprintf("lbprobe-%d.exe", n))
+				res := lowboxProbeRow(path, img, sys, base, mit, false, false)
+				t.Logf("LBPROBE base=%s reloc=%v mit=%#x %s", base, reloc, mit, res)
 			}
 		}
 	}
 }
 
-func lowboxProbeRow(path string, img []byte, cwd, base string, mkdir, grant bool) string {
+func lowboxProbeRow(path string, img []byte, cwd, base string, mit uint64, mkdir, grant bool) string {
 	if err := os.WriteFile(path, img, 0o755); err != nil {
 		return "err=write: " + err.Error()
 	}
@@ -95,9 +97,13 @@ func lowboxProbeRow(path string, img []byte, cwd, base string, mkdir, grant bool
 			{attribute: psAttrToken, size: unsafe.Sizeof(l.primary), value: uintptr(l.primary)},
 			{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))},
 		}
+		if mit != 0 {
+			extra = append(extra, psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))})
+		}
 		t1 := qpc()
 		pi, err := createStubReserved(path, cwd, extra)
 		runtime.KeepAlive(&optOut)
+		runtime.KeepAlive(&mit)
 		tCreate := qpc() - t1
 		if err != nil {
 			ch <- fmt.Sprintf("err=%v tokens=%.3fms", err, float64(tTok)/1e6)
@@ -106,6 +112,12 @@ func lowboxProbeRow(path string, img []byte, cwd, base string, mkdir, grant bool
 		defer pCloseHandle.Call(pi.Process)
 		defer pCloseHandle.Call(pi.Thread)
 		defer pTerminateProcess.Call(pi.Process, 1)
+		var inGuest []rng // what the kernel placed in the guest range, outside its hole
+		for _, u := range queryUsed(pi.Process, stubasm.ReserveMin, stubasm.ReserveMax) {
+			if u.hi > stubasm.GuestMin && u.lo < stubasm.GuestMax && !(u.lo >= uint64(holeStart) && u.hi <= uint64(holeEnd)) {
+				inGuest = append(inGuest, u)
+			}
+		}
 		if l.imp != 0 {
 			h := windows.Handle(pi.Thread)
 			if err := windows.SetThreadToken(&h, l.imp); err != nil {
@@ -124,7 +136,7 @@ func lowboxProbeRow(path string, img []byte, cwd, base string, mkdir, grant bool
 			switch ev.code() {
 			case 1:
 				if ev.u32(16) == excBreakpoint {
-					ch <- fmt.Sprintf("ok loader-bp tokens=%.3fms create=%.3fms bp=%.3fms dlls=%d", float64(tTok)/1e6, float64(tCreate)/1e6, float64(qpc()-t1)/1e6, dlls)
+					ch <- fmt.Sprintf("ok loader-bp tokens=%.3fms create=%.3fms bp=%.3fms dlls=%d in-guest=%v", float64(tTok)/1e6, float64(tCreate)/1e6, float64(qpc()-t1)/1e6, dlls, inGuest)
 					return
 				}
 				pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), dbgNotHandled)

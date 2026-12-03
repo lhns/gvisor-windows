@@ -143,10 +143,12 @@ jobs:
           # Controls: the relocatable image on CreateProcess, without an AppContainer.
           $runs += , @('off', 0, 0, 'open', @{ WINSTUB_STUB_RELOC = '1'; WINSTUB_RESERVE_CREATE = '0' })
           $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1'; WINSTUB_RESERVE_CREATE = '0' })
-          foreach ($b in 'lockdown', 'self') { foreach ($sid in 'as', 'engine') { foreach ($d in '0', '1') {
-            $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_BASE = $b; WINSTUB_LOWBOX_SID = $sid; WINSTUB_LOWBOX_DIR = $d })
-          } } }
-          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1' })
+          # The relocatable image on the reserved creation, without an AppContainer.
+          $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1' })
+          foreach ($b in 'lockdown', 'self') { foreach ($sid in 'as', 'engine') {
+            $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_BASE = $b; WINSTUB_LOWBOX_SID = $sid })
+          } }
+          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_IMAGE = 'fixed' })
           $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe|TestStubLowboxProbe)$'
           $keep = 'ESCAPE|ACPROBE|LBPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
           $n = 0
@@ -159,7 +161,7 @@ jobs:
               # The CreateProcess AppContainer variants cannot use NtCreateUserProcess (ADR 0035).
               $rsv = if ($v -in 'appcontainer', 'lpac') { '0' } else { '' }
               $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv;
-                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_TRACE = '' }
+                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_LOWBOX_IMAGE = ''; WINSTUB_TRACE = '' }
               foreach ($k in $more.Keys) { $vars[$k] = $more[$k] }
               $desc = ($more.Keys | Sort-Object | ForEach-Object { "$_=$($more[$_])" }) -join ' '
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"

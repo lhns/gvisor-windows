@@ -61,6 +61,10 @@ type lowboxOpts struct {
 	dir          bool
 }
 
+// lowboxFixed runs the fixed-base stub with forced relocation off
+// (WINSTUB_LOWBOX_IMAGE=fixed).
+var lowboxFixed = os.Getenv("WINSTUB_LOWBOX_IMAGE") == "fixed"
+
 func parseLowboxOpts() lowboxOpts {
 	return lowboxOpts{
 		lockdownBase: os.Getenv("WINSTUB_LOWBOX_BASE") != "self",

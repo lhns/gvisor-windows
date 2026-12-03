@@ -84,6 +84,9 @@ const (
 	// PEB, TEB and stack anywhere in the guest range (results 3v); off, they land
 	// where the fixed-base stub's do. (*_ALWAYS_OFF)
 	mitASLROff = uint64(2)<<16 | uint64(2)<<20
+	// FORCE_RELOCATE_IMAGES_ALWAYS_OFF: does a low-box token still force the
+	// fixed-base stub to move (results 3v)?
+	mitForceRelocOff = uint64(2) << 8
 	extendedStartupInfo   = 0x00080000 // EXTENDED_STARTUPINFO_PRESENT (winbase.h)
 	hrErrorAlreadyExists  = 0x800700B7 // HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)
 	uiLimitAll            = windows.JOB_OBJECT_UILIMIT_DESKTOP | windows.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | windows.JOB_OBJECT_UILIMIT_EXITWINDOWS | windows.JOB_OBJECT_UILIMIT_GLOBALATOMS | windows.JOB_OBJECT_UILIMIT_HANDLES | windows.JOB_OBJECT_UILIMIT_READCLIPBOARD | windows.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | windows.JOB_OBJECT_UILIMIT_WRITECLIPBOARD
@@ -264,7 +267,7 @@ func (sb *sandbox) build(stubPath string) error {
 	}
 	// A low-box token makes the kernel relocate the image: a fixed-base stub
 	// fails with {Illegal System DLL Relocation} (0xC0000269) on either creation.
-	if sb.variant.isAC() || sb.variant == sbLowbox || stubReloc {
+	if sb.variant.isAC() || (sb.variant == sbLowbox && !lowboxFixed) || stubReloc {
 		if err := sb.writeReloc(); err != nil {
 			return err
 		}
@@ -616,6 +619,9 @@ func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bo
 	}
 	if lpac {
 		extra = append(extra, psAttribute{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))})
+	}
+	if sb.variant == sbLowbox && lowboxFixed {
+		mit |= mitForceRelocOff
 	}
 	if mit != 0 {
 		extra = append(extra, psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))})
