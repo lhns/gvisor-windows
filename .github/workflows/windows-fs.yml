@@ -5,6 +5,8 @@ on:
   workflow_call:
     inputs:
       prebuilt: {type: boolean, default: false}
+      repeat: {type: string, default: "20"}
+      shards: {type: string, default: '["1"]'}
   workflow_dispatch:
     inputs:
       repeat: {description: "repetitions of the watcher-driven cache tests per shard", default: "20"}
