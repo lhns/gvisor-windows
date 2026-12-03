@@ -2054,8 +2054,7 @@
   lane: owner
   depends_on: []
   plain: All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged.
-  notes: 'Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-stub-blocked-by-defender). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does
-    podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports.'
+  notes: 'Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-stub-blocked-by-defender). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. 2026-12-03: use v0.6.0 (or later).'
 - outcome: unrated
   evidence:
   - docs/results/5-podman-windows.md
@@ -4234,7 +4233,7 @@
   folded: []
   overview: false
   plain: The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs.
-  notes: Branch security-boundary, ADR 0040, on by default there (WINSTUB_SANDBOX=off restores the old start). Gates green except the speed run, under investigation. Merges after the coming release.
+  notes: 'Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. Measured on security-boundary: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes.'
 - id: platform-stub-network-block
   title: Stubs without network access
   track: platform
@@ -4336,3 +4335,137 @@
   overview: false
   plain: HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage.
   notes: 'Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766.'
+- id: ops-integration-v070
+  title: Merge the finished branches
+  track: ops
+  kind: experiment
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0.'
+  notes: 'Owner 2026-12-03: merge all of it. Order: isolation (gvisor, pin, podman-portable), adr-memory-limit with adr-memory-limit-warn, security-boundary, engine-exec-enomem; then the agent-workspace workload with claude, opencode and uv''s Python.'
+- id: platform-fde-decoder-resync
+  title: Restart decoding at function starts
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched.
+  notes: Open items of results 3n (ADR 0042).
+- id: platform-java-native-slower
+  title: Java slower in native than rewrite
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known.
+  notes: Final speed run 47012754600 (results 3o). Diagnose first.
+- id: fs-watch-test-flaky
+  title: Watcher test fails now and then
+  track: fs
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait.
+  notes: Seen on runs 46896864397 and 46857168563.
+- id: fs-full-disk-api-error
+  title: Engine API fails on a full disk
+  track: fs
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering.
+  notes: From the isolation probes (fill.share.engine).
+- id: platform-fused-relocation
+  title: Fused relocate and apply
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-cheap-text-relocation
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes.
+  notes: From results 3i.
+- id: ops-stale-branches
+  title: Delete merged branches
+  track: ops
+  kind: tooling
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3o-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-03'
+  end: ''
+  folded: []
+  overview: false
+  plain: Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work.
+  notes: Housekeeping after the merge train.

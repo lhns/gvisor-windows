@@ -207,6 +207,9 @@ flowchart TB
 | Stubs without network access | ○ next | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. |
 | Confine the engine process | ○ next | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. |
 | A hypervisor-based platform | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
+| Restart decoding at function starts | ⚠ open | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. |
+| Java slower in native than rewrite | ⚠ open | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. |
+| Fused relocate and apply | ⏸ parked | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -220,6 +223,8 @@ flowchart TB
 | Fewer host opens per file | ⏳ waiting | Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6. |
 | Image layer saved with missing files | ⚠ open | On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed (nginx exit 127). A fresh store with the current build is fine. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
+| Watcher test fails now and then | ⚠ open | TestVFSWindowsChangesReachGuest in windows-fs failed twice in about 40 runs and passed on rerun; a change made from Windows sometimes does not reach the guest within the test's wait. |
+| Engine API fails on a full disk | ⚠ open | When the store and the shared folder are on the same full volume, the engine's API answers database or disk is full until space is freed; Podman on Linux keeps answering. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
@@ -233,6 +238,8 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Clean up the port's own code | ▶ in progress | A review-and-fix pass over the code the Windows port added (its own files in full, only its hunks in upstream files, never third_party): bugs, checks that cannot fail, dead code, leftovers of removed mechanisms, duplication. |
+| Merge the finished branches | ○ next | The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0. |
+| Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -247,6 +254,12 @@ flowchart TB
 - `sentry-unenforced-limit-warning`: Warn about limits not enforced
 - `platform-stub-network-block`: Stubs without network access
 - `platform-sentry-confinement`: Confine the engine process
+- `ops-integration-v070`: Merge the finished branches
+- `platform-fde-decoder-resync`: Restart decoding at function starts
+- `platform-java-native-slower`: Java slower in native than rewrite
+- `fs-watch-test-flaky`: Watcher test fails now and then
+- `fs-full-disk-api-error`: Engine API fails on a full disk
+- `ops-stale-branches`: Delete merged branches
 
 **windows-local**
 
@@ -542,11 +555,11 @@ Generated on 2026-12-03.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 8 nodes (8 done)
-- [platform - platform](roadmap/tracks/platform.md): 76 nodes (61 done, 4 in progress, 3 next, 6 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 79 nodes (61 done, 4 in progress, 5 next, 7 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 23 nodes (16 done, 1 in progress, 4 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 32 nodes (28 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 34 nodes (28 done, 1 in progress, 3 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 27 nodes (25 done, 1 in progress, 1 next)
+- [ops - operations](roadmap/tracks/ops.md): 29 nodes (25 done, 1 in progress, 3 next)
 <!-- END GENERATED: tracks -->

@@ -93,6 +93,9 @@ gantt
     Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-03
     A hypervisor-based platform :platform_hypervisor_backend, 2026-12-02, 2026-12-03
     OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
+    Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-03
+    Java slower in native than rewrite :platform_java_native_slower, 2026-12-03, 2026-12-03
+    Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-03
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -148,6 +151,8 @@ gantt
     Owner of a dangling symlink :fs_dangling_symlink_owner, 2026-12-02, 2026-12-02
     Parked handles on shared folders :fs_handles_on_shares_decision, 2026-12-02, 2026-12-02
     Parked handles per mount :fs_park_handles_per_mount, 2026-12-02, 2026-12-02
+    Watcher test fails now and then :fs_watch_test_flaky, 2026-12-03, 2026-12-03
+    Engine API fails on a full disk :fs_full_disk_api_error, 2026-12-03, 2026-12-03
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -218,6 +223,8 @@ gantt
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
     First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
+    Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-03
+    Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-03
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

@@ -35,6 +35,8 @@ flowchart TB
     ops_stage2_final_run[/"✔ Final speed run in<br/>CI"/]
     ops_stage1_dev_vm_new_pin[/"✔ Apps checked on the<br/>dev VM again"/]
     ops_pg_after_pull_reported{{"✔ First postgres start<br/>after a pull reported"}}
+    ops_integration_v070[/"○ Merge the finished<br/>branches"/]
+    ops_stale_branches["○ Delete merged<br/>branches"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -61,6 +63,9 @@ flowchart TB
     ops_perf_levers_go ~~~ ops_stage2_final_run
     ops_cleanup_port_code ~~~ ops_stage1_dev_vm_new_pin
     ops_owner_fix_isolation ~~~ ops_pg_after_pull_reported
+    ops_stage2_final_run ~~~ ops_integration_v070
+    ops_stage1_dev_vm_new_pin ~~~ ops_stale_branches
+    ops_pg_after_pull_reported ~~~ ops_stale_branches
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -93,6 +98,7 @@ flowchart TB
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_stage1_dev_vm_new_pin unrated
     class ops_cleanup_port_code inprog
+    class ops_integration_v070,ops_stale_branches next
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -128,6 +134,8 @@ flowchart TB
 | `ops-stage2-final-run` | Final speed run in CI | experiment | windows-ci | done | successful | 2026-12-02 | 2026-12-03 | ops-stage2-verdict |  |  | 0 FAIL in every mode | docs/results/3d-stage2-verdict.md; docs/results/3o-release-verdict.md; https://github.com/lhns/gvisor-windows/actions/runs/47012754600 |
 | `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again | experiment | windows-local | done | unrated | 2026-12-02 | 2026-12-03 | ops-stage2-verdict |  |  |  | docs/results/3d-stage2-verdict.md; docs/results/3o-release-verdict.md |
 | `ops-pg-after-pull-reported` | First postgres start after a pull reported | owner-decision | owner | done | n/a | 2026-12-02 | 2026-12-02 | ops-stage2-verdict |  |  |  | tools/windows/bench/stage2-check.py |
+| `ops-integration-v070` | Merge the finished branches | experiment | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
+| `ops-stale-branches` | Delete merged branches | tooling | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
 
 ### Details per node
 
@@ -143,7 +151,7 @@ flowchart TB
 | `ops-syscall-tests-on-windows` | gVisor syscall tests on Windows | 83.6% of the cases that pass on Linux pass (11298 of 14620, 138 of 256 binaries complete) | 83.6% | gVisor's own syscall test suite runs against the Windows port to show which Linux calls work. | Done when: the suite runs in CI on Windows and its pass rate is published. |  |  |  |  |
 | `ops-upstream-merges` | Merge upstream gVisor regularly | a weekly workflow now merges `google/gvisor` `go` into a branch from `windows`, builds it and opens an issue when that fails |  | Regularly take in upstream gVisor's Go branch so the port does not drift. | Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and opens or updates one issue on conflict or build failure; dry run merged 4 commits cleanly. |  |  |  |  |
 | `ops-portable-packaging` | Portable zip, no installer |  |  | Ship runsc for Windows as a zip or per-user installer that needs no admin. | The Podman bundle moved to lhns/podman-portable (ADR 0023); this repo ships runsc.exe plus a hello bundle, tested from a fresh standard user profile. Draft releases come from release.yml after the heavy suites pass on the same sha. |  |  |  |  |
-| `ops-run-on-a-work-machine` | Try it on a real work machine |  |  | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. | Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-stub-blocked-by-defender). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. |  |  |  |  |
+| `ops-run-on-a-work-machine` | Try it on a real work machine |  |  | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. | Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-stub-blocked-by-defender). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. 2026-12-03: use v0.6.0 (or later). |  |  |  |  |
 | `ops-ci-build-once` | Build once, run suites on demand |  |  | One ci.yml builds runsc.exe and the test binaries once and calls every Windows suite; worker branches start no runs and dispatch only what they need. About 62 to 40 job-minutes per push. | Next lever: merge the 16 small Linux acceptance jobs. Also uploads a runsc-windows-amd64-<shortsha> package (runsc.exe, hello bundle, README) for trying it on a work machine. |  |  |  |  |
 | `ops-podman-on-the-dev-vm` | Podman on the development VM | an unmodified Podman 6.2.0 engine passes all ten acceptance steps on the development VM without FSGSBASE, XSAVE or AVX, started from the podman-portable v0.4.0 release |  | Podman has passed in rewrite-fxsave mode only on CI runners that force it; on the development VM (no FSGSBASE, XSAVE or AVX) only runsc bundles ran, because the engine opens a network listener. | Owner allowed the run. All 10 steps passed with podman-portable v0.4.0 in rewrite-fxsave mode; run.ps1 now also works under Windows PowerShell 5.1. Microsoft Defender real-time protection, behaviour monitoring and tamper protection were on during the run. |  |  |  |  |
 | `ops-perf-baseline-table` | Speed table against Linux and native |  |  | Through a Podman engine on one runner pair, fork+exec on Windows takes 8 to 17 times as long as native Linux, 20k small files 21 to 24 times, an image pull 3.6 to 3.9 times and a small apt build 3.2 to 4.0 times, with the CPU loop as fast; cross-runner ratios are rough. | Measured in run 46203730083 (windows-profile jobs=speed, median of 3, CPU models in the table). Windows modes share one runner, Linux runsc and native another. The same page splits the engine start-up (patching about 2.0 to 2.6 s of 4.1 s in the rewrite modes) and finds python3 in the engine image 9 to 10 s in rewrite modes, 7.6 s of it in 85,624 %fs debugger runs. No network workload in the table. |  |  |  |  |
@@ -160,6 +168,8 @@ flowchart TB
 | `ops-stage2-final-run` | Final speed run in CI | every gated speed row passes in every mode (0 FAIL) | 0 FAIL in every mode | The speed rows are measured once more on the final pinned commit, median of 3 runs, raw against gVisor on Linux, with the CPU-loop ratio printed beside each factor. | Waits for the re-placing merge and the engine-bug merges that change speed. Unblocked 2026-12-02: the release's gvisor-windows changes are merged (7fa8ff68f, pinned in podman-portable 1a4ebc2). |  |  |  |  |
 | `ops-stage1-dev-vm-new-pin` | Apps checked on the dev VM again |  |  | Java, postgres with restart and published port, and nginx are checked once more on the dev VM with the podman-portable build of the new pin. | Last run on build dev-043e401f; the pin has moved to b42da9ca2 and further. 2026-12-02: passed on the dev VM with a build of engine-exec-enomem (WINSTUB_RESERVE_CREATE=1; Java, postgres with container and engine restart and port, nginx; Defender silent); repeated on the release build. 2026-12-03 on the release build dev-65d0660b: Java, postgres with container and engine restart and port, nginx all pass; fsync 0.91x/0.87x a Windows flush; Defender silent. |  |  |  |  |
 | `ops-pg-after-pull-reported` | First postgres start after a pull reported |  |  | The owner decided that the first postgres start right after an image pull is printed with its cause but no longer fails the speed check; the steady postgres start stays limited to 3x gVisor on Linux in every mode. | Final speed run 46932294552 on 2029983f3 (Windows CPU 1.28-1.59x slower than the Linux one): after the pull native 2.47x, rewrite 3.26x, rewrite-fxsave 3.78x (CPU-corrected 1.93x, 2.05x, 2.38x); steady 2.41x, 2.75x, 2.72x. The samples are bimodal (5-6 s or 9-12 s) with or without the lockdown; the extra time is Windows still writing the pulled image to disk (results 3b). |  |  |  |  |
+| `ops-integration-v070` | Merge the finished branches |  |  | The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0. | Owner 2026-12-03: merge all of it. Order: isolation (gvisor, pin, podman-portable), adr-memory-limit with adr-memory-limit-warn, security-boundary, engine-exec-enomem; then the agent-workspace workload with claude, opencode and uv's Python. |  |  |  |  |
+| `ops-stale-branches` | Delete merged branches |  |  | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. | Housekeeping after the merge train. |  |  |  |  |
 
 ### Folded items per node
 

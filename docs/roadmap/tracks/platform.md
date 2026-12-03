@@ -81,6 +81,9 @@ flowchart TB
     platform_sentry_confinement["○ Confine the engine<br/>process"]
     platform_hypervisor_backend["⏸ A hypervisor-based<br/>platform"]
     platform_scan_patches_tables_in_text>"✔ OpenSSL tables in<br/>text get patched"]
+    platform_fde_decoder_resync>"⚠ Restart decoding at<br/>function starts"]
+    platform_java_native_slower>"⚠ Java slower in<br/>native than rewrite"]
+    platform_fused_relocation["⏸ Fused relocate and<br/>apply"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -164,9 +167,12 @@ flowchart TB
     platform_fs_indirect_branch ~~~ platform_sentry_confinement
     platform_stub_lockdown_token ~~~ platform_hypervisor_backend
     platform_stub_network_block ~~~ platform_scan_patches_tables_in_text
-    platform_sentry_confinement ~~~ platform_64k_mapping_conflicts
-    platform_hypervisor_backend ~~~ platform_hardware_acceleration
-    platform_scan_patches_tables_in_text ~~~ platform_binary_translation_fallback
+    platform_sentry_confinement ~~~ platform_fde_decoder_resync
+    platform_hypervisor_backend ~~~ platform_java_native_slower
+    platform_scan_patches_tables_in_text ~~~ platform_fused_relocation
+    platform_fde_decoder_resync ~~~ platform_64k_mapping_conflicts
+    platform_java_native_slower ~~~ platform_hardware_acceleration
+    platform_fused_relocation ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
@@ -203,10 +209,11 @@ flowchart TB
     platform_patch_cache --> platform_engine_start_patch_cache
     platform_fs_base_repair --> platform_fs_indirect_branch
     platform_scan_patches_elf_data --> platform_scan_patches_tables_in_text
+    platform_cheap_text_relocation --> platform_fused_relocation
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 83,84 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 86,87 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -226,9 +233,9 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_large_exec_enomem,platform_fde_decoder_resync,platform_java_native_slower,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
-    class platform_docker_run_hang_clean_machine,platform_engine_start_patch_cache,platform_hypervisor_backend,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_docker_run_hang_clean_machine,platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary,platform_stub_lockdown_token inprog
     class platform_stub_network_block,platform_sentry_confinement next
 ```
@@ -315,6 +322,9 @@ flowchart TB
 | `platform-sentry-confinement` | Confine the engine process | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `platform-hypervisor-backend` | A hypervisor-based platform | feature | windows-ci | parked | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md |
 | `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-03 | platform-scan-patches-elf-data |  |  |  | docs/results/3n-tls-in-rewrite.md; docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-fde-decoder-resync` | Restart decoding at function starts | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
+| `platform-java-native-slower` | Java slower in native than rewrite | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
+| `platform-fused-relocation` | Fused relocate and apply | feature | windows-ci | parked | unrated | 2026-12-03 |  | platform-cheap-text-relocation |  |  |  | docs/results/3o-release-verdict.md |
 
 ### Details per node
 
@@ -391,11 +401,14 @@ flowchart TB
 | `platform-fsrealwindows-flaky` | Real-DLL patch test fails sometimes |  |  | TestFSRealWindows failed twice in the rewrite leg, on different branches, in three cases that store through %fs into the stub's own memory below the guest range, and passed on rerun both times. | Seen on engine-hang (run 46631914889, cases 170-172 at text 0x300000000) and on text-reloc (run 46773938355). Cause: a test-design flaw, not a platform bug. Those windows store at a fixed TLS offset (-0x60b680) from the test's %fs base 0x910000, which put the operand at 0x304980, inside the stub's own reserved range [0x200000,0x400000) below GuestMin; whether native and rewrite runs saw the same memory there depended on what the stub had mapped. Fixed on cleanup-platform: the data area and %fs base moved to 0x1000_0000, checked against GuestMin and FSBig, and a fault outside guest memory now fails as a layout error. 20 repeats in all three legs green (run 46891547772, windows-platform count=20). |  |  |  |  |
 | `platform-windows-security-boundary` | A real security boundary on Windows |  |  | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. | Today the README says it is not a security sandbox on Windows: direct NT system calls can still reach the kernel and host folders open with the user's rights. Branch security-boundary; first a measured threat model, then an ADR, then the contained layers; a hypervisor-based platform is only estimated. |  |  |  |  |
 | `platform-fs-indirect-branch` | Calls through %fs memory run unrewritten |  |  | In the rewrite modes, call and jmp through a pointer in thread-local storage (call *%fs:x, 158 sites in opencode) were neither rewritten nor sent to the debugger, so they jumped to a wrong address and crashed. | Branch fs-indirect-branch, results 3l. opencode --version needs this and WINSTUB_RESERVE_CREATE (engine-exec-enomem) together. Merged into windows 8f8404105 on 2026-12-02; gates 46882899190, 46885285296, 46885309606, 46885337197. |  |  |  |  |
-| `platform-stub-lockdown-token` | Stubs run under a lockdown token |  |  | The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs. | Branch security-boundary, ADR 0040, on by default there (WINSTUB_SANDBOX=off restores the old start). Gates green except the speed run, under investigation. Merges after the coming release. |  |  |  |  |
+| `platform-stub-lockdown-token` | Stubs run under a lockdown token |  |  | The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs. | Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. Measured on security-boundary: an LPAC stub blocks sockets but starts in about 210 ms instead of 4-6 ms. Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. |  |  |  |  |
 | `platform-stub-network-block` | Stubs without network access |  |  | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. | Only an AppContainer stub would close it; the stub image fails to start in one ({Illegal System DLL Relocation}); a relocatable stub is being tried on branch security-boundary. |  |  |  |  |
 | `platform-sentry-confinement` | Confine the engine process |  |  | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. | Options measured or estimated on branch security-boundary: an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. |  |  |  |  |
 | `platform-hypervisor-backend` | A hypervisor-based platform |  |  | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. | Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. |  |  |  |  |
 | `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched |  |  | HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage. | Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766. |  |  |  |  |
+| `platform-fde-decoder-resync` | Restart decoding at function starts |  |  | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. | Open items of results 3n (ADR 0042). |  |  |  |  |
+| `platform-java-native-slower` | Java slower in native than rewrite |  |  | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. | Final speed run 47012754600 (results 3o). Diagnose first. |  |  |  |  |
+| `platform-fused-relocation` | Fused relocate and apply |  |  | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. | From results 3i. |  |  |  |  |
 
 ### Folded items per node
 
