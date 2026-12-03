@@ -817,11 +817,12 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64) bool 
 	return true
 }
 
-// preRepairOthers (native mode, WINSTUB_FSPREREPAIR=1) sends every other thread
+// preRepairOthers (native mode; off with WINSTUB_FSPREREPAIR=0) sends every other thread
 // that runs guest code to its %fs repair routine while the process is stopped at a
 // debug event. Stopping and resuming a thread can drop its %fs base; without this
 // its next %fs access faults, which is one more debug event, which stops the
-// others again. Threads are chosen as interrupt chooses them.
+// others again: 99 % of the repairs of a JVM run came after another thread's event
+// (results 3p). Threads are chosen as interrupt chooses them.
 func (as *addressSpace) preRepairOthers(skip uint32) {
 	as.tmu.Lock()
 	ts := as.preBuf[:0]

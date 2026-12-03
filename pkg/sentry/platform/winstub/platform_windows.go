@@ -88,7 +88,7 @@ type Platform struct {
 	nRecycled, nRecycleFail atomic.Uint64
 	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 	// preRepair (native mode): at each debug event, the other threads in guest code
-	// continue through their %fs repair routine (WINSTUB_FSPREREPAIR=1).
+	// continue through their %fs repair routine (results 3p; WINSTUB_FSPREREPAIR=0 turns it off).
 	preRepair bool
 }
 
@@ -164,7 +164,7 @@ func New(opts platform.Options) (*Platform, error) {
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		nSpares:   envInt("WINSTUB_SPARES", 0),
 		tripwire:  os.Getenv("WINSTUB_TRIPWIRE") != "0", // on in releases too (owner, 2026-11-30)
-		preRepair: !rewrite && os.Getenv("WINSTUB_FSPREREPAIR") == "1",
+		preRepair: !rewrite && os.Getenv("WINSTUB_FSPREREPAIR") != "0",
 	}, nil
 }
 
