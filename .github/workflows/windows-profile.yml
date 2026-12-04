@@ -329,6 +329,7 @@ jobs:
                 $t = @()
                 for ($i = 0; $i -lt 5; $i++) {
                   $o = & C:\ci\bin\sentryguest.exe @g @($work[$name]) 2>&1 | Out-String
+                  if ($i -eq 0) { $o -split "`n" | Select-String 'winstub: sandbox \S+ mitigations' | Select-Object -First 1 | ForEach-Object { "SANDBOXLINE $leg $name $sbx $($_.Line.Trim())" | Tee-Object -Append out/loops.txt } }
                   if ($o -match 'code 0, signaled false.*run ([0-9.]+)(ms|s)') { $v = [double]$Matches[1]; if ($Matches[2] -eq 'ms') { $v /= 1000 }; $t += $v } else { "no time in $leg $name run $i"; ($o -split "`n" | Select-Object -Last 15) -join "`n" }
                 }
                 $m = ($t | Sort-Object)[[int]($t.Count / 2)]
@@ -618,7 +619,7 @@ jobs:
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
-              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 9000
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds $(if ($label -eq 'v030') { 9000 } else { 3600 })
             # (v030: the v0.3.0 runsc predates the Java fix of results 3c; its java.sh steps run into their own time
             # limits, about 30 min per round, so that leg takes about 100 min and needed more than 5400 s)
             if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
@@ -631,6 +632,7 @@ jobs:
           path: |
             C:\ci\out
             C:\ci\std\su-*\logs\engine-*.err
+            C:\ci\std\apps-*\logs\*.err
   appspeed-linux:
     if: contains(format(',{0},', inputs.jobs), ',appspeed,')
     runs-on: ubuntu-latest
