@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -63,7 +65,13 @@ const pollRdNorm = 0x0100 // POLLRDNORM
 // Windows AF_UNIX a receive (overlapped or blocking) that is already waiting
 // when the peer's shutdown arrives is sometimes not woken, while a new one
 // sees the EOF at once (results 3u).
-const recvPoll = 200 // ms
+var recvPoll = func() uintptr {
+	// WINNAT_UNIX_POLL_MS: diagnostic override (results 3za).
+	if v, err := strconv.Atoi(os.Getenv("WINNAT_UNIX_POLL_MS")); err == nil && v > 0 {
+		return uintptr(v)
+	}
+	return 200
+}() // ms
 
 // waitReadable returns once the socket has data, EOF or an error, polling
 // every recvPoll ms, or with net.ErrClosed once the conn is closed.

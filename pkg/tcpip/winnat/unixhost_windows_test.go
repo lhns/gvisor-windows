@@ -222,3 +222,47 @@ func TestUnixWaitingReadLatency(t *testing.T) {
 		t.Errorf("a waiting read woke after %v on average, want under 10 ms", mean)
 	}
 }
+
+// A read that is already waiting when the peer half-closes returns EOF soon.
+// Windows AF_UNIX can miss that wake-up (results 3u); the poll then finds the
+// EOF only at its next round, and each such end of a request costs that delay.
+func TestUnixWaitingReadEOFLatency(t *testing.T) {
+	l, path := listenUnixT(t)
+	const rounds = 30
+	var worst, sum time.Duration
+	slow := 0
+	for i := 0; i < rounds; i++ {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan time.Time, 1)
+		go func() {
+			b := make([]byte, 8)
+			for {
+				if _, err := s.Read(b); err != nil {
+					done <- time.Now()
+					return
+				}
+			}
+		}()
+		time.Sleep(20 * time.Millisecond) // the read is waiting by now
+		t0 := time.Now()
+		c.(*net.UnixConn).CloseWrite()
+		d := (<-done).Sub(t0)
+		sum += d
+		if d > worst {
+			worst = d
+		}
+		if d > 20*time.Millisecond {
+			slow++
+		}
+		s.Close()
+		c.Close()
+	}
+	t.Logf("EOF after a waiting read: mean %v, worst %v, %d of %d over 20 ms", sum/rounds, worst, slow, rounds)
+}
