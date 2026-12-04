@@ -193,6 +193,26 @@ jobs:
               ($lines | Where-Object { $_ -notmatch '^DRSIGNAL ' } | Select-Object -Last $(if ($x.Count) { 40 } else { 6 })) -join "`n"
             }
           } 2>&1 | Tee-Object -FilePath signals.txt
+      - name: UPX without the signal hook, three legs, patcher trace
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . tools/windows/ci/leg.ps1
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe -Force
+          $envs = '-env=PATH=/usr/local/bin:/usr/bin:/bin'
+          & {
+            foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
+              Set-Leg $leg
+              $env:WINSTUB_TRACE = ''
+              $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=60s' $envs /usr/local/bin/loop_upx 1000000 2>&1 | Out-String
+              "=== UPX $leg | rc=$LASTEXITCODE"
+              (($o -split "`r?`n") | Where-Object { $_ -match 'loop |sentryguest:' }) -join "`n"
+              $env:WINSTUB_TRACE = '1'
+              $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=60s' $envs /usr/local/bin/loop_upx 1000000 2>&1 | Out-String
+              "=== UPX trace $leg | rc=$LASTEXITCODE"
+              (($o -split "`r?`n") | Where-Object { $_ -match 'text 0x|MapFile 0x[0-9a-f]+-0x[0-9a-f]+ .*x|fault|signal|SIGSEGV|sentryguest:' } | Select-Object -Last 40) -join "`n"
+            }
+          } 2>&1 | Tee-Object -FilePath upx.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: dr-windows, path: "*.txt"}

@@ -15,6 +15,7 @@
 package linux
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 
@@ -33,7 +34,7 @@ var drSignals = os.Getenv("GVISOR_DRSIGNALS") == "1"
 const drSignalScanMax = 16 << 20
 
 func drSignal(t *kernel.Task, kind string, addr hostarch.Addr, length uint64, write bool) {
-	sys := -1
+	sys, pairs := -1, -1
 	if !write && length > 0 {
 		n := length
 		if n > drSignalScanMax {
@@ -42,6 +43,7 @@ func drSignal(t *kernel.Task, kind string, addr hostarch.Addr, length uint64, wr
 		b := make([]byte, n)
 		if c, err := t.CopyInBytes(addr, b); err == nil || c > 0 {
 			sys = countSyscalls(b[:c])
+			pairs = bytes.Count(b[:c], []byte{0x0f, 0x05})
 		}
 	}
 	exe := ""
@@ -49,8 +51,8 @@ func drSignal(t *kernel.Task, kind string, addr hostarch.Addr, length uint64, wr
 		exe = fd.MappedName(t)
 		fd.DecRef(t)
 	}
-	fmt.Fprintf(os.Stderr, "DRSIGNAL %s pid=%d comm=%s exe=%s addr=%#x len=%d w=%v syscalls=%d\n",
-		kind, t.ThreadGroup().ID(), t.Name(), exe, addr, length, write, sys)
+	fmt.Fprintf(os.Stderr, "DRSIGNAL %s pid=%d comm=%s exe=%s addr=%#x len=%d w=%v syscalls=%d pairs=%d\n",
+		kind, t.ThreadGroup().ID(), t.Name(), exe, addr, length, write, sys, pairs)
 }
 
 // countSyscalls decodes b linearly, as the patcher's sweep does, skipping a byte
