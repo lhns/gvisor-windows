@@ -3218,22 +3218,25 @@
   - workloads-slow-cold-pull
   replaced_by: []
   start: '2026-11-29'
-  end: ''
+  end: '2026-12-04'
   folded: []
   overview: false
   id: fs-host-open-cost
   title: Fewer host opens per file
   track: fs
   kind: experiment
-  state: in-progress
-  waiting_on: a Defender exclusion on the development VM (no engine starts there)
+  state: done
+  waiting_on: ''
   lane: windows-local
   evidence:
   - docs/results/2u-host-opens.md
   - https://github.com/lhns/gvisor-windows/actions/runs/46211298615
   - https://github.com/lhns/gvisor-windows/actions/runs/46211344760
+  - docs/results/3x-platform-leftovers.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47362118661
+  - https://github.com/lhns/gvisor-windows/actions/runs/47362159079
   plain: 'Each file an image unpack writes cost the host layer about 13 file opens, and an open costs 1 to 3 ms on the development VM (0.1 ms in CI); now it costs about 5.6.'
-  notes: 'Branch host-opens: create takes its parent from the directory-handle cache and does not read back the stream it wrote; the stream (or the defaults) is remembered by file ID for 200 ms, so a no-op chown or chmod opens nothing; writes and attribute changes record their own-change state through their own handle; refused directory renames are retried for about 0.6 s. Keeping the create handle open for 200 ms (2.3 opens per file) was reverted: Windows programs could not open or replace the file. Counted by TestVFSHostOpensPerOp (windows-fs); podman-windows step times unchanged in CI, as expected at 0.1 ms per open. Fixed when: the cold debian pull and the 4236-file unpack of results 2t are measured on the VM against the original runsc of the same build on the same day.'
+  notes: 'Branch host-opens: create takes its parent from the directory-handle cache and does not read back the stream it wrote; the stream (or the defaults) is remembered by file ID for 200 ms, so a no-op chown or chmod opens nothing; writes and attribute changes record their own-change state through their own handle; refused directory renames are retried for about 0.6 s. Keeping the create handle open for 200 ms (2.3 opens per file) was reverted: Windows programs could not open or replace the file. Counted by TestVFSHostOpensPerOp (windows-fs); podman-windows step times unchanged in CI, as expected at 0.1 ms per open. Fixed when: the cold debian pull and the 4236-file unpack of results 2t are measured on the VM against the original runsc of the same build on the same day. Closed 2026-12-04 (results 3x): branch host-opens is merged and not superseded by handle parking (ADR 0032/0036 park from the second use, so an unpacked file''s writes still open once each). On this branch 5.55 host opens per unpacked file (windows-fs 47362118661), as in 2u. A real workload is now counted by kind under GVISOR_PROFSTATS: the pgstart engine that pulls and starts postgres made 1.7 host opens per guest open. The dev-VM measurement of the old Fixed-when is dropped here and belongs to platform-stub-blocked-by-defender; 2u''s open cuts (missing-name lookup, the watch''s opens, rename over a file) remain candidates.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
@@ -3324,21 +3327,24 @@
   headline: ''
   depends_on: [platform-jvm-stack-walk-crash]
   replaced_by: []
-  start: ''
-  end: ''
+  start: '2026-12-03'
+  end: '2026-12-04'
   folded: []
   overview: false
   id: platform-rx-anon-data-patched
   title: Data in mprotected anonymous code patched
   track: platform
   kind: defect
-  state: next
+  state: done
   lane: windows-ci
   evidence:
   - docs/results/2x-jvm-crash.md
   - https://github.com/lhns/gvisor-windows/actions/runs/46271874237
+  - docs/results/3x-platform-leftovers.md
+  - docs/adr/0047-code-without-a-file-patched-per-page-at-first-run.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47362091984
   plain: 'Memory a program writes and then makes read-execute with mprotect is still scanned as code without data ranges, so data next to the code there is changed; JITs that work that way (.NET, V8 with write protection) could break like Java did.'
-  notes: 'Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR.'
+  notes: 'Guest jitdata rx shows it in all three legs (rx: byte 32 of the blob is ff, not b8), not gating. Not seen in a real program yet. Fixed when: jitdata rx passes, or the trade-off is decided in an ADR. Fixed on branch platform-leftovers (ADR 0047, results 3x): anonymous memory made read-execute is mapped non-executable and a page is patched at its first instruction fetch, so pages that never run keep their bytes (guest jitdata rxpage, required; fail first 47304173854). Data in a page that also runs code is still patched: jitdata rx stays known. No lazy fault in javac or jshell (HotSpot is RWX); same-runner A/B within noise, so no look-ahead was built.'
 - id: ops-app-speed-table
   title: Speed table for five applications
   track: ops
@@ -4374,21 +4380,24 @@
   title: Restart decoding at function starts
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3o-release-verdict.md
+  - docs/results/3x-platform-leftovers.md
+  - docs/adr/0046-decoder-resync-at-fde-starts-and-tables-at-piece-edges.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47362085619
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-04'
   folded: []
   overview: false
   plain: After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched.
-  notes: Open items of results 3n (ADR 0042).
+  notes: 'Open items of results 3n (ADR 0042). Fixed on branch platform-leftovers (ADR 0046, results 3x): the end of each range no FDE covers is a forced decoder boundary; a table site near a piece edge is judged with the neighbouring piece''s original bytes when known, else with a bar of 1 (syscall) or 0 (%fs) on the cut side; split %fs in such a range left for fsFault. Fail first 47295697887; gates on efb65d4be8 (results 3x). Left: a 0f 05 pair split across a seam inside a table is still patched; FDE starts after dropped gaps are no boundaries.'
 - id: platform-java-native-slower
   title: Java slower in native than rewrite
   track: platform
@@ -4710,3 +4719,27 @@
   overview: false
   plain: 'docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer''s shutdown, so runsc''s unix socket forward never passed the client''s end of input to the engine. The forward now polls the socket before each receive.'
   notes: 'Cause: a receive already waiting on the accepted host AF_UNIX connection is sometimes not woken by the client''s shutdown(SD_SEND), with Go''s overlapped reads and with blocking recv alike; a new receive sees the EOF. Fix: winnat.ListenUnix (blocking calls, WSAPoll every 200 ms before a receive, non-inheritable sockets). Red: podman-stdin-loop 47165350492 (podman over the socket hung 3 of 29 and 3 of 19; the pipe 0 of 600), watchdog 47168312369, blocking-only unit test 47174236649. Green: windows-net 47190983338; loop and gates in results 3u.'
+- id: platform-upx-anon-rx-segv
+  title: UPX stub runs its patched copy
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3x-platform-leftovers.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47331994003
+  - https://github.com/lhns/gvisor-windows/actions/runs/47337760090
+  - https://github.com/lhns/gvisor-windows/actions/runs/47353179175
+  - https://github.com/lhns/gvisor-windows/actions/runs/47356894764
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-rx-anon-data-patched
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-04'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'A program packed with UPX 4 dies with a segmentation fault in every mode: its stub copies its own code, with the platform''s patches in it, to new memory and runs the copy, whose jumps point back to where they were made.'
+  notes: 'Found by results 3w on branch dr-spike. First cause fixed on platform-leftovers (results 3x): the eager sweep patched 0f 05 pairs in the compressed payload; files with neither section headers nor .eh_frame_hdr are now patched a page at a time when the page runs (ADR 0047). Open: the stub page runs, is patched (e9 rel32 jumps to veneers), is copied with rep movsq into an anonymous page and run there (run 47356894764). Plan: restore patches the guest copied before a lazy page is patched, with records rebuilt for pieces from the text cache. Guest hello_upx is a known case until then. Fixed when: hello_upx passes in all three legs as a required case.'
