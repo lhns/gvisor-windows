@@ -63,10 +63,6 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	if !ok {
 		return false
 	}
-	var orig []byte
-	if debugEnabled {
-		orig = append([]byte(nil), content...)
-	}
 	if err := as.removeRange(lo, lo+page); err != nil {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
@@ -77,15 +73,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
 	}
-	if debugEnabled {
-		debugf("lazy page %#x patched at the fetch of %#x (rip %#x)", lo, addr, rip)
-		now, _ := as.readStub(lo, page)
-		for i := 0; i+1 < page; i++ {
-			if orig[i] == 0x0F && orig[i+1] == 0x05 {
-				debugf("lazy page %#x: 0f 05 at +%#x: before % x | after % x", lo, i, orig[max(0, i-16):i+10], now[max(0, i-16):i+10])
-			}
-		}
-	}
+	debugf("lazy page %#x patched at the fetch of %#x (rip %#x)", lo, addr, rip)
 	if profkeys.On {
 		profkeys.Count("winstub text: lazy page patched at its first fetch", qpc()-t0)
 	}
