@@ -2,7 +2,7 @@
 # built with SINGLE_SEGMENT_TLS (all TLS in %fs, the program's syscalls from libdynamorio's text,
 # the translator ELF note), run in the engine's native leg with the tripwire on. The rewrite legs must
 # refuse it cleanly. The Linux jobs build the fork three ways (option on: release and debug; option
-# off: release, v3compat's build), check the gates on the host and run a DynamoRIO test subset, then
+# off: release, v3compat's build; and that build at the base commit), check the gates on the host and run a DynamoRIO test subset, then
 # run the same commands under docker (runc, runsc) as the control.
 name: dr-fs
 on:
@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 env:
   DR_SHA: 6fcc995  # lhns/dynamorio single-segment-fs
+  DR_BASE: 3acfae0  # its base on rebase-master-20261110: the default build before this work
   T: /usr/bin/time -f TIME=%es,RSS=%MKB
 jobs:
   elfdata:
@@ -30,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        b: [ss-rel, ss-dbg, def-rel]
+        b: [ss-rel, ss-dbg, def-rel, base-rel]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,12 +42,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq cmake zlib1g-dev libsnappy-dev liblz4-dev g++-multilib libunwind-dev libelf-dev strace >/dev/null
           echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-          git clone -q --filter=blob:none https://github.com/lhns/dynamorio dr && git -C dr checkout -q $DR_SHA && git -C dr submodule update -q --init --depth 1
+          git clone -q --filter=blob:none https://github.com/lhns/dynamorio dr && git -C dr checkout -q $([ ${{ matrix.b }} = base-rel ] && echo $DR_BASE || echo $DR_SHA) && git -C dr submodule update -q --init --depth 1
           git -C dr log -1 --format='%H %s'
           case ${{ matrix.b }} in
             ss-rel) f="-DSINGLE_SEGMENT_TLS=ON -DDEBUG=OFF -DBUILD_TESTS=ON -DAUTOMATED_TESTING=ON";;
             ss-dbg) f="-DSINGLE_SEGMENT_TLS=ON -DDEBUG=ON -DINTERNAL=ON";;
             def-rel) f="-DDEBUG=OFF -DBUILD_TESTS=ON -DAUTOMATED_TESTING=ON";;
+            base-rel) f="-DDEBUG=OFF -DBUILD_TESTS=ON -DAUTOMATED_TESTING=ON";;
           esac
           cmake -S dr -B b $f -DBUILD_DOCS=OFF > cmake.log 2>&1 || { tail -50 cmake.log; exit 1; }
           cmake --build b -j"$(nproc)" > build.log 2>&1 || { grep -m40 -B3 -A10 -E 'error|Error' build.log; exit 1; }
@@ -98,11 +100,11 @@ jobs:
         with: {pattern: dr-*, path: dl, merge-multiple: true}
       - name: Build images
         run: |
-          mkdir -p out ctx/dr ctx/drdef
+          mkdir -p out ctx/dr ctx/drdef ctx/drbas
           docker run --rm -v "$PWD:/w" -w /w debian:12 sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null &&
             gcc -static -O1 -o out/jitdata test/guests/jitdata.c && gcc -O2 -o out/loop test/spikes/dr/loop.c'
           sudo chown -R "$USER" out
-          tar xzf dl/dr-ss-rel.tgz -C ctx/dr && tar xzf dl/dr-ss-dbg.tgz -C ctx/dr lib64/debug && tar xzf dl/dr-def-rel.tgz -C ctx/drdef
+          tar xzf dl/dr-ss-rel.tgz -C ctx/dr && tar xzf dl/dr-ss-dbg.tgz -C ctx/dr lib64/debug && tar xzf dl/dr-def-rel.tgz -C ctx/drdef && tar xzf dl/dr-base-rel.tgz -C ctx/drbas
           find ctx/dr ctx/drdef -name '*.so' | head; du -sh ctx/dr ctx/drdef
           cp out/* ctx/
           printf 'class Hello { public static void main(String[] a) { System.out.println("hello " + a.length); } }\n' > ctx/Hello.java
@@ -111,6 +113,7 @@ jobs:
           RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 time >/dev/null && rm -rf /var/lib/apt/lists/*
           COPY dr /opt/dr
           COPY drdef /opt/drdef
+          COPY drbas /opt/drbas
           COPY jitdata loop /usr/local/bin/
           EOF
           cat > ctx/Dockerfile.java <<'EOF'
@@ -132,13 +135,14 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq runsc && sudo runsc install && sudo systemctl restart docker
           D='/opt/dr/bin64/drrun --'
           F='/opt/drdef/bin64/drrun --'
+          B='/opt/drbas/bin64/drrun --'
           for rt in runc runsc; do
             for img in drbase drjava; do
               if [ $img = drbase ]; then
-                cmds=("/bin/true" "$D /bin/true" "$F /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$F python3 -c print(1)"
-                      "jitdata" "$D jitdata" "jitdata rx" "$D jitdata rx" "loop 200000000" "$D loop 200000000" "$F loop 200000000")
+                cmds=("/bin/true" "$D /bin/true" "$F /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$F python3 -c print(1)" "$B python3 -c print(1)"
+                      "jitdata" "$D jitdata" "jitdata rx" "$D jitdata rx" "loop 200000000" "$D loop 200000000" "$F loop 200000000" "$B loop 200000000")
               else
-                cmds=("java -version" "$D java -version" "$F java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java" "$F javac -d /tmp /w/Hello.java")
+                cmds=("java -version" "$D java -version" "$F java -version" "$B java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java" "$F javac -d /tmp /w/Hello.java" "$B javac -d /tmp /w/Hello.java")
               fi
               for c in "${cmds[@]}"; do
                 for r in 1 2 3; do
