@@ -12,6 +12,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
+  DR_MATRIX: '0'  # the Windows DynamoRIO matrix ran in 47314277215 (results 3w); set to 1 to run it again
   V3C_URL: https://github.com/lhns/v3compat/releases/download/v0.1.0/v3compat-0.1.0-linux-x86_64.tar.gz
   DR_URL: https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20784/DynamoRIO-Linux-11.92.20784.tar.gz
 jobs:
@@ -72,16 +73,17 @@ jobs:
           D='/opt/dr/bin64/drrun -no_ignore_syscalls --'
           V='/opt/v3compat/bin/v3compat-run --'
           T='/usr/bin/time -f TIME=%es,RSS=%MKB'
-          for rt in runc runsc; do
+          # runc was measured in run 47314277215 (results 3w); RTS selects what runs again.
+          for rt in ${RTS:-runsc}; do
             for img in drbase drjava; do
               if [ $img = drbase ]; then
-                cmds=("/bin/true" "$D /bin/true" "$V /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$V python3 -c print(1)" "jitdata" "$D jitdata" "$V jitdata" "jitdata rx" "$D jitdata rx" "$V jitdata rx" "loop 200000000" "$D loop 200000000" "$V loop 200000000" "gsprobe")
+                cmds=("/bin/true" "$D /bin/true" "$V /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$V python3 -c print(1)" "jitdata" "$D jitdata" "$V jitdata" "jitdata rx" "$D jitdata rx" "$V jitdata rx" "loop 200000000" "$D loop 200000000" "$V loop 200000000" "gsprobe" "loop_upx 1000000")
               else
                 cmds=("java -version" "$D java -version" "$V java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java" "$V javac -d /tmp /w/Hello.java")
               fi
               for c in "${cmds[@]}"; do
                 for r in 1 2 3; do
-                  o=$(timeout 300 docker run --rm --runtime=$rt $img $T $c 2>&1); rc=$?
+                  rc=0; o=$(timeout 300 docker run --rm --runtime=$rt $img $T $c 2>&1) || rc=$?
                   echo "LINUX $rt | $c | rc=$rc | $(echo "$o" | grep -v '^$' | tail -n 3 | tr '\n' ' ')"
                 done
               done
@@ -103,6 +105,7 @@ jobs:
         shell: pwsh
         run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
       - name: Guests under DynamoRIO, three legs
+        if: env.DR_MATRIX != '0'
         shell: pwsh
         continue-on-error: true
         run: |
@@ -158,21 +161,23 @@ jobs:
           $env:GVISOR_DRSIGNALS = '1'
           $envs = '-env=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
           $cases = @(
-            @('python', 'drbase.tar', @('python3', '-c', 'import json, re, ssl, sqlite3; print(1)')),
+            @('python', 'drbase.tar', @('/usr/bin/python3', '-c', 'import json, re, ssl, sqlite3; print(1)')),
             @('jitdata', 'drbase.tar', @('/usr/local/bin/jitdata')),
             @('jitdata rx', 'drbase.tar', @('/usr/local/bin/jitdata', 'rx')),
             @('upx loop', 'drbase.tar', @('/usr/local/bin/loop_upx', '1000000')),
-            @('java -version', 'drjava.tar', @('java', '-version')),
-            @('javac', 'drjava.tar', @('javac', '-d', '/tmp', '/w/Hello.java')),
-            @('node', 'drnode.tar', @('node', '-e', 'let s=0; for (let i=0;i<1e7;i++) s+=i; console.log(s)')),
-            @('npm', 'drnode.tar', @('npm', '--version')),
-            @('chromium', 'drchromium.tar', @('chromium', '--headless', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--dump-dom', 'data:text/html,<p>hi</p>')),
-            @('postgres', 'drpostgres.tar', @('/bin/sh', '-c', 'gosu postgres initdb -D /tmp/pg >/dev/null && gosu postgres pg_ctl -D /tmp/pg -w -o "-c listen_addresses= -k /tmp" start >/dev/null && gosu postgres psql -h /tmp -Atc "select 42" && gosu postgres pg_ctl -D /tmp/pg -w stop >/dev/null'))
+            @('upx loop strace', 'drbase.tar', @('/usr/local/bin/loop_upx', '1000000'), '-strace'),
+            @('java -version', 'drjava.tar', @('/usr/bin/java', '-version')),
+            @('javac', 'drjava.tar', @('/usr/bin/javac', '-d', '/tmp', '/w/Hello.java')),
+            @('node', 'drnode.tar', @('/usr/local/bin/node', '-e', 'let s=0; for (let i=0;i<1e7;i++) s+=i; console.log(s)')),
+            @('npm', 'drnode.tar', @('/usr/local/bin/npm', '--version')),
+            @('chromium', 'drchromium.tar', @('/usr/bin/chromium', '--headless', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--dump-dom', 'data:text/html,<p>hi</p>')),
+            @('postgres', 'drpostgres.tar', @('/bin/sh', '-c', 'export PATH=/usr/lib/postgresql/16/bin:$PATH; gosu postgres initdb -D /tmp/pg >/dev/null && gosu postgres pg_ctl -D /tmp/pg -w -o "-c listen_addresses= -k /tmp" start >/dev/null && gosu postgres psql -h /tmp -Atc "select 42" && gosu postgres pg_ctl -D /tmp/pg -w stop >/dev/null'))
           )
           & {
             foreach ($c in $cases) {
               $sw = [Diagnostics.Stopwatch]::StartNew()
-              $o = & ./sentryguest.exe "-tar=dl/$($c[1])" '-timeout=300s' -sysmounts $envs @($c[2]) 2>&1 | Out-String
+              $x = if ($c.Count -gt 3) { @($c[3]) } else { @() }
+              $o = & ./sentryguest.exe "-tar=dl/$($c[1])" '-timeout=300s' -sysmounts $envs @x @($c[2]) 2>&1 | Out-String
               $rc = $LASTEXITCODE
               $lines = $o -split "`r?`n" | Where-Object { $_ -ne '' }
               $sig = @($lines | Where-Object { $_ -match '^DRSIGNAL ' })
@@ -182,7 +187,7 @@ jobs:
               $tw = @($lines | Where-Object { $_ -match 'TRIPWIRE' }).Count
               "=== SIGNALS $($c[0]) | rc=$rc | wall=$($sw.ElapsedMilliseconds)ms | mmap-anon-exec=$mm mprotect-anon-exec=$mp rx-with-syscalls=$rx tripwire=$tw"
               ($sig | Group-Object { ($_ -split ' ')[1] + ' ' + ($_ -replace '.* comm=(\S+).* w=(\S+) syscalls=(\S+)', '$1 w=$2 sys=$3') } | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { "  $($_.Count) x $($_.Name)" }) -join "`n"
-              ($lines | Where-Object { $_ -notmatch '^DRSIGNAL ' } | Select-Object -Last 6) -join "`n"
+              ($lines | Where-Object { $_ -notmatch '^DRSIGNAL ' } | Select-Object -Last $(if ($x.Count) { 40 } else { 6 })) -join "`n"
             }
           } 2>&1 | Tee-Object -FilePath signals.txt
       - uses: actions/upload-artifact@v4
