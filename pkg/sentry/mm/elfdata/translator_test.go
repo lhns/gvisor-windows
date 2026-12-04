@@ -20,6 +20,7 @@ import (
 	"testing"
 )
 
+// note builds one ELF note; name includes its NUL, which namesz counts.
 func note(name string, desc []byte, typ uint32) []byte {
 	le := binary.LittleEndian
 	pad := func(b []byte) []byte {
@@ -55,8 +56,8 @@ func elfWith(notes []byte) []byte {
 }
 
 func TestHasTranslatorNote(t *testing.T) {
-	ours := note("gVisor", nil, NTGVisorTranslator)
-	build := note("GNU", bytes.Repeat([]byte{1}, 20), 3)
+	ours := note("gVisor\x00", nil, NTGVisorTranslator)
+	build := note("GNU\x00", bytes.Repeat([]byte{1}, 20), 3)
 	for _, tc := range []struct {
 		name string
 		elf  []byte
@@ -67,9 +68,9 @@ func TestHasTranslatorNote(t *testing.T) {
 		{"before another note", elfWith(append(append([]byte(nil), ours...), build...)), true},
 		{"no notes", elfWith(nil), false},
 		{"only build-id", elfWith(build), false},
-		{"other type", elfWith(note("gVisor", nil, 2)), false},
-		{"other name", elfWith(note("gVisoR", nil, NTGVisorTranslator)), false},
-		{"has a descriptor", elfWith(note("gVisor", []byte{1, 2, 3, 4}, NTGVisorTranslator)), false},
+		{"other type", elfWith(note("gVisor\x00", nil, 2)), false},
+		{"other name", elfWith(note("gVisoR\x00", nil, NTGVisorTranslator)), false},
+		{"has a descriptor", elfWith(note("gVisor\x00", []byte{1, 2, 3, 4}, NTGVisorTranslator)), false},
 		{"truncated note", elfWith(ours[:len(ours)-2]), false},
 		{"truncated segment", elfWith(ours)[:ehdrSize+2*phentSize+6], false},
 		{"not ELF", []byte("hello"), false},
