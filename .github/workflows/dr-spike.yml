@@ -68,8 +68,9 @@ jobs:
       - name: Linux control (runc, then runsc)
         continue-on-error: true
         run: |
-          curl -sSLo runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc && chmod +x runsc && sudo mv runsc /usr/local/bin/
-          sudo /usr/local/bin/runsc install && sudo systemctl restart docker && docker info --format '{{json .Runtimes}}'
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq runsc && sudo runsc install && sudo systemctl restart docker && docker info --format '{{json .Runtimes}}'
           docker run --rm drbase /usr/bin/time -f TIME=%es,RSS=%MKB loop_upx 1000000 2>&1 | sed 's/^/LINUX runc upx: /' | tee upx.txt
           D='/opt/dr/bin64/drrun -no_ignore_syscalls --'
           V='/opt/v3compat/bin/v3compat-run --'
@@ -173,12 +174,12 @@ jobs:
             @('node', 'drnode.tar', @('/usr/local/bin/node', '-e', 'let s=0; for (let i=0;i<1e7;i++) s+=i; console.log(s)')),
             @('npm', 'drnode.tar', @('/usr/local/bin/npm', '--version')),
             @('chromium', 'drchromium.tar', @('/usr/bin/chromium', '--headless', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--dump-dom', 'data:text/html,<p>hi</p>')),
-            @('postgres', 'drpostgres.tar', @('/bin/sh', '-c', 'export PATH=/usr/lib/postgresql/16/bin:$PATH; gosu postgres initdb -D /tmp/pg >/dev/null && gosu postgres pg_ctl -D /tmp/pg -w -o "-c listen_addresses= -k /tmp" start >/dev/null && gosu postgres psql -h /tmp -Atc "select 42" && gosu postgres pg_ctl -D /tmp/pg -w stop >/dev/null'))
+            @('postgres', 'drpostgres.tar', @('/bin/sh', '-c', 'export PATH=/usr/lib/postgresql/16/bin:$PATH; mkdir -p /pg && chown postgres /pg && chmod 700 /pg && gosu postgres initdb -D /pg/d >/dev/null && gosu postgres pg_ctl -D /pg/d -w -o "-c listen_addresses= -k /pg" start >/dev/null && gosu postgres psql -h /pg -Atc "select 42" && gosu postgres pg_ctl -D /pg/d -w stop >/dev/null'))
           )
           & {
             foreach ($c in $cases) {
               $sw = [Diagnostics.Stopwatch]::StartNew()
-              $x = if ($c.Count -gt 3) { @($c[3]) } else { @() }
+              $x = @(); if ($c.Count -gt 3) { $x += $c[3] }
               $o = & ./sentryguest.exe "-tar=dl/$($c[1])" '-timeout=300s' -sysmounts $envs @x @($c[2]) 2>&1 | Out-String
               $rc = $LASTEXITCODE
               $lines = $o -split "`r?`n" | Where-Object { $_ -ne '' }
