@@ -185,7 +185,7 @@ jobs:
         shell: pwsh
         run: |
           . tools/windows/ci/leg.ps1
-          Copy-Item C:\ciin\sentryguest.exe sentryguest.exe -Force
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe -Force
           foreach ($leg in 'native', 'rewrite') {
             Set-Leg $leg
             $env:WINSTUB_DEBUG = '1'
