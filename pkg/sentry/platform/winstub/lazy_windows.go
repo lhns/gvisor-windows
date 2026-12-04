@@ -79,6 +79,9 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	}
 	if debugEnabled {
 		debugf("lazy page %#x patched at the fetch of %#x (rip %#x)", lo, addr, rip)
+		for i := 0; i < 0xd00; i += 32 {
+			debugf("lazy page %#x +%#x: %x", lo, i, orig[i:i+32])
+		}
 		now, _ := as.readStub(lo, page)
 		for i := 0; i+1 < page; i++ {
 			if orig[i] == 0x0F && orig[i+1] == 0x05 {

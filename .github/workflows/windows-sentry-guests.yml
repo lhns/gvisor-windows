@@ -190,7 +190,7 @@ jobs:
             Set-Leg $leg
             $env:WINSTUB_DEBUG = '1'
             "##### UPX $leg"
-            & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'lazy|text 0x|0f 05|guest fault|TRIPWIRE|illegal|sigsegv|SIGSEGV|mmap|mprotect|signal|exit' | Select-Object -First 80
+            & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'lazy|text 0x|guest fault|TRIPWIRE|illegal|sigsegv|SIGSEGV|guest [EX]|signal|exit' | ForEach-Object { $_.Line } | Select-Object -First 140
             Remove-Item Env:WINSTUB_DEBUG
           }
       - name: Wait status diagnosis (repeated)
