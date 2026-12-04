@@ -89,9 +89,9 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-0 of 85 rated nodes are confirmed by the owner.
+0 of 86 rated nodes are confirmed by the owner.
 
-Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`.
+Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `platform-dynamorio-mode`.
 <!-- END GENERATED: ratings -->
 
 ## Overview
@@ -206,9 +206,9 @@ flowchart TB
 | Optional hypervisor mode | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
 | Restart decoding at function starts | ⚠ open | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. |
 | Fused relocate and apply | ⏸ parked | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. |
-| Optional translated mode (DynamoRIO) | ▶ in progress | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. |
 | Optional kernel driver mode | ⏸ parked | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. |
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
+| UPX-packed binary crashes after its decompressor is made R-X | ⚠ open | A program packed with UPX 4 (static) dies with a segmentation fault in the engine right after it unpacks its decompressor into memory and makes it executable; the same file runs under runc and runsc on Linux. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -246,6 +246,7 @@ flowchart TB
 - `platform-fde-decoder-resync`: Restart decoding at function starts
 - `ops-stale-branches`: Delete merged branches
 - `fs-dir-fsync-cost`: Fewer flushes per database commit
+- `platform-upx-anon-rx-segv`: UPX-packed binary crashes after its decompressor is made R-X
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -255,7 +256,6 @@ flowchart TB
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
 - `ops-integration-v070`: Merge the finished branches
-- `platform-dynamorio-mode`: Optional translated mode (DynamoRIO)
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -283,7 +283,7 @@ Generated on 2026-12-04.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 44 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 45 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -334,6 +334,7 @@ Generated on 2026-12-04.
 - `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs (✔ done · unrated). Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
 - `sentry-file-cache-bound`: Bounded file cache returned when idle (✔ done · unrated). The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
 - `sentry-unenforced-limit-warning`: Warn about limits not enforced (✔ done · unrated). Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
+- `platform-dynamorio-mode`: Optional translated mode (DynamoRIO) (✔ done · mixed). An opt-in mode where selected programs run under DynamoRIO inside the sandbox, so their own memory stays byte-exact. The spike found that DynamoRIO cannot start in the engine: it keeps its thread data in the %gs register, which on Windows belongs to the system. A DynamoRIO build that uses %fs instead would be needed, and would work only on CPUs with FSGSBASE.
 
 </details>
 
@@ -557,7 +558,7 @@ Generated on 2026-12-04.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 9 nodes (9 done)
-- [platform - platform](roadmap/tracks/platform.md): 82 nodes (65 done, 3 in progress, 4 next, 8 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 83 nodes (66 done, 2 in progress, 5 next, 8 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (34 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

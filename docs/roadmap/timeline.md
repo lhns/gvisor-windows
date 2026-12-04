@@ -97,7 +97,7 @@ gantt
     Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-04
     Java slower in native than rewrite :platform_java_native_slower, 2026-12-03, 2026-12-03
     Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-04
-    Optional translated mode (DynamoRIO) :active, platform_dynamorio_mode, 2026-12-04, 2026-12-04
+    Optional translated mode (DynamoRIO) :platform_dynamorio_mode, 2026-12-04, 2026-12-04
     Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-04
     Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-04
     section sentry - sentry
@@ -240,5 +240,5 @@ gantt
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-04
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `platform-upx-anon-rx-segv`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

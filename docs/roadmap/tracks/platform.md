@@ -84,13 +84,14 @@ flowchart TB
     platform_fde_decoder_resync>"⚠ Restart decoding at<br/>function starts"]
     platform_java_native_slower>"✔ Java slower in<br/>native than rewrite"]
     platform_fused_relocation["⏸ Fused relocate and<br/>apply"]
-    platform_dynamorio_mode[/"▶ Optional translated<br/>mode (DynamoRIO)"/]
+    platform_dynamorio_mode[/"✔ Optional translated<br/>mode (DynamoRIO)"/]
     platform_kernel_driver_mode["⏸ Optional kernel<br/>driver mode"]
     platform_pico_provider[/"⏸ Syscalls through a<br/>pico provider"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_rx_anon_data_patched>"⚠ Data in mprotected<br/>anonymous code patched"]
+    platform_upx_anon_rx_segv>"⚠ UPX-packed binary<br/>crashes after its<br/>decompressor is made<br/>R-X"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -180,6 +181,9 @@ flowchart TB
     platform_kernel_driver_mode ~~~ platform_hardware_acceleration
     platform_pico_provider ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_upx_anon_rx_segv
+    platform_binary_translation_fallback ~~~ platform_upx_anon_rx_segv
+    platform_rx_anon_data_patched ~~~ platform_upx_anon_rx_segv
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -219,7 +223,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 89,90 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 92,93 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -235,14 +239,14 @@ flowchart TB
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_scan_patches_tables_in_text,platform_java_native_slower succ
-    class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation mixed
+    class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_fde_decoder_resync,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_fde_decoder_resync,platform_rx_anon_data_patched,platform_upx_anon_rx_segv finding
     class platform_java_fix_decided decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
-    class platform_windows_security_boundary,platform_dynamorio_mode inprog
+    class platform_windows_security_boundary inprog
     class platform_stub_network_block,platform_sentry_confinement next
 ```
 <!-- END GENERATED: track-platform -->
@@ -331,9 +335,10 @@ flowchart TB
 | `platform-fde-decoder-resync` | Restart decoding at function starts | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
 | `platform-java-native-slower` | Java slower in native than rewrite | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3r-java-native-speed.md; https://github.com/lhns/gvisor-windows/actions/runs/47101891530 |
 | `platform-fused-relocation` | Fused relocate and apply | feature | windows-ci | parked | unrated | 2026-12-03 |  | platform-cheap-text-relocation |  |  |  | docs/results/3o-release-verdict.md |
-| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | experiment | windows-ci | in-progress | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | experiment | windows-ci | done | mixed | 2026-12-04 | 2026-12-04 |  |  |  | DynamoRIO dies at its %gs TLS setup in every leg; under runsc on Linux it runs byte-exact | docs/results/3w-dynamorio-in-the-sandbox.md; docs/adr/0048-opt-in-translated-mode-under-dynamorio.md; https://github.com/lhns/gvisor-windows/actions/runs/47314277215; https://github.com/lhns/gvisor-windows/actions/runs/47331994003 |
 | `platform-kernel-driver-mode` | Optional kernel driver mode | feature | owner | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-pico-provider` | Syscalls through a pico provider | experiment | none | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-upx-anon-rx-segv` | UPX-packed binary crashes after its decompressor is made R-X | defect | windows-ci | next | unrated |  |  |  |  |  |  | docs/results/3w-dynamorio-in-the-sandbox.md; https://github.com/lhns/gvisor-windows/actions/runs/47331994003 |
 
 ### Details per node
 
@@ -418,9 +423,10 @@ flowchart TB
 | `platform-fde-decoder-resync` | Restart decoding at function starts |  |  | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. | Open items of results 3n (ADR 0042). |  |  |  |  |
 | `platform-java-native-slower` | Java slower in native than rewrite |  |  | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. | Final speed run 47012754600 (results 3o). Diagnose first. Cause: native mode lost the other guest threads' %fs bases at every debug event, and each repair was another debug event (99.7% of repairs after another thread's event). Fix: preRepairOthers reloads them while the process is stopped (WINSTUB_FSPREREPAIR=0 turns it off). javac Check.java native 2.82x -> 1.84x gVisor on Linux, below rewrite (1.86x). |  |  |  |  |
 | `platform-fused-relocation` | Fused relocate and apply |  |  | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. | From results 3i. |  |  |  |  |
-| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) |  |  | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. | Spike on branch dr-spike: run the owner's DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO's %gs use versus Windows' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. |  |  |  |  |
+| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | DynamoRIO does not run in the engine today, in any leg. Neither upstream 11.92 (`drrun`) nor the owner's fork through v3compat 0.1.0 (`v3compat-run`) reaches the program's first instruction. | DynamoRIO dies at its %gs TLS setup in every leg; under runsc on Linux it runs byte-exact | An opt-in mode where selected programs run under DynamoRIO inside the sandbox, so their own memory stays byte-exact. The spike found that DynamoRIO cannot start in the engine: it keeps its thread data in the %gs register, which on Windows belongs to the system. A DynamoRIO build that uses %fs instead would be needed, and would work only on CPUs with FSGSBASE. | Spike on branch dr-spike (results 3w, ADR 0048 draft). In all three legs drrun 11.92 and v3compat-run 0.1.0 die before the program runs: arch_prctl(ARCH_SET_GS) EPERM (winstub UserModifiedGS), set_thread_area ENOSYS, modify_ldt EPERM, SIGSEGV at the first %gs access (run 47314277215). A guest %gs is not feasible (Windows reloads the TEB at a deschedule; a lost base does not fault). Route: fork build with DynamoRIO's TLS on %fs and the app's %fs mangled (native leg only; rewrite legs would take a debug event per code-cache TLS access), plus a Sentry rule that patches nothing of a translated program. Under runsc on Linux both launchers run python, java, javac and jitdata rx byte-exact; cost there: loop 3.4-4.5x, javac 57-111x, java -version 1.3-7 s (47314277215, 47331994003). Signals (GVISOR_DRSIGNALS): anonymous exec memory fires for every JIT (java, node, npm, chromium); R-X anonymous memory with syscalls fired only for jitdata rx; tripwire never; postgres and python nothing. Found: a UPX-packed static binary dies in winstub (platform-upx-anon-rx-segv). Open: the owner's call on the fork change (ADR 0048). |  |  |  |  |
 | `platform-kernel-driver-mode` | Optional kernel driver mode |  |  | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. | Needs admin rights and a signed driver, against the project's no-admin default; only as an opt-in for managed machines. Not started. |  |  |  |  |
 | `platform-pico-provider` | Syscalls through a pico provider |  |  | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. | Blocked by Windows: only Microsoft's own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts. |  |  |  |  |
+| `platform-upx-anon-rx-segv` | UPX-packed binary crashes after its decompressor is made R-X |  |  | A program packed with UPX 4 (static) dies with a segmentation fault in the engine right after it unpacks its decompressor into memory and makes it executable; the same file runs under runc and runsc on Linux. | dr-spike signals step, native leg: open(/proc/self/exe); mmap 0xc2d bytes RW anonymous; mprotect R-X (the sweep decodes no syscall there); SIGSEGV before the next syscall (47331994003). Rewrite legs not run. Fixed when: test/spikes/dr loop_upx runs in all three legs. |  |  |  |  |
 
 ### Folded items per node
 
