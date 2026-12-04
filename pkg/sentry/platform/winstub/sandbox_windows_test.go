@@ -234,7 +234,7 @@ func TestStubEscape(t *testing.T) {
 	g := newNTGuest(t, h, mm)
 	create, openProc, openKey := ntFn(t, "NtCreateFile"), ntFn(t, "NtOpenProcess"), ntFn(t, "NtOpenKey")
 	// An LPAC stub is off the network and the machine's registry as well.
-	lpac := h.p.sandbox.variant == sbLowbox
+	lpac := h.p.sandbox.variant == sbAppContainer
 
 	// createFile calls NtCreateFile(&handle, access, oa, &iosb, 0, attrs, share 3, disposition, options, ea, eaLen).
 	createFile := func(path string, access uint32, disposition, options uint32, ea []byte) (uint32, int) {
@@ -437,90 +437,6 @@ func TestStubEscape(t *testing.T) {
 			return createFile(`\??\pipe\`+name, genericRead|genericWrite|synchronize, fileOpen, syncNonAlert, nil)
 		}, nil)
 	})
-}
-
-// TestStubACProbe: why do AppContainer stubs fail to start (0xC0000269)? Log
-// only, one row per way of creating a process under the variant's attributes.
-func TestStubACProbe(t *testing.T) {
-	h := newHarness(t)
-	sb := h.p.sandbox
-	if !sb.variant.isAC() {
-		t.Skip("WINSTUB_SANDBOX is not appcontainer or lpac")
-	}
-	if err := sb.init(h.p.stubPath); err != nil {
-		t.Fatalf("sandbox init: %v", err)
-	}
-	const (
-		createSuspended = 0x4
-		createNoWindow  = 0x08000000
-		debugOnlyThis   = 0x2
-	)
-	sys := sb.sys32()
-	base := sb.stubOpts(h.p.stubPath)
-	base.cmdline = `"` + h.p.stubPath + `"` // the fixed-base image: rows b-d
-	row := func(name string, o spawnOpts, kill bool) {
-		p, err := sb.spawn(o)
-		res, code := "ok", uint32(0)
-		if err != nil {
-			res = err.Error()
-		} else {
-			defer windows.CloseHandle(p.Process)
-			defer windows.CloseHandle(p.Thread)
-			if !kill {
-				ev, _ := windows.WaitForSingleObject(p.Process, 10000)
-				if ev == uint32(windows.WAIT_TIMEOUT) {
-					res = "timeout after 10 s"
-					windows.TerminateProcess(p.Process, 1)
-				}
-			}
-			code = exitCodeOf(uintptr(p.Process))
-			if kill {
-				windows.TerminateProcess(p.Process, 1)
-			}
-		}
-		t.Logf("ACPROBE row=%s err=%s exit=%#x", name, res, code)
-	}
-	cmd := spawnOpts{cmdline: filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe") + ` /c exit 7`, cwd: sys, flags: createNoWindow,
-		mitigations: sb.mitigations, ac: true, lpac: sb.variant == sbLPAC}
-	row("a", cmd, false)
-	b := base
-	b.flags = createSuspended | createNoWindow
-	b.token = 0
-	row("b", b, true)
-	// The lockdown primary token plus the AppContainer attributes.
-	ld := &sandbox{variant: sbLockdownNoImp}
-	if err := ld.buildLockdown(); err != nil {
-		t.Logf("ACPROBE row=c err=building the lockdown token: %v exit=0x0", err)
-	} else {
-		defer ld.close()
-		c := base
-		c.token = ld.primary
-		row("c", c, true)
-	}
-	d := base
-	d.cwd = nil
-	row("d", d, true)
-	// The stub image itself: (e) at the usual executable base, (f) relocatable
-	// (its code has no absolute references into the image, so no relocations).
-	img := func(name string, edit func([]byte)) {
-		b := stubImage()
-		edit(b)
-		path := filepath.Join(filepath.Dir(h.p.stubPath), fmt.Sprintf("acprobe-%s-%d.exe", name, os.Getpid()))
-		if err := os.WriteFile(path, b, 0o755); err != nil {
-			t.Logf("ACPROBE row=%s err=write: %v exit=0x0", name, err)
-			return
-		}
-		defer os.Remove(path)
-		if err := grantRX(path, sb.acSid); err != nil {
-			t.Logf("ACPROBE row=%s err=grant: %v exit=0x0", name, err)
-			return
-		}
-		o := base
-		o.cmdline = `"` + path + `"`
-		row(name, o, true)
-	}
-	img("e", func(b []byte) { binary.LittleEndian.PutUint64(b[0x58+24:], 0x140000000) })
-	img("f", func(b []byte) { relocatableStub(b) })
 }
 
 // ---- token and handles, seen from the Sentry ----

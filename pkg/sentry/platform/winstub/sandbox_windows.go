@@ -42,80 +42,47 @@ const (
 	sbLow                                 // restricted token (no privileges, Administrators deny-only), low integrity
 	sbLockdown                            // Chromium USER_LOCKDOWN: NULL restricting SID, impersonation token during start-up
 	sbLockdownNoImp                       // lockdown without the start-up impersonation token
-	sbAppContainer                        // AppContainer "gvisor-windows.stub"
-	sbLPAC                                // AppContainer without ALL APPLICATION PACKAGES
-	sbLowbox                              // LPAC token made by the engine, on the reserved creation (lowbox_windows.go)
+	sbAppContainer                        // LPAC low-box token made by the engine, reserved creation only (appcontainer_windows.go)
 )
 
-var sandboxNames = []string{"off", "low", "lockdown", "lockdown-noimp", "appcontainer", "lpac", "lowbox"}
-
-// stubReloc runs a relocatable copy of the stub image under any variant
-// (WINSTUB_STUB_RELOC=1): the control for the AppContainer variants, which need it.
-var stubReloc = os.Getenv("WINSTUB_STUB_RELOC") == "1"
-
-// noStartCheck lets a stub start with the kernel's placements inside the guest
-// range (WINSTUB_START_CHECK=0): only to time results 3m's AppContainer start.
-var noStartCheck = os.Getenv("WINSTUB_START_CHECK") == "0"
-
-// stubASLR leaves ASLR on for a relocatable stub (WINSTUB_STUB_ASLR=1): to time it.
-var stubASLR = os.Getenv("WINSTUB_STUB_ASLR") == "1"
+var sandboxNames = []string{"off", "low", "lockdown", "lockdown-noimp", "appcontainer"}
 
 func (v sandboxVariant) String() string { return sandboxNames[v] }
 
 func (v sandboxVariant) isLockdown() bool { return v == sbLockdown || v == sbLockdownNoImp }
-func (v sandboxVariant) isAC() bool       { return v == sbAppContainer || v == sbLPAC }
 
 const (
-	acName = "gvisor-windows.stub"
-
 	// winnt.h
 	disableMaxPrivilege = 0x1 // DISABLE_MAX_PRIVILEGE
 	tokenIsAppContainer = 29  // TOKEN_INFORMATION_CLASS TokenIsAppContainer
 
 	// winbase.h, UpdateProcThreadAttribute documentation
-	procThreadAttrSecurityCaps  = 0x00020009 // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
-	procThreadAttrChildProcess  = 0x0002000E // PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY
-	procThreadAttrAllAppPackage = 0x0002000F // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY
+	procThreadAttrChildProcess = 0x0002000E // PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY
 	// winbase.h: PROCESS_CREATION_CHILD_PROCESS_RESTRICTED, ..._ALL_APPLICATION_PACKAGES_OPT_OUT
 	childProcessRestricted = 0x01
 	allAppPackagesOptOut   = 0x01
 	// winbase.h: PROCESS_CREATION_MITIGATION_POLICY_*_ALWAYS_ON
-	mitWin32kDisable      = uint64(1) << 28
-	mitExtensionDisable   = uint64(1) << 32
-	mitFontDisable        = uint64(1) << 48
-	mitImageNoRemote      = uint64(1) << 52
-	mitImageNoLowLabel    = uint64(1) << 56
-	mitImagePreferSys32   = uint64(1) << 60
-	mitigationsAll        = mitWin32kDisable | mitExtensionDisable | mitFontDisable | mitImageNoRemote | mitImageNoLowLabel | mitImagePreferSys32
+	mitWin32kDisable    = uint64(1) << 28
+	mitExtensionDisable = uint64(1) << 32
+	mitFontDisable      = uint64(1) << 48
+	mitImageNoRemote    = uint64(1) << 52
+	mitImageNoLowLabel  = uint64(1) << 56
+	mitImagePreferSys32 = uint64(1) << 60
+	mitigationsAll      = mitWin32kDisable | mitExtensionDisable | mitFontDisable | mitImageNoRemote | mitImageNoLowLabel | mitImagePreferSys32
 	// A relocatable image turns on bottom-up and high-entropy ASLR, which puts the
 	// PEB, TEB and stack anywhere in the guest range (results 3v); off, they land
 	// where the fixed-base stub's do. (*_ALWAYS_OFF)
-	mitASLROff = uint64(2)<<16 | uint64(2)<<20
-	// FORCE_RELOCATE_IMAGES_ALWAYS_OFF: does a low-box token still force the
-	// fixed-base stub to move (results 3v)?
-	mitForceRelocOff = uint64(2) << 8
+	mitASLROff            = uint64(2)<<16 | uint64(2)<<20
 	extendedStartupInfo   = 0x00080000 // EXTENDED_STARTUPINFO_PRESENT (winbase.h)
-	hrErrorAlreadyExists  = 0x800700B7 // HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)
 	uiLimitAll            = windows.JOB_OBJECT_UILIMIT_DESKTOP | windows.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | windows.JOB_OBJECT_UILIMIT_EXITWINDOWS | windows.JOB_OBJECT_UILIMIT_GLOBALATOMS | windows.JOB_OBJECT_UILIMIT_HANDLES | windows.JOB_OBJECT_UILIMIT_READCLIPBOARD | windows.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | windows.JOB_OBJECT_UILIMIT_WRITECLIPBOARD
 	stubCreationFlagsBase = 0x4 | 0x2 | 0x08000000 // CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS | CREATE_NO_WINDOW
 )
 
 var (
 	advapi32 = windows.NewLazySystemDLL("advapi32.dll")
-	userenv  = windows.NewLazySystemDLL("userenv.dll")
 
 	pCreateRestrictedToken = advapi32.NewProc("CreateRestrictedToken")
-	pCreateACProfile       = userenv.NewProc("CreateAppContainerProfile")
-	pDeriveACSid           = userenv.NewProc("DeriveAppContainerSidFromAppContainerName")
 )
-
-// securityCapabilities is SECURITY_CAPABILITIES (winnt.h).
-type securityCapabilities struct {
-	AppContainerSid *windows.SID
-	Capabilities    *windows.SIDAndAttributes
-	CapabilityCount uint32
-	Reserved        uint32
-}
 
 // stubProc is a created stub: handles of the process and its main thread.
 type stubProc struct {
@@ -124,7 +91,7 @@ type stubProc struct {
 }
 
 // sandbox holds the per-Platform state of the selected variant: tokens, the
-// AppContainer SID and the job, built on first use.
+// relocatable stub image and the job, built on first use.
 type sandbox struct {
 	variant     sandboxVariant
 	mitigations bool
@@ -134,16 +101,14 @@ type sandbox struct {
 	initErr error
 	primary windows.Token // lockdown, low
 	imp     windows.Token // lockdown: impersonation token for the start-up
-	acSid   *windows.SID
-	acStub  string // the relocatable stub image (AppContainer variants, stubReloc)
+	acStub  string        // appcontainer: the relocatable stub image
 	jobH    windows.Handle
 
-	// lowbox
-	lb                lowboxOpts
-	lbBase, lbImpBase windows.Token // the tokens the low-box tokens are made from
-	lbEngine          *lowboxSet    // the engine's package SID (WINSTUB_LOWBOX_SID=engine)
-	logged  atomic.Bool // the first stub's creation was logged
-	ilWarn  atomic.Bool
+	// appcontainer: the lockdown tokens the low-box tokens are made from
+	lockPrimary, lockImp windows.Token
+
+	logged atomic.Bool // the first stub's creation was logged
+	ilWarn atomic.Bool
 }
 
 func parseSandbox() (*sandbox, error) {
@@ -170,13 +135,10 @@ func parseSandbox() (*sandbox, error) {
 	if !found {
 		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=%q: want one of %v", name, sandboxNames)
 	}
-	if sb.variant == sbLowbox && !reserveCreate {
-		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=lowbox needs the reserved creation (WINSTUB_RESERVE_CREATE unset)")
-	}
-	if sb.variant.isAC() && reserveCreate {
-		// NtCreateUserProcess has no AppContainer attribute (CreateProcess builds
-		// the lowbox token itself).
-		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=%s needs WINSTUB_RESERVE_CREATE=0 (ADR 0035)", name)
+	if sb.variant == sbAppContainer && !reserveCreate {
+		// CreateProcess builds the low-box token itself; the engine builds it for
+		// the reserved creation only.
+		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=appcontainer needs the reserved creation (WINSTUB_RESERVE_CREATE unset, ADR 0035)")
 	}
 	b2i := func(b bool) int {
 		if b {
@@ -189,16 +151,13 @@ func parseSandbox() (*sandbox, error) {
 }
 
 // plain reports whether stubs are created exactly as before the sandbox existed.
-func (sb *sandbox) plain() bool { return sb.variant == sbOff && !sb.mitigations && !sb.job && !stubReloc }
+func (sb *sandbox) plain() bool { return sb.variant == sbOff && !sb.mitigations && !sb.job }
 
 func (sb *sandbox) close() {
 	if sb == nil {
 		return
 	}
-	if sb.lbEngine != nil {
-		sb.lbEngine.close()
-	}
-	for _, t := range []windows.Token{sb.primary, sb.imp, sb.lbBase, sb.lbImpBase} {
+	for _, t := range []windows.Token{sb.primary, sb.imp, sb.lockPrimary, sb.lockImp} {
 		if t != 0 {
 			t.Close()
 		}
@@ -272,22 +231,16 @@ func (sb *sandbox) build(stubPath string) error {
 		runtime.KeepAlive(lim)
 		runtime.KeepAlive(ui)
 	}
-	// A low-box token makes the kernel relocate the image: a fixed-base stub
-	// fails with {Illegal System DLL Relocation} (0xC0000269) on either creation.
-	if sb.variant.isAC() || sb.variant == sbLowbox || stubReloc {
+	switch {
+	case sb.variant == sbAppContainer:
 		if err := sb.writeReloc(); err != nil {
 			return err
 		}
-	}
-	switch {
-	case sb.variant == sbLowbox:
-		return sb.buildLowbox(stubPath)
+		return sb.buildAppContainer()
 	case sb.variant == sbLow:
 		return sb.buildLow()
 	case sb.variant.isLockdown():
 		return sb.buildLockdown()
-	case sb.variant.isAC():
-		return sb.buildAC(stubPath)
 	}
 	return nil
 }
@@ -392,36 +345,7 @@ func (sb *sandbox) buildLockdown() error {
 	return nil
 }
 
-func (sb *sandbox) buildAC(stubPath string) error {
-	name, _ := windows.UTF16PtrFromString(acName)
-	var sid *windows.SID
-	r, _, _ := pCreateACProfile.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&sid)))
-	if uint32(r) == hrErrorAlreadyExists {
-		r, _, _ = pDeriveACSid.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&sid)))
-	}
-	if r != 0 {
-		return fmt.Errorf("CreateAppContainerProfile: HRESULT %#x", uint32(r))
-	}
-	cp, err := sid.Copy()
-	windows.FreeSid(sid)
-	if err != nil {
-		return err
-	}
-	sb.acSid = cp
-	// The AppContainer may read and execute the stub image.
-	t0 := qpc()
-	defer func() { Trace("appcontainer: grants in %.3fms", float64(qpc()-t0)/1e6) }()
-	if err := grantRX(sb.acStub, cp); err != nil {
-		return err
-	}
-	return grantRX(stubPath, cp)
-}
-
-// writeReloc writes the relocatable copy of the stub. Windows refuses a
-// fixed-base image in an AppContainer made by CreateProcess ({Illegal System
-// DLL Relocation}, results 3m); a relocatable copy starts. ASLR then places the
-// PEB, TEB and stack inside the guest range (results 3k) unless the reserved
-// creation (ADR 0035) keeps them out.
+// writeReloc writes the relocatable copy of the stub (see appcontainer_windows.go).
 // It is kept like the stub itself (stubFile): a standard user may not write
 // next to a stub an administrator put in place.
 func (sb *sandbox) writeReloc() error {
@@ -451,38 +375,6 @@ func relocatableStub(b []byte) []byte {
 	return b
 }
 
-// grantRX adds an ACE granting sid read and execute on the file at path.
-func grantRX(path string, cp *windows.SID) error {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return fmt.Errorf("GetNamedSecurityInfo(%s): %w", path, err)
-	}
-	old, _, err := sd.DACL()
-	if err != nil {
-		return fmt.Errorf("DACL: %w", err)
-	}
-	var pin runtime.Pinner
-	defer pin.Unpin()
-	pin.Pin(cp)
-	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
-		AccessPermissions: windows.GENERIC_READ | windows.GENERIC_EXECUTE,
-		AccessMode:        windows.GRANT_ACCESS,
-		Inheritance:       windows.NO_INHERITANCE,
-		Trustee: windows.TRUSTEE{
-			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_UNKNOWN,
-			TrusteeValue: windows.TrusteeValueFromSID(cp),
-		},
-	}}, old)
-	if err != nil {
-		return fmt.Errorf("SetEntriesInAcl: %w", err)
-	}
-	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		return fmt.Errorf("SetNamedSecurityInfo(%s): %w", path, err)
-	}
-	return nil
-}
-
 // exitCodeOf is the exit code of the process h (0x103, STILL_ACTIVE: running).
 func exitCodeOf(h uintptr) uint32 {
 	var c uint32
@@ -499,20 +391,7 @@ type spawnOpts struct {
 	flags   uint32        // without extendedStartupInfo
 	token   windows.Token // 0: CreateProcess
 	// The attributes the variant sets (see create).
-	mitigations, ac, lpac bool
-	aslrOff               bool // the relocatable image
-}
-
-// mitigationValue is the mitigation policy for a stub (0: no attribute).
-func mitigationValue(mitigations, aslrOff bool) uint64 {
-	var m uint64
-	if mitigations {
-		m = mitigationsAll
-	}
-	if aslrOff {
-		m |= mitASLROff
-	}
-	return m
+	mitigations bool
 }
 
 // spawn is CreateProcess[AsUser] with the attribute list o asks for.
@@ -522,23 +401,12 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 	flags := o.flags
 	// Attribute values must stay alive until CreateProcess returns.
 	var (
-		mit    = mitigationValue(o.mitigations, o.aslrOff)
-		child  = uint32(childProcessRestricted)
-		optOut = uint32(allAppPackagesOptOut)
-		caps   = securityCapabilities{AppContainerSid: sb.acSid}
-		n      uint32
+		mit   = mitigationsAll
+		child = uint32(childProcessRestricted)
+		n     uint32
 	)
-	if mit != 0 {
-		n++
-	}
 	if o.mitigations {
-		n++
-	}
-	if o.ac {
-		n++
-	}
-	if o.lpac {
-		n++
+		n += 2
 	}
 	var siex windows.StartupInfoEx
 	siex.Cb = uint32(unsafe.Sizeof(siex))
@@ -554,23 +422,11 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 			}
 			return nil
 		}
-		if mit != 0 {
+		if o.mitigations {
 			if err := upd(windows.PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, unsafe.Pointer(&mit), unsafe.Sizeof(mit)); err != nil {
 				return p, err
 			}
-		}
-		if o.mitigations {
 			if err := upd(procThreadAttrChildProcess, unsafe.Pointer(&child), unsafe.Sizeof(child)); err != nil {
-				return p, err
-			}
-		}
-		if o.ac {
-			if err := upd(procThreadAttrSecurityCaps, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
-				return p, err
-			}
-		}
-		if o.lpac {
-			if err := upd(procThreadAttrAllAppPackage, unsafe.Pointer(&optOut), unsafe.Sizeof(optOut)); err != nil {
 				return p, err
 			}
 		}
@@ -585,15 +441,12 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 	}
 	runtime.KeepAlive(&mit)
 	runtime.KeepAlive(&child)
-	runtime.KeepAlive(&optOut)
-	runtime.KeepAlive(&caps)
 	return p, err
 }
 
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
-	return spawnOpts{cmdline: `"` + sb.imagePath(stubPath) + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary,
-		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: stubReloc && !stubASLR}
+	return spawnOpts{cmdline: `"` + stubPath + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary, mitigations: sb.mitigations}
 }
 
 // sys32 is the stub's working directory (nil if the variant keeps the caller's).
@@ -611,20 +464,28 @@ func (sb *sandbox) sys32() *uint16 {
 
 // spawnReserved is spawn for the reserved creation (ADR 0035): the same inputs
 // as PS attributes of NtCreateUserProcess (ADR 0040), the job included, so the
-// stub is in it from the start. The CreateProcess AppContainer variants do not
-// get here (parseSandbox); lowbox passes its token and LPAC.
-func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bool) (stubProc, error) {
+// stub is in it from the start. primary is the token to run under (0: the
+// caller's); an AppContainer stub also gets the LPAC opt-out and the relocatable
+// image.
+func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token) (stubProc, error) {
 	var (
-		mit    = mitigationValue(sb.mitigations, sb.acStub != "" && !stubASLR)
+		mit    uint64
 		child  = uint32(childProcessRestricted)
 		optOut = uint32(allAppPackagesOptOut)
 		jobs   = [1]windows.Handle{sb.jobH}
 		extra  []psAttribute
 	)
+	if sb.mitigations {
+		mit = mitigationsAll
+	}
+	ac := sb.variant == sbAppContainer
+	if ac {
+		mit |= mitASLROff
+	}
 	if primary != 0 {
 		extra = append(extra, psAttribute{attribute: psAttrToken, size: unsafe.Sizeof(primary), value: uintptr(primary)})
 	}
-	if lpac {
+	if ac {
 		extra = append(extra, psAttribute{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))})
 	}
 	if mit != 0 {
@@ -675,19 +536,17 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 	}
 	t1 := qpc()
 	primary, imp := sb.primary, sb.imp
-	if sb.variant == sbLowbox {
-		l, own, err := sb.lowboxFor()
+	if sb.variant == sbAppContainer {
+		l, err := sb.newAppContainerTokens()
 		if err != nil {
 			return fail(err)
 		}
-		if own {
-			defer l.close() // the process and its thread hold their tokens
-		}
+		defer l.close() // the process and its thread hold their tokens
 		primary, imp = l.primary, l.imp
 	}
 	t2 := qpc()
 	if reserveCreate {
-		pi, err = sb.spawnReserved(stubPath, primary, sb.variant == sbLowbox)
+		pi, err = sb.spawnReserved(stubPath, primary)
 	} else {
 		var p windows.ProcessInformation
 		p, err = sb.spawn(sb.stubOpts(stubPath))
@@ -729,10 +588,10 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 // afterPark runs once the anchor thread has parked: the start-up is over, so
 // the impersonation token goes and the primary token drops to untrusted.
 func (sb *sandbox) afterPark(as *addressSpace) error {
-	if !sb.variant.isLockdown() && sb.variant != sbLowbox {
+	if !sb.variant.isLockdown() && sb.variant != sbAppContainer {
 		return nil
 	}
-	if sb.imp != 0 || sb.lbImpBase != 0 {
+	if sb.imp != 0 || sb.lockImp != 0 {
 		h := windows.Handle(as.hMain)
 		if err := windows.SetThreadToken(&h, 0); err != nil {
 			return fmt.Errorf("sandbox %s: clearing the impersonation token: %w", sb.variant, err)

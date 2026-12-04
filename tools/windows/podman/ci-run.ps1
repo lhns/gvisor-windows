@@ -3,8 +3,8 @@ param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
-$lowbox = $FsMode -like '*-lowbox'   # AppContainer stubs (WINSTUB_SANDBOX=lowbox, results 3v)
-$FsMode = $FsMode -replace '-lowbox$', ''
+$appcontainer = $FsMode -like '*-appcontainer'   # AppContainer stubs (WINSTUB_SANDBOX=appcontainer, results 3v)
+$FsMode = $FsMode -replace '-appcontainer$', ''
 $noreserve = $FsMode -like '*-noreserve'
 $FsMode = $FsMode -replace '-noreserve$', ''
 if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
@@ -18,7 +18,7 @@ if ($FsMode -like '*-overlay') { $FsMode = $FsMode -replace '-overlay$', ''; $St
 # (rewrite-fxsave: rewrite mode as on a CPU without XSAVE, the development VM: no XSAVE or AVX for the guest)
 if ($FsMode -in 'native', 'rewrite', 'rewrite-fxsave') { Set-Leg $FsMode }
 if ($noreserve) { $env:WINSTUB_RESERVE_CREATE = '0' } # ADR 0035 (after Set-Leg, which clears it)
-if ($lowbox) { $env:WINSTUB_SANDBOX = 'lowbox' }
+if ($appcontainer) { $env:WINSTUB_SANDBOX = 'appcontainer' }
 if ($FsMode -eq 'native-replace') { $env:WINSTUB_FSMODE = 'native'; $env:WINSTUB_REPLACE_STALLED = '1' }
 # Step 5 diagnostics (docs/results/2r-step5-overlay.md): native mode plus a probe in the build (state of /dev/null and the mounts when apt fails);
 # native-diag adds the runsc strace of the file system calls of the whole sandbox (large logs).
