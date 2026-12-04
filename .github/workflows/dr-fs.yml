@@ -1,0 +1,226 @@
+# Experiment platform-dynamorio-single-segment (results 3x, ADR 0049): the owner's DynamoRIO fork
+# built with SINGLE_SEGMENT_TLS (all TLS in %fs, the program's syscalls from libdynamorio's text,
+# the translator ELF note), run in the engine's native leg with the tripwire on. The rewrite legs must
+# refuse it cleanly. The Linux jobs build the fork three ways (option on: release and debug; option
+# off: release, v3compat's build), check the gates on the host and run a DynamoRIO test subset, then
+# run the same commands under docker (runc, runsc) as the control.
+name: dr-fs
+on:
+  push:
+    branches: [dr-fs]
+    paths: [".github/workflows/dr-fs.yml", "test/spikes/dr/**", "pkg/sentry/mm/**", "pkg/sentry/loader/**", "pkg/sentry/platform/winstub/**"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DR_SHA: 4280650  # lhns/dynamorio single-segment-fs
+  T: /usr/bin/time -f TIME=%es,RSS=%MKB
+jobs:
+  elfdata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - run: go test ./pkg/sentry/mm/elfdata/
+  dr:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        b: [ss-rel, ss-dbg, def-rel]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            test/spikes/dr
+            test/guests
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake zlib1g-dev libsnappy-dev liblz4-dev g++-multilib libunwind-dev libelf-dev strace >/dev/null
+          echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
+          git clone -q --filter=blob:none https://github.com/lhns/dynamorio dr && git -C dr checkout -q $DR_SHA && git -C dr submodule update -q --init --depth 1
+          git -C dr log -1 --format='%H %s'
+          case ${{ matrix.b }} in
+            ss-rel) f="-DSINGLE_SEGMENT_TLS=ON -DDEBUG=OFF -DBUILD_TESTS=ON -DAUTOMATED_TESTING=ON";;
+            ss-dbg) f="-DSINGLE_SEGMENT_TLS=ON -DDEBUG=ON -DINTERNAL=ON";;
+            def-rel) f="-DDEBUG=OFF -DBUILD_TESTS=ON -DAUTOMATED_TESTING=ON";;
+          esac
+          cmake -S dr -B b $f -DBUILD_DOCS=OFF > cmake.log 2>&1 || { tail -50 cmake.log; exit 1; }
+          cmake --build b -j"$(nproc)" > build.log 2>&1 || { grep -m40 -B3 -A10 -E 'error|Error' build.log; exit 1; }
+          tar czf dr-${{ matrix.b }}.tgz -C b bin64 lib64
+          gcc -static -O1 -o jitdata test/guests/jitdata.c && gcc -O2 -o loop test/spikes/dr/loop.c
+      - name: Host gates and runs
+        run: |
+          lib=$(ls b/lib64/*/libdynamorio.so); D="b/bin64/drrun"; [ ${{ matrix.b }} = ss-dbg ] && D="$D -debug"
+          {
+            echo "== ${{ matrix.b }} $lib"
+            echo "note: $(readelf -n $lib | grep -A1 -i gvisor | tr -s ' \n' ' ')"
+            echo "%gs instructions in .text: $(objdump -d --no-show-raw-insn -j .text $lib | grep -c '%gs')"
+            objdump -d --no-show-raw-insn -j .text $lib | grep '%gs' | head -5
+            echo "syscall stubs:"; objdump -d -j .text $lib | grep -A4 '<single_segment_do_syscall>:' | head -6
+            strace -f -qq -e trace=arch_prctl,set_thread_area,modify_ldt -o st.txt $D -- /bin/true; echo "strace drrun true rc=$?"
+            sed 's/^[0-9]* *//' st.txt | sed 's/0x[0-9a-f]*/X/g' | sort | uniq -c
+            strace -f -qq -e trace=arch_prctl,set_thread_area,modify_ldt -o st2.txt $D -- python3 -c 'import threading; t=threading.Thread(target=print, args=(1,)); t.start(); t.join()'; echo "strace drrun python thread rc=$?"
+            sed 's/^[0-9]* *//' st2.txt | sed 's/0x[0-9a-f]*/X/g' | sort | uniq -c
+            for c in "/bin/true" "python3 -c print(1)" "./jitdata" "./jitdata rx" "./loop 200000000"; do
+              for r in 1 2 3; do o=$($T $D -- $c 2>&1); echo "HOST ${{ matrix.b }} | $c | rc=$? | $(echo "$o" | tail -n 3 | tr '\n' ' ')"; done
+            done
+          } 2>&1 | tee host-${{ matrix.b }}.txt
+      - name: DynamoRIO test subset (clone, fork, vfork, threads, signals)
+        if: matrix.b != 'ss-dbg'
+        continue-on-error: true
+        run: |
+          cd b
+          re='code_api\|(linux\.(clone|clone-reset|fork|vfork|execve|signal0000|signal0001|signal0010|sigaction|sigaction_nosignals|thread|thread-reset|threadexit|threadexit2|exit|infinite|rseq)|pthreads\.)'
+          ctest -N -R "$re" | tail -n 40
+          ctest -R "$re" --timeout 180 -j4 2>&1 | tail -n 60 | tee -a ../host-${{ matrix.b }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dr-${{ matrix.b }}, path: "dr-${{ matrix.b }}.tgz\nhost-${{ matrix.b }}.txt", retention-days: 5}
+  rootfs:
+    needs: dr
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            test/spikes/dr
+            test/guests
+      - uses: actions/download-artifact@v4
+        with: {pattern: dr-*, path: dl, merge-multiple: true}
+      - name: Build images
+        run: |
+          mkdir -p out ctx/dr ctx/drdef
+          docker run --rm -v "$PWD:/w" -w /w debian:12 sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null &&
+            gcc -static -O1 -o out/jitdata test/guests/jitdata.c && gcc -O2 -o out/loop test/spikes/dr/loop.c'
+          sudo chown -R "$USER" out
+          tar xzf dl/dr-ss-rel.tgz -C ctx/dr && tar xzf dl/dr-ss-dbg.tgz -C ctx/dr lib64/debug && tar xzf dl/dr-def-rel.tgz -C ctx/drdef
+          find ctx/dr ctx/drdef -name '*.so' | head; du -sh ctx/dr ctx/drdef
+          cp out/* ctx/
+          printf 'class Hello { public static void main(String[] a) { System.out.println("hello " + a.length); } }\n' > ctx/Hello.java
+          cat > ctx/Dockerfile.base <<'EOF'
+          FROM debian:12-slim
+          RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 time >/dev/null && rm -rf /var/lib/apt/lists/*
+          COPY dr /opt/dr
+          COPY drdef /opt/drdef
+          COPY jitdata loop /usr/local/bin/
+          EOF
+          cat > ctx/Dockerfile.java <<'EOF'
+          FROM drbase
+          RUN mkdir -p /usr/share/man/man1 && apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-17-jdk-headless >/dev/null && rm -rf /var/lib/apt/lists/*
+          COPY Hello.java /w/Hello.java
+          EOF
+          docker build -q -t drbase -f ctx/Dockerfile.base ctx
+          docker build -q -t drjava -f ctx/Dockerfile.java ctx
+          for i in drbase drjava; do c=$(docker create $i); docker export "$c" > out/$i.tar; docker rm -f "$c" >/dev/null; done
+          ls -l out/*.tar
+      - uses: actions/upload-artifact@v4
+        with: {name: tmp-drfs-rootfs, path: "out/*.tar", compression-level: 1, retention-days: 2}
+      - name: Linux control (runc, runsc)
+        continue-on-error: true
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq runsc && sudo runsc install && sudo systemctl restart docker
+          D='/opt/dr/bin64/drrun --'
+          F='/opt/drdef/bin64/drrun --'
+          for rt in runc runsc; do
+            for img in drbase drjava; do
+              if [ $img = drbase ]; then
+                cmds=("/bin/true" "$D /bin/true" "$F /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$F python3 -c print(1)"
+                      "jitdata" "$D jitdata" "jitdata rx" "$D jitdata rx" "loop 200000000" "$D loop 200000000" "$F loop 200000000")
+              else
+                cmds=("java -version" "$D java -version" "$F java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java" "$F javac -d /tmp /w/Hello.java")
+              fi
+              for c in "${cmds[@]}"; do
+                for r in 1 2 3; do
+                  rc=0; o=$(timeout 300 docker run --rm --runtime=$rt $img $T $c 2>&1) || rc=$?
+                  echo "LINUX $rt | $c | rc=$rc | $(echo "$o" | grep -v '^$' | tail -n 3 | tr '\n' ' ')"
+                done
+              done
+            done
+          done | tee linux.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: drfs-linux, path: linux.txt}
+  windows:
+    needs: rootfs
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: tmp-drfs-rootfs, path: dl}
+      - uses: ./.github/actions/winbin
+        with: {targets: sentryguest}
+      - name: CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
+      - name: Native leg, tripwire on
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . tools/windows/ci/leg.ps1
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe
+          $envs = '-env=PATH=/opt/dr/bin64:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
+          $D = @('/opt/dr/bin64/drrun', '--')
+          $T = @('/usr/bin/time', '-f', 'TIME=%es,RSS=%MKB')
+          function G([string]$leg, [string]$name, [string]$tar, [string[]]$a, [string]$to = '300s', [int]$tail = 12, [string[]]$extra = @(), [int]$reps = 1) {
+            for ($r = 1; $r -le $reps; $r++) {
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $o = & ./sentryguest.exe "-tar=dl/$tar" "-timeout=$to" -sysmounts -stream $envs @extra @a 2>&1 | Out-String
+              $rc = $LASTEXITCODE
+              $lines = $o -split "`r?`n" | Where-Object { $_ -ne '' }
+              "=== WIN $leg | $name | rc=$rc | wall=$($sw.ElapsedMilliseconds)ms"
+              ($lines | Select-Object -Last $tail) -join "`n"
+            }
+          }
+          Set-Leg native
+          & {
+            G native 'dr true' drbase.tar ($T + $D + @('/bin/true')) -tail 40
+            G native 'dr true strace' drbase.tar ($D + @('/bin/true')) -tail 120 -extra @('-strace')
+            G native 'dr true debug' drbase.tar @('/bin/sh', '-c', '/opt/dr/bin64/drrun -debug -loglevel 1 -logdir /tmp -- /bin/true; echo rc=$?; for f in /tmp/*/*.log; do echo "--- $f"; tail -n 40 $f; done') -tail 120
+            $env:WINSTUB_TRACE = '1'
+            $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=120s' -sysmounts $envs @D /bin/true 2>&1 | Out-String
+            "=== WIN native | dr true WINSTUB_TRACE | rc=$LASTEXITCODE"
+            (($o -split "`r?`n") | Where-Object { $_ -match 'text 0x|ud2|sysLeft|MapFile 0x[0-9a-f]+-0x[0-9a-f]+ .*x|TRIPWIRE|translat|sentryguest:' } | Select-Object -Last 60) -join "`n"
+            $env:WINSTUB_TRACE = ''
+            G native 'true' drbase.tar ($T + @('/bin/true')) -reps 3
+            G native 'dr true' drbase.tar ($T + $D + @('/bin/true')) -reps 3
+            G native 'python' drbase.tar ($T + @('python3', '-c', 'print(1)')) -reps 3
+            G native 'dr python' drbase.tar ($T + $D + @('python3', '-c', 'print(1)')) -tail 30 -reps 3
+            G native 'dr python thread' drbase.tar ($D + @('python3', '-c', 'import threading; t=threading.Thread(target=print, args=(1,)); t.start(); t.join(); import subprocess; print(subprocess.run(["/bin/true"]).returncode)')) -tail 30
+            G native 'jitdata' drbase.tar @('/usr/local/bin/jitdata')
+            G native 'dr jitdata' drbase.tar ($D + @('/usr/local/bin/jitdata')) -tail 30
+            G native 'jitdata rx' drbase.tar @('/usr/local/bin/jitdata', 'rx')
+            G native 'dr jitdata rx' drbase.tar ($D + @('/usr/local/bin/jitdata', 'rx')) -tail 30
+            G native 'loop' drbase.tar ($T + @('/usr/local/bin/loop', '200000000')) -reps 3
+            G native 'dr loop' drbase.tar ($T + $D + @('/usr/local/bin/loop', '200000000')) -tail 30 -reps 3
+            G native 'java -version' drjava.tar ($T + @('java', '-version')) -reps 3
+            G native 'dr java -version' drjava.tar ($T + $D + @('java', '-version')) -to '600s' -tail 30 -reps 3
+            G native 'javac' drjava.tar ($T + @('javac', '-d', '/tmp', '/w/Hello.java')) -reps 3
+            G native 'dr javac' drjava.tar ($T + $D + @('javac', '-d', '/tmp', '/w/Hello.java')) -to '900s' -tail 30 -reps 3
+          } 2>&1 | Tee-Object -FilePath win-native.txt
+      - name: Rewrite legs (expect a refusal)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . tools/windows/ci/leg.ps1
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe -Force
+          $envs = '-env=PATH=/opt/dr/bin64:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
+          & {
+            foreach ($leg in 'rewrite', 'rewrite-fxsave') {
+              Set-Leg $leg
+              foreach ($c in @(@('true', @('/bin/true')), @('dr true', @('/opt/dr/bin64/drrun', '--', '/bin/true')), @('dr python', @('/opt/dr/bin64/drrun', '--', 'python3', '-c', 'print(1)')))) {
+                $sw = [Diagnostics.Stopwatch]::StartNew()
+                $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=120s' -sysmounts $envs @($c[1]) 2>&1 | Out-String
+                "=== WIN $leg | $($c[0]) | rc=$LASTEXITCODE | wall=$($sw.ElapsedMilliseconds)ms"
+                (($o -split "`r?`n") | Where-Object { $_ -ne '' } | Select-Object -Last 8) -join "`n"
+              }
+            }
+          } 2>&1 | Tee-Object -FilePath win-rewrite.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: drfs-windows, path: "*.txt"}
