@@ -153,6 +153,9 @@ func Mmap(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *
 	}
 
 	rv, err := t.MemoryManager().MMap(t, opts)
+	if drSignals && err == nil && opts.Perms.Execute && mappedFile == nil {
+		drSignal(t, "mmap-anon-exec", rv, opts.Length, opts.Perms.Write)
+	}
 	return uintptr(rv), nil, err
 }
 
@@ -204,6 +207,9 @@ func Mprotect(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintpt
 		Write:   linux.PROT_WRITE&prot != 0,
 		Execute: linux.PROT_EXEC&prot != 0,
 	}, linux.PROT_GROWSDOWN&prot != 0)
+	if drSignals && err == nil && linux.PROT_EXEC&prot != 0 && t.MemoryManager().AnonymousAt(args[0].Pointer()) {
+		drSignal(t, "mprotect-anon-exec", args[0].Pointer(), length, linux.PROT_WRITE&prot != 0)
+	}
 	return 0, nil, err
 }
 

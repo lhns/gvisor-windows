@@ -1,0 +1,176 @@
+# Spike (node platform-dynamorio-mode, results 3w): DynamoRIO's Linux release as a guest program
+# inside the engine, so the program's own code runs only from DynamoRIO's code cache. A Linux job
+# builds the root filesystems and runs the same commands under docker (runc and runsc) as the control;
+# the Windows job runs them under sentryguest in the three legs with the tripwire on (the default).
+name: dr-spike
+on:
+  push:
+    branches: [dr-spike]
+    paths: [".github/workflows/dr-spike.yml", "test/spikes/dr/**"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DR_URL: https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20784/DynamoRIO-Linux-11.92.20784.tar.gz
+jobs:
+  rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            test/spikes/dr
+            test/guests
+      - name: Build images
+        run: |
+          mkdir -p out ctx
+          docker run --rm -v "$PWD:/w" -w /w debian:12 sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev upx-ucl >/dev/null &&
+            gcc -static -O1 -o out/gsprobe test/spikes/dr/gsprobe.c && gcc -static -O1 -o out/jitdata test/guests/jitdata.c &&
+            gcc -O2 -o out/loop test/spikes/dr/loop.c && gcc -O2 -static -o out/loop_static test/spikes/dr/loop.c &&
+            upx -q -o out/loop_upx out/loop_static && rm out/loop_static'
+          curl -sSL "$DR_URL" | tar -xz -C ctx
+          mv ctx/DynamoRIO-* ctx/dr
+          rm -rf ctx/dr/{samples,docs,clients,drmemory,ext,tools,lib32,bin32,include,cmake,logs}
+          du -sh ctx/dr; ls ctx/dr ctx/dr/lib64 ctx/dr/lib64/*
+          cp out/* ctx/
+          printf 'class Hello { public static void main(String[] a) { System.out.println("hello " + a.length); } }\n' > ctx/Hello.java
+          cat > ctx/Dockerfile.base <<'EOF'
+          FROM debian:12-slim
+          RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 time >/dev/null && rm -rf /var/lib/apt/lists/*
+          COPY dr /opt/dr
+          COPY gsprobe jitdata loop loop_upx /usr/local/bin/
+          EOF
+          cat > ctx/Dockerfile.java <<'EOF'
+          FROM drbase
+          RUN mkdir -p /usr/share/man/man1 && apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-17-jdk-headless >/dev/null && rm -rf /var/lib/apt/lists/*
+          COPY Hello.java /w/Hello.java
+          EOF
+          docker build -q -t drbase -f ctx/Dockerfile.base ctx
+          docker build -q -t drjava -f ctx/Dockerfile.java ctx
+          cat > ctx/Dockerfile.chromium <<'EOF'
+          FROM debian:12-slim
+          RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends chromium >/dev/null && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker build -q -t drchromium -f ctx/Dockerfile.chromium ctx
+          docker tag node:22-slim drnode 2>/dev/null || { docker pull -q node:22-slim && docker tag node:22-slim drnode; }
+          docker pull -q postgres:16 && docker tag postgres:16 drpostgres
+          for i in drbase drjava drchromium drnode drpostgres; do c=$(docker create $i); docker export "$c" > out/$i.tar; docker rm -f "$c" >/dev/null; done
+          ls -l out/*.tar
+      - uses: actions/upload-artifact@v4
+        with: {name: tmp-dr-rootfs, path: "out/*.tar", compression-level: 1, retention-days: 2}
+      - name: Linux control (runc, then runsc)
+        continue-on-error: true
+        run: |
+          curl -sSLo runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc && chmod +x runsc && sudo mv runsc /usr/local/bin/
+          sudo runsc install && sudo systemctl reload docker || sudo systemctl restart docker
+          D='/opt/dr/bin64/drrun -no_ignore_syscalls --'
+          T='/usr/bin/time -f TIME=%es,RSS=%MKB'
+          for rt in runc runsc; do
+            for img in drbase drjava; do
+              if [ $img = drbase ]; then
+                cmds=("/bin/true" "$D /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "jitdata" "$D jitdata" "jitdata rx" "$D jitdata rx" "loop 200000000" "$D loop 200000000" "gsprobe")
+              else
+                cmds=("java -version" "$D java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java")
+              fi
+              for c in "${cmds[@]}"; do
+                for r in 1 2 3; do
+                  o=$(timeout 300 docker run --rm --runtime=$rt $img $T $c 2>&1); rc=$?
+                  echo "LINUX $rt | $c | rc=$rc | $(echo "$o" | grep -v '^$' | tail -n 3 | tr '\n' ' ')"
+                done
+              done
+            done
+          done | tee linux.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dr-linux, path: linux.txt}
+  windows:
+    needs: rootfs
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: tmp-dr-rootfs, path: dl}
+      - uses: ./.github/actions/winbin
+        with: {targets: sentryguest}
+      - name: CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
+      - name: Guests under DynamoRIO, three legs
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . tools/windows/ci/leg.ps1
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe
+          $envs = '-env=PATH=/opt/dr/bin64:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
+          $D = @('/opt/dr/bin64/drrun', '-no_ignore_syscalls', '--')
+          $T = @('/usr/bin/time', '-f', 'TIME=%es,RSS=%MKB')
+          function G([string]$leg, [string]$name, [string]$tar, [string[]]$a, [string]$to = '120s', [int]$tail = 12, [string[]]$extra = @()) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $o = & ./sentryguest.exe "-tar=dl/$tar" "-timeout=$to" -sysmounts -stream $envs @extra @a 2>&1 | Out-String
+            $rc = $LASTEXITCODE
+            $lines = $o -split "`r?`n" | Where-Object { $_ -ne '' }
+            "=== WIN $leg | $name | rc=$rc | wall=$($sw.ElapsedMilliseconds)ms"
+            ($lines | Select-Object -Last $tail) -join "`n"
+          }
+          foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
+            Set-Leg $leg
+            & {
+              G $leg 'gsprobe' drbase.tar @('/usr/local/bin/gsprobe')
+              G $leg 'true' drbase.tar ($T + @('/bin/true'))
+              G $leg 'dr true' drbase.tar ($T + $D + @('/bin/true')) -tail 40
+              G $leg 'dr true debug log' drbase.tar @('/bin/sh', '-c', '/opt/dr/bin64/drrun -debug -loglevel 2 -logdir /tmp -no_ignore_syscalls -- /bin/true; echo rc=$?; ls -R /tmp | head -20; for f in /tmp/*/*.log; do echo "--- $f"; tail -n 60 $f; done') -tail 160
+              if ($leg -eq 'native') { G $leg 'dr true strace' drbase.tar ($D + @('/bin/true')) -tail 80 -extra @('-strace') }
+              G $leg 'python' drbase.tar ($T + @('python3', '-c', 'print(1)'))
+              G $leg 'dr python' drbase.tar ($T + $D + @('python3', '-c', 'print(1)')) -tail 30
+              G $leg 'jitdata' drbase.tar @('/usr/local/bin/jitdata')
+              G $leg 'jitdata rx' drbase.tar @('/usr/local/bin/jitdata', 'rx')
+              G $leg 'dr jitdata' drbase.tar ($D + @('/usr/local/bin/jitdata')) -tail 30
+              G $leg 'dr jitdata rx' drbase.tar ($D + @('/usr/local/bin/jitdata', 'rx')) -tail 30
+              G $leg 'loop' drbase.tar ($T + @('/usr/local/bin/loop', '200000000'))
+              G $leg 'dr loop' drbase.tar ($T + $D + @('/usr/local/bin/loop', '200000000')) -tail 30
+              G $leg 'java -version' drjava.tar ($T + @('java', '-version')) -to '300s'
+              G $leg 'javac' drjava.tar ($T + @('javac', '-d', '/tmp', '/w/Hello.java')) -to '300s'
+              G $leg 'dr java -version' drjava.tar ($T + $D + @('java', '-version')) -to '300s' -tail 30
+              G $leg 'dr javac' drjava.tar ($T + $D + @('javac', '-d', '/tmp', '/w/Hello.java')) -to '300s' -tail 30
+            } 2>&1 | Tee-Object -Append -FilePath win.txt
+          }
+      - name: Translator signals without DynamoRIO (GVISOR_DRSIGNALS, native leg)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . tools/windows/ci/leg.ps1
+          Set-Leg native
+          $env:GVISOR_DRSIGNALS = '1'
+          $envs = '-env=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
+          $cases = @(
+            @('python', 'drbase.tar', @('python3', '-c', 'import json, re, ssl, sqlite3; print(1)')),
+            @('jitdata', 'drbase.tar', @('/usr/local/bin/jitdata')),
+            @('jitdata rx', 'drbase.tar', @('/usr/local/bin/jitdata', 'rx')),
+            @('upx loop', 'drbase.tar', @('/usr/local/bin/loop_upx', '1000000')),
+            @('java -version', 'drjava.tar', @('java', '-version')),
+            @('javac', 'drjava.tar', @('javac', '-d', '/tmp', '/w/Hello.java')),
+            @('node', 'drnode.tar', @('node', '-e', 'let s=0; for (let i=0;i<1e7;i++) s+=i; console.log(s)')),
+            @('npm', 'drnode.tar', @('npm', '--version')),
+            @('chromium', 'drchromium.tar', @('chromium', '--headless', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--dump-dom', 'data:text/html,<p>hi</p>')),
+            @('postgres', 'drpostgres.tar', @('/bin/sh', '-c', 'gosu postgres initdb -D /tmp/pg >/dev/null && gosu postgres pg_ctl -D /tmp/pg -w -o "-c listen_addresses= -k /tmp" start >/dev/null && gosu postgres psql -h /tmp -Atc "select 42" && gosu postgres pg_ctl -D /tmp/pg -w stop >/dev/null'))
+          )
+          & {
+            foreach ($c in $cases) {
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $o = & ./sentryguest.exe "-tar=dl/$($c[1])" '-timeout=300s' -sysmounts $envs @($c[2]) 2>&1 | Out-String
+              $rc = $LASTEXITCODE
+              $lines = $o -split "`r?`n" | Where-Object { $_ -ne '' }
+              $sig = @($lines | Where-Object { $_ -match '^DRSIGNAL ' })
+              $mm = @($sig | Where-Object { $_ -match '^DRSIGNAL mmap-anon-exec' }).Count
+              $mp = @($sig | Where-Object { $_ -match '^DRSIGNAL mprotect-anon-exec' }).Count
+              $rx = @($sig | Where-Object { $_ -match 'w=false syscalls=[1-9]' }).Count
+              $tw = @($lines | Where-Object { $_ -match 'TRIPWIRE' }).Count
+              "=== SIGNALS $($c[0]) | rc=$rc | wall=$($sw.ElapsedMilliseconds)ms | mmap-anon-exec=$mm mprotect-anon-exec=$mp rx-with-syscalls=$rx tripwire=$tw"
+              ($sig | Group-Object { ($_ -split ' ')[1] + ' ' + ($_ -replace '.* comm=(\S+).* w=(\S+) syscalls=(\S+)', '$1 w=$2 sys=$3') } | Sort-Object Count -Descending | Select-Object -First 8 | ForEach-Object { "  $($_.Count) x $($_.Name)" }) -join "`n"
+              ($lines | Where-Object { $_ -notmatch '^DRSIGNAL ' } | Select-Object -Last 6) -join "`n"
+            }
+          } 2>&1 | Tee-Object -FilePath signals.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dr-windows, path: "*.txt"}
