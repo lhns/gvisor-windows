@@ -310,7 +310,7 @@ func TestScanStopsChunks(t *testing.T) {
 	defer func(c, h, p int) { scanMinChunk, scanHead = c, h; runtime.GOMAXPROCS(p) }(scanMinChunk, scanHead, runtime.GOMAXPROCS(0))
 	const n = 96 << 10
 	code := randTable(5, n)
-	for o := 100; o+16 < n; o += 211 {
+	for o := 100; o+150+len(embSyscall) <= n; o += 211 {
 		copy(code[o:], embMovSyscall)
 		copy(code[o+97:], embFSLoad)
 		copy(code[o+150:], embSyscall)
