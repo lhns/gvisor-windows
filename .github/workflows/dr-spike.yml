@@ -12,6 +12,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
+  V3C_URL: https://github.com/lhns/v3compat/releases/download/v0.1.0/v3compat-0.1.0-linux-x86_64.tar.gz
   DR_URL: https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20784/DynamoRIO-Linux-11.92.20784.tar.gz
 jobs:
   rootfs:
@@ -31,6 +32,7 @@ jobs:
             upx -q -o out/loop_upx out/loop_static && rm out/loop_static'
           curl -sSL "$DR_URL" | tar -xz -C ctx
           mv ctx/DynamoRIO-* ctx/dr
+          mkdir ctx/v3c && curl -sSL "$V3C_URL" | tar -xz -C ctx/v3c --strip-components=1
           rm -rf ctx/dr/{samples,docs,clients,drmemory,ext,tools,lib32,bin32,include,cmake,logs}
           du -sh ctx/dr; ls ctx/dr ctx/dr/lib64 ctx/dr/lib64/*
           cp out/* ctx/
@@ -39,6 +41,7 @@ jobs:
           FROM debian:12-slim
           RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 time >/dev/null && rm -rf /var/lib/apt/lists/*
           COPY dr /opt/dr
+          COPY v3c /opt/v3compat
           COPY gsprobe jitdata loop loop_upx /usr/local/bin/
           EOF
           cat > ctx/Dockerfile.java <<'EOF'
@@ -65,13 +68,14 @@ jobs:
           curl -sSLo runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc && chmod +x runsc && sudo mv runsc /usr/local/bin/
           sudo runsc install && sudo systemctl reload docker || sudo systemctl restart docker
           D='/opt/dr/bin64/drrun -no_ignore_syscalls --'
+          V='/opt/v3compat/bin/v3compat-run --'
           T='/usr/bin/time -f TIME=%es,RSS=%MKB'
           for rt in runc runsc; do
             for img in drbase drjava; do
               if [ $img = drbase ]; then
-                cmds=("/bin/true" "$D /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "jitdata" "$D jitdata" "jitdata rx" "$D jitdata rx" "loop 200000000" "$D loop 200000000" "gsprobe")
+                cmds=("/bin/true" "$D /bin/true" "$V /bin/true" "python3 -c print(1)" "$D python3 -c print(1)" "$V python3 -c print(1)" "jitdata" "$D jitdata" "$V jitdata" "jitdata rx" "$D jitdata rx" "$V jitdata rx" "loop 200000000" "$D loop 200000000" "$V loop 200000000" "gsprobe")
               else
-                cmds=("java -version" "$D java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java")
+                cmds=("java -version" "$D java -version" "$V java -version" "javac -d /tmp /w/Hello.java" "$D javac -d /tmp /w/Hello.java" "$V javac -d /tmp /w/Hello.java")
               fi
               for c in "${cmds[@]}"; do
                 for r in 1 2 3; do
@@ -104,6 +108,7 @@ jobs:
           Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe
           $envs = '-env=PATH=/opt/dr/bin64:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
           $D = @('/opt/dr/bin64/drrun', '-no_ignore_syscalls', '--')
+          $V = @('/opt/v3compat/bin/v3compat-run', '--')
           $T = @('/usr/bin/time', '-f', 'TIME=%es,RSS=%MKB')
           function G([string]$leg, [string]$name, [string]$tar, [string[]]$a, [string]$to = '120s', [int]$tail = 12, [string[]]$extra = @()) {
             $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -122,6 +127,13 @@ jobs:
               G $leg 'dr true debug log' drbase.tar @('/bin/sh', '-c', '/opt/dr/bin64/drrun -debug -loglevel 2 -logdir /tmp -no_ignore_syscalls -- /bin/true; echo rc=$?; ls -R /tmp | head -20; for f in /tmp/*/*.log; do echo "--- $f"; tail -n 60 $f; done') -tail 160
               if ($leg -eq 'native') { G $leg 'dr true strace' drbase.tar ($D + @('/bin/true')) -tail 80 -extra @('-strace') }
               G $leg 'python' drbase.tar ($T + @('python3', '-c', 'print(1)'))
+              G $leg 'v3 true' drbase.tar ($T + $V + @('/bin/true')) -tail 40
+              G $leg 'v3 python' drbase.tar ($T + $V + @('python3', '-c', 'print(1)')) -tail 30
+              G $leg 'v3 jitdata' drbase.tar ($V + @('/usr/local/bin/jitdata')) -tail 30
+              G $leg 'v3 jitdata rx' drbase.tar ($V + @('/usr/local/bin/jitdata', 'rx')) -tail 30
+              G $leg 'v3 loop' drbase.tar ($T + $V + @('/usr/local/bin/loop', '200000000')) -tail 30
+              G $leg 'v3 java -version' drjava.tar ($T + $V + @('java', '-version')) -to '300s' -tail 30
+              G $leg 'v3 javac' drjava.tar ($T + $V + @('javac', '-d', '/tmp', '/w/Hello.java')) -to '300s' -tail 30
               G $leg 'dr python' drbase.tar ($T + $D + @('python3', '-c', 'print(1)')) -tail 30
               G $leg 'jitdata' drbase.tar @('/usr/local/bin/jitdata')
               G $leg 'jitdata rx' drbase.tar @('/usr/local/bin/jitdata', 'rx')
