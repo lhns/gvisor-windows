@@ -1242,7 +1242,6 @@ func looksLikeData(code []byte, lo, hi, siteOff, siteEnd int) bool {
 // real syscall is wrong. With both sides cut and short there is no evidence: code.
 func dataAround(code []byte, lo, hi, siteOff, siteEnd int, cutLo, cutHi, fs bool) bool {
 	lo, hi = max(lo, 0), min(hi, len(code))
-	cutLo, cutHi = false, false // TEMP fail-first
 	if siteOff < lo || siteEnd > hi || siteOff >= siteEnd {
 		return false
 	}
@@ -1281,7 +1280,7 @@ func newStopCursor(stops []int, at int) stopCursor {
 // cross returns the boundary b with off < b < next, if there is one: the
 // instruction [off,next) runs over where the decoder must resume.
 func (c *stopCursor) cross(off, next int) (int, bool) {
-	if true || len(c.s) == 0 { // TEMP fail-first
+	if len(c.s) == 0 {
 		return 0, false
 	}
 	for c.i < len(c.s) && c.s[c.i] <= off {
