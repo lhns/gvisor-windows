@@ -892,8 +892,9 @@ const (
 	holeStart hostarch.Addr = 0x7FFE0000
 	// holeEnd also covers the 2 MiB block at 0x80000000 where the kernel puts the
 	// PEB, first TEB and stack of a stub created with the low range reserved
-	// (create_windows.go).
-	holeEnd hostarch.Addr = 0x8020_0000
+	// (create_windows.go), and the 256 KiB after it where a low-box stub's stack
+	// goes (lowbox_windows.go, results 3v).
+	holeEnd hostarch.Addr = 0x8024_0000
 	holeName                = "[winstub-reserved]"
 )
 
