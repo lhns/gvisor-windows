@@ -653,6 +653,10 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	switch code {
 	case excAccessViolation:
 		kind, addr := ev.u64(48), ev.u64(56)
+		if kind == accessKindExecute && as.patchLazy(addr) {
+			as.setClass("av: lazy page patched at its first fetch")
+			return dbgContinue
+		}
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
 			if as.repairFS(t, ctx, rip, addr) {
 				if profkeys.On {
