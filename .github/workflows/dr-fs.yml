@@ -14,7 +14,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
-  DR_SHA: 4280650  # lhns/dynamorio single-segment-fs
+  DR_SHA: 8992818  # lhns/dynamorio single-segment-fs
   T: /usr/bin/time -f TIME=%es,RSS=%MKB
 jobs:
   elfdata:
