@@ -100,6 +100,7 @@ gantt
     Optional translated mode (DynamoRIO) :active, platform_dynamorio_mode, 2026-12-04, 2026-12-04
     Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-04
     Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-04
+    Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

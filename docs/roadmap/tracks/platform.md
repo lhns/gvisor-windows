@@ -87,6 +87,7 @@ flowchart TB
     platform_dynamorio_mode[/"▶ Optional translated<br/>mode (DynamoRIO)"/]
     platform_kernel_driver_mode["⏸ Optional kernel<br/>driver mode"]
     platform_pico_provider[/"⏸ Syscalls through a<br/>pico provider"/]
+    platform_dynamorio_single_segment[/"✔ Single-segment<br/>DynamoRIO, unpatched<br/>program"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -176,10 +177,13 @@ flowchart TB
     platform_fde_decoder_resync ~~~ platform_dynamorio_mode
     platform_java_native_slower ~~~ platform_kernel_driver_mode
     platform_fused_relocation ~~~ platform_pico_provider
-    platform_dynamorio_mode ~~~ platform_64k_mapping_conflicts
-    platform_kernel_driver_mode ~~~ platform_hardware_acceleration
-    platform_pico_provider ~~~ platform_binary_translation_fallback
+    platform_dynamorio_mode ~~~ platform_dynamorio_single_segment
+    platform_kernel_driver_mode ~~~ platform_64k_mapping_conflicts
+    platform_pico_provider ~~~ platform_hardware_acceleration
+    platform_dynamorio_single_segment ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
+    platform_binary_translation_fallback ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -216,10 +220,11 @@ flowchart TB
     platform_fs_base_repair --> platform_fs_indirect_branch
     platform_scan_patches_elf_data --> platform_scan_patches_tables_in_text
     platform_cheap_text_relocation --> platform_fused_relocation
+    platform_dynamorio_mode --> platform_dynamorio_single_segment
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 89,90 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 92,93 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -234,7 +239,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_scan_patches_tables_in_text,platform_java_native_slower succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_scan_patches_tables_in_text,platform_java_native_slower,platform_dynamorio_single_segment succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
@@ -334,6 +339,7 @@ flowchart TB
 | `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | experiment | windows-ci | in-progress | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-kernel-driver-mode` | Optional kernel driver mode | feature | owner | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-pico-provider` | Syscalls through a pico provider | experiment | none | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-dynamorio-single-segment` | Single-segment DynamoRIO, unpatched program | experiment | windows-ci | done | successful | 2026-12-04 | 2026-12-04 | platform-dynamorio-mode |  |  |  | docs/results/3y-dynamorio-single-segment.md; docs/adr/0049-translator-note-and-unpatched-translated-processes.md |
 
 ### Details per node
 
@@ -418,9 +424,10 @@ flowchart TB
 | `platform-fde-decoder-resync` | Restart decoding at function starts |  |  | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. | Open items of results 3n (ADR 0042). |  |  |  |  |
 | `platform-java-native-slower` | Java slower in native than rewrite |  |  | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. | Final speed run 47012754600 (results 3o). Diagnose first. Cause: native mode lost the other guest threads' %fs bases at every debug event, and each repair was another debug event (99.7% of repairs after another thread's event). Fix: preRepairOthers reloads them while the process is stopped (WINSTUB_FSPREREPAIR=0 turns it off). javac Check.java native 2.82x -> 1.84x gVisor on Linux, below rewrite (1.86x). |  |  |  |  |
 | `platform-fused-relocation` | Fused relocate and apply |  |  | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. | From results 3i. |  |  |  |  |
-| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) |  |  | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. | Spike on branch dr-spike: run the owner's DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO's %gs use versus Windows' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. |  |  |  |  |
+| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) |  |  | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. | Spike on branch dr-spike: run the owner's DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO's %gs use versus Windows' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. User-facing mode (selection, packaging, launcher; ADR 0048) paused (owner, 2026-12-04); the engine mechanism and DynamoRIO's single-segment build continue as platform-dynamorio-single-segment (results 3y, ADR 0049). |  |  |  |  |
 | `platform-kernel-driver-mode` | Optional kernel driver mode |  |  | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. | Needs admin rights and a signed driver, against the project's no-admin default; only as an opt-in for managed machines. Not started. |  |  |  |  |
 | `platform-pico-provider` | Syscalls through a pico provider |  |  | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. | Blocked by Windows: only Microsoft's own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts. Details (2026-12-04, from public research, not Microsoft documentation): PsRegisterPicoProvider is undocumented and accepted only during early boot; the only shipped provider is WSL1's lxcore.sys, which is a full Linux emulation that cannot forward calls to our Sentry, lacks cgroups/namespaces/overlayfs for Podman, and needs the WSL optional feature (admin). The usable Microsoft component is the Windows Hypervisor Platform API (node platform-hypervisor-backend). |  |  |  |  |
+| `platform-dynamorio-single-segment` | Single-segment DynamoRIO, unpatched program | The program's memory is not patched, so `jitdata rx` keeps its bytes: without DynamoRIO the same leg patches them. |  | A build option in the owner's DynamoRIO fork keeps all its TLS in %fs and makes every program syscall from its own text; the engine sees a note on DynamoRIO and leaves the program's memory unpatched, so python, java and javac run byte-exact in the native leg, at 3.4x on a CPU loop and 23x on javac. | DynamoRIO branch single-segment-fs (4280650, 8992818, 1ab6a43, 6fcc995); gvisor-windows branch dr-fs, runs 47361095269 and 47367740981. Rewrite legs refuse with ENOEXEC. Default build unchanged against its base 3acfae0 (31/31 subset, same times); that base already crashes the JVM under runsc. Open: debug build SIGFPE at exit in the sandbox; client libraries without the note; ADR 0047's anonymous-memory patching must skip translated processes when merged. |  |  |  |  |
 
 ### Folded items per node
 

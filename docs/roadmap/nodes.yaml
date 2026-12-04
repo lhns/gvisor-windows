@@ -4729,7 +4729,7 @@
   folded: []
   overview: false
   plain: An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed.
-  notes: 'Spike on branch dr-spike: run the owner''s DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO''s %gs use versus Windows'' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft.'
+  notes: 'Spike on branch dr-spike: run the owner''s DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO''s %gs use versus Windows'' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. User-facing mode (selection, packaging, launcher; ADR 0048) paused (owner, 2026-12-04); the engine mechanism and DynamoRIO''s single-segment build continue as platform-dynamorio-single-segment (results 3y, ADR 0049).'
 - id: platform-kernel-driver-mode
   title: Optional kernel driver mode
   track: platform
@@ -4768,3 +4768,24 @@
   overview: false
   plain: Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel.
   notes: 'Blocked by Windows: only Microsoft''s own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts. Details (2026-12-04, from public research, not Microsoft documentation): PsRegisterPicoProvider is undocumented and accepted only during early boot; the only shipped provider is WSL1''s lxcore.sys, which is a full Linux emulation that cannot forward calls to our Sentry, lacks cgroups/namespaces/overlayfs for Podman, and needs the WSL optional feature (admin). The usable Microsoft component is the Windows Hypervisor Platform API (node platform-hypervisor-backend).'
+- id: platform-dynamorio-single-segment
+  title: Single-segment DynamoRIO, unpatched program
+  track: platform
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/3y-dynamorio-single-segment.md
+  - docs/adr/0049-translator-note-and-unpatched-translated-processes.md
+  verdict_quote: 'The program''s memory is not patched, so `jitdata rx` keeps its bytes: without DynamoRIO the same leg patches them.'
+  headline: ''
+  depends_on:
+  - platform-dynamorio-mode
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-04'
+  end: '2026-12-04'
+  folded: []
+  overview: false
+  plain: A build option in the owner's DynamoRIO fork keeps all its TLS in %fs and makes every program syscall from its own text; the engine sees a note on DynamoRIO and leaves the program's memory unpatched, so python, java and javac run byte-exact in the native leg, at 3.4x on a CPU loop and 23x on javac.
+  notes: 'DynamoRIO branch single-segment-fs (4280650, 8992818, 1ab6a43, 6fcc995); gvisor-windows branch dr-fs, runs 47361095269 and 47367740981. Rewrite legs refuse with ENOEXEC. Default build unchanged against its base 3acfae0 (31/31 subset, same times); that base already crashes the JVM under runsc. Open: debug build SIGFPE at exit in the sandbox; client libraries without the note; ADR 0047''s anonymous-memory patching must skip translated processes when merged.'
