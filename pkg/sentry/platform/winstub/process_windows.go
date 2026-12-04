@@ -390,7 +390,7 @@ func (as *addressSpace) start() error {
 	// its hole: a Windows build that places it elsewhere would hand the guest
 	// addresses that are taken.
 	for _, u := range used {
-		if u.hi > stubasm.GuestMin && u.lo < stubasm.GuestMax && !(u.lo >= uint64(holeStart) && u.hi <= uint64(holeEnd)) {
+		if u.hi > stubasm.GuestMin && u.lo < stubasm.GuestMax && !(u.lo >= uint64(holeStart) && u.hi <= uint64(holeEnd)) && !noStartCheck {
 			return fail(fmt.Errorf("the stub process uses %v, inside the guest range (all: %v)", u, used))
 		}
 	}

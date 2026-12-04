@@ -53,6 +53,10 @@ var sandboxNames = []string{"off", "low", "lockdown", "lockdown-noimp", "appcont
 // (WINSTUB_STUB_RELOC=1): the control for the AppContainer variants, which need it.
 var stubReloc = os.Getenv("WINSTUB_STUB_RELOC") == "1"
 
+// noStartCheck lets a stub start with the kernel's placements inside the guest
+// range (WINSTUB_START_CHECK=0): only to time results 3m's AppContainer start.
+var noStartCheck = os.Getenv("WINSTUB_START_CHECK") == "0"
+
 func (v sandboxVariant) String() string { return sandboxNames[v] }
 
 func (v sandboxVariant) isLockdown() bool { return v == sbLockdown || v == sbLockdownNoImp }
@@ -267,7 +271,7 @@ func (sb *sandbox) build(stubPath string) error {
 	}
 	// A low-box token makes the kernel relocate the image: a fixed-base stub
 	// fails with {Illegal System DLL Relocation} (0xC0000269) on either creation.
-	if sb.variant.isAC() || (sb.variant == sbLowbox && !lowboxFixed) || stubReloc {
+	if sb.variant.isAC() || sb.variant == sbLowbox || stubReloc {
 		if err := sb.writeReloc(); err != nil {
 			return err
 		}
@@ -586,7 +590,7 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
 	return spawnOpts{cmdline: `"` + sb.imagePath(stubPath) + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary,
-		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: sb.acStub != ""}
+		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: stubReloc}
 }
 
 // sys32 is the stub's working directory (nil if the variant keeps the caller's).
@@ -619,9 +623,6 @@ func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bo
 	}
 	if lpac {
 		extra = append(extra, psAttribute{attribute: psAttrAllAppPackages, size: unsafe.Sizeof(optOut), value: uintptr(unsafe.Pointer(&optOut))})
-	}
-	if sb.variant == sbLowbox && lowboxFixed {
-		mit |= mitForceRelocOff
 	}
 	if mit != 0 {
 		extra = append(extra, psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))})

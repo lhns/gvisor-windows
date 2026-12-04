@@ -23,7 +23,7 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
-  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLowboxProbe,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData
+  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLowboxProbe,TestStubLayout,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -145,10 +145,14 @@ jobs:
           $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1'; WINSTUB_RESERVE_CREATE = '0' })
           # The relocatable image on the reserved creation, without an AppContainer.
           $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_STUB_RELOC = '1' })
-          foreach ($b in 'lockdown', 'self') { foreach ($sid in 'as', 'engine') {
-            $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_BASE = $b; WINSTUB_LOWBOX_SID = $sid })
-          } }
-          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_IMAGE = 'fixed' })
+          # Low box (lowbox_windows.go): the default knobs, then the user's token as the base, one SID per engine.
+          $runs += , @('lowbox', 0, 0, '', @{})
+          $runs += , @('lowbox', 1, 1, '', @{})
+          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_BASE = 'self' })
+          $runs += , @('lowbox', 1, 1, '', @{ WINSTUB_LOWBOX_SID = 'engine' })
+          # Results 3m's AppContainer start (CreateProcess, relocatable image, ASLR on), timed: the start
+          # check would refuse its layout.
+          $runs += , @('lpac', 1, 1, '', @{ WINSTUB_START_CHECK = '0' })
           $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe|TestStubLowboxProbe)$'
           $keep = 'ESCAPE|ACPROBE|LBPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
           $n = 0
@@ -161,7 +165,7 @@ jobs:
               # The CreateProcess AppContainer variants cannot use NtCreateUserProcess (ADR 0035).
               $rsv = if ($v -in 'appcontainer', 'lpac') { '0' } else { '' }
               $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv;
-                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_LOWBOX_IMAGE = ''; WINSTUB_TRACE = '' }
+                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_START_CHECK = ''; WINSTUB_TRACE = '' }
               foreach ($k in $more.Keys) { $vars[$k] = $more[$k] }
               $desc = ($more.Keys | Sort-Object | ForEach-Object { "$_=$($more[$_])" }) -join ' '
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
@@ -213,7 +217,7 @@ jobs:
         shell: pwsh
         run: ./tools/windows/ci/summary.ps1 -Title 'platform' -Exits 'tests-*.txt' -Code 'tuning.txt' -Tail 80
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: logs-windows-platform
           path: |

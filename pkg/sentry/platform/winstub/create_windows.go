@@ -103,12 +103,12 @@ const (
 )
 
 // stubReserve is what the kernel reserves before it places the PEB, TEB and
-// stack: the guest range below KUSER_SHARED_DATA (a reservation over that fails
-// with STATUS_CONFLICTING_ADDRESSES), from 0x100000: a low-box stub's 256 KiB
-// block that otherwise sits at 0x10000 sometimes lands at 0x1C0000, across
-// the guest's start (results 3v).
+// stack: the stub's low area and the guest range below KUSER_SHARED_DATA (a
+// reservation over that fails with STATUS_CONFLICTING_ADDRESSES). From the
+// stub area on, not from the guest range: a low-box stub's 256 KiB block that
+// otherwise sits at 0x10000 sometimes lands at 0x1C0000 (results 3v).
 var stubReserve = [1]psMemoryReserve{
-	{0x100000, 0x7FFE_0000 - 0x100000},
+	{uintptr(stubasm.AreaLo), 0x7FFE_0000 - uintptr(stubasm.AreaLo)},
 }
 
 // createStubReserved creates the stub suspended and debugged by the calling
