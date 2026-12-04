@@ -26,10 +26,12 @@ jobs:
       - name: Build images
         run: |
           mkdir -p out ctx
-          docker run --rm -v "$PWD:/w" -w /w debian:12 sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev upx-ucl >/dev/null &&
+          docker run --rm -v "$PWD:/w" -w /w debian:12 sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null &&
             gcc -static -O1 -o out/gsprobe test/spikes/dr/gsprobe.c && gcc -static -O1 -o out/jitdata test/guests/jitdata.c &&
             gcc -O2 -o out/loop test/spikes/dr/loop.c && gcc -O2 -static -o out/loop_static test/spikes/dr/loop.c &&
-            upx -q -o out/loop_upx out/loop_static && rm out/loop_static'
+            true'
+          curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
+          sudo chown -R "$USER" out && ./upx-4.2.4-amd64_linux/upx -q -o out/loop_upx out/loop_static && rm out/loop_static
           curl -sSL "$DR_URL" | tar -xz -C ctx
           mv ctx/DynamoRIO-* ctx/dr
           mkdir ctx/v3c && curl -sSL "$V3C_URL" | tar -xz -C ctx/v3c --strip-components=1
