@@ -2,11 +2,13 @@
 
 Verdict: DynamoRIO does not run in the engine today, in any leg. Neither upstream 11.92 (`drrun`) nor the owner's fork through v3compat 0.1.0 (`v3compat-run`) reaches the program's first instruction.
 
-DynamoRIO keeps its own TLS in %gs on x86-64. winstub refuses `arch_prctl(ARCH_SET_GS)` with EPERM, because %gs is the stub's Windows TEB. DynamoRIO's fallbacks (`set_thread_area`, `modify_ldt`) fail too, and its first %gs access takes SIGSEGV (exit status 40).
+DynamoRIO keeps its own TLS in %gs on x86-64. winstub refuses `arch_prctl(ARCH_SET_GS)` with EPERM, because %gs is the stub's Windows TEB. DynamoRIO's fallbacks (`set_thread_area`, `modify_ldt`) fail too. A SIGSEGV follows inside DynamoRIO's init (exit status 40); which access faults was not determined.
 
-Supporting a guest %gs is not a small platform change. Windows resets the user %gs base to the TEB on every deschedule, as it does %fs (results 0b). A guest base that is lost reads the TEB without faulting, so there is nothing to repair it from.
+Supporting a guest %gs is not a small platform change. The stub's trampoline, its veneers and Windows' exception dispatch use %gs as the TEB. Windows drops a user-set %fs base at every deschedule (results 0b), and it very likely reloads %gs with the TEB the same way; that was not measured. A %gs base that is lost would read the TEB without faulting, so nothing could repair it.
 
-The way forward runs through DynamoRIO: a fork build that keeps its TLS in %fs. Even then the mode works only in the native leg (ADR 0048, draft). The gVisor Sentry itself is not the obstacle. Under runsc on Linux both launchers run everything, `jitdata` and `jitdata rx` byte-exact included. On Linux they cost 3.4-4.5x on a CPU loop and 57-111x on javac, which confirms that translation can only be an opt-in.
+The way forward runs through DynamoRIO: a fork build in which DynamoRIO, its client libraries and the program share %fs. That is larger than a swap of segments (see Fix options), and as measured it would work only in the native leg (ADR 0048, draft).
+
+The gVisor Sentry itself is not the obstacle. Under runsc on Linux both launchers run everything, `jitdata` and `jitdata rx` included. That is a control only: nothing patches code there. On Linux they cost 3.4-4.5x on a CPU loop and 57-111x on javac, which confirms that translation can only be an opt-in.
 
 Node: `platform-dynamorio-mode`. Branch `dr-spike` (workflow `dr-spike`, Sentry instrumentation `GVISOR_DRSIGNALS`). ADR 0048 (draft).
 
@@ -27,7 +29,8 @@ Workflow `.github/workflows/dr-spike.yml` (push to `dr-spike`):
 
 Runs:
 - 47314277215: the DynamoRIO matrix on Windows and the runc control;
-- 47328705991 and 47331994003: the signal measurements (below) and the runsc control.
+- 47328705991 and 47331994003: the signal measurements (below) and the runsc control;
+- 47337760090: UPX in the three legs without the signal hook, with the patcher trace.
 
 ## What breaks first
 
@@ -64,20 +67,30 @@ Details:
    - The trampoline, the %fs veneers (TEB TlsSlots, results 1j) and Windows' exception dispatch need %gs to be the TEB.
    - Windows reloads the user %gs base with the TEB at a deschedule. It drops %fs to 0 the same way, 20-70 times a second on a busy thread (results 0b).
    - A lost %fs base faults at a low address and is repaired. A lost %gs base silently reads the TEB.
-2. **DynamoRIO TLS in %fs (fork change)**, with the program's %fs uses mangled (`-mangle_app_seg`, the default on Linux). DynamoRIO's 32-bit build already works this way, with the two segments' roles swapped (`SEG_TLS` fs, `LIB_SEG_TLS` gs). Work in the fork:
-   - the x86-64 defines (`os_exports.h`, `asm_defines.asm`, `instr.h`);
-   - 13 hard-coded `ARCH_SET_GS`/`ARCH_GET_GS` uses;
-   - 24 files that name `SEG_GS`.
+2. **DynamoRIO, its client libraries and the program on %fs alone (fork change)**, with the program's %fs uses mangled (`-mangle_app_seg`, the default on Linux). A swap of the two segments is not enough:
+   - On x86-64 Linux DynamoRIO uses both segments. %gs holds DynamoRIO's own TLS. %fs is switched between the program's TLS and the private libraries' TLS at every context switch (`os_swap_context`, `-private_loader` on by default). v3compat's client and `libdrmgr` are private libraries. The 32-bit build does the same with the roles reversed.
+   - A single-segment build needs a model like DynamoRIO's AArch64 one: DynamoRIO's TLS base sits in a slot at a fixed offset from the program's TLS base (`DR_TLS_BASE_OFFSET`, `os_switch_lib_tls`). Alternatively, the private libraries use no TLS, which v3compat's freestanding client may allow; that is unchecked. MACOS64 has one segment for both, with the private loader off.
+   - Work in the fork:
+     - the x86-64 defines (`os_exports.h`, `asm_defines.asm`, `instr.h`);
+     - 13 hard-coded `ARCH_SET_GS`/`ARCH_GET_GS` uses;
+     - 24 files that name `SEG_GS`;
+     - the TLS switching for the private libraries;
+     - the code-cache spill sequences, which would need one more load through the program's TLS.
 
    Then:
    - **Native leg:** DynamoRIO's %fs base is applied with `wrfsbase` and repaired after a deschedule (1.1-2.2 µs a repair). Its TLS offsets are small, so a lost base faults.
    - **Rewrite legs:** DynamoRIO's code cache is RWX and runs unpatched (ADR 0030). Each %fs spill there (every indirect branch and every exit) would be one debug event, roughly 100 µs (results 0b, 122 µs). That is unusable. The rewrite legs would need the platform to rewrite %fs inside a translated process's code cache, against ADR 0030.
+   - Untested: `-satisfy_w_xor_x` executes the code cache from a second, read-execute mapping of a memfd. winstub patches and copies such a mapping when it is mapped, so later writes through the writable view would probably not reach it.
 3. **TLS without a segment** (a stolen general register, as on AArch64): DynamoRIO has no such mangling on x86. Largest change.
 
 Option 2 in the native leg is the only route with a bounded cost. It is a fork change; this spike changes neither repository.
 
 Two more prerequisites follow from DynamoRIO's source (pin `b4264d0`):
-- **Syscalls:** with `-no_ignore_syscalls` the code cache holds none. DynamoRIO's own syscalls are in `libdynamorio.so`'s text, which is file-backed and patched (ADR 0042). The program's syscalls run from `do_syscall` in DynamoRIO's generated code. That code is RWX while it changes and R-X otherwise (`-protect_mask 0x100`, the default), so it is patched as anonymous R-X memory (ADR 0047). With `-protect_mask 0` (v3compat's `V3COMPAT_UNPROTECTED_GENCODE`) it stays RWX and unpatched, and the tripwire would end the process.
+- **Syscalls:** with `-no_ignore_syscalls` the code cache holds none.
+  - DynamoRIO's own syscalls are in `libdynamorio.so`'s text, which is file-backed and patched (ADR 0042).
+  - The program's syscalls run from `do_syscall` in DynamoRIO's generated code. That code is RWX while it changes and R-X otherwise (`-protect_mask 0x100`, the default), so today it is patched as anonymous R-X memory (ADR 0047).
+  - That cannot be kept together with byte-exactness. The Sentry cannot tell DynamoRIO's anonymous R-X memory from the program's (`jitdata rx`'s page). A translated process therefore needs the program's syscalls to go through a `syscall` in `libdynamorio.so`'s text, or DynamoRIO to tell the Sentry its generated-code range.
+  - With `-protect_mask 0` (v3compat's `V3COMPAT_UNPROTECTED_GENCODE`) the generated code stays RWX and unpatched, and the tripwire would end the process.
 - **Byte-exactness needs a Sentry rule.**
   - DynamoRIO maps the program's image itself, R-X and file-backed, so the Sentry patches it. DynamoRIO would then decode the patched bytes, jumps into the stub's veneers included.
   - DynamoRIO's cache consistency (`-hw_cache_consistency`, the default) makes writable code pages read-only while it has built blocks from them. A JIT's RWX page turned R-X is scanned and patched (ADR 0047).
@@ -128,7 +141,7 @@ The tripwire is counted from the log. Native leg, runs 47328705991 and 473319940
 | python3 (json, re, ssl, sqlite3) | 0 | 0 | 0 | 0 | ok |
 | jitdata (RWX) | 2 (RWX) | 0 | 0 | 0 | ok |
 | jitdata rx | 0 | 1 (R-X, 5 syscalls) | **1** | 0 | blob changed (as ADR 0047) |
-| UPX-packed static `loop` | 0 | 1 (R-X, 0 syscalls) | 0 | 0 | **SIGSEGV** (fine on runc) |
+| UPX-packed static `loop` | 0 | 1 (R-X, 0 decoded syscalls, one `0f 05` pair) | 0 | 0 | **SIGSEGV** in all legs (fine on runc and runsc) |
 | java -version | 3 (RWX) | 1 (RWX) | 0 | 0 | ok |
 | javac | 3 (RWX) | 1 (RWX) | 0 | 0 | ok |
 | node -e (loop of 1e7) | 0 | 1 (RWX) | 0 | 0 | ok |
@@ -140,18 +153,26 @@ Reading:
 - **Anonymous executable memory** fires for every JIT: HotSpot, V8 and Chromium. It says nothing about the need for translation and cannot be a trigger.
 - **R-X anonymous memory with syscalls** fired only for `jitdata rx`, the case that loses data today. No real program fired it. As a trigger it would be rare and specific.
 - **The tripwire** never fired. With ADR 0047 nothing reaches it except raw syscalls in RWX memory, which none of these programs has.
-- **The UPX-packed binary** (UPX 4.2.4, static) crashes in the native leg, although it runs under runc and runsc. `-strace` shows:
+- **The UPX-packed binary** (UPX 4.2.4, static) crashes in all three legs, also without the signal hook (47337760090), although it runs under runc and runsc. `-strace` shows:
   - `open("/proc/self/exe")`;
   - `mmap(0, 0xc2d, RW, private anonymous)`;
-  - `mprotect(.., 0xc2d, R-X)`, where the sweep decodes no syscall;
-  - then SIGSEGV, before the next syscall.
+  - `mprotect(.., 0xc2d, R-X)`;
+  - then SIGSEGV, before the next syscall the Sentry sees.
 
-  So winstub fails on the first jump into a 0xc2d-byte anonymous piece that was made R-X. This is a separate platform defect, not a DynamoRIO question (suggested node below). A real packer did not fire the R-X-with-syscalls signal: its decompressor has no syscall the sweep finds at the mprotect.
+  The patcher's own trace for that page agrees with the hook: `{pairs:1 syscalls:0}`. The page holds one `0f 05` pair that the linear sweep does not decode as a syscall.
+
+  Likely cause (not confirmed): that pair is a real `syscall` in UPX's first-stage decompressor, reached on an instruction boundary the sweep did not take. It stays unpatched and enters the NT kernel. The tripwire did not report it; why is open.
+
+  The crash happens in the first stage, before the packed program is unpacked, so whether the unpacked program would fire the signal is unmeasured. A packer can still be caught: "R-X anonymous memory with a `0f 05` pair the sweep does not decode" fired here. A translator never runs that page, so it would not have this problem.
 
 ## Follow-ups
 
-- Proposed node: `platform-upx-anon-rx-segv`. A UPX-packed static binary dies with SIGSEGV in winstub (native leg) right after `mprotect` of its 0xc2d-byte decompressor to R-X; it runs under runsc on Linux.
-- Signals as triggers: only "R-X anonymous memory with syscalls" and the tripwire are specific. Neither fired for Java, Node, npm, Chromium, postgres or python. Both remain unmeasured on a real program that needs translation; jitdata rx is synthetic.
+- Node `platform-upx-anon-rx-segv` (added): a UPX-packed static binary dies with SIGSEGV in all three legs right after `mprotect` of its 0xc2d-byte decompressor to R-X, probably at a syscall the sweep missed; it runs under runsc on Linux.
+- Signals as triggers: only "R-X anonymous memory with syscalls (decoded, or `0f 05` pairs the sweep misses)" and the tripwire are specific. Neither fired for Java, Node, npm, Chromium, postgres or python. The decoded form fired only for jitdata rx (synthetic), the pair form for UPX.
+- Caveats of the measurement:
+  - `GVISOR_DRSIGNALS` is measurement code on `dr-spike` only;
+  - it classifies a range by its start address and counts private anonymous memory only, so memfd double mappings are not counted;
+  - the Chromium counts come from a run that crashed: single-process headless ended with SIGTRAP after 38-68 s, and crashpad's ptrace EIO is its crash handler, not the cause.
 
 ## What podman-portable and v3compat would need
 
@@ -161,6 +182,6 @@ See ADR 0048 (draft):
 - a Sentry flag for translated processes.
 
 Recommendations for v3compat (not changed here):
-- the %fs TLS build of the fork;
-- app syscalls through `libdynamorio.so`'s text, or a guarantee that generated-code protection stays on;
+- the single-segment (%fs) build of the fork, or a check that the client and `libdrmgr` use no TLS;
+- app syscalls through `libdynamorio.so`'s text, or a way to announce the generated-code range to the Sentry;
 - optionally a launch mode without the AVX2 client.

@@ -208,7 +208,7 @@ flowchart TB
 | Fused relocate and apply | ⏸ parked | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. |
 | Optional kernel driver mode | ⏸ parked | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. |
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
-| UPX-packed binary crashes after its decompressor is made R-X | ⚠ open | A program packed with UPX 4 (static) dies with a segmentation fault in the engine right after it unpacks its decompressor into memory and makes it executable; the same file runs under runc and runsc on Linux. |
+| UPX-packed binary crashes after its decompressor is made R-X | ⚠ open | A program packed with UPX 4 (static) dies with a segmentation fault in the engine, in every mode, right after it unpacks its decompressor into memory and makes it executable; the same file runs under runc and runsc on Linux. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -334,7 +334,7 @@ Generated on 2026-12-04.
 - `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs (✔ done · unrated). Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
 - `sentry-file-cache-bound`: Bounded file cache returned when idle (✔ done · unrated). The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
 - `sentry-unenforced-limit-warning`: Warn about limits not enforced (✔ done · unrated). Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
-- `platform-dynamorio-mode`: Optional translated mode (DynamoRIO) (✔ done · mixed). An opt-in mode where selected programs run under DynamoRIO inside the sandbox, so their own memory stays byte-exact. The spike found that DynamoRIO cannot start in the engine: it keeps its thread data in the %gs register, which on Windows belongs to the system. A DynamoRIO build that uses %fs instead would be needed, and would work only on CPUs with FSGSBASE.
+- `platform-dynamorio-mode`: Optional translated mode (DynamoRIO) (✔ done · mixed). An opt-in mode where selected programs run under DynamoRIO inside the sandbox, so their own memory stays byte-exact. The spike found that DynamoRIO cannot start in the engine: it keeps its thread data in the %gs register, which on Windows belongs to the system. A DynamoRIO build that keeps everything in %fs would be needed, and as measured it would work only on CPUs with FSGSBASE.
 
 </details>
 
