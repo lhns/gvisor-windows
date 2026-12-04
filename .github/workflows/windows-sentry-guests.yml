@@ -56,6 +56,9 @@ jobs:
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x200000 -o out/lowbase_asm $G/hello.S
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x1ff000 -o out/lowbase1ff_asm $G/hello.S
           docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all'
+          # A UPX-packed static program (UPX 4.2.4): its decompressor is anonymous memory made read-execute (ADR 0047).
+          curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
+          ./upx-4.2.4-amd64_linux/upx -q -o out/hello_upx out/hello_glibc
           (cd $G/gohello && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/hello_go .)
           (cd $G/gospin && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $GITHUB_WORKSPACE/out/gospin_go .)
           # Dynamic, exec, shell, signal and thread guests run from a root filesystem tar.
@@ -111,6 +114,7 @@ jobs:
             @{n='lowbase_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='lowbase1ff_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
+            @{n='hello_upx'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
