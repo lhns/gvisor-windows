@@ -171,3 +171,54 @@ func TestUnixIdleReadCPU(t *testing.T) {
 		t.Errorf("an idle read used %v of CPU in 5 s", used)
 	}
 }
+
+// A read that is already waiting when the peer's data arrives returns at once:
+// each request of the podman client waits on such a read, and a wake-up that
+// only came with the next poll cost every `podman run` about 1.8 s (results 3za).
+func TestUnixWaitingReadLatency(t *testing.T) {
+	l, path := listenUnixT(t)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	go func() { // echo
+		b := make([]byte, 64)
+		for {
+			n, err := s.Read(b)
+			if err != nil {
+				return
+			}
+			if _, err := s.Write(b[:n]); err != nil {
+				return
+			}
+		}
+	}()
+	const rounds = 40
+	var worst, sum time.Duration
+	b := make([]byte, 1)
+	for i := 0; i < rounds; i++ {
+		time.Sleep(20 * time.Millisecond) // the echo's read is waiting by now
+		t0 := time.Now()
+		if _, err := c.Write([]byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, b); err != nil {
+			t.Fatal(err)
+		}
+		d := time.Since(t0)
+		sum += d
+		if d > worst {
+			worst = d
+		}
+	}
+	t.Logf("round trip with a waiting read: mean %v, worst %v (%d rounds)", sum/rounds, worst, rounds)
+	if mean := sum / rounds; mean > 10*time.Millisecond {
+		t.Errorf("a waiting read woke after %v on average, want under 10 ms", mean)
+	}
+}

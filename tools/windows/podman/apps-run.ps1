@@ -4,7 +4,7 @@
 # podman-portable does (native where the CPU has FSGSBASE); label v030 uses the v0.3.0 release asset.
 # Appends "SPEED <label> <name> <v1> <v2> <v3>" lines to -Out\speed-<label>.txt; a failed command counts as "fail".
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave', 'default')][string]$Mode,
-  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [string]$Extra = '')
+  [Parameter(Mandatory)][string]$Out, [string]$Label = '', [string]$Extra = '', [string]$Runsc = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # -Extra K=V+K=V: environment for this run. Set here, not through run-as-standard-user -Environment: touching
@@ -13,7 +13,9 @@ $ErrorActionPreference = 'Continue'
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
-$Runsc = if ($Label -eq 'v030') { "$Root\v030\runsc.exe" } else { "$Root\bin\runsc.exe" }   # v030: the release asset
+# -Runsc +PATH: another runsc.exe (the + keeps an empty value an argument); label v030: the release asset
+$Runsc = $Runsc.TrimStart('+')
+if (-not $Runsc) { $Runsc = if ($Label -eq 'v030') { "$Root\v030\runsc.exe" } else { "$Root\bin\runsc.exe" } }
 $podman = Find-Podman $Root
 $work = "$Root\std\apps-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -22,6 +24,7 @@ try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $Runsc -Work $work 
 $url = Engine-Url $work
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }   # the checkout has CRLF line ends; sh needs LF
 $apps = (Lf "$repo\tools\windows\bench\apps\set.txt") -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ Sc = $a[0]; Img = $a[1]; Extra = @($a | Select-Object -Skip 2) } }
+if ($env:APPSPEED_APPS) { $only = $env:APPSPEED_APPS -split '/'; $apps = @($apps | Where-Object { $only -contains $_.Sc }) }   # a subset, e.g. python/pgsteady
 foreach ($a in $apps) {
   $t = Get-Date; & $podman --url $url pull -q $a.Img 2>&1 | Out-Null
   Write-Host ("pull {0}: exit {1}, {2:N0} s (not timed in the table)" -f $a.Img, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
