@@ -186,6 +186,7 @@ jobs:
           & {
             G native 'dr true' drbase.tar ($T + $D + @('/bin/true')) -tail 40
             G native 'dr true strace' drbase.tar ($D + @('/bin/true')) -tail 120 -extra @('-strace')
+            G native 'dr true debug nolog' drbase.tar @('/opt/dr/bin64/drrun', '-debug', '--', '/bin/true') -tail 40
             G native 'dr true debug' drbase.tar @('/bin/sh', '-c', '/opt/dr/bin64/drrun -debug -loglevel 1 -logdir /tmp -- /bin/true; echo rc=$?; for f in /tmp/*/*.log; do echo "--- $f"; tail -n 40 $f; done') -tail 120
             $env:WINSTUB_TRACE = '1'
             $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=120s' -sysmounts $envs @D /bin/true 2>&1 | Out-String
@@ -222,7 +223,7 @@ jobs:
                 $sw = [Diagnostics.Stopwatch]::StartNew()
                 $o = & ./sentryguest.exe '-tar=dl/drbase.tar' '-timeout=120s' -sysmounts $envs @($c[1]) 2>&1 | Out-String
                 "=== WIN $leg | $($c[0]) | rc=$LASTEXITCODE | wall=$($sw.ElapsedMilliseconds)ms"
-                (($o -split "`r?`n") | Where-Object { $_ -ne '' } | Select-Object -Last 8) -join "`n"
+                (($o -split "`r?`n") | Where-Object { $_ -match '^[WE]\d{4}|translat|ERROR|sentryguest:' } | Select-Object -Last 12) -join "`n"
               }
             }
           } 2>&1 | Tee-Object -FilePath win-rewrite.txt
