@@ -976,7 +976,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 		splitBytes = append([]byte(nil), buf[stop:]...)
 	}
 	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), u)
-	if splitBytes != nil && false && u.contains(stop) // TEMP fail-first {
+	if splitBytes != nil && false && u.contains(stop) { // TEMP fail-first
 		debugf("%%fs instruction split at the end of %#x in an unsure range: left as it is", hi)
 	} else if splitBytes != nil {
 		buf[stop] = 0xCC
