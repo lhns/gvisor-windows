@@ -81,6 +81,17 @@ jobs:
           tar -C $R -cf out/rootfs.tar .
           ls -l out/rootfs.tar
           file out/*
+      - name: UPX stub disassembly (diagnosis)
+        if: contains(env.ONLY, 'upx')
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          d = open('out/hello_upx', 'rb').read()
+          i = d.find(bytes.fromhex('e84a00000083f94975445357'))
+          print('stub copy at file offset', i)
+          open('stub.bin', 'wb').write(d[i:i + 0xc2d])
+          PY
+          objdump -D -b binary -mi386:x86-64 -M intel stub.bin | sed -n 1,520p
   run:
     needs: guests
     runs-on: windows-latest
@@ -394,17 +405,6 @@ jobs:
         if: always()
         shell: pwsh
         run: ./tools/windows/ci/summary.ps1 -Title 'sentry-guests' -Exits 'guests-*.txt' -Code 'timing.txt','repeat.txt','waitdiag.txt','nonpie.txt' -Grep 'TIMING|REPEAT|WAIT|NONPIE'
-      - name: UPX stub disassembly (diagnosis)
-        if: contains(env.ONLY, 'upx')
-        continue-on-error: true
-        run: |
-          python3 - <<'PY'
-          d = open('out/hello_upx', 'rb').read()
-          i = d.find(bytes.fromhex('e84a00000083f94975445357'))
-          print('stub copy at file offset', i)
-          open('stub.bin', 'wb').write(d[i:i + 0xc2d])
-          PY
-          objdump -D -b binary -mi386:x86-64 -M intel stub.bin | sed -n 1,520p
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
