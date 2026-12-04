@@ -59,7 +59,7 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure)
+	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.

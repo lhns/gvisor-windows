@@ -591,6 +591,20 @@ func loadInitialELF(ctx context.Context, m *mm.MemoryManager, fs cpuid.FeatureSe
 		return loadedELF{}, nil, linuxerr.ENOEXEC
 	}
 
+	// gvisor-windows (ADR 0049): a translator (DynamoRIO) is a program the
+	// platform patches only in the translator's own file; it must be told
+	// before anything is mapped.
+	if mm.TextDataHints && mm.HasTranslatorNote(ctx, fd) {
+		if !mm.TranslatedSupported {
+			ctx.Warningf("%s carries the translator note but the platform runs in rewrite mode; translated processes need the native leg (FSGSBASE)", fd.MappedName(ctx))
+			return loadedELF{}, nil, linuxerr.ENOEXEC
+		}
+		if err := m.SetTranslator(ctx, fd); err != nil {
+			ctx.Warningf("Cannot run %s as a translated process: %v", fd.MappedName(ctx), err)
+			return loadedELF{}, nil, linuxerr.ENOEXEC
+		}
+	}
+
 	// Create the arch.Context64 now so we can prepare the mmap layout before
 	// mapping anything.
 	ac := arch.New(info.arch)

@@ -434,6 +434,15 @@ type TextDataMapper interface {
 	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error
 }
 
+// UnpatchedMapper is implemented by an AddressSpace that patches the code it maps
+// (gvisor-windows: winstub, ADR 0049). MapFileUnpatched is MapFile for an
+// executable mapping that must stay byte-exact: in a translated process, every
+// executable mapping except the translator's own. The bytes are neither scanned
+// nor patched.
+type UnpatchedMapper interface {
+	MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch

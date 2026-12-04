@@ -95,6 +95,10 @@ type view struct {
 	prot   int
 	priv   *privSection
 	sys    bool
+	// raw marks a private executable copy that is not patched text (ADR 0049:
+	// the mappings of a translated process other than the translator's): no
+	// consumer of patched text may treat it as one.
+	raw bool
 }
 
 // rwx reports whether v is guest memory mapped writable and executable (ADR 0031).
@@ -373,7 +377,7 @@ func (as *addressSpace) removeRange(lo, hi uint64) error {
 	// and begin with (reading the text before it is unmapped).
 	var leftTail, rightHead bool
 	for _, v := range olds {
-		if v.priv == nil {
+		if v.priv == nil || v.raw {
 			continue
 		}
 		if v.lo < lo {
@@ -459,7 +463,7 @@ func (as *addressSpace) closePriv(p *privSection) {
 }
 
 // isText reports whether v is patched text (a private executable copy).
-func (v *view) isText() bool { return v.priv != nil && v.prot&protX != 0 }
+func (v *view) isText() bool { return v.priv != nil && !v.raw && v.prot&protX != 0 }
 
 // newPrivate creates a private section holding content.
 func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
@@ -498,11 +502,20 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false)
 }
 
-// mapFile is MapFile with the data ranges of text (MapFileText).
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error {
+// MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
+// 0049): executable memory that is neither scanned nor patched. The memory file
+// is mapped as it is (shared, as an executable and writable mapping is); other
+// files are copied unpatched into private memory.
+func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true)
+}
+
+// mapFile is MapFile with the data ranges of text (MapFileText). raw maps an
+// executable range unpatched (MapFileUnpatched).
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, raw bool) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -523,13 +536,13 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	// Text is copied, scanned and patched. A file that is not the memory file
 	// (an image mapping, say) has no section to map: its read-only mappings are
 	// copied into private memory too; a writable one cannot be shared.
-	isText := prot&protX != 0 && prot&protW == 0
+	isText := prot&protX != 0 && prot&protW == 0 && !raw
 	if !isSec && prot&protW != 0 {
 		return errNoSection
 	}
 	// A read-only mapping of a file that is a read-only section (an erofs image)
 	// is shared with the other processes: the stub maps the file's own pages.
-	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && prot&protW == 0 && shareReadOnly {
+	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 && shareReadOnly {
 		if h := rf.ReadOnlySection(); h != 0 {
 			as.mu.Lock()
 			err := as.removeRange(lo, hi)
@@ -593,6 +606,9 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 			return err
 		}
 		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps}
+		if raw {
+			v.prot, v.raw = prot, true
+		}
 		if err := as.mapView(v); err != nil {
 			as.unrefPriv(ps)
 			return err
@@ -1077,7 +1093,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 		return false
 	}
 	v := as.findView(lo)
-	if v == nil || v.priv == nil || v.hi < lo+uint64(n) {
+	if v == nil || v.priv == nil || v.raw || v.hi < lo+uint64(n) {
 		debugf("reseam %#x: the piece is not in one private view", lo)
 		return false
 	}
@@ -1161,7 +1177,7 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 // text updated in place.
 func (as *addressSpace) fixHead(a uint64) bool {
 	v := as.findView(a)
-	if v == nil || v.priv == nil || v.lo != a {
+	if v == nil || v.priv == nil || v.raw || v.lo != a {
 		return false
 	}
 	buf, ok := as.readStub(v.lo, int(v.hi-v.lo))

@@ -161,6 +161,14 @@ func (r fdReader) ReadAt(b []byte, off int64) (int, error) {
 func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, perms hostarch.AccessType, precommit bool) error {
 	pma := pseg.ValuePtr()
 	fr := pseg.fileRangeOf(ar)
+	// gvisor-windows (ADR 0049): in a translated address space only the
+	// translator's text is patched.
+	if perms.Execute && !pma.translatorText && mm.translated {
+		if um, ok := mm.as.(platform.UnpatchedMapper); ok {
+			return um.MapFileUnpatched(ar.Start, pma.file, fr, perms, precommit)
+		}
+		return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)
+	}
 	if td := pma.textData; td != nil && perms.Execute {
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			lo := pma.textOff + uint64(ar.Start-pseg.Start())

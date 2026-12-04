@@ -118,6 +118,7 @@ func (mm *MemoryManager) Fork(ctx context.Context) (*MemoryManager, error) {
 	// address space is recreated by Fork.
 	mm.activeMu.RLock()
 	syscallPatchingDisabled := mm.syscallPatchingDisabled
+	translated, translator := mm.translated, mm.translator
 	mm.activeMu.RUnlock()
 
 	as, err := mm.p.NewAddressSpace(platform.AddressSpaceOptions{
@@ -222,6 +223,7 @@ func (mm *MemoryManager) Fork(ctx context.Context) (*MemoryManager, error) {
 	mm2.activeMu.NestedLock(activeLockForked)
 	defer mm2.activeMu.NestedUnlock(activeLockForked)
 	mm2.syscallPatchingDisabled = syscallPatchingDisabled
+	mm2.translated, mm2.translator = translated, translator // gvisor-windows (ADR 0049)
 	if dontforks || mm.hasPinned {
 		defer mm.pmas.MergeInsideRange(mm.applicationAddrRange())
 	}

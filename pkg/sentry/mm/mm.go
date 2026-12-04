@@ -176,6 +176,16 @@ type MemoryManager struct {
 	// +checklocks:activeMu
 	syscallPatchingDisabled bool
 
+	// gvisor-windows (ADR 0049): translated is set when the executable carries
+	// the translator note (SetTranslator); translator then identifies its file.
+	// Only that file's executable mappings are patched. Copied by Fork; exec
+	// makes a new MemoryManager.
+	//
+	// +checklocks:activeMu
+	translated bool `state:"nosave"`
+	// +checklocks:activeMu
+	translator fileKey `state:"nosave"`
+
 	// as is the platform.AddressSpace that pmas are mapped into. as is immutable
 	// until users becomes 0, at which point as becomes nil. Reads with a live
 	// user reference need no lock. activeMu serializes teardown and invalidation
@@ -363,6 +373,10 @@ type vma struct {
 
 	// gvisor-windows: textData is memmap.MMapOpts.TextData (ADR 0029).
 	textData *memmap.TextData `state:"nosave"`
+
+	// gvisor-windows (ADR 0049): translatorText is set for a mapping of the
+	// translator's file in a translated address space.
+	translatorText bool `state:"nosave"`
 }
 
 func (v *vma) copy() vma {
@@ -387,6 +401,7 @@ func (v *vma) copy() vma {
 		nameMut:        v.nameMut,
 		lastFault:      atomic.LoadUintptr(&v.lastFault),
 		textData:       v.textData,
+		translatorText: v.translatorText,
 	}
 }
 
@@ -450,6 +465,9 @@ type pma struct {
 	// offset at the start of the pma, both set for translated pmas only.
 	textData *memmap.TextData `state:"nosave"`
 	textOff  uint64           `state:"nosave"`
+
+	// translatorText is the vma's (ADR 0049).
+	translatorText bool `state:"nosave"`
 }
 
 type invalidateArgs struct {

@@ -126,7 +126,13 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 	// gvisor-windows: the data in an executable ELF segment (ADR 0029), read
 	// before mm.mappingMu (a read may take file locks that are held while
 	// mm.mappingMu is taken).
-	if TextDataHints && opts.Perms.Execute && opts.Mappable != nil && opts.TextData == nil {
+	// In a translated address space (ADR 0049) the translator's own file is
+	// found for every protection (it may be mprotected to R-X later), and only
+	// it is scanned for data.
+	if opts.Mappable != nil && !opts.TranslatorText {
+		opts.TranslatorText = mm.isTranslatorFile(ctx, opts.MappingIdentity)
+	}
+	if TextDataHints && opts.Perms.Execute && opts.Mappable != nil && opts.TextData == nil && (opts.TranslatorText || !mm.isTranslated()) {
 		opts.TextData = textDataOf(ctx, opts.MappingIdentity)
 	}
 
@@ -520,7 +526,8 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 			MLockMode:       vma.mlockMode,
 			Name:            vma.name,
 			NameMut:         vma.nameMut,
-			TextData:        vma.textData, // gvisor-windows (ADR 0029)
+			TextData:        vma.textData,       // gvisor-windows (ADR 0029)
+			TranslatorText:  vma.translatorText, // gvisor-windows (ADR 0049)
 		}, droppedIDs)
 		if err == nil {
 			if dontfork || dontdump {
