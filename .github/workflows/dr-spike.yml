@@ -69,7 +69,8 @@ jobs:
         continue-on-error: true
         run: |
           curl -sSLo runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc && chmod +x runsc && sudo mv runsc /usr/local/bin/
-          sudo runsc install && sudo systemctl reload docker || sudo systemctl restart docker
+          sudo /usr/local/bin/runsc install && sudo systemctl restart docker && docker info --format '{{json .Runtimes}}'
+          docker run --rm drbase /usr/bin/time -f TIME=%es,RSS=%MKB loop_upx 1000000 2>&1 | sed 's/^/LINUX runc upx: /' | tee upx.txt
           D='/opt/dr/bin64/drrun -no_ignore_syscalls --'
           V='/opt/v3compat/bin/v3compat-run --'
           T='/usr/bin/time -f TIME=%es,RSS=%MKB'
@@ -157,6 +158,7 @@ jobs:
         continue-on-error: true
         run: |
           . tools/windows/ci/leg.ps1
+          Copy-Item C:\ci\bin\sentryguest.exe sentryguest.exe -Force
           Set-Leg native
           $env:GVISOR_DRSIGNALS = '1'
           $envs = '-env=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin,HOME=/root,LANG=C.UTF-8'
