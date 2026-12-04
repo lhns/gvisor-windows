@@ -356,6 +356,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 						// copy-on-write.
 						private: true,
 						huge:    huge,
+						anon:    vma.mappable == nil,
 					}).NextNonEmpty()
 					pstart = pmaIterator{} // iterators invalidated
 				} else {
@@ -510,6 +511,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					oldpma.needCOW = false
 					oldpma.private = true
 					oldpma.huge = huge
+					oldpma.anon = vma.mappable == nil
 					oldpma.internalMappings = safemem.BlockSeq{}
 					// Try to merge the pma with its neighbors.
 					if prev := pseg.PrevSegment(); prev.Ok() {
@@ -1006,6 +1008,7 @@ func (pmaSetFunctions) Merge(ar1 hostarch.AddrRange, pma1 pma, ar2 hostarch.Addr
 		pma1.needCOW != pma2.needCOW ||
 		pma1.private != pma2.private ||
 		pma1.huge != pma2.huge ||
+		pma1.anon != pma2.anon ||
 		pma1.textData != pma2.textData ||
 		(pma1.textData != nil && pma1.textOff+uint64(ar1.Length()) != pma2.textOff) {
 		return pma{}, false

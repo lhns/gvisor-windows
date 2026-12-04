@@ -180,5 +180,10 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 			}
 		}
 	}
+	if pma.anon && perms.Execute {
+		if am, ok := mm.as.(platform.AnonTextMapper); ok {
+			return am.MapFileAnon(ar.Start, pma.file, fr, perms, precommit)
+		}
+	}
 	return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)
 }

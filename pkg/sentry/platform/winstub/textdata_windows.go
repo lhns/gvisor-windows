@@ -62,6 +62,11 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap
 	return as.mapFile(addr, f, fr, at, precommit, data, unsure)
 }
 
+// MapFileAnon implements platform.AnonTextMapper.MapFileAnon.
+func (as *addressSpace) MapFileAnon(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil)
+}
+
 // relData returns the parts of data inside [lo,hi), as offsets from lo.
 func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 	var out []rng

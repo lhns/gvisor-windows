@@ -120,7 +120,7 @@ jobs:
             @{n='jit_glibc'; out="jit1 ok${nl}jit2 ok${nl}"; code=0}
           )
           # clone() through a register-number site (veneer): the child resumes at the return address.
-          # Anonymous memory written and then made read-execute is still scanned as text (results 2x): known.
+          # Anonymous memory written and then made read-execute is patched per page, when first run (ADR 0047); data in a page that runs code is still patched: known.
           $known = @(@{n='jitdata_rx'; a=@('/bin/jitdata','rx'); out="jitdata rx ok${nl}"; code=0; known=$true}, @{n='clonesys'; a=@('/bin/clonesys'); out="child${nl}parent: child exited 3${nl}"; code=0}, @{n='clonesys_ns'; a=@('/bin/clonesys','ns'); out="child${nl}parent: child exited 3${nl}"; code=0})
           foreach ($k in $known) { $k.tar = $true }
           $hello = "hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"
@@ -131,6 +131,7 @@ jobs:
             @{n='dlopen_glibc'; a=@('/bin/dlopen_glibc'); out="dlopen ok: plug=46 tls=8 cos=1.0${nl}"; code=0},
             @{n='nosep_data'; a=@('/bin/nosep'); out="nosep ok${nl}"; code=0},
             @{n='jitdata'; a=@('/bin/jitdata'); out="jitdata ok${nl}"; code=0},
+            @{n='jitdata_rxpage'; a=@('/bin/jitdata','rxpage'); out="jitdata rxpage ok${nl}"; code=0},
             @{n='exec_chain'; a=@('/bin/exec','chain','1'); out="level 1: argc=3 argv0=/bin/exec FOO=(unset) auxv=ok${nl}level 2: argc=3 argv0=renamed FOO=lvl2 auxv=ok${nl}level 3: argc=3 argv0=renamed FOO=lvl3 auxv=ok${nl}"; code=0},
             @{n='fork_exec'; a=@('/bin/exec','forkexec'); out="child: argc=4 a2=a b a3=c X=1 auxv=ok${nl}forkexec: waited=1 exited=1 status=9${nl}forkexec: enoent child status=11${nl}forkexec: sum=6 wait=-1 errno_echild=1${nl}"; code=0},
             @{n='sh_pipes'; a=@('/bin/busybox','sh','-c','echo a | cat; echo $((1+2)); for i in 1 2 3; do echo $i; done | wc -l'); out="a${nl}3${nl}3${nl}"; code=0},

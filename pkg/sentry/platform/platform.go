@@ -434,6 +434,13 @@ type TextDataMapper interface {
 	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error
 }
 
+// AnonTextMapper is implemented by an AddressSpace that patches code lazily in
+// memory without a file (gvisor-windows: winstub, ADR 0047). MapFileAnon is
+// MapFile for a mapping of anonymous memory (a vma without a Mappable).
+type AnonTextMapper interface {
+	MapFileAnon(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch
