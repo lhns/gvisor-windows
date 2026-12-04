@@ -4252,23 +4252,25 @@
   title: Stubs without network access
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - https://github.com/lhns/podman-portable/blob/main/docs/isolation.md
   - https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md
-  verdict_quote: ''
-  headline: ''
+  - https://github.com/lhns/gvisor-windows/blob/appcontainer-stubs/docs/results/3v-appcontainer-stubs.md
+  - https://github.com/lhns/gvisor-windows/blob/appcontainer-stubs/docs/adr/0046-appcontainer-stubs-on-the-reserved-creation.md
+  verdict_quote: a stub can run as an LPAC AppContainer and start as fast as under lockdown. The 210 ms of results 3m was ASLR, not the AppContainer.
+  headline: AppContainer stubs, no start cost
   depends_on:
   - ops-owner-fix-isolation
   replaced_by: []
   lane: windows-ci
   start: '2026-12-02'
-  end: ''
+  end: '2026-12-04'
   folded: []
   overview: false
   plain: Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver.
-  notes: 'Measured (46901820973): a relocatable copy of the stub starts in an LPAC AppContainer and every probe is denied, the socket included; the fixed-base stub is refused ({Illegal System DLL Relocation}). Cost: about 210 ms per new stub instead of 4-6 ms, not explained yet; needs ADR 0035 (ASLR puts the PEB in the guest range) and one AppContainer per engine. Next: find the 210 ms, then decide; the other way is a firewall rule for the stub executable (admin once). Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes.'
+  notes: 'Measured (46901820973): a relocatable copy of the stub starts in an LPAC AppContainer and every probe is denied, the socket included; the fixed-base stub is refused ({Illegal System DLL Relocation}). Cost: about 210 ms per new stub instead of 4-6 ms, not explained yet; needs ADR 0035 (ASLR puts the PEB in the guest range) and one AppContainer per engine. Next: find the 210 ms, then decide; the other way is a firewall rule for the stub executable (admin once). Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. Done on branch appcontainer-stubs (results 3v, ADR 0046), behind WINSTUB_SANDBOX=appcontainer, default off. 3m''s 210 ms split (run 47240957129): AppContainer profile and grants 8 ms once, CreateProcess 2 ms, the rest (120-160 ms) in the stub''s loader with the relocatable image''s bottom-up/high-entropy ASLR, also without an AppContainer; ASLR off: 3.5-5 ms. The engine builds an LPAC low-box token per stub (fresh random SID) for the reserved creation: start 3.0-4.4 ms vs lockdown 2.7-3.9 ms; AFD socket, loopback connect, HKCU, HKLM and other stubs denied, admin and standard user. Gates green off and on (-appcontainer legs): platform 47246544115, guests 47246549147, runsc 47246554302 + 47253510038, podman 47246559771, appspeed stage2-check 0 FAIL default (47246564411) and appcontainer in all modes (47355962527). Speed vs lockdown, 3 alternated pairs (47337248294): app table median 0.0%, dyn-forkexec median -2.1%. Default-visible: the guest loses 256 KiB at 0x80200000 (reserve and hole for all variants). Open: one hang of a lockdown native arm in java round 2 (47275485257), not seen again in 12 arms with hang dumps (47316220106, 47337248294). Default flip: platform-appcontainer-stubs-default.'
 - id: platform-sentry-confinement
   title: Confine the engine process
   track: platform
@@ -4711,3 +4713,23 @@
   overview: false
   plain: 'docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer''s shutdown, so runsc''s unix socket forward never passed the client''s end of input to the engine. The forward now polls the socket before each receive.'
   notes: 'Cause: a receive already waiting on the accepted host AF_UNIX connection is sometimes not woken by the client''s shutdown(SD_SEND), with Go''s overlapped reads and with blocking recv alike; a new receive sees the EOF. Fix: winnat.ListenUnix (blocking calls, WSAPoll every 200 ms before a receive, non-inheritable sockets). Red: podman-stdin-loop 47165350492 (podman over the socket hung 3 of 29 and 3 of 19; the pipe 0 of 600), watchdog 47168312369, blocking-only unit test 47174236649. Green: windows-net 47190983338; loop and gates in results 3u.'
+- id: platform-appcontainer-stubs-default
+  title: AppContainer stubs by default
+  track: platform
+  kind: owner-decision
+  state: next
+  outcome: n/a
+  evidence:
+  - https://github.com/lhns/gvisor-windows/blob/appcontainer-stubs/docs/results/3v-appcontainer-stubs.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-stub-network-block
+  replaced_by: []
+  lane: owner
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
+  notes: ADR 0046 is Proposed with the variant off; flipping it changes the default in parseSandbox and the ADR status. Merge after the v0.7.0 release.

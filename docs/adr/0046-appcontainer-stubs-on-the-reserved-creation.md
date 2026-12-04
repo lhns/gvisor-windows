@@ -13,11 +13,12 @@
 - `WINSTUB_SANDBOX=appcontainer` (off by default; the default stays lockdown): the engine builds the low-box token itself with `NtCreateLowBoxToken` from the lockdown tokens (primary and start-up impersonation token), and passes it to `NtCreateUserProcess` as the token attribute together with the all-application-packages opt-out (LPAC), the mitigations and the job (`appcontainer_windows.go`).
 - Each stub gets a fresh random package SID (S-1-15-2 and seven random sub-authorities). No AppContainer profile is created, so nothing is registered, granted or left behind, and two stubs cannot open each other. It costs 0.1 to 0.2 ms per stub.
 - The stub runs as a relocatable copy of its image (kept next to the stub, like it: `stubFile`), with bottom-up and high-entropy ASLR off, so the kernel places the PEB, TEB and stack where it does for the fixed-base stub.
-- For all variants, the creation reserve starts at the stub area (0xC0000) instead of 0x200000, and the guest-range hole grows to [0x7FFE0000,0x80240000): an AppContainer stub's stack sometimes follows its 2 MiB block, and a 256 KiB block of it sometimes lands just below 0x200000.
+- For all variants, the creation reserve starts at the stub area (0xC0000) instead of 0x200000, and the guest-range hole grows to [0x7FFE0000,0x80240000): an AppContainer stub's stack usually follows its 2 MiB block, and one of its low blocks moves around below 0x200000 (results 3v's layout census).
 
 ## Consequences
 - A guest that reaches the NT API can no longer open an AFD socket, connect to a host loopback listener, or read HKCU and HKLM, besides everything lockdown already denied (TestStubEscape, admin and standard user).
 - A new stub starts as fast as under lockdown (3.0 to 4.4 ms against 2.7 to 3.9 ms in run 47240957129); recycled stubs and spares work as before.
+- Apps and fork-heavy loops run as under lockdown: app table median 0.0%, dyn-forkexec median -2.1% (run 47337248294, three alternated pairs; results 3v).
 - The guest loses 256 KiB more at 0x80200000 in every variant, the default included (the layout is kept the same for all so recycling and the hole cover one layout).
 - The image of the stub is no longer fixed-base under this variant; its code has no absolute references into the image, so it needs no relocation entries.
 - Any NT system call stays reachable (kernel attack surface), and the engine keeps the user's rights (results 3m).
