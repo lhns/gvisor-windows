@@ -114,6 +114,7 @@ jobs:
             @{n='lowbase_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='lowbase1ff_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
+            @{n='hello_upx_proc'; img='hello_upx'; flags=@('-sysmounts'); out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_upx'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
@@ -190,7 +191,7 @@ jobs:
             Set-Leg $leg
             $env:WINSTUB_DEBUG = '1'
             "##### UPX $leg"
-            & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'lazy|text 0x|guest fault|TRIPWIRE|illegal|sigsegv|SIGSEGV|guest [EX]|signal|exit' | ForEach-Object { $_.Line } | Select-Object -First 140
+            & ./sentryguest.exe -sysmounts -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'lazy|text 0x|guest fault|TRIPWIRE|illegal|sigsegv|SIGSEGV|guest [EX]|signal|exit' | ForEach-Object { $_.Line } | Select-Object -First 140
             Remove-Item Env:WINSTUB_DEBUG
           }
       - name: Wait status diagnosis (repeated)
