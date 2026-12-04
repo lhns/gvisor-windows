@@ -307,6 +307,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 			continue
 		}
 		st.syscalls++
+		debugf("syscall site %#x: % x", base+uint64(site.off), code[max(0, site.off-8):min(len(code), site.off+12)])
 		if unsure {
 			code[site.off], code[site.off+1] = 0x0F, 0x0B
 			as.ud2Sites[base+uint64(site.off)] = true
