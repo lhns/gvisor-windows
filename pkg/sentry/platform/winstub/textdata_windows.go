@@ -62,8 +62,8 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap
 	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false)
 }
 
-// MapFileAnon implements platform.AnonTextMapper.MapFileAnon.
-func (as *addressSpace) MapFileAnon(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+// MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
+func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
 	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true)
 }
 

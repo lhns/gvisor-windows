@@ -89,8 +89,9 @@ type privSection struct {
 // Execute permission requested together with write: the view is the shared memory
 // mapped read-write-execute, unpatched (rwx, ADR 0031).
 //
-// lazy: anonymous memory the guest made read-execute (ADR 0047). The view is the
-// shared memory, read-only; the first instruction fetch from a page faults and
+// lazy: anonymous memory the guest made read-execute, or the text of a file that
+// has no information to tell code from data (ADR 0047). The view is the memory,
+// read-only; the first instruction fetch from a page faults and
 // patchLazy replaces that page by a patched private copy.
 type view struct {
 	lo, hi uint64
@@ -506,9 +507,9 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false)
 }
 
-// mapFile is MapFile with the data ranges of text (MapFileText), and anon: the
-// memory is anonymous (MapFileAnon), so code in it is patched lazily.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, anon bool) error {
+// mapFile is MapFile with the data ranges of text (MapFileText), and lazyText:
+// code in the mapping is patched lazily (MapFileLazy).
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText bool) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -530,10 +531,12 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	// (an image mapping, say) has no section to map: its read-only mappings are
 	// copied into private memory too; a writable one cannot be shared.
 	isText := prot&protX != 0 && prot&protW == 0
-	// Anonymous memory made executable without write is not scanned now: it is
-	// mapped read-only and a page is patched when the guest first runs it (ADR 0047),
-	// so the pages of it that never run keep the guest's bytes.
-	lazy := isText && anon && isSec && lazyOn
+	// Anonymous memory made executable without write, and the text of a file with
+	// nothing to tell its code from its data, is not scanned now: it is mapped
+	// read-only and a page is patched when the guest first runs it (ADR 0047), so the
+	// pages that never run keep the guest's bytes. (A file that is not the memory
+	// file is copied into private memory, or its read-only section is shared.)
+	lazy := isText && lazyText && lazyOn
 	if lazy {
 		isText = false
 	}
@@ -547,7 +550,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 			as.mu.Lock()
 			err := as.removeRange(lo, hi)
 			if err == nil {
-				err = as.mapView(&view{lo: lo, hi: hi, sec: uintptr(h), off: fr.Start, prot: protR})
+				err = as.mapView(&view{lo: lo, hi: hi, sec: uintptr(h), off: fr.Start, prot: protR, lazy: lazy})
 			}
 			as.mu.Unlock()
 			if err == nil {
@@ -605,7 +608,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		if err != nil {
 			return err
 		}
-		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps}
+		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps, lazy: lazy}
 		if err := as.mapView(v); err != nil {
 			as.unrefPriv(ps)
 			return err

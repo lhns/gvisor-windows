@@ -36,9 +36,9 @@ import (
 // a page is one more text piece mapped at that time (mapText), so they need no
 // record of it.
 
-// lazyOn can be turned off (WINSTUB_LAZYANON=0): anonymous code is patched when it
-// is mapped, as other text.
-var lazyOn = os.Getenv("WINSTUB_LAZYANON") != "0"
+// lazyOn can be turned off (WINSTUB_LAZYTEXT=0): such code is patched when it is
+// mapped, as other text.
+var lazyOn = os.Getenv("WINSTUB_LAZYTEXT") != "0"
 
 // accessKindExecute is ExceptionInformation[0] of an access violation caused by an
 // instruction fetch (data execution prevention).

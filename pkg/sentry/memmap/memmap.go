@@ -315,6 +315,12 @@ type TextData struct {
 	// FSUnsure lists the code bytes that the file's unwind information (its FDEs)
 	// does not cover: constant tables, say. An %fs instruction there is left alone.
 	FSUnsure []MappableRange
+
+	// Lazy: the file has no section headers and no unwind information, so nothing
+	// tells its code from its data (a UPX-packed program: code, a compressed
+	// payload and a stub in one segment). The platform patches a page when it first
+	// runs, whole, and Ranges and FSUnsure are empty.
+	Lazy bool
 }
 
 // MMapOpts specifies a request to create a memory mapping.

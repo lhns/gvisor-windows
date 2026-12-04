@@ -140,6 +140,41 @@ func TestFSUnsure(t *testing.T) {
 	}
 }
 
+// TestLazyELF: a file is lazy (its pages are patched when they first run) exactly
+// when it has neither usable section headers nor PT_GNU_EH_FRAME; the decision is
+// counted, and a lazy file has no data or unsure ranges.
+func TestLazyELF(t *testing.T) {
+	le := binary.LittleEndian
+	noSections := func(b []byte) { le.PutUint64(b[40:], 0); le.PutUint16(b[60:], 0) }
+	noEHFrame := func(b []byte) { le.PutUint32(b[64+56:], 0) } // PT_GNU_EH_FRAME becomes PT_NULL
+	for _, tc := range []struct {
+		name string
+		mod  func(b []byte)
+		lazy bool
+	}{
+		{"sections and eh_frame_hdr", nil, false},
+		{"no sections, eh_frame_hdr", noSections, false},
+		{"sections, no eh_frame_hdr", noEHFrame, false},
+		{"neither", func(b []byte) { noSections(b); noEHFrame(b) }, true},
+		{"unreadable sections, no eh_frame_hdr", func(b []byte) { le.PutUint64(b[40:], 1<<40); noEHFrame(b) }, true},
+		{"too many sections, no eh_frame_hdr", func(b []byte) { le.PutUint16(b[60:], 9000); noEHFrame(b) }, true},
+		{"not an ELF file", func(b []byte) { b[0] = 0; noSections(b); noEHFrame(b) }, false},
+	} {
+		b := ehELF(tc.mod)
+		before := elfdata.RefusalCount("lazy: no sections and no .eh_frame_hdr")
+		data, unsure, lazy := elfdata.Analyze(bytes.NewReader(b), int64(len(b)))
+		if lazy != tc.lazy {
+			t.Errorf("%s: lazy = %v, want %v", tc.name, lazy, tc.lazy)
+		}
+		if n := elfdata.RefusalCount("lazy: no sections and no .eh_frame_hdr") - before; (n == 1) != tc.lazy || n > 1 {
+			t.Errorf("%s: counted %d times", tc.name, n)
+		}
+		if lazy && (data != nil || unsure != nil) {
+			t.Errorf("%s: lazy with ranges %v %v", tc.name, data, unsure)
+		}
+	}
+}
+
 // unsurePage is a page of text for the tests of the code/data rule: covered code
 // at 0 (an %fs load into rdi, syscall 39, a jump to 0x700), a table of random bytes
 // at 0x100-0x600 in the unsure range [0x100,0x800), with an %fs load, a

@@ -453,7 +453,7 @@ type pma struct {
 
 	// gvisor-windows: anon is true if the pma holds the private memory of a vma
 	// without a Mappable (anonymous memory, heap, stack), not a copy of a file's.
-	// The platform patches anonymous code lazily (platform.AnonTextMapper).
+	// The platform patches anonymous code lazily (platform.LazyTextMapper).
 	anon bool `state:"nosave"`
 }
 

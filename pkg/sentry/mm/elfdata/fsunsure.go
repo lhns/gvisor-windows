@@ -56,12 +56,17 @@ func RefusalCount(why string) int64 {
 
 // no counts a refusal and returns nil.
 func no(why string) []Range {
-	c, _ := refusals.LoadOrStore(why, new(atomic.Int64))
-	c.(*atomic.Int64).Add(1)
+	count(why)
 	if profkeys.On {
 		profkeys.Count("elfdata: FDE rule off: "+why, 0)
 	}
 	return nil
+}
+
+// count counts a decision for why (RefusalCount).
+func count(why string) {
+	c, _ := refusals.LoadOrStore(why, new(atomic.Int64))
+	c.(*atomic.Int64).Add(1)
 }
 
 // FSUnsure returns the sorted, disjoint file ranges of the executable code of the

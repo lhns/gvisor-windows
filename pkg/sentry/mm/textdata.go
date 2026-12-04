@@ -114,9 +114,9 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 			return td
 		}
 	}
-	data, unsure := elfdata.Analyze(fdReader{ctx, fd}, int64(st.Size))
-	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure)}
-	if td.Ranges == nil && td.FSUnsure == nil {
+	data, unsure, lazy := elfdata.Analyze(fdReader{ctx, fd}, int64(st.Size))
+	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
+	if td.Ranges == nil && td.FSUnsure == nil && !lazy {
 		td = nil
 	}
 	if cacheable {
@@ -161,6 +161,13 @@ func (r fdReader) ReadAt(b []byte, off int64) (int, error) {
 func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, perms hostarch.AccessType, precommit bool) error {
 	pma := pseg.ValuePtr()
 	fr := pseg.fileRangeOf(ar)
+	if td := pma.textData; td != nil && td.Lazy && perms.Execute {
+		// A page that runs is patched whole, data in it too (the data ranges are
+		// empty), as in anonymous memory.
+		if lm, ok := mm.as.(platform.LazyTextMapper); ok {
+			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit)
+		}
+	}
 	if td := pma.textData; td != nil && perms.Execute {
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			lo := pma.textOff + uint64(ar.Start-pseg.Start())
@@ -181,8 +188,8 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 		}
 	}
 	if pma.anon && perms.Execute {
-		if am, ok := mm.as.(platform.AnonTextMapper); ok {
-			return am.MapFileAnon(ar.Start, pma.file, fr, perms, precommit)
+		if lm, ok := mm.as.(platform.LazyTextMapper); ok {
+			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit)
 		}
 	}
 	return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)

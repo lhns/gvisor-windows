@@ -676,7 +676,7 @@ func FuzzFSUnsure(f *testing.F) {
 			}
 		}
 		check("FSUnsure", elfdata.FSUnsure(bytes.NewReader(b), int64(len(b))))
-		data, unsure := elfdata.Analyze(bytes.NewReader(b), int64(len(b)))
+		data, unsure, _ := elfdata.Analyze(bytes.NewReader(b), int64(len(b)))
 		check("Analyze data", data)
 		check("Analyze unsure", unsure)
 		check("Ranges", elfdata.Ranges(bytes.NewReader(b), int64(len(b))))

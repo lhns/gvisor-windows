@@ -81,6 +81,10 @@ jobs:
           tar -C $R -cf out/rootfs.tar .
           ls -l out/rootfs.tar
           file out/*
+      - name: UPX program headers (diagnosis)
+        if: contains(env.ONLY, 'upx')
+        continue-on-error: true
+        run: readelf -hl out/hello_upx
   run:
     needs: guests
     runs-on: windows-latest

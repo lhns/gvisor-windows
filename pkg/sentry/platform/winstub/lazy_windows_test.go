@@ -26,15 +26,15 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
-// mapAnon maps fr at addr as anonymous memory (platform.AnonTextMapper).
+// mapAnon maps fr at addr as lazily patched text (platform.LazyTextMapper).
 func (h *harness) mapAnon(mm *testMM, addr uint64, fr memmap.FileRange, at hostarch.AccessType) {
 	h.t.Helper()
-	am, ok := mm.as.(platform.AnonTextMapper)
+	am, ok := mm.as.(platform.LazyTextMapper)
 	if !ok {
-		h.t.Fatalf("the address space does not implement platform.AnonTextMapper")
+		h.t.Fatalf("the address space does not implement platform.LazyTextMapper")
 	}
-	if err := am.MapFileAnon(hostarch.Addr(addr), h.mf, fr, at, false); err != nil {
-		h.t.Fatalf("MapFileAnon(%#x, %v, %v): %v", addr, fr, at, err)
+	if err := am.MapFileLazy(hostarch.Addr(addr), h.mf, fr, at, false); err != nil {
+		h.t.Fatalf("MapFileLazy(%#x, %v, %v): %v", addr, fr, at, err)
 	}
 }
 
@@ -98,4 +98,44 @@ func TestLazyAnonText(t *testing.T) {
 	h.mapAnon(mm, base, fr, rx)
 	run("page 1 first", 1)
 	check("after running page 1 first", false, true)
+}
+
+// TestLazyFileText: the text of a file that is not the memory file (an image
+// mapping) is lazy too: copied into private memory, mapped read-only, and a page
+// patched when it first runs.
+func TestLazyFileText(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	as := mm.as.(*addressSpace)
+	const base = 0xB00000
+	code := []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0xc3}
+	blob := bytes.Repeat([]byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x90}, 16)
+	data := make([]byte, 2*pageSz)
+	copy(data, code)
+	copy(data[pageSz:], blob)
+	f := &bytesFile{data: data}
+	lm := mm.as.(platform.LazyTextMapper)
+	if err := lm.MapFileLazy(base, f, memmap.FileRange{Start: 0, End: 2 * pageSz}, rx, false); err != nil {
+		t.Fatalf("MapFileLazy: %v", err)
+	}
+	patched := func(page int) bool {
+		t.Helper()
+		b, ok := as.readStub(base+uint64(page)*pageSz, pageSz)
+		if !ok {
+			t.Fatalf("page %d is not readable", page)
+		}
+		return !bytes.Equal(b, data[page*pageSz:(page+1)*pageSz])
+	}
+	if patched(0) || patched(1) {
+		t.Fatalf("patched when mapped")
+	}
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	ac := newAC(base, 0)
+	if nr := h.syscall(c, mm, ac); nr != 39 {
+		t.Fatalf("syscall %d, want 39", nr)
+	}
+	if !patched(0) || patched(1) {
+		t.Fatalf("after running page 0: patched = %v %v, want true false", patched(0), patched(1))
+	}
 }
