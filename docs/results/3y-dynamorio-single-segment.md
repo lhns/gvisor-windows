@@ -2,7 +2,7 @@
 
 Verdict: the owner's DynamoRIO fork, built with a new option `SINGLE_SEGMENT_TLS`, runs programs inside the engine's native leg with the tripwire on. That covers `/bin/true`, python3 (with a thread and a subprocess), `jitdata` and `jitdata rx` (byte-exact), `java -version` and `javac`. The program's memory is not patched, so `jitdata rx` keeps its bytes: without DynamoRIO the same leg patches them.
 
-The rewrite legs refuse the exec cleanly with ENOEXEC. The fork's default build (v3compat's) is unchanged against its base commit: the same test subset passes (31/31), the same 54 `%gs` instructions appear, and its times under runc and runsc match.
+The debug build is the exception: in the sandbox it dies of SIGFPE at exit (open, below). The rewrite legs refuse the exec cleanly with ENOEXEC. The fork's default build (v3compat's) is unchanged against its base commit: the same test subset passes (31/31), the same 54 `%gs` instructions appear, and its times under runc and runsc match.
 
 Speed in the native leg is about what 3w measured on Linux:
 - the CPU loop costs 3.4x;
@@ -88,9 +88,11 @@ As the control, the job runs the same commands under docker with runc and with r
 
 Times are `/usr/bin/time` inside the guest (elapsed, max RSS), median of 3.
 
-Runs (both on DynamoRIO 6fcc995):
+Runs (all on DynamoRIO 6fcc995):
 - 47361095269: the Windows numbers and host gates below;
-- 47367740981: adds the base-commit build, the refusal line and a debug run without logging. It gives the Linux control tables. Its Windows numbers match the first run within 10 % (`dr javac` 49.6 s, `dr loop` 0.83 s).
+- 47367740981: adds the base-commit build, the refusal line and a debug run without logging. It gives the Linux control tables. Its Windows numbers are close to the first run's: `dr javac` 49.6 s, `dr loop` 0.83 s, `dr java -version` 4.15 s, `dr python` 0.59 s against 0.69 s.
+- 47378139831: the debug build under runc and runsc and the debug log.
+- 47378141182: the repository's standard Windows CI (`ci`: platform, sentry, fs, net, runsc, podman, release) dispatched on `dr-fs` at e8a15be526, which includes the engine change: all green.
 
 ## Host gates (Linux, run 47361095269)
 
@@ -110,7 +112,7 @@ The two `ARCH_???` EINVAL calls and one SIGILL plus one SIGSEGV appear in every 
 
 ## Native leg (Windows, run 47361095269)
 
-Every DynamoRIO case passed with the tripwire on:
+Every release-build case passed with the tripwire on:
 
 | case | without DynamoRIO | under DynamoRIO | factor |
 |---|---|---|---|
@@ -126,16 +128,19 @@ Every DynamoRIO case passed with the tripwire on:
 `jitdata rx` is the point of the experiment. The same leg patches the program's bytes without DynamoRIO and leaves them exact with it.
 
 The `WINSTUB_TRACE` run of `drrun -- /bin/true` patched three texts:
-- `/usr/bin/time`'s loader and libc, which are not translated;
+- `drrun`'s own loader and libc, before it execs `libdynamorio.so`; drrun is not translated;
 - one 1 MB text with 9 syscalls (5 relocated, 3 ud2, `sysLeft:0`), the size of `libdynamorio.so`'s `.text`.
 
 All the program's executable mappings went through `MapFile ... sec` with no `text` patch line. No tripwire fired in any case.
 
-**Debug build: open.** The debug build dies of SIGFPE in the sandbox:
-- `drrun -debug -- /bin/true` runs the program to the end (`<Stopping application /usr/bin/true>`), and DynamoRIO's exit is then killed by signal 8;
-- with `-loglevel 1 -logdir /tmp` it dies before writing its log.
+**Debug build: open.** The debug build dies of SIGFPE at exit, only in the sandbox (run 47378139831):
+- `drrun -debug -- /bin/true` runs the program to the end (`<Stopping application /usr/bin/true>`), then DynamoRIO is killed by signal 8.
+- With `-loglevel 1 -logdir /tmp` the log ends at `Thread 2 KSTATS {`. The crash is in the dump of the per-thread timing statistics (KSTATS, debug builds only), after the program has finished.
+- The same image under runc and under runsc exits 0.
 
-The same build runs everything on the host. Most likely this is a division in debug-only statistics or logging, by a value that is zero under the Sentry. Not investigated. The release build is not affected.
+The cause in the sandbox's timer or CPU information was not looked for.
+
+The debug build also reports `<curiosity: rex.w on OPSZ_6_irex10_short4!>`. It does so under runc and runsc too, so it comes from Debian 12's binaries, not from patched bytes.
 
 ## Rewrite legs
 
@@ -190,3 +195,4 @@ The default build at the base commit crashes the JVM under runsc too, so the cra
 - **A thread created with `CLONE_SETTLS`:** the kernel never sees the flag. The child's program TLS base comes from the clone record, and the flag is put back in the registers the program sees. The clone and pthread tests, threaded python and the JVM run through this path.
 - **Clients:** a client library and its extensions (`libdrmgr`, ...) are other files, so they are mapped unpatched. A raw syscall in their own text would meet the tripwire. Only `drrun` without a client was run (ADR 0049, open).
 - **Merge obligation:** ADR 0047's per-page patching of anonymous memory (branch `platform-leftovers`) must skip translated address spaces when it is merged.
+- **Which syscall sites got ud2:** in `libdynamorio.so`'s text, 3 of 9 syscall sites were patched with ud2 rather than relocated. The stubs were shaped for a relocation (the nop before `syscall`), but the trace does not name the sites. If a stub is among the three, every program syscall takes the trap path, which would inflate the `javac` number.
