@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the test names to run (default all)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3v) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
       count: {description: 'runs of each test in a row (-test.count, for flakiness)', default: '1'}
 concurrency:
   group: windows-platform-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}

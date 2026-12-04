@@ -70,7 +70,7 @@ const (
 	mitImagePreferSys32 = uint64(1) << 60
 	mitigationsAll      = mitWin32kDisable | mitExtensionDisable | mitFontDisable | mitImageNoRemote | mitImageNoLowLabel | mitImagePreferSys32
 	// A relocatable image turns on bottom-up and high-entropy ASLR, which puts the
-	// PEB, TEB and stack anywhere in the guest range (results 3v); off, they land
+	// PEB, TEB and stack anywhere in the guest range (results 3z); off, they land
 	// where the fixed-base stub's do. (*_ALWAYS_OFF)
 	mitASLROff            = uint64(2)<<16 | uint64(2)<<20
 	extendedStartupInfo   = 0x00080000 // EXTENDED_STARTUPINFO_PRESENT (winbase.h)

@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
-$appcontainer = $FsMode -like '*-appcontainer'   # AppContainer stubs (WINSTUB_SANDBOX=appcontainer, results 3v)
+$appcontainer = $FsMode -like '*-appcontainer'   # AppContainer stubs (WINSTUB_SANDBOX=appcontainer, results 3z)
 $FsMode = $FsMode -replace '-appcontainer$', ''
 $noreserve = $FsMode -like '*-noreserve'
 $FsMode = $FsMode -replace '-noreserve$', ''

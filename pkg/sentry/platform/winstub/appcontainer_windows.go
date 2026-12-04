@@ -40,7 +40,7 @@ import (
 // fails with {Illegal System DLL Relocation} (0xC0000269), so the stub runs as
 // its relocatable copy (writeReloc) with bottom-up and high-entropy ASLR off
 // (mitASLROff), which keeps its PEB, TEB and stack out of the guest range
-// (results 3v, ADR 0046).
+// (results 3z, ADR 0050).
 
 var pNtCreateLowBoxToken = ntd.NewProc("NtCreateLowBoxToken")
 

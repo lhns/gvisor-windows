@@ -106,7 +106,7 @@ const (
 // stack: the stub's low area and the guest range below KUSER_SHARED_DATA (a
 // reservation over that fails with STATUS_CONFLICTING_ADDRESSES). From the
 // stub area on, not from the guest range: a low-box stub's 256 KiB block that
-// otherwise sits at 0x10000 sometimes lands at 0x1C0000 (results 3v).
+// otherwise sits at 0x10000 sometimes lands at 0x1C0000 (results 3z).
 var stubReserve = [1]psMemoryReserve{
 	{uintptr(stubasm.AreaLo), 0x7FFE_0000 - uintptr(stubasm.AreaLo)},
 }
