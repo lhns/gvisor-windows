@@ -63,14 +63,14 @@ Gates on 4ddc76f739 (the code of this branch; later commits change CI tooling on
 
 Speed, appcontainer against lockdown, native mode, three alternated pairs (run 47337248294; each engine logs the variant it ran):
 - app table, 24 rows: median of the row medians 0.0%, geometric mean -2.3% (appcontainer faster). Single rows swing by up to 49% between pairs in both directions (java 8 threads, node -e 0, pg_test_fsync); pgbench -i -s 5 is -17% (pairs +15%, -17%, -21%).
-- dyn-forkexec (fork and exec loops, 100 or 20 execs, 3 modes x 4 loops, text cache on): median -2.1%, 11 of 12 within +-8%; rewrite busybox-true100 +18% is bimodal in both arms (runs of 0.39-0.49 s against 0.42-0.49 s).
+- dyn-forkexec (fork and exec loops, 100 or 20 execs, 3 modes x 4 loops, text cache on), run in both orders because whichever arm runs first pays for it: appcontainer after lockdown (47337248294) median -2.1%, with rewrite busybox-true100 +18%; appcontainer first (47369380514) median -0.2%, with that row 0.0% and native bash-true100, the job's first loop, +18% instead. Averaged over both orders every row is within +-8.3% (geometric mean -0.3%). Lockdown against lockdown (47316220106) moves rewrite busybox-true100 by +10% too.
 - So the fork-heavy loops are within the 10% target and a new stub starts within 2x of lockdown (3.0-4.4 ms against 2.7-3.9 ms).
 
 Earlier windows-profile runs of this branch (47246564411, 47275485257, 47316220106) did not measure the AppContainer: `Set-Leg` reset `WINSTUB_SANDBOX` after the arm's environment was set, so both arms ran lockdown (fixed in 12eaede76b; the uploaded engine log of each arm shows its `winstub: sandbox` line). Their lockdown-against-lockdown pairs give the noise floor: up to +-15-45% per row, -0.3% median.
 
 Default-visible: the creation reserve and the guest-range hole (above) apply to every variant, so the guest range loses 256 KiB more, [0x80200000,0x80240000).
 
-Open: in run 47275485257 the native arm (lockdown, this branch) hung in the java steps of round 2 for 142 minutes; no engine log was kept then. Twelve more arms with hang dumps (runs 47316220106 and 47337248294) did not hang. Whether the reserve and hole change has a part in it is not shown either way.
+Open, under lockdown with this branch's reserve and hole: in run 47275485257 the stage2 row rewrite steady start was 3.07x of Linux runsc (FAIL, limit 3x; 2.86x with appcontainer in run 47355962527). In the same run the native arm hung in the java steps of round 2 for 142 minutes; no engine log was kept then. Twelve more arms with hang dumps (runs 47316220106 and 47337248294) did not hang. Whether the reserve and hole change has a part in it is not shown either way.
 
 ## Reproduce
 

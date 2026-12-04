@@ -18,7 +18,7 @@
 ## Consequences
 - A guest that reaches the NT API can no longer open an AFD socket, connect to a host loopback listener, or read HKCU and HKLM, besides everything lockdown already denied (TestStubEscape, admin and standard user).
 - A new stub starts as fast as under lockdown (3.0 to 4.4 ms against 2.7 to 3.9 ms in run 47240957129); recycled stubs and spares work as before.
-- Apps and fork-heavy loops run as under lockdown: app table median 0.0%, dyn-forkexec median -2.1% (run 47337248294, three alternated pairs; results 3v).
+- Apps and fork-heavy loops run as under lockdown: app table median 0.0%, dyn-forkexec within +-8.3% per loop over both run orders, geometric mean -0.3% (runs 47337248294, 47369380514; results 3v).
 - The guest loses 256 KiB more at 0x80200000 in every variant, the default included (the layout is kept the same for all so recycling and the hole cover one layout).
 - The image of the stub is no longer fixed-base under this variant; its code has no absolute references into the image, so it needs no relocation entries.
 - Any NT system call stays reachable (kernel attack surface), and the engine keeps the user's rights (results 3m).
