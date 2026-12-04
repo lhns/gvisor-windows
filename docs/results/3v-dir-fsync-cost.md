@@ -53,3 +53,9 @@ The figures are medians of 300 commits, in ms.
 - `winhost.TestSyncDir`: a file's fdatasync counts no directory flush, and a directory sync counts exactly one. Afterwards the data-sync flush of files is still on.
 - `gofer.TestVFSDirectorySync`: fsync and fdatasync of a directory fd succeed and each flush the host directory once.
 - Both passed in windows-fs run [47215970289](https://github.com/lhns/gvisor-windows/actions/runs/47215970289).
+
+## Gates (this branch, code of 1c5d934ae)
+
+- windows-fs [47215970289](https://github.com/lhns/gvisor-windows/actions/runs/47215970289): green. The first attempt failed only `TestRenameDirectoryRetriesWhileHeld`, a timing test this branch does not touch (a refused rename took 3.47 s); the rerun passed.
+- windows-sentry-guests [47295692146](https://github.com/lhns/gvisor-windows/actions/runs/47295692146), windows-runsc [47295697059](https://github.com/lhns/gvisor-windows/actions/runs/47295697059), podman-windows in three modes [47295707990](https://github.com/lhns/gvisor-windows/actions/runs/47295707990): green.
+- windows-profile appspeed [47295716549](https://github.com/lhns/gvisor-windows/actions/runs/47295716549): stage2-check has no FAIL row. The flush rows are in the range of results 3f: fsync costs 1.02x, 1.09x and 1.38x a Windows flush, and fdatasync 0.52x, 0.61x and 0.91x (native, rewrite, rewrite-fxsave).

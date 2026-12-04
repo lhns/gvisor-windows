@@ -4682,6 +4682,7 @@
   - https://github.com/lhns/podman-portable/actions/runs/47214308008
   - https://github.com/lhns/podman-portable/actions/runs/47215929375
   - https://github.com/lhns/gvisor-windows/actions/runs/47215970289
+  - https://github.com/lhns/gvisor-windows/actions/runs/47295716549
   verdict_quote: it costs 0.04 to 0.28 ms per call, against 3 to 12 ms for each of the three file flushes
   headline: 'directory sync 0.04-0.28 ms of a 11-22 ms commit: nothing to cut'
   depends_on: []
@@ -4692,7 +4693,7 @@
   folded: []
   overview: false
   plain: The extra flush per SQLite commit is the directory sync after the journal is created, but it costs a fraction of a millisecond; the commit's cost is the same three file flushes Windows SQLite makes. Directory syncs now use a plain flush, as Windows documents, with their own profile label.
-  notes: 'Branch dir-fsync; results 3v. Premise refuted: before and after, sync_dir 0.10-0.23 ms per commit (steps.py with fdatasync, as SQLite); SyncDir host flush 0.04-0.28 ms per call against 4.2-12.2 ms per file data-sync flush (PROFSTATS, 1000 commits). Kept: SyncDir with FlushFileBuffers (FLUSH_FLAGS_FILE_DATA_SYNC_ONLY is documented invalid on directory handles; a refusal would have turned the data-sync flush off process-wide) and its own PROFSTATS label. Engine commit 0.71-1.11x Windows Python in both runs. No semantic change, no ADR.'
+  notes: 'Branch dir-fsync; results 3v. Premise refuted: before and after, sync_dir 0.10-0.23 ms per commit (steps.py with fdatasync, as SQLite); SyncDir host flush 0.04-0.28 ms per call against 4.2-12.2 ms per file data-sync flush (PROFSTATS, 1000 commits). Kept: SyncDir with FlushFileBuffers (FLUSH_FLAGS_FILE_DATA_SYNC_ONLY is documented invalid on directory handles; a refusal would have turned the data-sync flush off process-wide) and its own PROFSTATS label. Engine commit 0.71-1.11x Windows Python in both runs. No semantic change, no ADR. Gates green: windows-fs 47215970289 (after a rerun of an unrelated rename-timing test), sentry-guests 47295692146, runsc 47295697059, podman-windows 47295707990 (three modes), appspeed 47295716549 (stage2-check 0 FAIL; fsync 1.02-1.38x, fdatasync 0.52-0.91x a Windows flush).'
 - id: runsc-unix-forward-eof
   title: Socket forward lost the end of input
   track: runsc
