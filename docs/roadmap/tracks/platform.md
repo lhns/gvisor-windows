@@ -79,11 +79,14 @@ flowchart TB
     platform_stub_lockdown_token["✔ Stubs run under a<br/>lockdown token"]
     platform_stub_network_block["○ Stubs without<br/>network access"]
     platform_sentry_confinement["○ Confine the engine<br/>process"]
-    platform_hypervisor_backend["⏸ A hypervisor-based<br/>platform"]
+    platform_hypervisor_backend["⏸ Optional hypervisor<br/>mode"]
     platform_scan_patches_tables_in_text>"✔ OpenSSL tables in<br/>text get patched"]
     platform_fde_decoder_resync>"⚠ Restart decoding at<br/>function starts"]
     platform_java_native_slower>"✔ Java slower in<br/>native than rewrite"]
     platform_fused_relocation["⏸ Fused relocate and<br/>apply"]
+    platform_dynamorio_mode[/"▶ Optional translated<br/>mode (DynamoRIO)"/]
+    platform_kernel_driver_mode["⏸ Optional kernel<br/>driver mode"]
+    platform_pico_provider[/"⏸ Syscalls through a<br/>pico provider"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -170,9 +173,12 @@ flowchart TB
     platform_sentry_confinement ~~~ platform_fde_decoder_resync
     platform_hypervisor_backend ~~~ platform_java_native_slower
     platform_scan_patches_tables_in_text ~~~ platform_fused_relocation
-    platform_fde_decoder_resync ~~~ platform_64k_mapping_conflicts
-    platform_java_native_slower ~~~ platform_hardware_acceleration
-    platform_fused_relocation ~~~ platform_binary_translation_fallback
+    platform_fde_decoder_resync ~~~ platform_dynamorio_mode
+    platform_java_native_slower ~~~ platform_kernel_driver_mode
+    platform_fused_relocation ~~~ platform_pico_provider
+    platform_dynamorio_mode ~~~ platform_64k_mapping_conflicts
+    platform_kernel_driver_mode ~~~ platform_hardware_acceleration
+    platform_pico_provider ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
@@ -213,7 +219,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 86,87 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 89,90 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -235,8 +241,8 @@ flowchart TB
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_fde_decoder_resync,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
-    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
-    class platform_windows_security_boundary inprog
+    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_windows_security_boundary,platform_dynamorio_mode inprog
     class platform_stub_network_block,platform_sentry_confinement next
 ```
 <!-- END GENERATED: track-platform -->
@@ -320,11 +326,14 @@ flowchart TB
 | `platform-stub-lockdown-token` | Stubs run under a lockdown token | feature | windows-ci | done | successful | 2026-12-02 | 2026-12-03 | ops-owner-fix-isolation |  |  | Stubs locked down, no speed cost | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/adr/0040-stub-processes-run-under-a-lockdown-token.md |
 | `platform-stub-network-block` | Stubs without network access | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md |
 | `platform-sentry-confinement` | Confine the engine process | feature | windows-ci | next | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md |
-| `platform-hypervisor-backend` | A hypervisor-based platform | feature | windows-ci | parked | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md |
+| `platform-hypervisor-backend` | Optional hypervisor mode | feature | windows-ci | parked | unrated | 2026-12-02 |  | ops-owner-fix-isolation |  |  |  | https://github.com/lhns/podman-portable/blob/main/docs/isolation.md; https://github.com/lhns/gvisor-windows/blob/windows/docs/results/3m-security-boundary.md |
 | `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-03 | platform-scan-patches-elf-data |  |  |  | docs/results/3n-tls-in-rewrite.md; docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-fde-decoder-resync` | Restart decoding at function starts | defect | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
 | `platform-java-native-slower` | Java slower in native than rewrite | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3r-java-native-speed.md; https://github.com/lhns/gvisor-windows/actions/runs/47101891530 |
 | `platform-fused-relocation` | Fused relocate and apply | feature | windows-ci | parked | unrated | 2026-12-03 |  | platform-cheap-text-relocation |  |  |  | docs/results/3o-release-verdict.md |
+| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | experiment | windows-ci | in-progress | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-kernel-driver-mode` | Optional kernel driver mode | feature | owner | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-pico-provider` | Syscalls through a pico provider | experiment | none | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 
 ### Details per node
 
@@ -404,11 +413,14 @@ flowchart TB
 | `platform-stub-lockdown-token` | Stubs run under a lockdown token | A guest that reaches the Windows API directly can no longer open the user's files, registry or pipes, the engine process or another stub, and the process policy forbids it child processes. All gates pass. Speed is unchanged | Stubs locked down, no speed cost | The stub processes that run container code get a Chromium-style lockdown token, a job and process mitigations, so they cannot open the user's files, registry, pipes, other processes or start programs. | Branch security-boundary, ADR 0040, on by default (WINSTUB_SANDBOX=off restores the old start). Gates green (46872021117, 46872074447, 46872120824, 46872181484); app rows against the old start: median -1%, all within noise (46872227980; its failure is the v0.3.0 comparison leg). Same results as a standard user (46901820973). Merged into windows 2026-12-03 (merge train step 3), with a test that per-cgroup CPU jobs nest under the lockdown job and still cap. |  |  |  |  |
 | `platform-stub-network-block` | Stubs without network access |  |  | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. | Measured (46901820973): a relocatable copy of the stub starts in an LPAC AppContainer and every probe is denied, the socket included; the fixed-base stub is refused ({Illegal System DLL Relocation}). Cost: about 210 ms per new stub instead of 4-6 ms, not explained yet; needs ADR 0035 (ASLR puts the PEB in the guest range) and one AppContainer per engine. Next: find the 210 ms, then decide; the other way is a firewall rule for the stub executable (admin once). Owner 2026-12-03: that cost gets diagnosed and cut (target within 2x of the lockdown start, about 10 ms), with one AppContainer per engine or address space and LPAC, before any default changes. |  |  |  |  |
 | `platform-sentry-confinement` | Confine the engine process |  |  | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. | Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. |  |  |  |  |
-| `platform-hypervisor-backend` | A hypervisor-based platform |  |  | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. | Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. |  |  |  |  |
+| `platform-hypervisor-backend` | Optional hypervisor mode |  |  | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. | Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). |  |  |  |  |
 | `platform-scan-patches-tables-in-text` | OpenSSL tables in text get patched |  |  | HTTPS from Alpine containers failed in the rewrite modes because the platform patched constant tables that OpenSSL 3.3 keeps among its code, which broke P-256 signature checks; native mode had 19 bytes of the same damage. | Not a regression: present since the rewrite mode (bisect over b42da9ca2, 45b330f1a, v0.5.0 09d5132a0). Fixed on branch tls-rewrite-fix (ADR 0042, results 3n): sites between FDEs that look like data stay unpatched. Gates on 79aad74471: windows-platform 46960257454, windows-runsc 46960265495, windows-sentry-guests 46962552050, windows-fs 46962557904, podman-windows 46962564574; speed 46962572766. |  |  |  |  |
 | `platform-fde-decoder-resync` | Restart decoding at function starts |  |  | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. | Open items of results 3n (ADR 0042). |  |  |  |  |
 | `platform-java-native-slower` | Java slower in native than rewrite |  |  | javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known. | Final speed run 47012754600 (results 3o). Diagnose first. Cause: native mode lost the other guest threads' %fs bases at every debug event, and each repair was another debug event (99.7% of repairs after another thread's event). Fix: preRepairOthers reloads them while the process is stopped (WINSTUB_FSPREREPAIR=0 turns it off). javac Check.java native 2.82x -> 1.84x gVisor on Linux, below rewrite (1.86x). |  |  |  |  |
 | `platform-fused-relocation` | Fused relocate and apply |  |  | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. | From results 3i. |  |  |  |  |
+| `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) |  |  | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. | Spike on branch dr-spike: run the owner's DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO's %gs use versus Windows' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. |  |  |  |  |
+| `platform-kernel-driver-mode` | Optional kernel driver mode |  |  | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. | Needs admin rights and a signed driver, against the project's no-admin default; only as an opt-in for managed machines. Not started. |  |  |  |  |
+| `platform-pico-provider` | Syscalls through a pico provider |  |  | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. | Blocked by Windows: only Microsoft's own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts. |  |  |  |  |
 
 ### Folded items per node
 

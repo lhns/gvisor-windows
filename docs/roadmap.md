@@ -203,9 +203,12 @@ flowchart TB
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
 | Stubs without network access | ○ next | Container code in a stub cannot open sockets to Windows or the network directly; today a direct Windows socket call still connects, because a restricted token does not stop the socket driver. |
 | Confine the engine process | ○ next | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. |
-| A hypervisor-based platform | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
+| Optional hypervisor mode | ⏸ parked | A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows. |
 | Restart decoding at function starts | ⚠ open | After the OpenSSL fix, the scan still decodes data in gaps between functions without restarting at the next function's start, so a table's last bytes can swallow a real instruction and a table at the edge of a mapped piece can still be patched. |
 | Fused relocate and apply | ⏸ parked | Relocating a cached patch and applying it in one pass would save about half of the remaining 1.2 ms per large re-placed text in the rewrite modes. |
+| Optional translated mode (DynamoRIO) | ▶ in progress | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. |
+| Optional kernel driver mode | ⏸ parked | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. |
+| Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -252,6 +255,7 @@ flowchart TB
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
 - `ops-integration-v070`: Merge the finished branches
+- `platform-dynamorio-mode`: Optional translated mode (DynamoRIO)
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -273,7 +277,7 @@ flowchart TB
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-03.
+Generated on 2026-12-04.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -553,7 +557,7 @@ Generated on 2026-12-03.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 9 nodes (9 done)
-- [platform - platform](roadmap/tracks/platform.md): 79 nodes (65 done, 2 in progress, 4 next, 6 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 82 nodes (65 done, 3 in progress, 4 next, 8 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (34 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

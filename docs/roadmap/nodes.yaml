@@ -4291,7 +4291,7 @@
   plain: The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files.
   notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers.'
 - id: platform-hypervisor-backend
-  title: A hypervisor-based platform
+  title: Optional hypervisor mode
   track: platform
   kind: feature
   state: parked
@@ -4310,7 +4310,7 @@
   folded: []
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
-  notes: Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization.
+  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach).'
 - id: ops-pg-after-pull-reported
   title: First postgres start after a pull reported
   track: ops
@@ -4711,3 +4711,60 @@
   overview: false
   plain: 'docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer''s shutdown, so runsc''s unix socket forward never passed the client''s end of input to the engine. The forward now polls the socket before each receive.'
   notes: 'Cause: a receive already waiting on the accepted host AF_UNIX connection is sometimes not woken by the client''s shutdown(SD_SEND), with Go''s overlapped reads and with blocking recv alike; a new receive sees the EOF. Fix: winnat.ListenUnix (blocking calls, WSAPoll every 200 ms before a receive, non-inheritable sockets). Red: podman-stdin-loop 47165350492 (podman over the socket hung 3 of 29 and 3 of 19; the pipe 0 of 600), watchdog 47168312369, blocking-only unit test 47174236649. Green: windows-net 47190983338; loop and gates in results 3u.'
+- id: platform-dynamorio-mode
+  title: Optional translated mode (DynamoRIO)
+  track: platform
+  kind: experiment
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/adr/0042-data-in-code-gaps-is-not-patched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-04'
+  end: ''
+  folded: []
+  overview: false
+  plain: An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed.
+  notes: 'Spike on branch dr-spike: run the owner''s DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO''s %gs use versus Windows'' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft.'
+- id: platform-kernel-driver-mode
+  title: Optional kernel driver mode
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/adr/0042-data-in-code-gaps-is-not-patched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: owner
+  start: '2026-12-04'
+  end: ''
+  folded: []
+  overview: false
+  plain: An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it.
+  notes: Needs admin rights and a signed driver, against the project's no-admin default; only as an opt-in for managed machines. Not started.
+- id: platform-pico-provider
+  title: Syscalls through a pico provider
+  track: platform
+  kind: experiment
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/adr/0042-data-in-code-gaps-is-not-patched.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: none
+  start: '2026-12-04'
+  end: ''
+  folded: []
+  overview: false
+  plain: Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel.
+  notes: 'Blocked by Windows: only Microsoft''s own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts.'
