@@ -79,7 +79,12 @@ jobs:
           ctest -R "$re" --timeout 180 -j4 2>&1 | tail -n 60 | tee -a ../host-${{ matrix.b }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: dr-${{ matrix.b }}, path: "dr-${{ matrix.b }}.tgz\nhost-${{ matrix.b }}.txt", retention-days: 5}
+        with:
+          name: dr-${{ matrix.b }}
+          path: |
+            dr-${{ matrix.b }}.tgz
+            host-${{ matrix.b }}.txt
+          retention-days: 5
   rootfs:
     needs: dr
     runs-on: ubuntu-latest
