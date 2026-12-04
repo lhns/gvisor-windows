@@ -179,6 +179,20 @@ jobs:
             }
           }
           exit $fail
+      - name: UPX guest, debug log and strace (diagnosis)
+        if: always() && contains(env.ONLY, 'upx')
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          . tools/windows/ci/leg.ps1
+          Copy-Item C:\ciin\sentryguest.exe sentryguest.exe -Force
+          foreach ($leg in 'native', 'rewrite') {
+            Set-Leg $leg
+            $env:WINSTUB_DEBUG = '1'
+            "##### UPX $leg"
+            & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'lazy|text 0x|0f 05|guest fault|TRIPWIRE|illegal|sigsegv|SIGSEGV|mmap|mprotect|signal|exit' | Select-Object -First 80
+            Remove-Item Env:WINSTUB_DEBUG
+          }
       - name: Wait status diagnosis (repeated)
         if: always() && env.ITER != '1' && contains(env.ONLY, 'wait')
         continue-on-error: true

@@ -653,7 +653,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	switch code {
 	case excAccessViolation:
 		kind, addr := ev.u64(48), ev.u64(56)
-		if kind == accessKindExecute && as.patchLazy(addr) {
+		if kind == accessKindExecute && as.patchLazy(addr, rip) {
 			as.setClass("av: lazy page patched at its first fetch")
 			return dbgContinue
 		}
