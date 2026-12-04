@@ -318,10 +318,10 @@ jobs:
           }
           $g = @('-sysmounts', '-timeout=600s', '-tar=dl/fsroot.tar', '-env=PATH=/usr/bin:/bin,HOME=/tmp')
           foreach ($sbx in ('${{ inputs.dyn_sandboxes || 'default' }}' -split ',')) {
-          $env:WINSTUB_SANDBOX = if ($sbx -eq 'default') { '' } else { $sbx }
           $tcs = if ($sbx -eq 'default') { @('', 'reloc-off', '0') } else { @('') }
           foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
             Set-Leg $leg
+            $env:WINSTUB_SANDBOX = if ($sbx -eq 'default') { '' } else { $sbx }   # (after Set-Leg, which resets it)
             foreach ($name in $work.Keys) {
               foreach ($tc in $tcs) {
                 $env:WINSTUB_TEXTCACHE = if ($tc -eq '0') { '0' } else { '' }
