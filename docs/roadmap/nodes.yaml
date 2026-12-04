@@ -4675,21 +4675,24 @@
   title: Fewer flushes per database commit
   track: fs
   kind: feature
-  state: next
-  outcome: unrated
+  state: done
+  outcome: dead-end
   evidence:
-  - https://github.com/lhns/podman-portable/blob/main/docs/workloads.md
-  verdict_quote: ''
-  headline: ''
+  - docs/results/3v-dir-fsync-cost.md
+  - https://github.com/lhns/podman-portable/actions/runs/47214308008
+  - https://github.com/lhns/podman-portable/actions/runs/47215929375
+  - https://github.com/lhns/gvisor-windows/actions/runs/47215970289
+  verdict_quote: it costs 0.04 to 0.28 ms per call, against 3 to 12 ms for each of the three file flushes
+  headline: 'directory sync 0.04-0.28 ms of a 11-22 ms commit: nothing to cut'
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-04'
   folded: []
   overview: false
-  plain: A SQLite commit in a container issues four data-sync flushes on the host where Windows SQLite issues three; the fourth is likely the directory fsync Unix SQLite does per journal, which NTFS may not need, so making a directory fsync cheap would cut a quarter of the commit cost.
-  notes: 'From the defects-2 SQLite diagnosis: 4 flushes per commit took 15.0 s of 18.5 s; engine commits cost 0.77-1.08x a Windows Python commit on the same disk. Not traced yet which flush is the extra one. Owner rule: measured costs get cut.'
+  plain: The extra flush per SQLite commit is the directory sync after the journal is created, but it costs a fraction of a millisecond; the commit's cost is the same three file flushes Windows SQLite makes. Directory syncs now use a plain flush, as Windows documents, with their own profile label.
+  notes: 'Branch dir-fsync; results 3v. Premise refuted: before and after, sync_dir 0.10-0.23 ms per commit (steps.py with fdatasync, as SQLite); SyncDir host flush 0.04-0.28 ms per call against 4.2-12.2 ms per file data-sync flush (PROFSTATS, 1000 commits). Kept: SyncDir with FlushFileBuffers (FLUSH_FLAGS_FILE_DATA_SYNC_ONLY is documented invalid on directory handles; a refusal would have turned the data-sync flush off process-wide) and its own PROFSTATS label. Engine commit 0.71-1.11x Windows Python in both runs. No semantic change, no ADR.'
 - id: runsc-unix-forward-eof
   title: Socket forward lost the end of input
   track: runsc
