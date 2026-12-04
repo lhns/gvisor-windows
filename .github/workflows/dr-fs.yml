@@ -14,7 +14,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
-  DR_SHA: 1ab6a43  # lhns/dynamorio single-segment-fs
+  DR_SHA: 6fcc995  # lhns/dynamorio single-segment-fs
   T: /usr/bin/time -f TIME=%es,RSS=%MKB
 jobs:
   elfdata:
@@ -59,7 +59,7 @@ jobs:
             echo "== ${{ matrix.b }} $lib"
             echo "note: $(readelf -n $lib | grep -A1 -i gvisor | tr -s ' \n' ' ')"
             echo "%gs instructions in .text: $(objdump -d --no-show-raw-insn -j .text $lib | grep -c '%gs')"
-            objdump -d --no-show-raw-insn -j .text $lib | grep '%gs' | head -5
+            objdump -d --no-show-raw-insn -j .text $lib | awk '/>:$/{f=$2} /%gs/{print f, $0}' | head -10
             echo "syscall stubs:"; objdump -d -j .text $lib | grep -A4 '<single_segment_do_syscall>:' | head -6
             strace -f -qq -e trace=arch_prctl,set_thread_area,modify_ldt -o st.txt $D -- /bin/true; echo "strace drrun true rc=$?"
             sed 's/^[0-9]* *//' st.txt | sed 's/0x[0-9a-f]*/X/g' | sort | uniq -c
