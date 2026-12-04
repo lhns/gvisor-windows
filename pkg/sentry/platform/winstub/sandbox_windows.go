@@ -57,6 +57,9 @@ var stubReloc = os.Getenv("WINSTUB_STUB_RELOC") == "1"
 // range (WINSTUB_START_CHECK=0): only to time results 3m's AppContainer start.
 var noStartCheck = os.Getenv("WINSTUB_START_CHECK") == "0"
 
+// stubASLR leaves ASLR on for a relocatable stub (WINSTUB_STUB_ASLR=1): to time it.
+var stubASLR = os.Getenv("WINSTUB_STUB_ASLR") == "1"
+
 func (v sandboxVariant) String() string { return sandboxNames[v] }
 
 func (v sandboxVariant) isLockdown() bool { return v == sbLockdown || v == sbLockdownNoImp }
@@ -590,7 +593,7 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
 	return spawnOpts{cmdline: `"` + sb.imagePath(stubPath) + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary,
-		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: stubReloc}
+		mitigations: sb.mitigations, ac: sb.variant.isAC(), lpac: sb.variant == sbLPAC, aslrOff: stubReloc && !stubASLR}
 }
 
 // sys32 is the stub's working directory (nil if the variant keeps the caller's).
@@ -612,7 +615,7 @@ func (sb *sandbox) sys32() *uint16 {
 // get here (parseSandbox); lowbox passes its token and LPAC.
 func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token, lpac bool) (stubProc, error) {
 	var (
-		mit    = mitigationValue(sb.mitigations, sb.acStub != "")
+		mit    = mitigationValue(sb.mitigations, sb.acStub != "" && !stubASLR)
 		child  = uint32(childProcessRestricted)
 		optOut = uint32(allAppPackagesOptOut)
 		jobs   = [1]windows.Handle{sb.jobH}

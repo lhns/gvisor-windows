@@ -153,6 +153,10 @@ jobs:
           # Results 3m's AppContainer start (CreateProcess, relocatable image, ASLR on), timed: the start
           # check would refuse its layout.
           $runs += , @('lpac', 1, 1, '', @{ WINSTUB_START_CHECK = '0' })
+          # The same with ASLR off (no randomized placement), and ASLR on without an AppContainer.
+          $runs += , @('lpac', 1, 1, '', @{ WINSTUB_START_CHECK = '0'; WINSTUB_STUB_RELOC = '1' })
+          $runs += , @('off', 0, 0, 'open', @{ WINSTUB_START_CHECK = '0'; WINSTUB_STUB_RELOC = '1'; WINSTUB_STUB_ASLR = '1'; WINSTUB_RESERVE_CREATE = '0' })
+          $runs += , @('lockdown', 1, 1, '', @{ WINSTUB_START_CHECK = '0'; WINSTUB_STUB_RELOC = '1'; WINSTUB_STUB_ASLR = '1' })
           $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe|TestStubLowboxProbe)$'
           $keep = 'ESCAPE|ACPROBE|LBPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
           $n = 0
@@ -165,7 +169,7 @@ jobs:
               # The CreateProcess AppContainer variants cannot use NtCreateUserProcess (ADR 0035).
               $rsv = if ($v -in 'appcontainer', 'lpac') { '0' } else { '' }
               $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv;
-                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_START_CHECK = ''; WINSTUB_TRACE = '' }
+                WINSTUB_STUB_RELOC = ''; WINSTUB_LOWBOX_BASE = ''; WINSTUB_LOWBOX_SID = ''; WINSTUB_LOWBOX_DIR = ''; WINSTUB_START_CHECK = ''; WINSTUB_STUB_ASLR = ''; WINSTUB_TRACE = '' }
               foreach ($k in $more.Keys) { $vars[$k] = $more[$k] }
               $desc = ($more.Keys | Sort-Object | ForEach-Object { "$_=$($more[$_])" }) -join ' '
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
