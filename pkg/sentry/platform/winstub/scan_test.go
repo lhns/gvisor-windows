@@ -62,7 +62,7 @@ func TestFSVeneerEncoding(t *testing.T) {
 	}
 	for _, orig := range cases {
 		in, _ := decodeAt(t, orig)
-		l := decodeRange(orig, 0, len(orig), nil)
+		l := decodeRange(orig, 0, len(orig), nil, nil)
 		if len(l) != 1 {
 			t.Errorf("% x: %d instructions", orig, len(l))
 			continue
@@ -203,7 +203,7 @@ func TestFSVeneerVEX(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		l := decodeRange(c.orig, 0, len(c.orig), nil)
+		l := decodeRange(c.orig, 0, len(c.orig), nil, nil)
 		if len(l) != 1 || l[0].n != len(c.orig) || l[0].cls != clsFS {
 			t.Errorf("% x: decoded as %+v", c.orig, l)
 			continue
@@ -219,18 +219,18 @@ func TestSplitFSAt(t *testing.T) {
 	body := []byte{0x48, 0x89, 0xe5, 0x0f, 0xb6, 0x05, 0xbd, 0x40, 0x0c, 0x00} // mov %rsp,%rbp; movzbl rip-relative
 	for _, tail := range [][]byte{{0x64}, {0x64, 0x88}, {0x64, 0x88, 0x04}, {0x64, 0x48, 0x8b, 0x04, 0x25, 1}, {0x66, 0x64, 0x89}} {
 		code := append(append(make([]byte, 0, 40), body...), tail...)
-		if p := splitFSAt(code, scanText(code, 0, true).end15); p != len(body) {
+		if p := splitFSAt(code, scanText(code, 0, true, nil).end15); p != len(body) {
 			t.Errorf("tail % x: split at %d, want %d", tail, p, len(body))
 		}
 	}
 	for _, tail := range [][]byte{{0x48}, {0x48, 0x89}, {0x0f}, {0x65, 0x88}, nil} {
 		code := append(append(make([]byte, 0, 40), body...), tail...)
-		if p := splitFSAt(code, scanText(code, 0, true).end15); p != -1 {
+		if p := splitFSAt(code, scanText(code, 0, true, nil).end15); p != -1 {
 			t.Errorf("tail % x: split at %d, want none", tail, p)
 		}
 	}
 	whole := append(append([]byte(nil), body...), 0x64, 0x88, 0x04, 0x25, 0x11, 0x06, 0, 0)
-	if p := splitFSAt(whole, scanText(whole, 0, true).end15); p != -1 {
+	if p := splitFSAt(whole, scanText(whole, 0, true, nil).end15); p != -1 {
 		t.Errorf("a whole instruction is reported split at %d", p)
 	}
 }
@@ -264,14 +264,14 @@ func TestDecodeBoundaries(t *testing.T) {
 		for _, next := range [][]byte{{0x48, 0x8b, 0x45, 0xc8}, {0x48, 0x8b}, {0x45, 0xc8}} {
 			code := append(append(append([]byte(nil), c.code...), next...), fsLoad...)
 			// next is not always whole instructions: only the first instruction's length is checked
-			list := decodeRange(code, 0, len(code), nil)
+			list := decodeRange(code, 0, len(code), nil, nil)
 			if len(list) == 0 || list[0].n != c.n {
 				t.Errorf("%s: length of the first instruction in % x is %v, want %d", c.name, code, list, c.n)
 			}
 		}
 		// followed by whole instructions, the %fs one is found
 		code := append(append(append([]byte(nil), c.code...), 0x48, 0x8b, 0x45, 0xc8), fsLoad...)
-		list := decodeRange(code, 0, len(code), nil)
+		list := decodeRange(code, 0, len(code), nil, nil)
 		found := false
 		for _, x := range list {
 			if x.off == len(code)-len(fsLoad) && (x.cls == clsFS) {
@@ -294,7 +294,7 @@ func TestFSVeneerBranch(t *testing.T) {
 		jcc  bool
 	}{{"jne rel8", []byte{0x75, 0x10}, true}, {"je rel32", []byte{0x0f, 0x84, 0x00, 0x01, 0, 0}, true}, {"jmp rel32", []byte{0xe9, 0x00, 0x02, 0, 0}, false}} {
 		code := append([]byte{0x64, 0x48, 0x8b, 0x01}, tc.br...) // mov %fs:(%rcx),%rax; branch
-		l := decodeRange(code, 0, len(code), nil)
+		l := decodeRange(code, 0, len(code), nil, nil)
 		if len(l) != 2 || l[1].cls != clsBranch {
 			t.Fatalf("%s: %d instructions, branch class %d", tc.name, len(l), l[len(l)-1].cls)
 		}
@@ -382,7 +382,7 @@ func TestFSBranchVeneer(t *testing.T) {
 		{[]byte{0x64, 0xff, 0x14, 0xcd, 0x08, 0, 0, 0}, true},          // call *%fs:8(,%rcx,8)
 		{[]byte{0x64, 0x41, 0xff, 0x54, 0x24, 0x10}, true},             // call *%fs:0x10(%r12)
 	} {
-		l := decodeRange(c.orig, 0, len(c.orig), nil)
+		l := decodeRange(c.orig, 0, len(c.orig), nil, nil)
 		if len(l) != 1 || l[0].cls != clsFS {
 			t.Errorf("% x: not one rewritable %%fs instruction: %+v", c.orig, l)
 			continue
@@ -423,7 +423,7 @@ func TestFSBranchVeneer(t *testing.T) {
 	}
 	// A window never continues past the branch: the call returns to the bytes after it.
 	code := []byte{0xb8, 0x10, 0, 0, 0, 0x64, 0xff, 0x10, 0x90, 0x90, 0x90, 0x90, 0x90} // mov $16,%eax; call *%fs:(%rax); nops
-	l := decodeRange(code, 0, len(code), nil)
+	l := decodeRange(code, 0, len(code), nil, nil)
 	tgt := make([]bool, len(l))
 	a, b, ok := planFSWindow(l, tgt, 1, 7, func(int, int) bool { return true })
 	if ok && b != 1 {

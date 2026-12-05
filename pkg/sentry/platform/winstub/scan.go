@@ -1222,26 +1222,87 @@ func badBefore(code []byte, from, to int) (bad int) {
 // after it. The neighbourhood is clipped to [lo,hi), the range of code no FDE
 // covers that holds the site, and to the buffer. Real code has none on at least one
 // side (measured over every uncovered syscall of musl's and Debian's libc: 506 sites),
-// random bytes have 2 on both sides at 99.7% of the offsets. Where the range
-// reaches into another piece of the mapping, a side with fewer instructions has
-// fewer bad ones and the site counts as code: wrongly patching a table byte is the
-// risk the test is there to avoid, but unpatched real code dies on the tripwire.
+// random bytes have 2 on both sides at 99.7% of the offsets. A side with fewer
+// instructions has fewer bad ones and the site counts as code: wrongly patching a
+// table byte is the risk the test is there to avoid, but unpatched real code dies on
+// the tripwire. (dataAround judges a side that is short only because the range goes
+// on in another piece.)
 func looksLikeData(code []byte, lo, hi, siteOff, siteEnd int) bool {
+	return dataAround(code, lo, hi, siteOff, siteEnd, false, false, false)
+}
+
+// dataAround is looksLikeData for a range [lo,hi) that may go on in the piece of
+// text below (cutLo) or above (cutHi): the bytes there are not in code, or only
+// some. A cut side with at least dataWindow bytes is a full side. A cut side with
+// fewer cannot hold the 2 bad instructions the full rule asks for, so it needs 1
+// for a syscall: ADR 0042 measured real code with no bad instruction on at least
+// one side, so one on the cut side keeps that property and the other side still
+// needs 2. An %fs instruction needs none there: an unpatched real one faults and
+// fsFault runs it (native mode never patches %fs), only slower, while an unpatched
+// real syscall is wrong. With both sides cut and short there is no evidence: code.
+func dataAround(code []byte, lo, hi, siteOff, siteEnd int, cutLo, cutHi, fs bool) bool {
 	lo, hi = max(lo, 0), min(hi, len(code))
 	if siteOff < lo || siteEnd > hi || siteOff >= siteEnd {
 		return false
 	}
-	if badBefore(code, max(lo, siteOff-dataWindow), siteOff) < 2 {
+	shortLo := cutLo && siteOff-lo < dataWindow
+	shortHi := cutHi && hi-siteEnd < dataWindow
+	if shortLo && shortHi {
 		return false
 	}
-	return badBefore(code, siteEnd, min(hi, siteEnd+dataWindow)) >= 2
+	need := func(short bool) int {
+		switch {
+		case !short:
+			return 2
+		case fs:
+			return 0
+		}
+		return 1
+	}
+	if n := need(shortLo); n > 0 && badBefore(code, max(lo, siteOff-dataWindow), siteOff) < n {
+		return false
+	}
+	n := need(shortHi)
+	return n == 0 || badBefore(code, siteEnd, min(hi, siteEnd+dataWindow)) >= n
+}
+
+// stopCursor walks the sorted forced boundaries (offsets) of a decode with
+// increasing offsets. With none it costs a length test.
+type stopCursor struct {
+	s []int
+	i int
+}
+
+func newStopCursor(stops []int, at int) stopCursor {
+	return stopCursor{stops, sort.SearchInts(stops, at+1)}
+}
+
+// cross returns the boundary b with off < b < next, if there is one: the
+// instruction [off,next) runs over where the decoder must resume.
+func (c *stopCursor) cross(off, next int) (int, bool) {
+	if len(c.s) == 0 {
+		return 0, false
+	}
+	for c.i < len(c.s) && c.s[c.i] <= off {
+		c.i++
+	}
+	if c.i < len(c.s) && c.s[c.i] < next {
+		return c.s[c.i], true
+	}
+	return 0, false
 }
 
 // decodeRange decodes code linearly from from to end (instructions that start
-// before end), skipping bytes that do not decode.
-func decodeRange(code []byte, from, end int, list []ins) []ins {
+// before end), skipping bytes that do not decode. An instruction that runs over a
+// boundary of stops is dropped and decoding resumes at the boundary.
+func decodeRange(code []byte, from, end int, list []ins, stops []int) []ins {
+	sc := newStopCursor(stops, from)
 	for off := from; off < end; {
 		x, next, ok := step(code, off)
+		if b, cut := sc.cross(off, next); cut {
+			off = b
+			continue
+		}
 		if ok {
 			list = append(list, x)
 		}
@@ -1345,11 +1406,16 @@ type chunkScan struct {
 
 // sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
 // the sites at its end), emitting from instruction emitFrom on.
-func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int) *chunkScan {
+func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int, stops []int) *chunkScan {
 	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
 	after := 0
+	sc := newStopCursor(stops, lo)
 	for off := lo; off < len(code) && after < 3; {
 		x, next, ok := step(code, off)
+		if b, cut := sc.cross(off, next); cut {
+			off = b
+			continue
+		}
 		off = next
 		if !ok {
 			continue
@@ -1376,7 +1442,7 @@ func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int) *c
 // joinChunk decodes serially from where the stream before chunk c ended (prev)
 // until it meets c's head, and makes the sites and targets of that stretch and
 // of the head. false: they did not meet within the head.
-func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sink, bool) {
+func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops []int) (*sink, bool) {
 	h := scanHead
 	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
 		return nil, false
@@ -1386,6 +1452,7 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sin
 		k.feed(x, false)
 	}
 	pos := prev.lastEnd
+	sc := newStopCursor(stops, pos)
 	j := 0
 	for {
 		j = sort.Search(len(c.head), func(i int) bool { return c.head[i].off >= pos })
@@ -1396,6 +1463,10 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sin
 			break
 		}
 		x, next, ok := step(code, pos)
+		if b, cut := sc.cross(pos, next); cut {
+			pos = b
+			continue
+		}
 		pos = next
 		if ok {
 			k.feed(x, true)
@@ -1409,7 +1480,15 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan) (*sin
 
 // scanText finds every syscall instruction in code (decoded from from on) and
 // its surroundings, and, with wantFS, every %fs instruction.
-func scanText(code []byte, from int, wantFS bool) *scanResult {
+//
+// stops (sorted offsets, or nil) are where the decoder resumes: the start of the
+// code after a range that no FDE covers. The end of a table there can decode as a
+// long instruction that runs on into the next function and swallows its first
+// instructions, a real syscall or %fs load among them; an instruction that runs
+// over a stop is dropped and decoding goes on at the stop. A guest can put an FDE
+// start in the middle of an instruction to drop a real syscall from the sweep; it
+// then runs unpatched and the tripwire ends it (the trust level of ADR 0042).
+func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
 		if code[i] == 0x0F && code[i+1] == 0x05 {
@@ -1437,13 +1516,13 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 				if w > 0 {
 					emitFrom = scanHead
 				}
-				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom)
+				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom, stops)
 			}(w)
 		}
 		wg.Wait()
 		sinks = append(sinks, &chunks[0].sink)
 		for w := 1; w < workers && sinks != nil; w++ {
-			k, ok := joinChunk(code, tgt, wantFS, chunks[w-1], chunks[w])
+			k, ok := joinChunk(code, tgt, wantFS, chunks[w-1], chunks[w], stops)
 			if !ok {
 				sinks = nil
 				break
@@ -1455,7 +1534,7 @@ func scanText(code []byte, from int, wantFS bool) *scanResult {
 		}
 	}
 	if sinks == nil {
-		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0).sink}
+		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0, stops).sink}
 	}
 	r.end15 = from
 	var lastStart, end = -1, from
@@ -1502,7 +1581,7 @@ type FSReport struct {
 // when the veneer is within rel32 reach of the code, Far otherwise.
 func ScanFS(code []byte) FSReport {
 	var rep FSReport
-	scan := scanText(code, 0, true)
+	scan := scanText(code, 0, true, nil)
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if !site.fs {
@@ -1559,7 +1638,7 @@ type FSWindow struct {
 // code that are shorter than minLen (the others are patched in place), and the
 // offsets of all decoded instructions.
 func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
-	scan := scanText(code, 0, true)
+	scan := scanText(code, 0, true, nil)
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if !site.fs {
@@ -1583,7 +1662,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 		}
 		wins = append(wins, w)
 	}
-	for _, x := range decodeRange(code, 0, len(code), nil) {
+	for _, x := range decodeRange(code, 0, len(code), nil, nil) {
 		starts = append(starts, x.off)
 	}
 	return
@@ -1593,7 +1672,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 // those of them that are %fs instructions (the decoder's view, for audits against
 // another disassembler).
 func Decoded(code []byte) (starts, fs []int) {
-	for _, x := range decodeRange(code, 0, len(code), nil) {
+	for _, x := range decodeRange(code, 0, len(code), nil, nil) {
 		starts = append(starts, x.off)
 		if x.cls == clsFS || x.cls == clsFSBad {
 			fs = append(fs, x.off)
@@ -1657,7 +1736,7 @@ func hasFSPrefix(b []byte) bool {
 // flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
 // to the instruction before the site as window start).
 func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
-	scan := scanText(code, 0, true)
+	scan := scanText(code, 0, true, nil)
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if !site.fs {

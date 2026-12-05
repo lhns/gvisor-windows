@@ -434,6 +434,15 @@ type TextDataMapper interface {
 	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error
 }
 
+// LazyTextMapper is implemented by an AddressSpace that patches code lazily, a
+// page when it first runs (gvisor-windows: winstub, ADR 0047). MapFileLazy is
+// MapFile for an executable mapping of anonymous memory (a vma without a
+// Mappable) or of a file with nothing to tell its code from its data
+// (memmap.TextData.Lazy).
+type LazyTextMapper interface {
+	MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch

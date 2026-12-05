@@ -9,8 +9,12 @@
  *                at 0 and at a negative static TLS offset) and must give what the same
  *                loads in the binary's own text give.
  *   jitdata rx   the same blob in anonymous memory written and then made read-execute
- *                with mprotect: that memory is still scanned as text (not covered by
- *                ADR 0030); prints whether the blob changed.
+ *                with mprotect, in the page of the function it calls: a page that runs
+ *                is patched whole (ADR 0047; jit.c's jit1 runs a syscall from such
+ *                memory); prints whether the blob changed. A known failure.
+ *   jitdata rxpage  the same on two pages: the function on page 0, the blob on page 1,
+ *                both made read-execute. Anonymous memory is patched one page at a time,
+ *                when the page is first run (ADR 0047): page 1 never runs and keeps its bytes.
  */
 #include <stdio.h>
 #include <string.h>
@@ -84,7 +88,32 @@ static int run_fs(void) {
 	return bad;
 }
 
+/* The function on page 0, the blob on page 1, both pages made read-execute. */
+static int run_rxpage(void) {
+	unsigned char *p = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED)
+		return 1;
+	p[0] = 0xc3; /* ret */
+	memcpy(p + 4096, blob, sizeof blob);
+	if (mprotect(p, 8192, PROT_READ | PROT_EXEC) != 0) {
+		printf("rxpage: mprotect failed\n");
+		return 1;
+	}
+	((fn)p)();
+	const unsigned char *volatile q = p + 4096;
+	for (size_t i = 0; i < sizeof blob; i++) {
+		if (q[i] != (unsigned char)blob[i]) {
+			printf("rxpage: byte %zu of the blob is %02x, not %02x\n", i, q[i], blob[i] & 0xff);
+			return 1;
+		}
+	}
+	printf("jitdata rxpage ok\n");
+	return 0;
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "rxpage") == 0)
+		return run_rxpage();
 	if (argc > 1 && strcmp(argv[1], "rx") == 0) {
 		unsigned char *p = page(PROT_READ | PROT_WRITE);
 		if (p && run_blob(p, 1, "rx") == 0)

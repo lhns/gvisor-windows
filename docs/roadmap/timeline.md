@@ -74,6 +74,7 @@ gantt
     Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-05
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
+    Data in mprotected anonymous code patch… :platform_rx_anon_data_patched, 2026-12-03, 2026-12-04
     Java within ten times Linux :platform_java_within_10x, 2026-11-30, 2026-11-30
     Slow postgres start with fxsave :platform_fxsave_postgres_start, 2026-11-30, 2026-11-30
     Java fix and tripwire decided :platform_java_fix_decided, 2026-11-30, 2026-11-30
@@ -95,7 +96,7 @@ gantt
     Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-05
     Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-05
     OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
-    Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-05
+    Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-04
     Java slower in native than rewrite :platform_java_native_slower, 2026-12-03, 2026-12-03
     Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-05
     Optional translated mode (DynamoRIO) :active, platform_dynamorio_mode, 2026-12-04, 2026-12-05
@@ -103,6 +104,7 @@ gantt
     Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-05
     Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-05
     Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-05
+    UPX stub runs its patched copy :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-05
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -155,7 +157,7 @@ gantt
     Overlay with a host-folder upper layer :fs_overlay_upper_on_host_folder, 2026-11-27, 2026-11-27
     Fast layer diffs with overlay :fs_overlay_native_diff, 2026-11-27, 2026-11-27
     Empty file read during a replace :fs_layers_empty_on_slow_host, 2026-11-27, 2026-11-27
-    Fewer host opens per file :active, fs_host_open_cost, 2026-11-29, 2026-12-05
+    Fewer host opens per file :fs_host_open_cost, 2026-11-29, 2026-12-04
     Image layer saved with missing files :fs_layer_missing_files, 2026-12-01, 2026-12-03
     Faster durable writes on host folders :fs_fsync_flush_fix, 2026-12-01, 2026-12-01
     Reuse host file handles :fs_host_handle_cache, 2026-12-01, 2026-12-01
@@ -244,5 +246,5 @@ gantt
     Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-05
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

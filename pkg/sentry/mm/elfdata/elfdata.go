@@ -26,7 +26,12 @@ import (
 	"encoding/binary"
 	"io"
 	"sort"
+
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
+
+// lazyWhy is the decision counted (RefusalCount) for a lazy file.
+const lazyWhy = "lazy: no sections and no .eh_frame_hdr"
 
 // Range is a range of file offsets [Start, End).
 type Range struct{ Start, End uint64 }
@@ -69,13 +74,39 @@ type file struct {
 	shState int
 }
 
-// Analyze returns what Ranges and FSUnsure return for r, reading the headers once.
-func Analyze(r io.ReaderAt, size int64) (data, unsure []Range) {
+// Analyze returns what Ranges and FSUnsure return for r, reading the headers once,
+// and whether the file is lazy: it has neither usable section headers nor
+// PT_GNU_EH_FRAME, so nothing tells its code from its data (a UPX-packed program
+// puts its compressed payload in the segment with its stub) and the platform
+// patches only the pages that run. Then data and unsure are nil. A Go binary has
+// sections and a file that is not an x86-64 ELF is no such file: neither is lazy.
+func Analyze(r io.ReaderAt, size int64) (data, unsure []Range, lazy bool) {
 	f := &file{r: r, size: uint64(size)}
 	if !f.readHeaders() {
-		return nil, nil
+		return nil, nil, false
 	}
-	return f.dataRanges(), f.fsUnsure()
+	if f.lazy() {
+		count(lazyWhy)
+		if profkeys.On {
+			profkeys.Count("elfdata: "+lazyWhy, 0)
+		}
+		return nil, nil, true
+	}
+	return f.dataRanges(), f.fsUnsure(), false
+}
+
+// lazy reports whether the file has no usable section headers and no
+// PT_GNU_EH_FRAME.
+func (f *file) lazy() bool {
+	if _, state := f.shdrs(); state == shOK {
+		return false
+	}
+	for _, s := range f.segs {
+		if s.typ == ptEHFrame {
+			return false
+		}
+	}
+	return true
 }
 
 // States of the section header table (file.shdrs).

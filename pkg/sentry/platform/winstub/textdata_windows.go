@@ -59,7 +59,12 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure)
+	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false)
+}
+
+// MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
+func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.
@@ -95,12 +100,42 @@ func (ti textInfo) shifted(by uint64) textInfo {
 	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by)}
 }
 
-// noFS returns the unsure ranges as patchCode's ranges of a buffer where the piece
-// starts at off.
-func (ti textInfo) noFS(off int) []rng {
-	var out []rng
+// unsureCtx is what patchCode knows of the unsure ranges of the piece in its buffer.
+type unsureCtx struct {
+	r      []rng  // the ranges, offsets in the buffer, sorted
+	lo, hi int    // the piece in the buffer: a range that reaches lo or hi may go on in the next piece
+	above  []byte // the original first bytes of the piece above hi, when it is already mapped
+}
+
+// unsureCtx returns the unsure ranges for a buffer where the piece starts at off
+// and ends at hi (it may end beyond the buffer); above: see unsureCtx.
+func (ti textInfo) unsureCtx(off, hi int, above []byte) unsureCtx {
+	u := unsureCtx{lo: off, hi: hi, above: above}
 	for _, r := range ti.unsure {
-		out = append(out, rng{uint64(off) + r.lo, uint64(off) + r.hi})
+		u.r = append(u.r, rng{uint64(off) + r.lo, uint64(off) + r.hi})
+	}
+	return u
+}
+
+// contains reports whether offset off of the buffer is inside a range.
+func (u unsureCtx) contains(off int) bool {
+	for _, r := range u.r {
+		if int(r.lo) <= off && off < int(r.hi) {
+			return true
+		}
+	}
+	return false
+}
+
+// stops returns the forced decoder boundaries (scanText) of a buffer of n bytes: the
+// end of each range that lies inside it. A range that ends at the end of the piece
+// has no boundary: the code after it is in another piece.
+func (u unsureCtx) stops(n int) []int {
+	var out []int
+	for _, r := range u.r {
+		if h := int(r.hi); h > 0 && h < n {
+			out = append(out, h)
+		}
 	}
 	return out
 }

@@ -450,6 +450,11 @@ type pma struct {
 	// offset at the start of the pma, both set for translated pmas only.
 	textData *memmap.TextData `state:"nosave"`
 	textOff  uint64           `state:"nosave"`
+
+	// gvisor-windows: anon is true if the pma holds the private memory of a vma
+	// without a Mappable (anonymous memory, heap, stack), not a copy of a file's.
+	// The platform patches anonymous code lazily (platform.LazyTextMapper).
+	anon bool `state:"nosave"`
 }
 
 type invalidateArgs struct {

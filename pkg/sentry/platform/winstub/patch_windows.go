@@ -122,6 +122,7 @@ type scanEntry struct {
 	code   []byte
 	from   int
 	wantFS bool
+	stops  []int
 	r      *scanResult
 }
 
@@ -129,8 +130,9 @@ type scanEntry struct {
 const scanCacheBytes = 256 << 20
 
 // scan scans code, starting at offset from (1 when the first byte is the second
-// half of a syscall instruction that begins in the previous range).
-func (c *scanCache) scan(code []byte, from int, wantFS bool) *scanResult {
+// half of a syscall instruction that begins in the previous range), with the forced
+// decoder boundaries stops (scanText).
+func (c *scanCache) scan(code []byte, from int, wantFS bool, stops []int) *scanResult {
 	c.mu.Lock()
 	if c.m == nil {
 		c.seed = maphash.MakeSeed()
@@ -141,17 +143,17 @@ func (c *scanCache) scan(code []byte, from int, wantFS bool) *scanResult {
 	key := maphash.Bytes(seed, code)
 	c.mu.Lock()
 	for _, e := range c.m[key] {
-		if e.from == from && e.wantFS == wantFS && bytes.Equal(e.code, code) {
+		if e.from == from && e.wantFS == wantFS && slices.Equal(e.stops, stops) && bytes.Equal(e.code, code) {
 			c.mu.Unlock()
 			return e.r
 		}
 	}
 	c.mu.Unlock()
-	r := scanText(code, from, wantFS)
+	r := scanText(code, from, wantFS, stops)
 	if len(code) >= releaseAfterScan {
 		releaseHeapSoon()
 	}
-	e := &scanEntry{code: append([]byte(nil), code...), from: from, wantFS: wantFS, r: r}
+	e := &scanEntry{code: append([]byte(nil), code...), from: from, wantFS: wantFS, stops: slices.Clone(stops), r: r}
 	c.mu.Lock()
 	if c.bytes+len(code) > scanCacheBytes {
 		c.m, c.bytes = map[uint64][]*scanEntry{}, 0
@@ -223,14 +225,14 @@ const (
 //
 // keep lists byte ranges that are already patched and stay so (a re-patch of the start
 // of a range, see reseam); the sites inside are left alone and no patch overlaps them.
-// noFS lists the ranges where an %fs instruction stays as it is (patchFS).
-func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep, noFS []rng) (siteStats, *scanResult) {
+// u describes the unsure ranges of the piece in code (unsureCtx).
+func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep []rng, u unsureCtx) (siteStats, *scanResult) {
 	var st siteStats
 	t0 := qpc()
-	scan := as.p.scans.scan(code, from, as.p.fsRewrite)
+	scan := as.p.scans.scan(code, from, as.p.fsRewrite, u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
 	st.pairs = scan.pairs
-	cl := claims{fixed: keep, noFS: noFS, zhi: math.MaxInt}
+	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt}
 	if skip > 0 {
 		cl.add(0, skip) // context bytes of the range below: decoded, never patched
 	}
@@ -242,7 +244,16 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	// window covers them (they join keep). A real %fs instruction there faults and
 	// the debugger runs it (fsFault); a real syscall dies on the tripwire. The
 	// others are patched like any site, with windows inside their unsure range.
+	//
+	// A range that reaches the start or the end of the piece may go on in the piece
+	// below or above (or only seem to: a range that really starts or ends there looks
+	// the same, and counts as cut, the conservative choice for a table). Its bytes
+	// there are context too: the original tail of the piece below is at the start of
+	// code, and the original head of the piece above, when it is mapped, is read
+	// after the end for the judgement (dataAround). A side with fewer than
+	// dataWindow bytes left is a cut side.
 	ownFixed := false
+	var look []byte // code and the head of the piece above, made when a site needs it
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || !cl.setZone(site.off) {
@@ -252,7 +263,19 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if site.fs {
 			n = site.win[site.s].n
 		}
-		if !looksLikeData(code, cl.zlo, cl.zhi, site.off, site.off+n) {
+		buf, zlo, zhi := code, cl.zlo, cl.zhi
+		cutLo := zlo <= u.lo
+		if cutLo {
+			zlo = 0
+		}
+		cutHi := zhi >= u.hi && u.hi <= len(code)
+		if cutHi && len(u.above) > 0 {
+			if look == nil {
+				look = append(slices.Clone(code), u.above[:min(len(u.above), dataWindow+16)]...)
+			}
+			buf, zhi = look, len(look)
+		}
+		if !dataAround(buf, zlo, zhi, site.off, site.off+n, cutLo, cutHi, site.fs) {
 			continue
 		}
 		if !ownFixed {
