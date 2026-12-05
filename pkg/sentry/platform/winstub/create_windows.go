@@ -31,7 +31,7 @@ import (
 // CreateProcess lets the kernel put the stub's PEB, first TEB and stack in a
 // 2 MiB reservation at the lowest free 2 MiB-aligned address, 0x200000, where
 // non-PIE executables linked by lld load. NtCreateUserProcess with
-// PsAttributeMemoryReserve reserves [0x200000,0x7FFE0000) first, so that block
+// PsAttributeMemoryReserve reserves [0xC0000,0x7FFE0000) first (from the stub area), so that block
 // lands at 0x80000000, next to KUSER_SHARED_DATA, inside the hole the guest never
 // gets (holeStart, holeEnd); the reservation is released before the placeholders
 // are made. Reserving up to ReserveMax instead would push the block out of the
@@ -103,10 +103,12 @@ const (
 )
 
 // stubReserve is what the kernel reserves before it places the PEB, TEB and
-// stack: the guest range below KUSER_SHARED_DATA (a reservation over that fails
-// with STATUS_CONFLICTING_ADDRESSES).
+// stack: the stub's low area and the guest range below KUSER_SHARED_DATA (a
+// reservation over that fails with STATUS_CONFLICTING_ADDRESSES). From the
+// stub area on, not from the guest range: a low-box stub's 256 KiB block that
+// otherwise sits at 0x10000 sometimes lands at 0x1C0000 (results 3z).
 var stubReserve = [1]psMemoryReserve{
-	{0x200000, 0x7FFE_0000 - 0x200000},
+	{uintptr(stubasm.AreaLo), 0x7FFE_0000 - uintptr(stubasm.AreaLo)},
 }
 
 // createStubReserved creates the stub suspended and debugged by the calling

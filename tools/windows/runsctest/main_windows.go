@@ -52,6 +52,7 @@ var (
 	katIters = flag.Int("kat-iters", 20, "openssl: rounds of the known-answer checks")
 	katCap   = flag.String("kat-cap", "", "openssl: OPENSSL_ia32cap for the guest (masks CPU features)")
 	noRsv    = flag.Bool("noreserve", false, "WINSTUB_RESERVE_CREATE=0 for runsc (ADR 0035)")
+	sandbox  = flag.String("sandbox", "", "WINSTUB_SANDBOX for runsc (appcontainer: ADR 0050)")
 )
 
 type result struct {
@@ -85,6 +86,9 @@ func main() {
 	}
 	if *noRsv {
 		os.Setenv("WINSTUB_RESERVE_CREATE", "0")
+	}
+	if *sandbox != "" {
+		os.Setenv("WINSTUB_SANDBOX", *sandbox)
 	}
 	if *rootfs == "" || *workDir == "" {
 		fmt.Fprintln(os.Stderr, "usage: runsctest -rootfs dir -work dir [-runsc exe] [-only names]")

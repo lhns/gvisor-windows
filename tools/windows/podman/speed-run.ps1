@@ -8,13 +8,13 @@ $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # -Label names the run in the output (default the mode); -Extra K=V+K=V: environment of this run (as apps-run.ps1).
 if (-not $Label) { $Label = $Mode }
-foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $runsc = "$Root\bin\runsc.exe"
 $podman = Find-Podman $Root
 $work = "$Root\std\engine-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
 Set-Leg $Mode
+foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }   # (after Set-Leg, which resets WINSTUB_SANDBOX)
 $img = 'mirror.gcr.io/library/alpine:3.20'; $deb = 'mirror.gcr.io/library/debian:12-slim'
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 $url = Engine-Url $work

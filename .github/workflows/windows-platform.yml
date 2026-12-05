@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the test names to run (default all)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
       count: {description: 'runs of each test in a row (-test.count, for flakiness)', default: '1'}
 concurrency:
   group: windows-platform-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
@@ -23,7 +23,7 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
-  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureResync,TestFSUnsurePieceEdge,TestScanCacheStops,TestDataAround,TestScanStops,TestScanStopsChunks,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData,TestLazyAnonText,TestLazyFileText,TestLazyELF
+  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLayout,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureResync,TestFSUnsurePieceEdge,TestScanCacheStops,TestDataAround,TestScanStops,TestScanStopsChunks,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData,TestLazyAnonText,TestLazyFileText,TestLazyELF
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -136,29 +136,41 @@ jobs:
         run: |
           . $PWD/../../../../tools/windows/ci/leg.ps1
           $root = (Resolve-Path ../../../..).Path
+          # A row: variant, mitigations, job, escape expectation.
           $runs = @(@('off', 0, 0, ''), @('off', 0, 0, 'open'), @('lockdown-noimp', 0, 0, ''))
-          foreach ($v in 'low', 'lockdown', 'appcontainer', 'lpac') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '') } } }
-          $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles|TestStubACProbe)$'
-          $keep = 'ESCAPE|ACPROBE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
+          foreach ($v in 'low', 'lockdown') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '') } } }
+          # AppContainer stubs (appcontainer_windows.go).
+          $runs += , @('appcontainer', 0, 0, '')
+          $runs += , @('appcontainer', 1, 1, '')
+          $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles)$'
+          $keep = 'ESCAPE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
           foreach ($r in $runs) {
             $v, $m, $j, $expect = $r
             $tag = if ($expect) { "$v-expect-$expect" } else { $v }
             foreach ($as in 'admin', 'user') {
-              # AppContainer stubs need CreateProcess (no lowbox attribute for NtCreateUserProcess, ADR 0035).
-              $rsv = if ($v -in 'appcontainer', 'lpac') { '0' } else { '' }
-              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = $rsv }
+              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = ''; WINSTUB_TRACE = '' }
               $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
-              $a = @("-test.run=$test", '-test.v=true', '-test.timeout=3m')
-              if ($as -eq 'admin') {
-                foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value $vars[$k] }
-                & C:\ci\bin\winstub.test.exe @a 2>&1 | Out-File -FilePath $out -Encoding utf8
-                $rc = $LASTEXITCODE
-              } else {
-                & "$root/tools/windows/ci/run-as-standard-user.ps1" -GrantPath C:\ci\bin -Environment $vars -Program C:\ci\bin\winstub.test.exe -Arguments $a *>&1 | Out-File -FilePath $out -Encoding utf8
-                $rc = $LASTEXITCODE
+              # The same start, traced (WINSTUB_TRACE): where the time of a new stub goes.
+              $tvars = $vars.Clone(); $tvars['WINSTUB_TRACE'] = '1'
+              # (Admin only: each standard-user run makes a user and a profile.)
+              $passes = @(, @($vars, @("-test.run=$test", '-test.v=true', '-test.timeout=3m'), $out))
+              if ($as -eq 'admin') { $passes += , @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-m$m-j$j-$as-trace.txt") }
+              foreach ($pass in $passes) {
+                $pv, $a, $po = $pass
+                if ($as -eq 'admin') {
+                  foreach ($k in $pv.Keys) { Set-Item -Path "env:$k" -Value $pv[$k] }
+                  & C:\ci\bin\winstub.test.exe @a 2>&1 | Out-File -FilePath $po -Encoding utf8
+                  $rc = $LASTEXITCODE
+                } else {
+                  & "$root/tools/windows/ci/run-as-standard-user.ps1" -GrantPath C:\ci\bin -Environment $pv -Program C:\ci\bin\winstub.test.exe -Arguments $a *>&1 | Out-File -FilePath $po -Encoding utf8
+                  $rc = $LASTEXITCODE
+                }
+                if ($po -eq $out) { $mainrc = $rc }
               }
-              "SANDBOX variant=$tag m=$m j=$j as=$as exit=$rc" | Tee-Object -Append -FilePath $root/sandbox.txt
+              foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value '' }
+              "SANDBOX variant=$tag m=$m j=$j as=$as exit=$mainrc" | Tee-Object -Append -FilePath $root/sandbox.txt
               Select-String -Path $out -Pattern $keep | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
+              if ($as -eq 'admin') { Select-String -Path "$root/sandbox-$tag-m$m-j$j-$as-trace.txt" -Pattern 'STUBSTART' | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt }
             }
           }
           # Second pass, admin only: the whole suite under lockdown with mitigations and the job.
@@ -186,7 +198,7 @@ jobs:
         shell: pwsh
         run: ./tools/windows/ci/summary.ps1 -Title 'platform' -Exits 'tests-*.txt' -Code 'tuning.txt' -Tail 80
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: logs-windows-platform
           path: |

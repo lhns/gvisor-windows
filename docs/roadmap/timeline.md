@@ -92,7 +92,7 @@ gantt
     A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-05
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
     Stubs run under a lockdown token :platform_stub_lockdown_token, 2026-12-02, 2026-12-03
-    Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-05
+    Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-04
     Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-05
     Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-05
     OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
@@ -246,5 +246,5 @@ gantt
     Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-05
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

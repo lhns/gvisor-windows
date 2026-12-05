@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the guest case names to run, e.g. fork|sig_ (default all, and the stress/timing steps)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
       iterations: {description: 'runs of each selected case (more than 1: also the wait diagnosis step)', default: '1'}
 concurrency:
   group: windows-sentry-guests-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}

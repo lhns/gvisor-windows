@@ -12,6 +12,7 @@ on:
       speed_runs: {description: 'speed: comma list of mode[:label[:K=V+K=V]], run in this order (K=V: environment of that run)', default: 'native,rewrite,rewrite-fxsave'}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; label@SHA: runsc.exe built from that full commit SHA; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0; APPSPEED_APPS=a/b: only those app scripts)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
+      dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox; other values run the text cache on only)', default: 'default'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -316,19 +317,23 @@ jobs:
             'busybox-true100' = @('/bin/busybox', 'sh', '-c', 'i=0; while [ $i -lt 100 ]; do /bin/busybox true; i=$((i+1)); done')
           }
           $g = @('-sysmounts', '-timeout=600s', '-tar=dl/fsroot.tar', '-env=PATH=/usr/bin:/bin,HOME=/tmp')
+          foreach ($sbx in ('${{ inputs.dyn_sandboxes || 'default' }}' -split ',')) {
+          $tcs = if ($sbx -eq 'default') { @('', 'reloc-off', '0') } else { @('') }
           foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
             Set-Leg $leg
+            $env:WINSTUB_SANDBOX = if ($sbx -eq 'default') { '' } else { $sbx }   # (after Set-Leg, which resets it)
             foreach ($name in $work.Keys) {
-              foreach ($tc in '', 'reloc-off', '0') {
+              foreach ($tc in $tcs) {
                 $env:WINSTUB_TEXTCACHE = if ($tc -eq '0') { '0' } else { '' }
                 $env:WINSTUB_TEXTRELOC = if ($tc -eq 'reloc-off') { '0' } else { '' }
                 $t = @()
                 for ($i = 0; $i -lt 5; $i++) {
                   $o = & C:\ci\bin\sentryguest.exe @g @($work[$name]) 2>&1 | Out-String
+                  if ($i -eq 0) { $o -split "`n" | Select-String 'winstub: sandbox \S+ mitigations' | Select-Object -First 1 | ForEach-Object { "SANDBOXLINE $leg $name $sbx $($_.Line.Trim())" | Tee-Object -Append out/loops.txt } }
                   if ($o -match 'code 0, signaled false.*run ([0-9.]+)(ms|s)') { $v = [double]$Matches[1]; if ($Matches[2] -eq 'ms') { $v /= 1000 }; $t += $v } else { "no time in $leg $name run $i"; ($o -split "`n" | Select-Object -Last 15) -join "`n" }
                 }
                 $m = ($t | Sort-Object)[[int]($t.Count / 2)]
-                "DYNFORKEXEC $leg $name textcache=$(if ($tc -eq '0') { 'off' } elseif ($tc) { 'on,relocation-off' } else { 'on' }) median=$m s (runs: $($t -join ' '))" | Tee-Object -Append out/loops.txt
+                "DYNFORKEXEC $leg $name textcache=$(if ($tc -eq '0') { 'off' } elseif ($tc) { 'on,relocation-off' } else { 'on' })$(if ($sbx -ne 'default') { " sandbox=$sbx" }) median=$m s (runs: $($t -join ' '))" | Tee-Object -Append out/loops.txt
               }
               $env:WINSTUB_TEXTCACHE = ''; $env:WINSTUB_TEXTRELOC = ''
               $env:GVISOR_PROFSTATS = '1'
@@ -337,6 +342,8 @@ jobs:
               $o -split "`n" | Select-String 'PROFSTATS key winstub (text|syscall site)' | ForEach-Object { "  $leg $name $($_.Line.Trim())" } | Tee-Object -Append out/loops.txt
             }
           }
+          }
+          $env:WINSTUB_SANDBOX = ''
       - name: Many execs (the shared veneer area fills)
         continue-on-error: true
         shell: pwsh
@@ -628,7 +635,7 @@ jobs:
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra",'-Runsc',"+$bin" `
-              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,C:\ci\refs,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 9000
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\v030,C:\ci\refs,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds $(if ($label -eq 'v030') { 9000 } else { 3600 })
             # (v030: the v0.3.0 runsc predates the Java fix of results 3c; its java.sh steps run into their own time
             # limits, about 30 min per round, so that leg takes about 100 min and needed more than 5400 s)
             if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
@@ -641,6 +648,7 @@ jobs:
           path: |
             C:\ci\out
             C:\ci\std\su-*\logs\engine-*.err
+            C:\ci\std\apps-*\logs\*.err
   appspeed-linux:
     if: contains(format(',{0},', inputs.jobs), ',appspeed,')
     runs-on: ubuntu-latest

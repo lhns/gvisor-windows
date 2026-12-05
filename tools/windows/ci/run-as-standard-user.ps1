@@ -144,8 +144,10 @@ try {
   Write-Host "run-as-standard-user: exit code $exit"
 }
 finally {
-  # The user's profile folder is left to the runner; it is thrown away anyway.
+  # The user's profile goes too: a sweep of many runs fills the runner's disk otherwise.
+  $sid = (Get-LocalUser -Name $UserName -ErrorAction SilentlyContinue).SID.Value
   Remove-LocalUser -Name $UserName -ErrorAction SilentlyContinue
+  if ($sid) { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue }
   if ($wrapDir) { Remove-Item -Recurse -Force -LiteralPath $wrapDir -ErrorAction SilentlyContinue }
 }
 exit $exit

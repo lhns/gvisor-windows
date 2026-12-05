@@ -9,8 +9,7 @@ $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 # -Extra K=V+K=V: environment for this run. Set here, not through run-as-standard-user -Environment: touching
 # ProcessStartInfo.Environment hands the runner's own environment (its LOCALAPPDATA) to the standard user, and
-# runsc then exits 128 (run 46493300241).
-foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
+# runsc then exits 128 (run 46493300241). Applied after Set-Leg, which resets WINSTUB_SANDBOX.
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 if (-not $Label) { $Label = $Mode }
 # -Runsc +PATH: another runsc.exe (the + keeps an empty value an argument); label v030: the release asset
@@ -20,6 +19,7 @@ $podman = Find-Podman $Root
 $work = "$Root\std\apps-$Label"
 New-Item -ItemType Directory -Force $Out | Out-Null
 if ($Mode -ne 'default') { Set-Leg $Mode }
+foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $Runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 $url = Engine-Url $work
 function Lf($p) { [IO.File]::ReadAllText($p) -replace "`r`n", "`n" }   # the checkout has CRLF line ends; sh needs LF

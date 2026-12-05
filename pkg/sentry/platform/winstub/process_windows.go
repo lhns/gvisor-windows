@@ -391,7 +391,7 @@ func (as *addressSpace) start() error {
 	// addresses that are taken.
 	for _, u := range used {
 		if u.hi > stubasm.GuestMin && u.lo < stubasm.GuestMax && !(u.lo >= uint64(holeStart) && u.hi <= uint64(holeEnd)) {
-			return fail(fmt.Errorf("the stub process uses %v, inside the guest range", u))
+			return fail(fmt.Errorf("the stub process uses %v, inside the guest range (all: %v)", u, used))
 		}
 	}
 	if debugEnabled {
@@ -597,6 +597,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	if t == nil || t.idx == 0 {
 		if code == excBreakpoint && !*seenBP {
 			*seenBP = true // the loader breakpoint
+			Trace("loader breakpoint")
 			return dbgContinue
 		}
 		debugf("exception %#x in an unknown thread %d", code, ev.tid())
@@ -604,6 +605,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	}
 	if code == excBreakpoint && !*seenBP {
 		*seenBP = true
+		Trace("loader breakpoint")
 		return dbgContinue
 	}
 	excAddr := ev.u64(32)
