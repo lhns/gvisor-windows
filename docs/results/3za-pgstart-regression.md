@@ -15,9 +15,9 @@ The appspeed row "postgres time-to-ready, steady" (`pgsteady_wall`) is the host'
 | python_wall (s) | 2.53 2.26 2.20 | 4.84 4.05 4.01 |
 | cpu_wall − cpu_loop (s) | about 1.3 | about 3.0 |
 
-Native grew too: `python_wall` was 1.2–2.0 s before, 2.7–3.5 s after (runs 47158380306, 47211892587, 47295524071, 47337308687). Native's steady postgres moved less only because its guest time fell at the same moment (ADR 0043 and the `%fs` pre-repair, `pgsteady_in` from 4.6–5.9 to 3.9–4.5 s). Run 47158380306 (6daea92d54, after those changes) was still fast. The regression therefore lies in 6daea92d54..ffe1fac4b: the space reserve (e8be8b0179) and the stdin-hang merge.
+Native grew too: `python_wall` was 1.2–2.0 s before, 2.7–3.5 s after (runs 47158380306, 47211892587, 47295524071, 47337308687). Native's steady postgres moved less only because its guest time fell at the same moment (ADR 0043 and the `%fs` pre-repair, `pgsteady_in` from 4.6–5.9 to 3.9–4.9 s). Run 47158380306 (6daea92d54, after those changes) was still fast. The regression therefore lies in 6daea92d54..ffe1fac4b: the space reserve (e8be8b0179) and the stdin-hang merge.
 
-Same runner, rewrite mode, interleaved, runsc built from each commit (windows-profile run 47388294381, `label@SHA` columns, apps python/redis/cpu/pgsteady). Each cell lists the three rounds of each repetition; medians are over 9 values for v060 and pre, and over 6 for head:
+Same runner, rewrite mode, interleaved, runsc built from each commit (windows-profile run 47388294381, `label@SHA` columns, apps python/redis/cpu/pgsteady). Each cell lists the three rounds of each repetition; medians are over 9 values for v060 and pre, and over 6 for head. Head's third repetition never ran: the job hit its 360-minute limit during the stuck blockc leg. Linux runsc, same run: pgsteady_wall 3.16 3.28 3.24 s, python_wall 0.81 0.81 0.80 s.
 
 | column | pgsteady_wall (s) | pgsteady_in (s) | python_wall (s) | redis_wall (s) | cpu_loop (s) |
 |---|---|---|---|---|---|
@@ -25,7 +25,7 @@ Same runner, rewrite mode, interleaved, runsc built from each commit (windows-pr
 | pre = 9ac7666e57 (space reserve in, unix forward not) | 7.66 6.77 6.74 / 7.99 7.22 6.63 / 8.04 6.55 6.86 (median 6.86) | 4.78 | 2.17 | 2.63 | 11.90 |
 | head = ffe1fac4b | 8.61 8.85 8.68 / 9.69 8.09 8.32 (median 8.64) | 5.12 | 4.08 | 4.49 | 12.00 |
 
-v0.6.0 and pre are the same, and head is 1.8 s slower per run. The only code change from pre to head is `runsc/winrunsc` switching from `net.Listen("unix")` to `winnat.ListenUnix`. A fourth column, 712e7dae5d (blocking reads without the poll), never got an answer from the engine: three legs timed out after 9000 s each. The same serialisation explains this: the answer's write waited forever behind a blocking read.
+v0.6.0 and pre are the same, and head is 1.8 s slower per run. The only code change from pre to head is `runsc/winrunsc` switching from `net.Listen("unix")` to `winnat.ListenUnix`. A fourth column, 712e7dae5d (blocking reads without the poll), never got an answer from the engine. Blocka and blockb each timed out after 9000 s, and blockc was cut off by the job limit. Most likely the same serialisation caused this: the answer's write waited forever behind a blocking read.
 
 The cost followed the poll interval (windows-profile run 47449434143, rewrite, interleaved, a diagnostic `WINNAT_UNIX_POLL_MS` override since removed; Linux runsc reference for pgsteady_wall 2.44 2.54 2.59 s):
 
@@ -36,7 +36,7 @@ The cost followed the poll interval (windows-profile run 47449434143, rewrite, i
 | poll 20 ms | 6.68 | 2.28 | 2.38 |
 | poll 5 ms | 6.53 | 2.21 | 2.23 |
 
-(The last leg, p5c, did not run: the runner's disk was full after 11 legs with their own image stores.)
+(The last leg, p5c, did not run: the runner's disk was full after 11 legs, each with its own image store. Keep A/B runs with `APPSPEED_APPS` to about 10 legs.)
 
 ## Mechanism
 
@@ -54,7 +54,7 @@ Also on this branch: `windows-profile` appspeed takes `label@SHA` columns (runsc
 
 ## Gates
 
-windows-profile run 47458623913 (appspeed with its default columns, plus pgstart) passes stage2-check with 0 FAIL. Steady postgres start, per round, against Linux runsc's median of 2.82 s:
+windows-profile run 47458623913 (appspeed with its default columns, plus pgstart) passes stage2-check with 0 FAIL. Steady postgres start, per round. Linux runsc in the same run: pgsteady_wall 2.72 2.96 2.82 s, python_wall 1.01 0.71 0.85 s.
 
 | column | pgsteady_wall (s) | pgsteady_in (s) | python_wall (s) | ratio, raw (CPU-loop ratio) |
 |---|---|---|---|---|
@@ -70,7 +70,7 @@ The other gates are green on the fix:
 - windows-runsc 47458636064;
 - windows-fs 47458640622;
 - podman-windows, 3 modes: 47458644975;
-- podman-stdin-loop 47458648943 (the 3u repro: 200 runs per mode and arm, no hang);
+- podman-stdin-loop 47458648943, the 3u repro: ok=200, hang=0, fail=0 in each of the 9 mode-and-arm jobs (podman-unix, podman-unix-tcp and docker-pipe; native, rewrite and rewrite-fxsave);
 - windows-net 47458080642.
 
-windows-platform 47458628035 first failed in `TestMemoryRelease` (winstub), which this change does not touch. That test reads the system-wide commit charge, and it grew by 769 MB where the test wants 900 MB for its 1 GB allocation. Its rerun (attempt 2 of the same run) passed.
+windows-platform 47458628035 first failed in `TestMemoryRelease` (winstub), which this change does not touch. That test reads the system-wide commit charge (`GetPerformanceInfo`), and it grew by 769 MB where the test wants 900 MB for its 1 GB allocation. Its rerun (attempt 2 of the same run) passed.
