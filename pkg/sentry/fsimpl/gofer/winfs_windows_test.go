@@ -457,6 +457,27 @@ func TestVFSWindowsChangesReachGuest(t *testing.T) {
 	}
 }
 
+// fsync and fdatasync of a directory fd succeed and each flush the host
+// directory once (SQLite's unix VFS syncs the directory after creating its
+// journal).
+func TestVFSDirectorySync(t *testing.T) {
+	e := newEnv(t, HostFolderOptions{})
+	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/d"), &vfs.MkdirOptions{Mode: 0o755}))
+	e.write("/d/db-journal", "journal", 0o644)
+	fd, err := e.v.OpenAt(e.ctx, e.creds, e.pop("/d"), &vfs.OpenOptions{Flags: linux.O_RDONLY | linux.O_DIRECTORY})
+	e.must("open dir", err)
+	defer fd.DecRef(e.ctx)
+	for _, dataOnly := range []bool{true, false} {
+		n0 := winhost.DirFlushes()
+		if err := fd.Impl().Sync(e.ctx, vfs.SyncOptions{DataOnly: dataOnly}); err != nil {
+			t.Errorf("sync of a directory (dataOnly=%v): %v", dataOnly, err)
+		}
+		if n := winhost.DirFlushes() - n0; n != 1 {
+			t.Errorf("sync of a directory (dataOnly=%v) flushed %d times, want 1", dataOnly, n)
+		}
+	}
+}
+
 // An editor's save by replacement keeps the mode and owner the guest set.
 func TestVFSSafeSaveKeepsMetadata(t *testing.T) {
 	e := newEnv(t, HostFolderOptions{})
