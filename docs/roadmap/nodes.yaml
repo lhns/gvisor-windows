@@ -4356,21 +4356,23 @@
   title: Merge the finished branches
   track: ops
   kind: experiment
-  state: in-progress
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - docs/results/3o-release-verdict.md
-  verdict_quote: ''
+  - docs/results/3zb-v070-release-verdict.md
+  - docs/results/3za-pgstart-regression.md
+  verdict_quote: every CI gate is green in all three modes and on Linux, the speed check has 0 FAIL, the 60-minute stress run has no hang, and the dev VM app check and durable-write check pass with the release candidate exe
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: '2026-12-05'
   folded: []
   overview: false
   plain: 'The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0.'
-  notes: 'Owner 2026-12-03: merge all of it. Order: isolation (gvisor, pin, podman-portable), adr-memory-limit with adr-memory-limit-warn, security-boundary, engine-exec-enomem; then the agent-workspace workload with claude, opencode and uv''s Python. 2026-12-04: every step merged into windows (ffe1fac4b: isolation, limits, lockdown, ADR 0035/0043, Java native fix, fs fixes, defects-2 tests, space reserve, the unix-forward EOF fix); podman-portable candidate train-5d (3418fe8) pinned to it, final gates and speed run running.'
+  notes: 'Owner 2026-12-03: merge all of it. Order: isolation (gvisor, pin, podman-portable), adr-memory-limit with adr-memory-limit-warn, security-boundary, engine-exec-enomem; then the agent-workspace workload with claude, opencode and uv''s Python. 2026-12-04: every step merged into windows (ffe1fac4b: isolation, limits, lockdown, ADR 0035/0043, Java native fix, fs fixes, defects-2 tests, space reserve, the unix-forward EOF fix); podman-portable candidate train-5d (3418fe8) pinned to it, final gates and speed run running. 2026-12-05: merged head a85a9d5d9 (the unix forward fix of results 3za on top of ffe1fac4b) is v0.7.0''s engine; podman-portable 72d4f45 carries it with the keyring and healthcheck fixes. Verdict in results 3zb.'
 - id: platform-fde-decoder-resync
   title: Restart decoding at function starts
   track: platform
@@ -4793,3 +4795,60 @@
   overview: false
   plain: After the fix of the socket forward for lost end of input, every podman run through the forwarded unix socket took about 1.7 s longer, in every mode, which pushed the steady postgres start over its 3x limit. The forward's sockets let only one call run at a time, so each answer waited for the other direction's pending read. They are now created for concurrent calls.
   notes: 'Regression since v0.6.0 confirmed on one runner: v0.6.0 and 9ac7666e57 steady postgres start median 6.88 and 6.86 s, ffe1fac4b 8.64 s; guest time unchanged (run 47388294381). The cost followed the poll interval: 8.22 s at 200 ms, 6.68 s at 20 ms, 6.53 s at 5 ms (run 47449434143). Cause: winnat.ListenUnix sockets without WSA_FLAG_OVERLAPPED, so Windows serialised a write behind the pending read''s WSAPoll (TestUnixWriteWhileReadWaits: red 188 ms per write in run 47457771594, green 11 us in run 47458080642). Fix: WSA_FLAG_OVERLAPPED on the listening socket; calls still block. Gate: windows-profile 47458623913, 0 FAIL, steady start 1.83x, 2.13x and 2.22x (native, rewrite, rewrite-fxsave); other gates in results 3za.'
+- id: ops-engine-working-set-v070
+  title: Engine memory grew since v0.6.0
+  track: ops
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3zb-v070-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-local
+  start: '2026-12-05'
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it.
+  notes: 'Measured with scratchpad vm-appcheck.ps1 on candidates a05ea81, 8fc865b, 41cab64 (results 3zb). Target: back to v0.6.0''s level or explained.'
+- id: platform-java-hang-once
+  title: Java step hung once under lockdown
+  track: platform
+  kind: defect
+  state: parked
+  outcome: unrated
+  evidence:
+  - docs/results/3zb-v070-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-05'
+  end: ''
+  folded: []
+  overview: false
+  plain: In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs.
+  notes: appcontainer-stubs run 47275485257 (native arm, round 2); no engine log kept. Later 47316220106, 47337248294 clean. Parked until it recurs with a dump.
+- id: platform-memory-release-test-flaky
+  title: Memory release test reads host commit
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - docs/results/3zb-v070-release-verdict.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-05'
+  end: ''
+  folded: []
+  overview: false
+  plain: TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
+  notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed.'

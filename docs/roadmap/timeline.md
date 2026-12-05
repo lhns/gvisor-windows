@@ -101,6 +101,8 @@ gantt
     Optional translated mode (DynamoRIO) :active, platform_dynamorio_mode, 2026-12-04, 2026-12-05
     Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-05
     Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-05
+    Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-05
+    Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-05
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -237,8 +239,9 @@ gantt
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
     First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
-    Merge the finished branches :active, ops_integration_v070, 2026-12-03, 2026-12-05
+    Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-05
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-05
+    Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-05
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-rx-anon-data-patched`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

@@ -87,6 +87,8 @@ flowchart TB
     platform_dynamorio_mode[/"▶ Optional translated<br/>mode (DynamoRIO)"/]
     platform_kernel_driver_mode["⏸ Optional kernel<br/>driver mode"]
     platform_pico_provider[/"⏸ Syscalls through a<br/>pico provider"/]
+    platform_java_hang_once>"⏸ Java step hung once<br/>under lockdown"]
+    platform_memory_release_test_flaky>"⚠ Memory release test<br/>reads host commit"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -176,10 +178,13 @@ flowchart TB
     platform_fde_decoder_resync ~~~ platform_dynamorio_mode
     platform_java_native_slower ~~~ platform_kernel_driver_mode
     platform_fused_relocation ~~~ platform_pico_provider
-    platform_dynamorio_mode ~~~ platform_64k_mapping_conflicts
-    platform_kernel_driver_mode ~~~ platform_hardware_acceleration
-    platform_pico_provider ~~~ platform_binary_translation_fallback
+    platform_dynamorio_mode ~~~ platform_java_hang_once
+    platform_kernel_driver_mode ~~~ platform_memory_release_test_flaky
+    platform_pico_provider ~~~ platform_64k_mapping_conflicts
+    platform_java_hang_once ~~~ platform_hardware_acceleration
+    platform_memory_release_test_flaky ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_rx_anon_data_patched
+    platform_hardware_acceleration ~~~ platform_rx_anon_data_patched
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -219,7 +224,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_jvm_stack_walk_crash --> platform_rx_anon_data_patched
-    linkStyle 89,90 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 92,93 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -239,9 +244,9 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_fde_decoder_resync,platform_rx_anon_data_patched finding
+    class platform_stub_blocked_by_defender,platform_fde_decoder_resync,platform_memory_release_test_flaky,platform_rx_anon_data_patched finding
     class platform_java_fix_decided decided
-    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary,platform_dynamorio_mode inprog
     class platform_stub_network_block,platform_sentry_confinement next
 ```
@@ -334,6 +339,8 @@ flowchart TB
 | `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) | experiment | windows-ci | in-progress | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-kernel-driver-mode` | Optional kernel driver mode | feature | owner | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
 | `platform-pico-provider` | Syscalls through a pico provider | experiment | none | parked | unrated | 2026-12-04 |  |  |  |  |  | docs/adr/0042-data-in-code-gaps-is-not-patched.md |
+| `platform-java-hang-once` | Java step hung once under lockdown | defect | windows-ci | parked | unrated | 2026-12-05 |  |  |  |  |  | docs/results/3zb-v070-release-verdict.md |
+| `platform-memory-release-test-flaky` | Memory release test reads host commit | defect | windows-ci | next | unrated | 2026-12-05 |  |  |  |  |  | docs/results/3zb-v070-release-verdict.md |
 
 ### Details per node
 
@@ -421,6 +428,8 @@ flowchart TB
 | `platform-dynamorio-mode` | Optional translated mode (DynamoRIO) |  |  | An opt-in mode where a container's program runs under DynamoRIO inside the sandbox, so its code runs from a translated copy and its own memory stays byte-exact; no virtualization needed. | Spike on branch dr-spike: run the owner's DynamoRIO fork (as in v3compat) inside the engine; first question is DynamoRIO's %gs use versus Windows' TEB in the stubs. Then numbers (startup, slowdown, memory) and an ADR draft. |  |  |  |  |
 | `platform-kernel-driver-mode` | Optional kernel driver mode |  |  | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. | Needs admin rights and a signed driver, against the project's no-admin default; only as an opt-in for managed machines. Not started. |  |  |  |  |
 | `platform-pico-provider` | Syscalls through a pico provider |  |  | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. | Blocked by Windows: only Microsoft's own signed provider (lxcore) can register at boot; recorded so the option is not re-investigated without new facts. Details (2026-12-04, from public research, not Microsoft documentation): PsRegisterPicoProvider is undocumented and accepted only during early boot; the only shipped provider is WSL1's lxcore.sys, which is a full Linux emulation that cannot forward calls to our Sentry, lacks cgroups/namespaces/overlayfs for Podman, and needs the WSL optional feature (admin). The usable Microsoft component is the Windows Hypervisor Platform API (node platform-hypervisor-backend). |  |  |  |  |
+| `platform-java-hang-once` | Java step hung once under lockdown |  |  | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. | appcontainer-stubs run 47275485257 (native arm, round 2); no engine log kept. Later 47316220106, 47337248294 clean. Parked until it recurs with a dump. |  |  |  |  |
+| `platform-memory-release-test-flaky` | Memory release test reads host commit |  |  | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. | windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed. |  |  |  |  |
 
 ### Folded items per node
 
