@@ -29,7 +29,10 @@ import (
 // threads, and Close ends them. The sockets are not inheritable, so no child process (the
 // platform's stub processes) keeps a connection open.
 func ListenUnix(path string) (net.Listener, error) {
-	h, err := windows.WSASocket(windows.AF_UNIX, windows.SOCK_STREAM, 0, nil, 0, windows.WSA_FLAG_NO_HANDLE_INHERIT)
+	// WSA_FLAG_OVERLAPPED although every call blocks: on a socket without it
+	// Windows runs one call at a time, so a write waited behind the other
+	// direction's pending read (results 3za). Accepted sockets inherit it.
+	h, err := windows.WSASocket(windows.AF_UNIX, windows.SOCK_STREAM, 0, nil, 0, windows.WSA_FLAG_OVERLAPPED|windows.WSA_FLAG_NO_HANDLE_INHERIT)
 	if err != nil {
 		return nil, &net.OpError{Op: "socket", Net: "unix", Err: err}
 	}
