@@ -18,6 +18,7 @@ flowchart TB
     runsc_stdin_eof_compose>"✔ Piped input never<br/>ends compose run"]
     runsc_forward_to_unix_socket["✔ Forward the API to a<br/>socket"]
     runsc_unix_forward_eof>"✔ Socket forward lost<br/>the end of input"]
+    runsc_unix_forward_serialised>"✔ Socket forward<br/>slowed every podman<br/>run"]
     runsc_measure_cli ~~~ runsc_windows_commands
     runsc_windows_commands ~~~ runsc_windows_boot
     runsc_windows_boot ~~~ runsc_container_on_windows
@@ -28,11 +29,13 @@ flowchart TB
     runsc_sandbox_lifecycle ~~~ runsc_unix_forward_eof
     runsc_stdin_eof_compose ~~~ runsc_unix_forward_eof
     runsc_forward_to_unix_socket ~~~ runsc_unix_forward_eof
+    runsc_unix_forward_eof ~~~ runsc_unix_forward_serialised
     runsc_measure_cli --> runsc_windows_commands
     runsc_windows_commands --> runsc_windows_boot
     runsc_windows_boot --> runsc_container_on_windows
     runsc_windows_boot --> runsc_windows_lifecycle_commands
     runsc_windows_lifecycle_commands --> runsc_sandbox_lifecycle
+    runsc_unix_forward_eof --> runsc_unix_forward_serialised
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -47,7 +50,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class runsc_measure_cli,runsc_windows_boot,runsc_container_on_windows,runsc_windows_lifecycle_commands,runsc_sandbox_lifecycle,runsc_stdin_eof_compose,runsc_unix_forward_eof succ
+    class runsc_measure_cli,runsc_windows_boot,runsc_container_on_windows,runsc_windows_lifecycle_commands,runsc_sandbox_lifecycle,runsc_stdin_eof_compose,runsc_unix_forward_eof,runsc_unix_forward_serialised succ
     class runsc_windows_commands decided
     class runsc_forward_to_unix_socket unrated
 ```
@@ -67,6 +70,7 @@ flowchart TB
 | `runsc-stdin-eof-compose` | Piped input never ends compose run | defect | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 |  |  |  |  | docs/results/3j-symlink-owner-and-stdin-eof.md; https://github.com/lhns/podman-portable/blob/main/docs/agent-workspace.md |
 | `runsc-forward-to-unix-socket` | Forward the API to a socket | feature | windows-ci | done | unrated | 2026-12-02 | 2026-12-02 |  |  |  |  | docs/adr/0037-forwarders-dial-a-guest-unix-socket.md |
 | `runsc-unix-forward-eof` | Socket forward lost the end of input | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3u-unix-forward-eof.md; https://github.com/lhns/gvisor-windows/actions/runs/47165350492; https://github.com/lhns/gvisor-windows/actions/runs/47190983338 |
+| `runsc-unix-forward-serialised` | Socket forward slowed every podman run | defect | windows-ci | done | unrated | 2026-12-04 | 2026-12-05 | runsc-unix-forward-eof |  |  |  | docs/results/3za-pgstart-regression.md; https://github.com/lhns/gvisor-windows/actions/runs/47388294381; https://github.com/lhns/gvisor-windows/actions/runs/47449434143; https://github.com/lhns/gvisor-windows/actions/runs/47457771594; https://github.com/lhns/gvisor-windows/actions/runs/47458080642; https://github.com/lhns/gvisor-windows/actions/runs/47458623913 |
 
 ### Details per node
 
@@ -81,6 +85,7 @@ flowchart TB
 | `runsc-stdin-eof-compose` | Piped input never ends compose run |  |  | Input piped into docker compose run (and docker run -i over the named pipe) never reached its end in the container, because the named pipe could not carry a half-close. The pipe is now a message pipe, as Docker's own is, and the end of input arrives. | Cause: --pipe-forward listened with MessageMode false; go-winio clients get CloseWrite only on a message pipe, so the Docker client's CloseWrite did nothing. The launcher's docker run worked because it goes through podman over the unix socket. Red: runsc pipehalfclose 46854108130, podman-windows step 8 46854128333 (both commands 120 s timeout). Green: windows-runsc 46861244595, podman-windows 46857269430 and 46861273958 (3 modes), results 3j. |  |  |  |  |
 | `runsc-forward-to-unix-socket` | Forward the API to a socket |  |  | runsc's pipe and socket forwarders can target a Unix socket inside the sandbox instead of a TCP port, so the Podman engine serves its API only on a socket, as on Linux, and no container can reach it. | Branch api-unix-forward, merged 7d2af88f1. The podman-portable side is ADR 0013 there (node engine-api-reachable-from-containers). Only podman-portable acceptance exercises the socket target so far; a runsctest case is planned on branch isolation. |  |  |  |  |
 | `runsc-unix-forward-eof` | Socket forward lost the end of input |  |  | docker run -i through podman-portable sometimes printed its input and never ended: on Windows AF_UNIX a waiting receive can miss the peer's shutdown, so runsc's unix socket forward never passed the client's end of input to the engine. The forward now polls the socket before each receive. | Cause: a receive already waiting on the accepted host AF_UNIX connection is sometimes not woken by the client's shutdown(SD_SEND), with Go's overlapped reads and with blocking recv alike; a new receive sees the EOF. Fix: winnat.ListenUnix (blocking calls, WSAPoll every 200 ms before a receive, non-inheritable sockets). Red: podman-stdin-loop 47165350492 (podman over the socket hung 3 of 29 and 3 of 19; the pipe 0 of 600), watchdog 47168312369, blocking-only unit test 47174236649. Green: windows-net 47190983338; loop and gates in results 3u. |  |  |  |  |
+| `runsc-unix-forward-serialised` | Socket forward slowed every podman run |  |  | After the fix of the socket forward for lost end of input, every podman run through the forwarded unix socket took about 1.7 s longer, in every mode, which pushed the steady postgres start over its 3x limit. The forward's sockets let only one call run at a time, so each answer waited for the other direction's pending read. They are now created for concurrent calls. | Regression since v0.6.0 confirmed on one runner: v0.6.0 and 9ac7666e57 steady postgres start median 6.88 and 6.86 s, ffe1fac4b 8.64 s; guest time unchanged (run 47388294381). The cost followed the poll interval: 8.22 s at 200 ms, 6.68 s at 20 ms, 6.53 s at 5 ms (run 47449434143). Cause: winnat.ListenUnix sockets without WSA_FLAG_OVERLAPPED, so Windows serialised a write behind the pending read's WSAPoll (TestUnixWriteWhileReadWaits: red 188 ms per write in run 47457771594, green 11 us in run 47458080642). Fix: WSA_FLAG_OVERLAPPED on the listening socket; calls still block. Gate: windows-profile 47458623913, 0 FAIL, steady start 1.83x, 2.13x and 2.22x (native, rewrite, rewrite-fxsave); other gates in results 3za. |  |  |  |  |
 
 ### Folded items per node
 

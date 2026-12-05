@@ -277,13 +277,13 @@ flowchart TB
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-04.
+Generated on 2026-12-05.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 44 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 45 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -334,6 +334,7 @@ Generated on 2026-12-04.
 - `sentry-cpu-limit-job-objects`: CPU limits through Windows jobs (✔ done · unrated). Each container's stub processes go into their own nested Windows job object, so --cpus becomes a hard CPU rate cap, --cpu-shares a weight and --cpuset-cpus an affinity, enforced by Windows in every mode.
 - `sentry-file-cache-bound`: Bounded file cache returned when idle (✔ done · unrated). The Sentry's file page cache gets a bound and is returned to Windows when containers exit or the engine idles, so reading large files no longer keeps host memory committed.
 - `sentry-unenforced-limit-warning`: Warn about limits not enforced (✔ done · unrated). Container flags the engine accepts but cannot enforce (block I/O weight, and any CPU flag the job objects do not cover) print a one-line warning when the container starts.
+- `runsc-unix-forward-serialised`: Socket forward slowed every podman run (✔ fixed). After the fix of the socket forward for lost end of input, every podman run through the forwarded unix socket took about 1.7 s longer, in every mode, which pushed the steady postgres start over its 3x limit. The forward's sockets let only one call run at a time, so each answer waited for the other direction's pending read. They are now created for concurrent calls.
 
 </details>
 
@@ -556,7 +557,7 @@ Generated on 2026-12-04.
 <!-- BEGIN GENERATED: tracks -->
 Each track has its own page with its tree, node table and per-node details.
 
-- [runsc - runsc](roadmap/tracks/runsc.md): 9 nodes (9 done)
+- [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
 - [platform - platform](roadmap/tracks/platform.md): 82 nodes (65 done, 3 in progress, 4 next, 8 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (34 done, 1 in progress, 1 next, 1 parked, 1 abandoned)
