@@ -397,6 +397,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 							maxPerms:       vma.maxPerms.Intersect(t.Perms),
 							textData:       vma.textData,
 							textOff:        t.Source.Start,
+							translatorText: vma.translatorText,
 						}
 						if vma.private {
 							newpma.effectivePerms.Write = false
@@ -577,6 +578,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 							maxPerms:       vma.maxPerms.Intersect(t.Perms),
 							textData:       vma.textData,
 							textOff:        t.Source.Start,
+							translatorText: vma.translatorText,
 						}
 						if vma.private {
 							newpma.effectivePerms.Write = false
@@ -1010,6 +1012,7 @@ func (pmaSetFunctions) Merge(ar1 hostarch.AddrRange, pma1 pma, ar2 hostarch.Addr
 		pma1.huge != pma2.huge ||
 		pma1.anon != pma2.anon ||
 		pma1.textData != pma2.textData ||
+		pma1.translatorText != pma2.translatorText ||
 		(pma1.textData != nil && pma1.textOff+uint64(ar1.Length()) != pma2.textOff) {
 		return pma{}, false
 	}

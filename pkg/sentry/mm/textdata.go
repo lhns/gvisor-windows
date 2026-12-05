@@ -154,22 +154,57 @@ func (r fdReader) ReadAt(b []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// mapFileLocked maps the part ar of the pma at pseg into mm.as, as MapFileText
-// with the data in it when the pma has text data and the address space takes it.
+// execRoute is how mapFileLocked hands a mapping to the platform.
+type execRoute int
+
+const (
+	routeMapFile   execRoute = iota // MapFile
+	routeUnpatched                  // platform.UnpatchedMapper (ADR 0049)
+	routeLazy                       // platform.LazyTextMapper (ADR 0047)
+	routeText                       // platform.TextDataMapper with the data ranges (ADR 0029)
+)
+
+// execRouteOf picks the route of a mapping with permission exec. In a translated
+// address space (ADR 0049) nothing is patched lazily: every executable mapping
+// but the translator's own stays byte-exact, and the translator's text is
+// patched when it is mapped, as in a normal process without lazy patching.
+func execRouteOf(exec, translated, translatorText, anon bool, td *memmap.TextData) execRoute {
+	switch {
+	case !exec:
+		return routeMapFile
+	case translated && !translatorText:
+		return routeUnpatched
+	case !translated && td != nil && td.Lazy:
+		// A page that runs is patched whole, data in it too (the data ranges are
+		// empty), as in anonymous memory.
+		return routeLazy
+	case td != nil:
+		return routeText
+	case !translated && anon:
+		return routeLazy
+	}
+	return routeMapFile
+}
+
+// mapFileLocked maps the part ar of the pma at pseg into mm.as, by the route of
+// execRouteOf when the address space takes it, else with MapFile.
 //
 // +checklocksread:mm.activeMu
 func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, perms hostarch.AccessType, precommit bool) error {
 	pma := pseg.ValuePtr()
 	fr := pseg.fileRangeOf(ar)
-	if td := pma.textData; td != nil && td.Lazy && perms.Execute {
-		// A page that runs is patched whole, data in it too (the data ranges are
-		// empty), as in anonymous memory.
+	switch execRouteOf(perms.Execute, mm.translated, pma.translatorText, pma.anon, pma.textData) {
+	case routeUnpatched:
+		if um, ok := mm.as.(platform.UnpatchedMapper); ok {
+			return um.MapFileUnpatched(ar.Start, pma.file, fr, perms, precommit)
+		}
+	case routeLazy:
 		if lm, ok := mm.as.(platform.LazyTextMapper); ok {
 			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit)
 		}
-	}
-	if td := pma.textData; td != nil && perms.Execute {
+	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
+			td := pma.textData
 			lo := pma.textOff + uint64(ar.Start-pseg.Start())
 			hi := lo + uint64(ar.Length())
 			in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
@@ -185,11 +220,6 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 			if data != nil || unsure != nil {
 				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure)
 			}
-		}
-	}
-	if pma.anon && perms.Execute {
-		if lm, ok := mm.as.(platform.LazyTextMapper); ok {
-			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit)
 		}
 	}
 	return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)

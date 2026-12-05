@@ -55,6 +55,10 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -timeout 300s ./pkg/sentry/fsimpl/cgroup2fs/
+      - name: Tests of the mapping routes and the translator note (pkg/sentry/mm, ADR 0047 and 0049)
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -timeout 300s ./pkg/sentry/mm/ ./pkg/sentry/mm/elfdata/
       - name: Tests of the idle heap release (runsc/boot)
         if: always()
         shell: bash

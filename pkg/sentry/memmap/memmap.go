@@ -444,6 +444,10 @@ type MMapOpts struct {
 	// hold data in an executable ELF segment (gvisor-windows, ADR 0029). The
 	// MemoryManager sets it.
 	TextData *TextData
+
+	// TranslatorText marks a mapping of the translator's file in a translated
+	// address space (gvisor-windows, ADR 0049). The MemoryManager sets it.
+	TranslatorText bool
 }
 
 // NameMut is the type of MMapOpts.NameMut.

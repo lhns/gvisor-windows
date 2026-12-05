@@ -158,6 +158,9 @@ func New(opts platform.Options) (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Translated processes (ADR 0049) need the native %fs mode: they run their
+	// application from a code cache that no rewrite of %fs instructions reaches.
+	mm.TranslatedSupported = !rewrite
 	return &Platform{
 		sandbox:   sb,
 		spinLimit: envInt("WINSTUB_SPINLIMIT", runtime.NumCPU()),
