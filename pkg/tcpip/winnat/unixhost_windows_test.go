@@ -172,9 +172,7 @@ func TestUnixIdleReadCPU(t *testing.T) {
 	}
 }
 
-// A read that is already waiting when the peer's data arrives returns at once:
-// each request of the podman client waits on such a read, and a wake-up that
-// only came with the next poll cost every `podman run` about 1.8 s (results 3za).
+// A read that is already waiting when the peer's data arrives returns at once.
 func TestUnixWaitingReadLatency(t *testing.T) {
 	l, path := listenUnixT(t)
 	c, err := net.Dial("unix", path)
@@ -265,4 +263,49 @@ func TestUnixWaitingReadEOFLatency(t *testing.T) {
 		c.Close()
 	}
 	t.Logf("EOF after a waiting read: mean %v, worst %v, %d of %d over 20 ms", sum/rounds, worst, slow, rounds)
+	if mean := sum / rounds; mean > 50*time.Millisecond {
+		t.Errorf("a waiting read saw the EOF after %v on average, want under 50 ms", mean)
+	}
+}
+
+// A write is not held up by a read waiting on the same connection in another
+// goroutine, as the relay has it: one direction waits for the client's next
+// request while the other sends the answer. On a socket without
+// WSA_FLAG_OVERLAPPED Windows runs one call at a time, so the answer waited for
+// the read's poll round (up to recvPoll), about 1.7 s per `podman run` (results 3za).
+func TestUnixWriteWhileReadWaits(t *testing.T) {
+	l, path := listenUnixT(t)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	go s.Read(make([]byte, 8)) // waits: the client sends nothing
+	const rounds = 40
+	var worst, sum time.Duration
+	b := make([]byte, 1)
+	for i := 0; i < rounds; i++ {
+		time.Sleep(15 * time.Millisecond)
+		t0 := time.Now()
+		if _, err := s.Write([]byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, b); err != nil {
+			t.Fatal(err)
+		}
+		d := time.Since(t0)
+		sum += d
+		if d > worst {
+			worst = d
+		}
+	}
+	t.Logf("write while a read waits: mean %v, worst %v (%d rounds)", sum/rounds, worst, rounds)
+	if mean := sum / rounds; mean > 10*time.Millisecond {
+		t.Errorf("a write took %v on average while a read waited, want under 10 ms", mean)
+	}
 }
