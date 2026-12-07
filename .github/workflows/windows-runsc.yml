@@ -34,11 +34,11 @@ jobs:
             tools/windows/bench
       - id: legs
         run: echo "legs=$(echo '${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}' | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/')" >> "$GITHUB_OUTPUT"
-      # The guests depend only on these inputs (bump v2 to rebuild: the base images float).
+      # The guests depend only on these inputs (bump v3 to rebuild: the base images float).
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=runsc-guests-v2-$(git rev-parse HEAD:test/guests HEAD:tools/windows/bench | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=runsc-guests-v3-$(git rev-parse HEAD:test/guests HEAD:tools/windows/bench | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: cache
         with:
@@ -61,7 +61,10 @@ jobs:
           sh test/guests/build-openssl.sh out
           # The same rootfs as an erofs image, applets as symlinks.
           r=$(mktemp -d); mkdir -p $r/bin $r/etc $r/proc $r/dev $r/tmp
-          cp out/hello $r/bin/hello; cp out/busybox $r/bin/busybox
+          # A UPX-packed static program, to run from the image (lazy file text from the image section).
+          curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
+          ./upx-4.2.4-amd64_linux/upx -q -o out/hello_upx out/hello
+          cp out/hello $r/bin/hello; cp out/hello_upx $r/bin/hello_upx; cp out/busybox $r/bin/busybox
           for a in sh cat; do ln -s busybox $r/bin/$a; done
           echo ciguest > $r/etc/hostname
           chmod 755 $r; mkfs.erofs --all-root out/rootfs.erofs $r
@@ -95,7 +98,7 @@ jobs:
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=runsc-guests-v2-$(git rev-parse HEAD:test/guests HEAD:tools/windows/bench | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=runsc-guests-v3-$(git rev-parse HEAD:test/guests HEAD:tools/windows/bench | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: out
@@ -156,7 +159,7 @@ jobs:
           $wargs = @('-fsmode', $env:WINSTUB_FSMODE); if ($env:WINSTUB_SANDBOX) { $wargs += '-sandbox', $env:WINSTUB_SANDBOX }; if ($env:WINSTUB_FPMODE) { $wargs += '-fpmode', $env:WINSTUB_FPMODE }; if ($env:WINSTUB_RESERVE_CREATE -eq '0') { $wargs += '-noreserve' }
           & tools/windows/ci/run-as-standard-user.ps1 `
             -Program C:\ci\bin\runsctest.exe `
-            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-erofs','-image','C:\ci\work\rootfs.erofs','-only','erofs')) `
+            -Arguments ($wargs + @('-runsc','C:\ci\bin\runsc.exe','-rootfs','C:\ci\work\rootfs','-work','C:\ci\work\std-erofs','-image','C:\ci\work\rootfs.erofs','-only','erofs,erofsupx')) `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 300
       - id: hostfs
         name: Host-folder rename and the port forwarder API as a standard user
