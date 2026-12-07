@@ -266,6 +266,7 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	if !t.started {
 		return as.startThread(t)
 	}
+	as.drSyncParked(t) // (a thread of another owner or before a change of the breakpoints)
 	t.mu.Lock()
 	t.parked = false
 	t.mu.Unlock()

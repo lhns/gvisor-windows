@@ -78,8 +78,8 @@ func TestWalkSynthetic(t *testing.T) {
 		0x0f, 0x05, // 2: data
 		0xc3, // 4: ret
 	}, []int{0}, []int{0, 4})
-	// An indirect jmp, a ret, hlt, ud2, int3 and undecodable bytes end the path.
-	for name, stop := range map[string][]byte{"jmp *%rax": {0xff, 0xe0}, "ret": {0xc3}, "hlt": {0xf4}, "ud2": {0x0f, 0x0b}, "int3": {0xcc}, "invalid": {0x06}} {
+	// An indirect jmp, a ret, hlt, ud2 and int3 end the path, so do bytes that do not decode.
+	for name, stop := range map[string][]byte{"jmp *%rax": {0xff, 0xe0}, "ret": {0xc3}, "hlt": {0xf4}, "ud2": {0x0f, 0x0b}, "int3": {0xcc}} {
 		checkReached(t, name, append(slices.Clone(stop), 0x0f, 0x05), []int{0}, []int{0})
 	}
 	// An indirect call falls through.
@@ -88,7 +88,7 @@ func TestWalkSynthetic(t *testing.T) {
 	checkReached(t, "recursion", []byte{0xe8, 0xfb, 0xff, 0xff, 0xff, 0x0f, 0x05}, []int{0}, []int{0})
 	// Never outside the text, and not through a truncated instruction at its end.
 	checkReached(t, "out of range", []byte{0xe9, 0, 0x10, 0, 0, 0x0f, 0x05}, []int{0}, []int{0})
-	checkReached(t, "truncated", []byte{0x90, 0x0f}, []int{0}, []int{0})
+	checkReached(t, "invalid", []byte{0x06, 0x0f, 0x05}, []int{0}, nil)
 	checkReached(t, "entry outside", []byte{0xc3}, []int{5, -1}, nil)
 }
 

@@ -54,6 +54,11 @@ type claims struct {
 	fixed []rng // bytes that must stay as they are (checked in full)
 	noFS  []rng // code no FDE covers, where a table may sit (sorted, disjoint; a large library has thousands)
 
+	// walked: the piece is lazy file text and only the runs in reach (sorted) are
+	// code that can run: no window covers a byte outside them (unsureCtx.reach).
+	walked bool
+	reach  []rng
+
 	// The window of a patch must stay inside [zlo,zhi): the unsure range that holds
 	// the site, or for a site in covered code the gap between unsure ranges, so that
 	// no patch rewrites bytes of a table. Set per site by setZone.
@@ -81,7 +86,7 @@ func (c *claims) setZone(off int) bool {
 func (c *claims) add(lo, hi int) { c.l = append(c.l, rng{uint64(lo), uint64(hi)}) }
 
 func (c *claims) taken(lo, hi int) bool {
-	if lo < c.zlo || hi > c.zhi {
+	if lo < c.zlo || hi > c.zhi || c.walked && !inRuns(c.reach, lo, hi) {
 		return true
 	}
 	for _, f := range c.fixed {
@@ -232,7 +237,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	scan := as.p.scans.scan(code, from, as.p.fsRewrite, u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
 	st.pairs = scan.pairs
-	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt}
+	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt, walked: u.walked, reach: u.reach}
 	if skip > 0 {
 		cl.add(0, skip) // context bytes of the range below: decoded, never patched
 	}
@@ -253,6 +258,28 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	// after the end for the judgement (dataAround). A side with fewer than
 	// dataWindow bytes left is a cut side.
 	ownFixed := false
+	// Lazy file text: a site that no reached instruction covers is left as it is,
+	// and no window covers it.
+	for i := 0; u.walked && i < len(scan.sites); i++ {
+		site := &scan.sites[i]
+		n := 2
+		if site.fs {
+			n = site.win[site.s].n
+		}
+		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || inRuns(u.reach, site.off, site.off+n) {
+			continue
+		}
+		if !ownFixed {
+			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
+		}
+		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
+		debugf("site %#x left: no reached instruction covers it (fs %v)", base+uint64(site.off), site.fs)
+		if site.fs {
+			st.fsLeft++
+		} else {
+			st.sysLeft++
+		}
+	}
 	var look []byte // code and the head of the piece above, made when a site needs it
 	for i := range scan.sites {
 		site := &scan.sites[i]

@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"os"
 	"slices"
+	"sort"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -42,10 +43,21 @@ import (
 // left as it is and no window covers it, in every mode. A real %fs instruction there
 // faults (the base is zero) and the debugger runs it (fsFault); a real syscall dies on
 // the tripwire. A patch window never crosses the border of an unsure range.
+//
+// A piece of the lazy text of a file (walk.go) also has "reach": the runs of
+// instructions that the flow of the code that ran can reach. Only the syscall and
+// %fs instructions inside them are patched, and no window covers a byte outside
+// them; every other site stays as the file has it (compressed data in a packer's
+// stub page looks like code).
 
 // textInfo is what as.textData keeps of a piece: its data and unsure ranges
-// (offsets in the piece).
-type textInfo struct{ data, unsure []rng }
+// (offsets in the piece), and for a piece of lazy file text (walked) the runs of
+// reached instructions.
+type textInfo struct {
+	data, unsure []rng
+	walked       bool
+	reach        []rng
+}
 
 // fsUnsureOn is false with WINSTUB_FDERULE=0: the unsure ranges are ignored, for
 // %fs and syscall instructions alike (to compare with the way before them).
@@ -80,24 +92,28 @@ func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 
 // dataKey encodes the ranges of a piece for a text cache key.
 func dataKey(ti textInfo) string {
-	if len(ti.data) == 0 && len(ti.unsure) == 0 {
+	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 8+16*(len(ti.data)+len(ti.unsure)))
+	b := make([]byte, 0, 16+16*(len(ti.data)+len(ti.unsure)+len(ti.reach)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
-	for _, r := range append(slices.Clone(ti.data), ti.unsure...) {
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
+	for _, r := range slices.Concat(ti.data, ti.unsure, ti.reach) {
 		b = binary.LittleEndian.AppendUint64(b, r.lo)
 		b = binary.LittleEndian.AppendUint64(b, r.hi)
+	}
+	if ti.walked {
+		b = append(b, 1)
 	}
 	return string(b)
 }
 
 // empty reports whether there are no ranges.
-func (ti textInfo) empty() bool { return len(ti.data) == 0 && len(ti.unsure) == 0 }
+func (ti textInfo) empty() bool { return len(ti.data) == 0 && len(ti.unsure) == 0 && !ti.walked }
 
 // shifted returns the ranges of ti after offset by, relative to by.
 func (ti textInfo) shifted(by uint64) textInfo {
-	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by)}
+	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), ti.walked, shiftData(ti.reach, by)}
 }
 
 // unsureCtx is what patchCode knows of the unsure ranges of the piece in its buffer.
@@ -105,12 +121,18 @@ type unsureCtx struct {
 	r      []rng  // the ranges, offsets in the buffer, sorted
 	lo, hi int    // the piece in the buffer: a range that reaches lo or hi may go on in the next piece
 	above  []byte // the original first bytes of the piece above hi, when it is already mapped
+
+	walked bool  // the piece is lazy file text: only reach is patched
+	reach  []rng // the runs of reached instructions, offsets in the buffer, sorted
 }
 
 // unsureCtx returns the unsure ranges for a buffer where the piece starts at off
 // and ends at hi (it may end beyond the buffer); above: see unsureCtx.
 func (ti textInfo) unsureCtx(off, hi int, above []byte) unsureCtx {
-	u := unsureCtx{lo: off, hi: hi, above: above}
+	u := unsureCtx{lo: off, hi: hi, above: above, walked: ti.walked}
+	for _, r := range ti.reach {
+		u.reach = append(u.reach, rng{uint64(off) + r.lo, uint64(off) + r.hi})
+	}
 	for _, r := range ti.unsure {
 		u.r = append(u.r, rng{uint64(off) + r.lo, uint64(off) + r.hi})
 	}
@@ -127,15 +149,34 @@ func (u unsureCtx) contains(off int) bool {
 	return false
 }
 
+// inReach reports whether [lo,hi) lies inside one run of reached instructions.
+func (u unsureCtx) inReach(lo, hi int) bool { return inRuns(u.reach, lo, hi) }
+
+// inRuns reports whether [lo,hi) lies inside one of the sorted runs r.
+func inRuns(r []rng, lo, hi int) bool {
+	i := sort.Search(len(r), func(i int) bool { return int(r[i].hi) > lo })
+	return i < len(r) && int(r[i].lo) <= lo && hi <= int(r[i].hi)
+}
+
 // stops returns the forced decoder boundaries (scanText) of a buffer of n bytes: the
-// end of each range that lies inside it. A range that ends at the end of the piece
-// has no boundary: the code after it is in another piece.
+// end of each range that lies inside it, and the start of each run of reached
+// instructions (the decoder is in step with the flow there). A range that ends at
+// the end of the piece has no boundary: the code after it is in another piece.
 func (u unsureCtx) stops(n int) []int {
 	var out []int
 	for _, r := range u.r {
 		if h := int(r.hi); h > 0 && h < n {
 			out = append(out, h)
 		}
+	}
+	if len(u.reach) > 0 {
+		for _, r := range u.reach {
+			if l := int(r.lo); l > 0 && l < n {
+				out = append(out, l)
+			}
+		}
+		slices.Sort(out)
+		out = slices.Compact(out)
 	}
 	return out
 }
