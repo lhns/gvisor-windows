@@ -21,6 +21,7 @@
 
 ## Consequences
 - Runner CPU differences cancel out of the merge gate. Results 3za's regression (+1.7 s per `podman run`) fails it on python_ovh (2.0-2.4x) and pgsteady_ovh (1.65-1.81x), while every same-code pair passes (results 3ze); its wall rows alone would not (python_wall and redis_wall are too noisy to gate, pgsteady_wall 1.15-1.28x, cpu_wall 1.11-1.13x).
+- First runs (results 3ze), this branch against v0.7.0: 47859932395 VOID on a 1.89x runner, where the raw release table had 6 FAIL on good code; its rerun 47878818749 PASS on a 1.02x runner, gated rows 0.94-1.09x.
 - A merge run has six legs (about 90 minutes) instead of four (v0.3.0's leg alone took about 100).
 - Bounds come from noise, not from what matters to users: a small slowdown on a noisy row (fsync, the java test program, node start, python start) passes. Twenty pairs is a small sample; a same-code FAIL later means the row's bound is recalibrated with that run added, not that the rule changes.
 - A new release must set `baseline-ref`; a release whose speed moved should get new bounds only from a new baseline-vs-baseline calibration.

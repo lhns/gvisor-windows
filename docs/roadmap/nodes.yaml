@@ -4938,3 +4938,27 @@
   overview: false
   plain: A build option in the owner's DynamoRIO fork keeps all its TLS in %fs and makes every program syscall from its own text; the engine sees a note on DynamoRIO and leaves the program's memory unpatched, so python, java and javac run byte-exact in the native leg, at 3.4x on a CPU loop and 23x on javac.
   notes: 'DynamoRIO branch single-segment-fs (4280650, 8992818, 1ab6a43, 6fcc995); gvisor-windows branch dr-fs, runs 47361095269, 47367740981, 47378139831; standard ci green on dr-fs (47378141182). Release build only: the debug build dies of SIGFPE at exit in the sandbox (KSTATS dump), not under runc or runsc. Rewrite legs refuse with ENOEXEC. Default build unchanged against its base 3acfae0 (31/31 subset, same times); that base already crashes the JVM under runsc. Open: whether a syscall stub got ud2 instead of a relocation; client libraries without the note; ADR 0047''s lazy patching skips translated address spaces since the merge into windows (mm execRouteOf, TestExecRoute in windows-sentry).'
+- id: ops-merge-speed-gate
+  title: Merge speed gate against release
+  track: ops
+  kind: tooling
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/adr/0052-merge-speed-gate-against-the-last-release-on-the-same-runner.md
+  - docs/results/3ze-merge-speed-gate.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47878818749
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-stage2-check
+  - runsc-unix-forward-serialised
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-07'
+  waiting_on: merge of branch merge-gate into windows
+  end: ''
+  folded: []
+  overview: false
+  plain: Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
+  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node.'

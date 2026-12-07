@@ -38,6 +38,7 @@ flowchart TB
     ops_integration_v070[/"✔ Merge the finished<br/>branches"/]
     ops_stale_branches["○ Delete merged<br/>branches"]
     ops_engine_working_set_v070>"✔ Engine memory grew<br/>since v0.6.0"]
+    ops_merge_speed_gate["⏳ Merge speed gate<br/>against release"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -67,6 +68,9 @@ flowchart TB
     ops_stage2_final_run ~~~ ops_integration_v070
     ops_stage1_dev_vm_new_pin ~~~ ops_stale_branches
     ops_pg_after_pull_reported ~~~ ops_engine_working_set_v070
+    ops_integration_v070 ~~~ ops_merge_speed_gate
+    ops_stale_branches ~~~ ops_merge_speed_gate
+    ops_engine_working_set_v070 ~~~ ops_merge_speed_gate
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -80,6 +84,7 @@ flowchart TB
     ops_stage2_verdict --> ops_stage2_final_run
     ops_stage2_verdict --> ops_stage1_dev_vm_new_pin
     ops_stage2_verdict --> ops_pg_after_pull_reported
+    ops_stage2_check --> ops_merge_speed_gate
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -99,6 +104,7 @@ flowchart TB
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_cleanup_port_code,ops_stage1_dev_vm_new_pin unrated
     class ops_stale_branches next
+    class ops_merge_speed_gate waiting
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -137,6 +143,7 @@ flowchart TB
 | `ops-integration-v070` | Merge the finished branches | experiment | windows-ci | done | successful | 2026-12-03 | 2026-12-05 |  |  |  |  | docs/results/3o-release-verdict.md; docs/results/3zb-v070-release-verdict.md; docs/results/3za-pgstart-regression.md |
 | `ops-stale-branches` | Delete merged branches | tooling | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
 | `ops-engine-working-set-v070` | Engine memory grew since v0.6.0 | defect | owner | done | unrated | 2026-12-05 | 2026-12-07 |  |  |  | not reproduced in CI; v0.7.0 lower | docs/results/3zb-v070-release-verdict.md; docs/results/3zc-engine-working-set.md |
+| `ops-merge-speed-gate` | Merge speed gate against release | tooling | windows-ci | in-progress | unrated | 2026-12-07 |  | ops-stage2-check, runsc-unix-forward-serialised |  |  |  | docs/adr/0052-merge-speed-gate-against-the-last-release-on-the-same-runner.md; docs/results/3ze-merge-speed-gate.md; https://github.com/lhns/gvisor-windows/actions/runs/47878818749 |
 
 ### Details per node
 
@@ -172,6 +179,7 @@ flowchart TB
 | `ops-integration-v070` | Merge the finished branches | every CI gate is green in all three modes and on Linux, the speed check has 0 FAIL, the 60-minute stress run has no hang, and the dev VM app check and durable-write check pass with the release candidate exe |  | The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0. | Owner 2026-12-03: merge all of it. Order: isolation (gvisor, pin, podman-portable), adr-memory-limit with adr-memory-limit-warn, security-boundary, engine-exec-enomem; then the agent-workspace workload with claude, opencode and uv's Python. 2026-12-04: every step merged into windows (ffe1fac4b: isolation, limits, lockdown, ADR 0035/0043, Java native fix, fs fixes, defects-2 tests, space reserve, the unix-forward EOF fix); podman-portable candidate train-5d (3418fe8) pinned to it, final gates and speed run running. 2026-12-05: merged head a85a9d5d9 (the unix forward fix of results 3za on top of ffe1fac4b) is v0.7.0's engine; podman-portable 72d4f45 carries it with the keyring and healthcheck fixes. Verdict in results 3zb. |  |  |  |  |
 | `ops-stale-branches` | Delete merged branches |  |  | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. | Housekeeping after the merge train. |  |  |  |  |
 | `ops-engine-working-set-v070` | Engine memory grew since v0.6.0 | in CI the v0.7.0 engine uses no more memory than v0.6.0's | not reproduced in CI; v0.7.0 lower | The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it. | Measured with scratchpad vm-appcheck.ps1 on candidates a05ea81, 8fc865b, 41cab64 (results 3zb). Target: back to v0.6.0's level or explained. Results 3zc (windows-profile appmem, runs 47734430488 with the dev VM's app-check script and 47728404014 with the current one): same script, same runner, v0.7.0's runsc.exe has a lower working set at every point and equal private bytes; at 180 s idle its memory-file commit is 148-158 MB against 328-344 MB. The dev VM readings (339-863 MB, one each, the moment the check ends) are not a trend. Owner: close as not reproduced, or read the engine after an idle wait in the dev VM check. Closed as not reproduced (owner delegated, 2026-12-07): in CI v0.7.0's engine uses no more memory than v0.6.0's and releases more when idle (results 3zc); the dev VM reading was a single moment at the end of the check, now taken also after 60 s and 180 s idle. |  |  |  |  |
+| `ops-merge-speed-gate` | Merge speed gate against release |  |  | Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun. | Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za's regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop's bound of eager), so a certain-edges prefetch is not justified by Node. |  | merge of branch merge-gate into windows |  |  |
 
 ### Folded items per node
 

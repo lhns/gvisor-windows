@@ -245,6 +245,7 @@ gantt
     Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-05
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-07
     Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-07
+    Merge speed gate against release :active, ops_merge_speed_gate, 2026-12-07, 2026-12-07
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
