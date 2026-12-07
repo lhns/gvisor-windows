@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-12-05. Open bars end on that date.
+Generated on 2026-12-07. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -71,7 +71,7 @@ gantt
     Decode text without a full list :platform_windows_streaming_text_decode, 2026-11-29, 2026-11-29
     %fs sites without a patch window :platform_windows_fs_no_window_sites, 2026-11-29, 2026-11-29
     Is AVX-512 still hidden :platform_avx512_default_check, 2026-11-28, 2026-11-29
-    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-05
+    Defender blocks the stub process :active, platform_stub_blocked_by_defender, 2026-11-29, 2026-12-07
     The text scan patches data in ELF code… :platform_scan_patches_elf_data, 2026-11-29, 2026-11-29
     The JVM crashes walking thread stacks :platform_jvm_stack_walk_crash, 2026-11-29, 2026-11-29
     Data in mprotected anonymous code patch… :platform_rx_anon_data_patched, 2026-12-03, 2026-12-04
@@ -86,25 +86,25 @@ gantt
     Keep patch results across starts :crit, platform_patch_cache, 2026-12-01, 2026-12-01
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-02
-    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-05
+    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-07
     Programs based at 0x200000 fail with ou… :platform_large_exec_enomem, 2026-12-02, 2026-12-03
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
-    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-05
+    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-07
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
     Stubs run under a lockdown token :platform_stub_lockdown_token, 2026-12-02, 2026-12-03
     Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-04
-    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-05
-    Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-05
+    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-07
+    Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-07
     OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
     Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-04
     Java slower in native than rewrite :platform_java_native_slower, 2026-12-03, 2026-12-03
-    Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-05
+    Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-07
     Optional translated mode (DynamoRIO) :platform_dynamorio_mode, 2026-12-04, 2026-12-04
-    Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-05
-    Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-05
-    Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-05
-    Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-05
-    UPX stub runs its patched copy :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-05
+    Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-07
+    Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-07
+    Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-07
+    Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-07
+    UPX stub runs its patched copy :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
     Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
@@ -120,11 +120,11 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-05
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-07
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-05
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-07
     Container resource limits enforced :sentry_container_resource_limits, 2026-12-02, 2026-12-03
     CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
     Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-03
@@ -238,13 +238,13 @@ gantt
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
     Clean up the port's own code :ops_cleanup_port_code, 2026-12-01, 2026-12-03
-    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-05
+    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-07
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
     First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
     Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-05
-    Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-05
-    Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-05
+    Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-07
+    Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-07
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
