@@ -104,7 +104,7 @@ gantt
     Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-07
     Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-07
     Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-07
-    UPX stub runs its patched copy :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
+    UPX stub patches its stage 2 :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
     Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26

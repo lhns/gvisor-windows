@@ -4873,10 +4873,10 @@
   plain: TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
   notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed.'
 - id: platform-upx-anon-rx-segv
-  title: UPX stub runs its patched copy
+  title: UPX stub patches its stage 2
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3w-dynamorio-in-the-sandbox.md
@@ -4885,18 +4885,23 @@
   - https://github.com/lhns/gvisor-windows/actions/runs/47337760090
   - https://github.com/lhns/gvisor-windows/actions/runs/47353179175
   - https://github.com/lhns/gvisor-windows/actions/runs/47356894764
-  verdict_quote: ''
-  headline: ''
+  - docs/results/3zd-upx-patched-by-the-flow.md
+  - docs/adr/0051-lazy-file-text-patched-by-the-flow-of-the-code.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47824511945
+  - https://github.com/lhns/gvisor-windows/actions/runs/47838008670
+  - https://github.com/lhns/gvisor-windows/actions/runs/47840104709
+  verdict_quote: a UPX 4 packed program now runs in all three modes, from tmpfs and from an erofs image layer
+  headline: patched by the flow of the code; hello_upx green
   depends_on:
   - platform-rx-anon-data-patched
   replaced_by: []
   lane: windows-ci
   start: '2026-12-04'
-  end: ''
+  end: '2026-12-07'
   folded: []
   overview: false
-  plain: 'A program packed with UPX 4 dies with a segmentation fault in every mode: its stub copies its own code, with the platform''s patches in it, to new memory and runs the copy, whose jumps point back to where they were made.'
-  notes: 'Found by results 3w (the dr-spike branch, not merged). First cause fixed by results 3x: the eager sweep patched 0f 05 pairs in the compressed payload; files with neither section headers nor .eh_frame_hdr are now patched a page at a time when the page runs (ADR 0047). Open: the stub page runs, is patched (e9 rel32 jumps to veneers), is copied with rep movsq into an anonymous page and run there (run 47356894764). Plan: restore patches the guest copied before a lazy page is patched, with records rebuilt for pieces from the text cache. Guest hello_upx is a known case until then. Fixed when: hello_upx passes in all three legs as a required case.'
+  plain: 'A program packed with UPX 4 died in every mode: its stub decompresses stage 2 from compressed bytes in its own page, and the platform had patched syscall and %fs look-alikes in those bytes when the page first ran. Such pages are now patched only where the running code reaches.'
+  notes: 'Found by results 3w (the dr-spike branch, not merged). First cause fixed by results 3x: the eager sweep patched 0f 05 pairs in the compressed payload; files with neither section headers nor .eh_frame_hdr are now patched a page at a time when the page runs (ADR 0047). Open: the stub page runs, is patched (e9 rel32 jumps to veneers), is copied with rep movsq into an anonymous page and run there (run 47356894764). Plan: restore patches the guest copied before a lazy page is patched, with records rebuilt for pieces from the text cache. Guest hello_upx is a known case until then. Fixed when: hello_upx passes in all three legs as a required case. Correction (results 3zd): the copy described above is wrong; there is no copy. The anonymous page is stage 2 decompressed from the stub page, whose compressed bytes the page patch had changed (+0x616, and %fs look-alikes at +0x458, +0x490, +0xa2f in the rewrite modes). Fixed by ADR 0051: lazy pages of section-less files are patched only at sites reached by direct control flow from executed addresses; unreached syscall candidates get execute breakpoints (DR0-DR3). hello_upx is required in all three legs from tmpfs and the rootfs tar, erofsupx runs it from an erofs image (windows-runsc 47835556448); stage2-check 0 FAIL (windows-profile 47840104709). UPX''s error path is unreferenced in its source and cannot be triggered; the breakpoint path is tested by TestWalkLazyFile.'
 - id: platform-appcontainer-stubs-default
   title: AppContainer stubs by default
   track: platform
