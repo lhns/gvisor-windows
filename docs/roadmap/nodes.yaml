@@ -3209,8 +3209,9 @@
   lane: windows-ci
   evidence:
   - pkg/sentry/syscalls/linux/sys_thread.go
-  plain: 'podman run --platform linux/arm64 needs the kernel to hand foreign binaries to qemu (binfmt_misc); the Sentry has no binfmt_misc, so this most likely fails today (not yet confirmed in CI).'
-  notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x.'
+  - https://github.com/lhns/podman-portable/actions/runs/47810667627
+  plain: podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu.
+  notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x. 2026-12-08: now measured. The ARM64 info line in podman-portable run 47810667627 (clean-machine and linux jobs) shows Exec format error on the Windows and the Linux engine, so the first step (a CI check) is done and the earlier "not yet confirmed in CI" no longer applies. Multi-arch builds through qemu fail too. Next: binfmt_misc in the Sentry, ADR draft first. Parity audit row 14.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
@@ -3257,7 +3258,7 @@
   - docs/results/2u-host-opens.md
   - docs/adr/0028-stub-executable-at-a-stable-path.md
   plain: 'Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".'
-  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup.'
+  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. 2026-12-08 reconcile: results 3zb (v0.7.0 release verdict, dev VM, 2026-12-05) records "Defender detections: none" for both columns, while this node says the VM blocked the stub since 2026-11-29. The two disagree and it is not recorded whether an exclusion was added or the detection was withdrawn. To settle: check the VM''s Defender exclusions and protection history, then either record the exclusion as the supported setup or close the node as withdrawn. CI cannot see this (runners have real-time protection off); a managed work machine with EDR is still untested (ops-run-on-a-work-machine). Parity audit row 8.'
 - id: net-stale-dnat-after-restart
   title: Published port dies after restart
   track: net
@@ -4297,7 +4298,7 @@
   folded: []
   overview: false
   plain: The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files.
-  notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers.'
+  notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. Decided approach 2026-12-08 (owner and advisor): a design/ADR comparing two options, with a spike of the cheaper one before choosing. Option A: a restricted, write-limited token for runsc.exe (cheap, keeps direct host opens). Option B: a full file broker for every host open (about 20-40 us per open, estimated in 3m). Audit row 1 (high): runsc.exe runs with the user''s full rights, so a Sentry bug reaches all of the user''s files, registry, pipes, processes and network (results 3m, ADR 0040 Consequences). Order: step 4 of the parity audit, after the probes and quick wins.'
 - id: platform-hypervisor-backend
   title: Optional hypervisor mode
   track: platform
@@ -4318,7 +4319,7 @@
   folded: []
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
-  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach).'
+  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). 2026-12-08: stays parked (parity audit row 2: every NT system call stays reachable from a stub; a hypervisor platform is the only real boundary but is months of work and needs virtualization).'
 - id: ops-pg-after-pull-reported
   title: First postgres start after a pull reported
   track: ops
@@ -4921,7 +4922,7 @@
   folded: []
   overview: false
   plain: The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
-  notes: ADR 0050 is Proposed with the variant off; flipping it changes the default in parseSandbox and the ADR status. Merge after the v0.7.0 release.
+  notes: 'ADR 0050 is Proposed with the variant off; flipping it changes the default in parseSandbox and the ADR status. Merge after the v0.7.0 release. Evidence plan (2026-12-08, decided with the advisor; state unchanged, still the owner''s call): (1) the flip belongs in parseSandbox of gvisor-windows, not in the launcher; (2) check WINSTUB_RESERVE_CREATE=0 under that variant: AppContainer needs the CreateProcess path (ADR 0035), which loses the guest range reserved from 0x1F0000, so run the large-exec cases (results 3k: claude, opencode, uv Python at 0x200000) under AppContainer; (3) attach podman-portable end-to-end evidence from the ac-evidence runs (47899936794 to 47899976872 were queued or in startup_failure on 2026-12-08, none usable yet); (4) after the flip, measure stub fork cost (platform-stub-recycle-cost). Closes audit row 3 (stubs reach the network and host loopback by default; measured TestStubEscape, 3m runs 46869328312 and 46901820973, 3z runs 47232598189 and 47240957129).'
 - id: platform-dynamorio-single-segment
   title: Single-segment DynamoRIO, unpatched program
   track: platform
@@ -4985,3 +4986,238 @@
   overview: false
   plain: TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
   notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass.'
+- id: net-forwarder-api-probe
+  title: Probe forwarder API from a container
+  track: net
+  kind: experiment
+  state: next
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: A test run from inside a container tries to open an arbitrary host port and to close another container's port through the gateway forwarder API.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 1 (fail-first probe; audit row 4). Read from code, unprobed: winnat tcp.go:34 and runsc/boot/network_winnat.go:83-140; the existing probe c/api.sh only tries port 8888 (bridge containers reached 10.0.2.2 there), so whether a bridge container reaches 10.0.2.2:80 is unmeasured. Probe: from a container POST /services/forwarder/expose for a free host port and /unexpose of another container''s published port; applies to the Windows and Linux engines (both use --network=windows-nat). Host it in podman-portable isolation-probes or here; done when the result is a red check on both engines.'
+- id: net-forwarder-api-auth
+  title: Authenticate the forwarder API
+  track: net
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-forwarder-api-probe
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: Only the engine itself can open and close published ports; a container that calls the forwarder API is refused.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 2 (med, security). Decided approach: a per-engine-start secret that only the engine''s Podman can read, or move the control API off the container-reachable network. Not source-IP filtering unless verified distinguishable: netavark masquerades container traffic to 10.0.2.15. Threat: port squatting on 127.0.0.1, catching localhost clients of a service not yet running, closing other containers'' ports.'
+- id: net-publish-lan-decision
+  title: Publish ports beyond loopback?
+  track: net
+  kind: owner-decision
+  state: blocked
+  outcome: n/a
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-forwarder-api-auth
+  replaced_by: []
+  lane: owner
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether published ports may use UDP and listen on a host address other than 127.0.0.1, which exposes them to the LAN and can trigger Windows Firewall prompts.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, only after the forwarder API auth. Today ports are TCP-only, 127.0.0.1-only, IPv4-only; -p x/udp gets HTTP 400 "only tcp is forwarded" and a host IP in -p is ignored (audit row 9, ADR 0014; code only: forwarderAPI protocol check, winnat.Publish tcp4). Loopback-only is safer than Podman on Linux (0.0.0.0) and Docker Desktop (all interfaces). Decide: UDP on loopback only, or also LAN addresses, opt-in or default.'
+- id: net-udp-publish
+  title: Publish UDP ports
+  track: net
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-publish-lan-decision
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'podman run -p 53:53/udp works: the port is forwarded to the container.'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, after net-publish-lan-decision. UDP in winnat and the forwarder. Whether Podman fails the start or just skips the port today is unverified (the sweep ci-cli-surface-sweep in podman-portable records it). Audit row 9.'
+- id: net-publish-host-ip
+  title: Honour the host address of -p
+  track: net
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-publish-lan-decision
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: podman run -p 192.168.1.5:8080:80 listens on that address when the owner allowed it, and a ::1 listener exists.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, after net-publish-lan-decision. Opt-in for non-loopback addresses; add a [::1] listener (Windows clients may try ::1 first, slowness unverified). Audit row 9.'
+- id: net-publish-host-ip-warning
+  title: Warn about an ignored -p address
+  track: net
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, small and now (no dependency on the API auth). Today the host IP is silently ignored (code: winnat.Publish tcp4 127.0.0.1). Audit row 9.'
+- id: net-host-loopback-decision
+  title: Let containers reach host localhost?
+  track: net
+  kind: owner-decision
+  state: blocked
+  outcome: n/a
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-appcontainer-stubs-default
+  replaced_by: []
+  lane: owner
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3. Opt-in with a port allowlist, never the default; it re-opens what the AppContainer default closes (stubs reaching host loopback, audit row 3), so it follows platform-appcontainer-stubs-default. HostLoopback is off today and the launcher has no option (ADR 0014, ADR 0018, isolation.md). The workaround is to listen on the host LAN address. Implementation: pp:launcher-host-loopback-option. Audit row 10.'
+- id: platform-stub-recycle-cost
+  title: Measure stub recycling cost
+  track: platform
+  kind: experiment
+  state: blocked
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-appcontainer-stubs-default
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec).
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4, after the AppContainer flip (the flip changes stub start cost). Measure the fork cost (dyn-forkexec) before deciding about platform-stub-recycle-per-container.'
+- id: platform-stub-recycle-per-container
+  title: Recycle stubs only within a container
+  track: platform
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-stub-recycle-cost
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets.
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user''s containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement.'
+- id: sentry-shared-pages-hostile-audit
+  title: Audit shared pages as hostile input
+  track: sentry
+  kind: experiment
+  state: next
+  outcome: unrated
+  evidence:
+  - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted.
+  notes: 'Audit row 6 (med): a guest can write its own thread pages and control area at any time while the Sentry reads registers and requests from them (results 3m "The shared pages", ADR 0040). Done when a review lists each read with its validation and the gaps get defects.'
+- id: sentry-meminfo-windows
+  title: Guests see a fixed 2 GB
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/47810680525
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
+  notes: 'Audit row 15, measured on the candidate: podman-portable workloads run 47810680525, oom guest-meminfo "MemTotal: 2097152 kB"; code: usage.MinimumTotalMemoryBytes. Inferred (not measured): JVM default heap is a quarter of it. Fix: MemTotal from host physical memory or the commit limit. podman stats showed 12.88 GB in ADR 0038''s probe, so sysinfo may differ from /proc/meminfo (unverified).'
+- id: sentry-keyring-release
+  title: Free keyrings in the Sentry
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/47218265336
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
+  notes: 'Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types.'

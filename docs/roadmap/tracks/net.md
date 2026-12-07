@@ -15,15 +15,29 @@ flowchart TB
     net_nftables_thread_safety>"✔ Make nftables safe<br/>for concurrent use"]
     net_linux_nat_seccomp>"✔ User-space NAT on<br/>rootless Linux"]
     net_stale_dnat_after_restart>"✔ Published port dies<br/>after restart"]
+    net_forwarder_api_probe[/"○ Probe forwarder API<br/>from a container"/]
+    net_forwarder_api_auth["⛔ Authenticate the<br/>forwarder API"]
+    net_udp_publish["⛔ Publish UDP ports"]
+    net_publish_host_ip["⛔ Honour the host<br/>address of -p"]
+    net_publish_host_ip_warning["○ Warn about an<br/>ignored -p address"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
     net_netstack_windows_link ~~~ net_nftables_thread_safety
     net_port_forwarding ~~~ net_linux_nat_seccomp
     net_bridge_networking ~~~ net_stale_dnat_after_restart
-    net_nftables_thread_safety ~~~ net_stale_dnat_after_restart
+    net_nftables_thread_safety ~~~ net_forwarder_api_probe
+    net_linux_nat_seccomp ~~~ net_forwarder_api_auth
+    net_stale_dnat_after_restart ~~~ net_forwarder_api_auth
+    net_forwarder_api_probe ~~~ net_forwarder_api_auth
+    net_forwarder_api_auth ~~~ net_udp_publish
+    net_forwarder_api_auth ~~~ net_publish_host_ip
+    net_forwarder_api_auth ~~~ net_publish_host_ip_warning
     net_netstack_windows_link --> net_port_forwarding
     net_port_forwarding --> net_stale_dnat_after_restart
     net_nftables_thread_safety --> net_stale_dnat_after_restart
+    net_forwarder_api_probe --> net_forwarder_api_auth
+    net_forwarder_api_auth --> net_udp_publish
+    net_forwarder_api_auth --> net_publish_host_ip
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -39,6 +53,8 @@ flowchart TB
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart succ
+    class net_forwarder_api_probe,net_publish_host_ip_warning next
+    class net_forwarder_api_auth,net_udp_publish,net_publish_host_ip blocked
 ```
 <!-- END GENERATED: track-net -->
 
@@ -53,6 +69,13 @@ flowchart TB
 | `net-nftables-thread-safety` | Make nftables safe for concurrent use | defect | linux-ci | done | unrated | 2026-11-26 | 2026-11-26 |  |  |  |  | docs/results/1n-bridge-networking.md; docs/results/1n-nftables-safety.md |
 | `net-linux-nat-seccomp` | User-space NAT on rootless Linux | defect | linux-ci | done | unrated | 2026-11-28 | 2026-11-28 |  |  |  |  | docs/results/0e-linux-rootless.md |
 | `net-stale-dnat-after-restart` | Published port dies after restart | defect | windows-local | done | unrated | 2026-11-29 | 2026-11-29 | net-port-forwarding, net-nftables-thread-safety |  |  |  | docs/results/2v-port-after-restart.md |
+| `net-forwarder-api-probe` | Probe forwarder API from a container | experiment | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-forwarder-api-auth` | Authenticate the forwarder API | feature | windows-ci | blocked | unrated | 2026-12-08 |  | net-forwarder-api-probe |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-publish-lan-decision` | Publish ports beyond loopback? | owner-decision | owner | blocked | n/a | 2026-12-08 |  | net-forwarder-api-auth |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-udp-publish` | Publish UDP ports | feature | windows-ci | blocked | unrated | 2026-12-08 |  | net-publish-lan-decision |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-publish-host-ip` | Honour the host address of -p | feature | windows-ci | blocked | unrated | 2026-12-08 |  | net-publish-lan-decision |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-publish-host-ip-warning` | Warn about an ignored -p address | feature | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-host-loopback-decision` | Let containers reach host localhost? | owner-decision | owner | blocked | n/a | 2026-12-08 |  | platform-appcontainer-stubs-default |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 
 ### Details per node
 
@@ -64,6 +87,13 @@ flowchart TB
 | `net-nftables-thread-safety` | Make nftables safe for concurrent use |  |  | Podman 6's netavark only speaks nftables, and gVisor's nftables package says it is not thread-safe, so --nftables stays off by default. | Fixed: the package already used copy-on-write snapshots; a conntrack timer leak on discarded batches is fixed, a -race test runs in CI and --nftables is on by default. |  |  |  |  |
 | `net-linux-nat-seccomp` | User-space NAT on rootless Linux |  |  | With --network=windows-nat on Linux the engine starts and answers through the published port, but the sandbox dies from seccomp (SIGSYS) at the first podman pull; the syscall is not identified yet. | Fixed: three seccomp gaps under windows-nat on Linux (resolv.conf read by Go resolver, now a --nat-dns upstream; protocol-0 sockets; an MPTCP listener) plus nftables for this mode; the rootless spike passes all 10 strict steps as an ordinary user. |  |  |  |  |
 | `net-stale-dnat-after-restart` | Published port dies after restart |  |  | After `podman restart`, Windows could no longer reach a published port, because gVisor's nftables did not report nat rules back and netavark left the old container's forwarding rule in place. | Fixed: nat expressions are dumped, so netavark deletes the old rule; on the dev VM the port answers after two restarts in a row (results 2v). |  |  |  |  |
+| `net-forwarder-api-probe` | Probe forwarder API from a container |  |  | A test run from inside a container tries to open an arbitrary host port and to close another container's port through the gateway forwarder API. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 1 (fail-first probe; audit row 4). Read from code, unprobed: winnat tcp.go:34 and runsc/boot/network_winnat.go:83-140; the existing probe c/api.sh only tries port 8888 (bridge containers reached 10.0.2.2 there), so whether a bridge container reaches 10.0.2.2:80 is unmeasured. Probe: from a container POST /services/forwarder/expose for a free host port and /unexpose of another container's published port; applies to the Windows and Linux engines (both use --network=windows-nat). Host it in podman-portable isolation-probes or here; done when the result is a red check on both engines. |  |  |  |  |
+| `net-forwarder-api-auth` | Authenticate the forwarder API |  |  | Only the engine itself can open and close published ports; a container that calls the forwarder API is refused. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 2 (med, security). Decided approach: a per-engine-start secret that only the engine's Podman can read, or move the control API off the container-reachable network. Not source-IP filtering unless verified distinguishable: netavark masquerades container traffic to 10.0.2.15. Threat: port squatting on 127.0.0.1, catching localhost clients of a service not yet running, closing other containers' ports. |  |  |  |  |
+| `net-publish-lan-decision` | Publish ports beyond loopback? |  |  | The owner decides whether published ports may use UDP and listen on a host address other than 127.0.0.1, which exposes them to the LAN and can trigger Windows Firewall prompts. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, only after the forwarder API auth. Today ports are TCP-only, 127.0.0.1-only, IPv4-only; -p x/udp gets HTTP 400 "only tcp is forwarded" and a host IP in -p is ignored (audit row 9, ADR 0014; code only: forwarderAPI protocol check, winnat.Publish tcp4). Loopback-only is safer than Podman on Linux (0.0.0.0) and Docker Desktop (all interfaces). Decide: UDP on loopback only, or also LAN addresses, opt-in or default. |  |  |  |  |
+| `net-udp-publish` | Publish UDP ports |  |  | podman run -p 53:53/udp works: the port is forwarded to the container. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, after net-publish-lan-decision. UDP in winnat and the forwarder. Whether Podman fails the start or just skips the port today is unverified (the sweep ci-cli-surface-sweep in podman-portable records it). Audit row 9. |  |  |  |  |
+| `net-publish-host-ip` | Honour the host address of -p |  |  | podman run -p 192.168.1.5:8080:80 listens on that address when the owner allowed it, and a ::1 listener exists. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, after net-publish-lan-decision. Opt-in for non-loopback addresses; add a [::1] listener (Windows clients may try ::1 first, slowness unverified). Audit row 9. |  |  |  |  |
+| `net-publish-host-ip-warning` | Warn about an ignored -p address |  |  | When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, small and now (no dependency on the API auth). Today the host IP is silently ignored (code: winnat.Publish tcp4 127.0.0.1). Audit row 9. |  |  |  |  |
+| `net-host-loopback-decision` | Let containers reach host localhost? |  |  | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3. Opt-in with a port allowlist, never the default; it re-opens what the AppContainer default closes (stubs reaching host loopback, audit row 3), so it follows platform-appcontainer-stubs-default. HostLoopback is off today and the launcher has no option (ADR 0014, ADR 0018, isolation.md). The workaround is to listen on the host LAN address. Implementation: pp:launcher-host-loopback-option. Audit row 10. |  |  |  |  |
 
 ### Folded items per node
 
