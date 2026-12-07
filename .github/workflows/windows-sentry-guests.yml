@@ -321,13 +321,15 @@ jobs:
           foreach ($leg in 'native', 'rewrite') {
             Set-Leg $leg
             "##### UPX dump $leg" | Tee-Object -Append -FilePath upxdiag.txt
-            $env:WINSTUB_LAZYDUMP = '1'; $env:WINSTUB_DEBUG = '1'
-            & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'LAZYDUMP|lazy page|text 0x|syscall site|guest fault|mmap|mprotect|munmap|exit' | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath upxdiag.txt
-            Remove-Item Env:WINSTUB_LAZYDUMP, Env:WINSTUB_DEBUG
-            $env:WINSTUB_LAZYUNSURE = '1'
-            foreach ($c in @(@('out/hello_upx'), @('out/jit_glibc'), @('-tar=out/rootfs.tar', '/bin/jitdata', 'rxpage'), @('-tar=out/rootfs.tar', '/bin/jitdata'))) {
-              $o = & ./sentryguest.exe -timeout=60s @c 2>&1 | Out-String
-              "UNSURE $leg $($c -join ' '): exit $LASTEXITCODE $(($o -split "`n" | Select-Object -Last 3) -join ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
+            foreach ($u in '1', 'file') {
+              $env:WINSTUB_LAZYUNSURE = $u
+              $env:WINSTUB_DEBUG = '1'
+              & ./sentryguest.exe -strace -timeout=60s out/hello_upx 2>&1 | Select-String 'left: data-like|lazy page|text 0x|guest fault|TRIPWIRE|tripwire|guest [EX]|exit' | ForEach-Object { "UNSURE=$u $leg | $($_.Line)" } | Select-Object -First 200 | Tee-Object -Append -FilePath upxdiag.txt
+              Remove-Item Env:WINSTUB_DEBUG
+              foreach ($c in @(@('out/hello_upx'), @('out/jit_glibc'), @('-tar=out/rootfs.tar', '/bin/jitdata', 'rxpage'), @('-tar=out/rootfs.tar', '/bin/jitdata'))) {
+                $o = & ./sentryguest.exe -timeout=60s @c 2>&1 | Out-String
+                "UNSURE=$u $leg $($c -join ' '): exit $LASTEXITCODE $(($o -split "`n" | Select-Object -Last 3) -join ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
+              }
             }
             Remove-Item Env:WINSTUB_LAZYUNSURE
           }

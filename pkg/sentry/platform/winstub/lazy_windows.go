@@ -74,7 +74,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		dumpPage("before", lo, content)
 	}
 	var unsure []hostarch.AddrRange
-	if lazyUnsure {
+	if lazyUnsure == "1" || lazyUnsure == "file" && v.priv != nil {
 		unsure = []hostarch.AddrRange{{Start: hostarch.Addr(lo), End: hostarch.Addr(lo + page)}}
 	}
 	// A failure leaves the page unmapped: the thread faults again, now as for any
@@ -98,7 +98,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 // lazy page with the data test of ADR 0042 (the page as one unsure range).
 var (
 	lazyDump   = os.Getenv("WINSTUB_LAZYDUMP") == "1"
-	lazyUnsure = os.Getenv("WINSTUB_LAZYUNSURE") == "1"
+	lazyUnsure = os.Getenv("WINSTUB_LAZYUNSURE") // "1": every lazy page; "file": those of files
 )
 
 func dumpPage(what string, lo uint64, b []byte) {

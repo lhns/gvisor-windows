@@ -282,6 +282,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
 		}
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
+		debugf("site %#x left: data-like bytes around it (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs {
 			st.fsLeft++
 		} else {
