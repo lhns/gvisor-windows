@@ -17,7 +17,10 @@
 package winstub
 
 import (
+	"fmt"
 	"os"
+
+	"gvisor.dev/gvisor/pkg/hostarch"
 
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -67,15 +70,39 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
 	}
+	if lazyDump {
+		dumpPage("before", lo, content)
+	}
+	var unsure []hostarch.AddrRange
+	if lazyUnsure {
+		unsure = []hostarch.AddrRange{{Start: hostarch.Addr(lo), End: hostarch.Addr(lo + page)}}
+	}
 	// A failure leaves the page unmapped: the thread faults again, now as for any
 	// address that is not mapped, and the Sentry maps it.
-	if err := as.mapText(lo, lo+page, content, nil, nil, nil); err != nil {
+	if err := as.mapText(lo, lo+page, content, nil, nil, unsure); err != nil {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
+	}
+	if lazyDump {
+		dumpPage("after", lo, content)
 	}
 	debugf("lazy page %#x patched at the fetch of %#x (rip %#x)", lo, addr, rip)
 	if profkeys.On {
 		profkeys.Count("winstub text: lazy page patched at its first fetch", qpc()-t0)
 	}
 	return true
+}
+
+// Diagnostics (UPX, node platform-upx-anon-rx-segv): WINSTUB_LAZYDUMP=1 logs every
+// lazy page before and after its patch; WINSTUB_LAZYUNSURE=1 judges every site of a
+// lazy page with the data test of ADR 0042 (the page as one unsure range).
+var (
+	lazyDump   = os.Getenv("WINSTUB_LAZYDUMP") == "1"
+	lazyUnsure = os.Getenv("WINSTUB_LAZYUNSURE") == "1"
+)
+
+func dumpPage(what string, lo uint64, b []byte) {
+	for off := 0; off < len(b); off += 32 {
+		fmt.Fprintf(os.Stderr, "LAZYDUMP %s %#x +%#04x: % x\n", what, lo, off, b[off:min(off+32, len(b))])
+	}
 }
