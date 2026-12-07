@@ -21,11 +21,11 @@ func (n *NAT) handleUDP(r *udp.ForwarderRequest) bool {
 		return false
 	}
 	guest := gonet.NewUDPConn(wq, ep)
-	if id.LocalPort == 53 && (id.LocalAddress == addr(DNSIP) || id.LocalAddress == addr(GatewayIP)) {
+	if id.Local.Port() == 53 && (id.Local.Addr() == addr(DNSIP) || id.Local.Addr() == addr(GatewayIP)) {
 		go n.serveDNS(guest)
 		return true
 	}
-	dst := n.hostAddr(id.LocalAddress, id.LocalPort)
+	dst := n.hostAddr(id.Local.Addr(), id.Local.Port())
 	go func() {
 		host, err := n.opts.Dialer.Dial("udp", dst)
 		if err != nil {

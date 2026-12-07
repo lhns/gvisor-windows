@@ -97,21 +97,9 @@ type NAT struct {
 	closed    bool
 }
 
-func addr(a netip.Addr) tcpip.Address { return tcpip.AddrFromSlice(a.AsSlice()) }
+func addr(a netip.Addr) tcpip.Address { return a }
 
-func subnet(cidr string) tcpip.Subnet {
-	p := netip.MustParsePrefix(cidr)
-	bits := p.Addr().BitLen()
-	mask := make([]byte, bits/8)
-	for i := 0; i < p.Bits(); i++ {
-		mask[i/8] |= 0x80 >> (i % 8)
-	}
-	s, err := tcpip.NewSubnet(addr(p.Masked().Addr()), tcpip.MaskFromBytes(mask))
-	if err != nil {
-		panic(err)
-	}
-	return s
-}
+func subnet(cidr string) tcpip.Subnet { return netip.MustParsePrefix(cidr).Masked() }
 
 // NewStack returns a netstack with the protocols a guest needs. Tests use it
 // as the guest; the Sentry builds its own.
@@ -156,7 +144,7 @@ func New(opts Options) (*NAT, error) {
 	for _, a := range []netip.Addr{GatewayIP, DNSIP} {
 		pa := tcpip.ProtocolAddress{
 			Protocol:          ipv4.ProtocolNumber,
-			AddressWithPrefix: tcpip.AddressWithPrefix{Address: addr(a), PrefixLen: PrefixLen},
+			AddressWithPrefix: netip.PrefixFrom(addr(a), PrefixLen),
 		}
 		if err := s.AddProtocolAddress(nicID, pa, stack.AddressProperties{}); err != nil {
 			return nil, fmt.Errorf("gateway address %v: %v", a, err)
@@ -181,8 +169,8 @@ func (n *NAT) AttachGuest(s *stack.Stack) error {
 		return fmt.Errorf("lo: %v", err)
 	}
 	for _, pa := range []tcpip.ProtocolAddress{
-		{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddressWithPrefix{Address: addr(netip.MustParseAddr("127.0.0.1")), PrefixLen: 8}},
-		{Protocol: ipv6.ProtocolNumber, AddressWithPrefix: tcpip.AddressWithPrefix{Address: addr(netip.IPv6Loopback()), PrefixLen: 128}},
+		{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(addr(netip.MustParseAddr("127.0.0.1")), 8)},
+		{Protocol: ipv6.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(addr(netip.IPv6Loopback()), 128)},
 	} {
 		if err := s.AddProtocolAddress(loID, pa, stack.AddressProperties{}); err != nil {
 			return fmt.Errorf("lo address: %v", err)
@@ -194,7 +182,7 @@ func (n *NAT) AttachGuest(s *stack.Stack) error {
 	}
 	pa := tcpip.ProtocolAddress{
 		Protocol:          ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{Address: addr(GuestIP), PrefixLen: PrefixLen},
+		AddressWithPrefix: netip.PrefixFrom(addr(GuestIP), PrefixLen),
 	}
 	if err := s.AddProtocolAddress(ethID, pa, stack.AddressProperties{}); err != nil {
 		return fmt.Errorf("eth0 address: %v", err)
