@@ -1440,7 +1440,7 @@ func (d *dentry) createAndOpenChildLocked(ctx context.Context, rp *vfs.Resolving
 
 	// gvisor-windows: the space reserve (ADR 0044) stops creates.
 	if _, err := d.inode.fs.reserveAllow(ctx, 0); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	child, h, err := d.openCreate(ctx, name, opts.Flags&linux.O_ACCMODE, opts.Mode, creds.FilesystemKUID, kgid, true /* createDentry */)
