@@ -1,6 +1,6 @@
 # 3ze: Merge speed gate, calibration and first runs
 
-Verdict: the merge gate of ADR 0052 is calibrated and works. Twenty pairs of identical engines on one runner give the bounds. The pairs alone would not catch results 3za's regression (+1.7 s per `podman run`): its wall rows are either too noisy to gate or diluted. Two host-overhead rows, a run's wall time less the steps timed inside it, catch it at 1.65-2.40x against bounds of 1.25 and 1.35, and every same-code pair passes. The first demo run was VOID on a slow runner (CPU-loop ratio 1.89x), as the rule intends. Its rerun passes: 0 FAIL, worst gated row 1.085x.
+Verdict: the merge gate of ADR 0052 is calibrated and works. Pairs of identical engines on one runner give the bounds: 20 for the ten rows of the 3za runs, 13 for the rest. The per-row bounds alone would not catch results 3za's regression (+1.7 s per `podman run`): its wall rows are either too noisy to gate or diluted. Two host-overhead rows, a run's wall time less the steps timed inside it, catch it at 1.65-2.40x against bounds of 1.25 and 1.35, and every same-code pair passes. The first demo run was VOID on a slow runner (CPU-loop ratio 1.89x), as the rule intends. Its rerun passes: 0 FAIL, worst gated row 1.085x.
 
 Branch `merge-gate`. Node `ops-merge-speed-gate`. Tool `tools/windows/bench/stage2-check.py --gate merge`.
 
@@ -12,7 +12,7 @@ Same-code pairs: two columns of one engine, interleaved on one runner, median of
 |---|---|---|
 | 47316220106 | native1-3, native-ac1-3 (one commit) | 5 |
 | 47337248294 | native1-3, native-ac1-3 (one commit) | 5 |
-| 47388294381 | v060a-c, prea-c (v0.6.0 and the commit before 3za's regression, the same speed) | 7, 10 rows only |
+| 47388294381 | v060a-c (v0.6.0, 4fc00e2f4) and prea-c (9ac7666e57, just before 3za's regression), rewrite mode; the same speed | 7, 10 rows only |
 | 47836437244 | base-MODE@f9723f2bc4 against MODE at the same commit, three modes | 3 |
 
 Rule (owner, 2026-12-07): bound = max(1.10, 1 + 2 x the worst slowdown either way), rounded up to 0.05. A row whose bound would be above 1.5 is reported, not gated.
@@ -48,7 +48,7 @@ Much of that noise comes from one pair: rewrite-fxsave in 47836437244. Both of i
 
 ## Results 3za's regression
 
-In run 47388294381, head (ffe1fac4b) against pre, the regression shows on these rows:
+In run 47388294381 (rewrite mode), head (ffe1fac4b) against pre (9ac7666e57), the regression shows on these rows:
 
 | row | slowdown, head against pre | under the bounds |
 |---|---|---|
@@ -92,6 +92,7 @@ Mapped the same way, all 17 same-code pairs of runs 47316220106, 47337248294 and
 A run is VOID when the CPU loop of its native column is more than 1.5x slower than Linux runsc:
 - **Passing runs** of the raw release limits reached up to 1.41x (47740099161).
 - **Good code failed only on CPU-bound rows** from 1.73x up (47569271385, 47722858174: 1.73-2.28x, 6 FAIL).
+- **Below the limit the raw table can still fail good code:** 47836437244 (1.34x, same code in both columns) failed steady postgres start at 3.40-3.97x in all three modes. VOID only removes the runners where the raw limits are certainly unfair; merges are judged by the merge gate, not by the raw table.
 
 ## Demo: this branch against v0.7.0 (a85a9d5d9), jobs=appspeed, gate=merge
 
@@ -117,6 +118,6 @@ This is the case the VOID rule is for: on a slow runner the raw limits fail on g
 
 This run had extra Node-only legs: `nodelazy-MODE` (lazy text) and `nodeeager-MODE` (`WINSTUB_LAZYTEXT=0`), with `GVISOR_PROFSTATS=1`.
 - **Profile counters:** Node's lazy legs record no lazy-fault PROFSTATS key at all, so Node takes no lazy text faults.
-- **Node timings, lazy against eager:** within node_loop's bound of 1.25. Medians: native 1.04 s against 1.04 s, rewrite 1.68 s against 1.58 s.
+- **Node timings, lazy against eager:** node_loop medians are native 1.04 s against 1.04 s and rewrite 1.68 s against 1.58 s (1.06x, within node_loop's bound of 1.25). node_wall is 1.05x in native, and lazy is faster (0.77x) in rewrite.
 
 A prefetch of the certain edges for lazy text is therefore not justified by Node.

@@ -49,7 +49,7 @@ THRESHOLDS = [
 # (slowdown = baseline / candidate), "flush" a container sync over the Windows flush sets around it (candidate ratio /
 # baseline ratio), "ovh" a podman run's host overhead in seconds (OVH: the host wall time less the timed steps inside,
 # per run). A row fails when its slowdown, median of 3 on both sides, is above the bound. Bounds (results 3ze): max(1.10,
-# 1 + 2 x the worst slowdown either way between identical engines in two columns, 20 pairs from runs 47316220106,
+# 1 + 2 x the worst slowdown either way between identical engines in two columns, 13-20 pairs from runs 47316220106,
 # 47337248294, 47388294381, 47836437244), rounded up to 0.05; a row whose bound would be above 1.5 is too noisy to gate
 # and is reported (bound None). The ovh rows catch a fixed cost per podman run, which the long rows dilute (results 3za:
 # +1.7 s a run gave python_ovh 2.0-2.4x and pgsteady_ovh 1.65-1.81x, python_wall 1.6-1.9x but too noisy to gate).
