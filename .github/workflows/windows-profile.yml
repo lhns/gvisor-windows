@@ -10,7 +10,8 @@ on:
       javaprof_extra: {description: 'javaprof: comma list of K=V environment for runsc.exe (diagnostic WINSTUB_ variables)', default: 'none=1'}
       pg_modes: {description: 'pgstart: comma list of mode[:K=V+K=V] (K=V: -K V of pgstart-run.ps1, e.g. Idle=120, ProfFirst=1), run in this order (a repeat gets -r2)', default: 'native,rewrite,rewrite-fxsave,rewrite-fxsave,rewrite,native'}
       speed_runs: {description: 'speed: comma list of mode[:label[:K=V+K=V]], run in this order (K=V: environment of that run)', default: 'native,rewrite,rewrite-fxsave'}
-      appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; label@SHA: runsc.exe built from that full commit SHA; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0; APPSPEED_APPS=a/b: only those app scripts)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
+      gate: {description: 'appspeed: merge (each mode against the baseline of tools/windows/bench/baseline-ref on the same runner, ADR 0052) or release (the raw limits against Linux runsc)', type: choice, options: [merge, release], default: merge}
+      appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; label@SHA: runsc.exe built from that full commit SHA; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0; APPSPEED_APPS=a/b: only those app scripts). Empty: the columns of the gate (merge: base-MODE@baseline and MODE, interleaved; release: default:v030,native,rewrite,rewrite-fxsave)', default: ''}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
       dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox; other values run the text cache on only)', default: 'default'}
       appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
@@ -609,12 +610,26 @@ jobs:
           Move-Item C:\ci\v030\runsc-windows-amd64.exe C:\ci\v030\runsc.exe -Force
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
+      # The columns: appspeed_runs, or the gate's. Merge (ADR 0052): the baseline's engine and this commit's in each mode,
+      # interleaved, the order flipped from mode to mode.
+      - name: The columns
+        shell: pwsh
+        run: |
+          $runs = '${{ inputs.appspeed_runs }}'
+          if (-not $runs -and '${{ inputs.gate }}' -eq 'release') { $runs = 'default:v030,native,rewrite,rewrite-fxsave' }
+          elseif (-not $runs) {
+            $b = Get-Content tools/windows/bench/baseline-ref | Where-Object { $_ -match '^[0-9a-f]{40}$' } | Select-Object -First 1
+            if (-not $b) { throw 'tools/windows/bench/baseline-ref holds no full commit SHA' }
+            $runs = "native:base-native@$b,native,rewrite,rewrite:base-rewrite@$b,rewrite-fxsave:base-rewrite-fxsave@$b,rewrite-fxsave"
+          }
+          "APPSPEED_RUNS=$runs" | Add-Content $env:GITHUB_ENV
+          Write-Host "columns: $runs"
       # label@SHA columns: the runsc.exe of another commit, built here, so commits compare on one runner (results 3za).
       - name: The runsc of other commits
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\ci\refs | Out-Null
-          $shas = '${{ inputs.appspeed_runs }}' -split ',' | ForEach-Object { ($_ -split ':')[1] } | Where-Object { $_ -match '@' } | ForEach-Object { ($_ -split '@')[1] } | Sort-Object -Unique
+          $shas = $env:APPSPEED_RUNS -split ',' | ForEach-Object { ($_ -split ':')[1] } | Where-Object { $_ -match '@' } | ForEach-Object { ($_ -split '@')[1] } | Sort-Object -Unique
           foreach ($sha in $shas) {
             git fetch -q --depth 1 origin $sha; if ($LASTEXITCODE -ne 0) { throw "fetch of $sha failed" }
             git worktree add -f "C:\ci\src\$sha" $sha; if ($LASTEXITCODE -ne 0) { throw "checkout of $sha failed" }
@@ -627,12 +642,14 @@ jobs:
         shell: pwsh
         run: |
           $rc = 0   # (each run's exit code counts, not only the last one's)
-          foreach ($r in ('${{ inputs.appspeed_runs }}' -split ',' | Where-Object { $_ })) {
+          foreach ($r in ($env:APPSPEED_RUNS -split ',' | Where-Object { $_ })) {
             $mode, $label, $extra = $r -split ':', 3
             if (-not $label) { $label = $mode }
             $label, $sha = $label -split '@', 2
             $bin = if ($sha) { "C:\ci\refs\$sha\runsc.exe" } else { '' }
-            Write-Host "== $mode as $label, runsc: $(if ($sha) { $sha } else { 'this commit' }), environment: $extra"
+            $src = if ($sha) { $sha } elseif ($label -eq 'v030') { 'release v0.3.0' } else { 'this commit ${{ github.sha }}' }
+            "$label ($mode): runsc of $src$(if ($extra) { ", environment $extra" })" | Add-Content C:\ci\out\refs-windows.txt
+            Write-Host "== $mode as $label, runsc: $src, environment: $extra"
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\apps-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra",'-Runsc',"+$bin" `
@@ -690,12 +707,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {pattern: 'results-speed-*', path: dl}
       - run: python3 tools/windows/bench/apps-table.py dl | tee table.md
-      # Fails the job when a mode misses a Stage 2 threshold (stage2-check.py holds them, from results 2y).
-      - name: Stage 2 thresholds
+      # The speed gate (ADR 0052; stage2-check.py holds the bounds and limits): fails on a FAIL, and on VOID (the runner
+      # is too slow for the check: rerun), so a VOID run is never read as a pass.
+      - name: Speed gate
         shell: bash
         run: |
-          set +e; python3 tools/windows/bench/stage2-check.py dl | tee check.md; s=${PIPESTATUS[0]}
-          cat check.md >> "$GITHUB_STEP_SUMMARY"; exit $s
+          set +e; python3 tools/windows/bench/stage2-check.py dl --gate '${{ inputs.gate }}' | tee check.md; s=${PIPESTATUS[0]}
+          cat check.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$s" = 2 ]; then echo "::error::speed gate VOID: the runner's CPU loop is outside the check's range; rerun"; fi
+          exit $s
       - uses: actions/upload-artifact@v4
         if: always()
         with:

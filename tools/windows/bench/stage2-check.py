@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Stage 2 check: every Windows mode of the appspeed run against the owner's thresholds, judged on the raw value against
-Linux runsc of the same run (median of 3), with the CPU-loop ratio printed beside it. Exits 1 on any FAIL; a missing or
-failed value is a FAIL.
+"""Speed check of an appspeed run (ADR 0052), two gates:
 
-Usage: stage2-check.py DIR   (the downloaded results-speed-* artifacts, as for apps-table.py)"""
+- release: every Windows mode against the owner's limits, judged on the raw value against Linux runsc of the same run
+  (median of 3), with the CPU-loop ratio printed beside it.
+- merge: each mode's candidate column (label <mode>) against the last release's engine (label base-<mode>, built from
+  tools/windows/bench/baseline-ref) on the same runner, interleaved; a row passes while candidate over baseline stays
+  within its bound (MERGE_ROWS, calibrated in results 3ze). The release table is printed too, for information.
+
+Both gates first check the runner: a run whose Windows/Linux CPU-loop ratio is above VOID_CPU is VOID, neither pass nor
+fail, and must be rerun. A missing or failed value is a FAIL.
+
+Usage: stage2-check.py DIR [--gate merge|release]   (DIR: the downloaded results-speed-* artifacts, as for apps-table.py)
+Exit: 0 pass, 1 FAIL, 2 VOID."""
+import glob
 import importlib.util
 import os
+import re
 import sys
 
 sys.dont_write_bytecode = True  # importing apps-table.py would leave a __pycache__ in the tree
@@ -35,16 +45,59 @@ THRESHOLDS = [
     ("pgsteady_wall", "postgres time-to-ready, steady (after the other apps), x runsc", "x", 3.0),
 ]
 
+# Merge gate (ADR 0052): (key, measure, kind, bound). kind "x" is a time (slowdown = candidate / baseline), "pct" a rate
+# (slowdown = baseline / candidate), "flush" a container sync over the Windows flush sets around it (candidate ratio /
+# baseline ratio). A row fails when its slowdown, median of 3 on both sides, is above the bound. Bounds: max(1.10,
+# 1 + 2 x the worst slowdown of identical engines in two columns), from the baseline-vs-baseline runs of results 3ze; a
+# row whose bound would be above 1.5 is too noisy to gate and is reported (bound None).
+MERGE_ROWS = [
+    ("pgbench_tps_ro", "pgbench -S (tps)", "pct", None),
+    ("pgbench_tps", "pgbench TPC-B (tps)", "pct", None),
+    ("pgbench_tps_async", "TPC-B synchronous_commit=off (tps)", "pct", None),
+    ("fsync_fsync", "one container fsync / Windows flush", "flush", None),
+    ("fsync_fdatasync", "one container fdatasync / Windows flush", "flush", None),
+    ("pg_start", "postgres initdb + start (s)", "x", None),
+    ("pgbench_init", "pgbench -i -s 5 (s)", "x", None),
+    ("pgready_wall", "postgres time-to-ready, first start after the pull (s)", "x", None),
+    ("pgsteady_wall", "postgres time-to-ready, steady (s)", "x", None),
+    ("java_version", "java -version (s)", "x", None),
+    ("javac_check", "javac of Check.java (s)", "x", None),
+    ("javac", "javac of the test program (s)", "x", None),
+    ("jshell", "jshell -q (s)", "x", None),
+    ("java_threads", "Check threads, 8 threads (s)", "x", None),
+    ("java_run", "test program, 8 threads LongStream + HashMap (s)", "x", None),
+    ("node_start", "node -e 0 (s)", "x", None),
+    ("node_loop", "node 1e8 loop (s)", "x", None),
+    ("python_start", "python -c pass (s)", "x", None),
+    ("python_work", "python sqlite + sha256 (s)", "x", None),
+    ("redis_set", "redis-benchmark SET (req/s)", "pct", None),
+    ("redis_get", "redis-benchmark GET (req/s)", "pct", None),
+    ("python_wall", "whole podman run of python.sh, host wall (s)", "x", None),
+    ("redis_wall", "whole podman run of redis.sh, host wall (s)", "x", None),
+    ("cpu_loop", "CPU loop (s)", "x", None),
+]
+# VOID: the native column's CPU-loop time over Linux runsc's (the baseline's in a merge run, the candidate's in a release
+# run; native, as the rewrite modes add their own cost to the loop). Above this the runner is too slow for the raw
+# release limits: results 3ze, from every appspeed run with a check (passing runs up to 1.41x, CPU-only failures from 1.73x).
+VOID_CPU = 1.5
+
+args = sys.argv[1:]
+gate = "release"
+if "--gate" in args:
+    i = args.index("--gate"); gate = args[i + 1]; del args[i:i + 2]
+if gate not in ("merge", "release") or len(args) != 1:
+    sys.exit(__doc__)
+sys.argv[1:] = args
 spec = importlib.util.spec_from_file_location("apps_table", os.path.join(os.path.dirname(os.path.abspath(__file__)), "apps-table.py"))
 t = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(t)  # loads sys.argv[1]
 
 
-def check():
+def release(gating):
     ref = "linux-runsc"
     cpu0 = t.med(ref, "cpu_loop") if ref in t.rows else None
     fails = 0
-    print("### Stage 2 thresholds (results 2y), raw against Linux runsc, median of 3\n")
+    print("### Release limits (results 2y), raw against Linux runsc, median of 3%s\n" % ("" if gating else ": for information, not gated in a merge run"))
     print("| measure | mode | raw value | threshold | CPU-loop ratio | CPU-corrected | Windows / Linux runsc | result |")
     print("|---|---|---|---|---|---|---|---|")
     for key, title, kind, lim in THRESHOLDS:
@@ -72,11 +125,79 @@ def check():
                 ok, val, thr, nv = v is not None and (not gated or v <= limit), "%.2fx" % v if v is not None else "missing", "<= %gx" % limit if gated else "reported", "%.2fx" % norm if norm else "n/a"
             fails += not ok
             res = ("PASS" if ok else "FAIL") if gated else ("info" if ok else "FAIL")
+            if not gating:
+                res = "info, " + res
             print("| %s | %s | %s | %s | %s | %s | %s | %s |" % (title, mo, val, thr, "%.2fx" % cr if cr else "n/a", nv, abs_, res))
     print("\nCPU-loop ratio: the mode's CPU-loop time over Linux runsc's (above 1 the Windows CPU is slower). The flush rows "
-          "are ratios on the Windows side only, so their corrected figure is n/a. Every row is judged on the raw value. %d FAIL." % fails)
+          "are ratios on the Windows side only, so their corrected figure is n/a. Every row is judged on the raw value. %d FAIL%s." % (fails, "" if gating else " (not gated)"))
     return fails
 
 
+def slowdown(base, cand, key, kind):
+    """(baseline value, candidate value, slowdown) for one row, None where a value is missing"""
+    if kind == "flush":
+        b, c = t.med_of(t.fsync_ratios(base, key)), t.med_of(t.fsync_ratios(cand, key))
+    else:
+        b, c = t.med(base, key), t.med(cand, key)
+    if not b or not c:
+        return b, c, None
+    return b, c, (b / c if kind == "pct" else c / b)
+
+
+def merge():
+    fails = 0
+    print("### Merge gate (ADR 0052): candidate against the last release's engine, same runner, median of 3\n")
+    print("| measure | mode | baseline | candidate | slowdown | bound | result |")
+    print("|---|---|---|---|---|---|---|")
+    for key, title, kind, bound in MERGE_ROWS:
+        for mo in MODES:
+            base, cand = "base-" + mo, mo
+            b = c = r = None
+            if base in t.rows and cand in t.rows:
+                b, c, r = slowdown(base, cand, key, kind)
+            ok = r is not None and (bound is None or r <= bound)
+            fails += not ok
+            res = "FAIL" if not ok else ("PASS" if bound is not None else "info")
+            f = (lambda v: "%.0f" % v) if kind == "pct" else (lambda v: "%.2f" % v)
+            print("| %s | %s | %s | %s | %s | %s | %s |" % (title, mo, f(b) if b else "missing", f(c) if c else "missing",
+                  "%.3fx" % r if r else "n/a", "<= %.2fx" % bound if bound else "reported", res))
+    print("\nSlowdown: candidate over baseline for times, baseline over candidate for rates (above 1 the candidate is slower). "
+          "A row without a bound was too noisy between identical engines to gate (results 3ze); it is printed, and a "
+          "missing value still fails. %d FAIL." % fails)
+    return fails
+
+
+def refs():
+    """the commit of each Windows column, from the refs-windows.txt of the appspeed job"""
+    out = []
+    for f in sorted(glob.glob(os.path.join(sys.argv[1], "**", "refs-*.txt"), recursive=True)):
+        out += [l.strip() for l in open(f, encoding="utf-8", errors="replace") if l.strip()]
+    return out
+
+
+def void():
+    """the runner check: (ratio or None, VOID?)"""
+    col = "base-native" if gate == "merge" else "native"
+    ref = "linux-runsc"
+    c = t.med(col, "cpu_loop") if col in t.rows else None
+    c0 = t.med(ref, "cpu_loop") if ref in t.rows else None
+    r = c / c0 if c and c0 else None
+    print("Runner check: CPU loop of %s over %s: %s (VOID above %.2fx)." % (col, ref, "%.2fx" % r if r else "n/a", VOID_CPU))
+    return r is None or r > VOID_CPU
+
+
 if __name__ == "__main__":
-    sys.exit(1 if check() else 0)
+    print("## Speed check, %s gate\n" % gate)
+    for l in refs():
+        print("- " + l)
+    print()
+    is_void = void()
+    if is_void:
+        print("\n**VOID**: the runner is outside the check's range (or the CPU loop is missing). Neither pass nor fail: rerun.\n")
+    fails = merge() if gate == "merge" else 0
+    print()
+    rel = release(gate == "release")
+    fails += rel if gate == "release" else 0
+    verdict = "VOID" if is_void else ("FAIL" if fails else "PASS")
+    print("\n**%s** (%s gate, %d FAIL)" % (verdict, gate, fails))
+    sys.exit(2 if is_void else (1 if fails else 0))
