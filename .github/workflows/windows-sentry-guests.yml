@@ -320,10 +320,12 @@ jobs:
         run: |
           . tools/windows/ci/leg.ps1
           Set-Leg native
-          foreach ($n in 9176..9184) {
-            $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" -timeout=60s /bin/busybox sh -c "ulimit -v $n; /bin/hello_upx; echo rc=`$?" 2>&1 | Out-String
-            "UPXSWEEP $n : exit $LASTEXITCODE : $(($o -split "`n" | Where-Object { $_ -notmatch '^[IW]\d{4} |winstub: ' } ) -join ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
-          }
+          $env:WINSTUB_DEBUG = '1'
+          $o = & ./sentryguest.exe -strace -sysmounts "-tar=out/rootfs.tar" -timeout=60s /bin/busybox sh -c "ulimit -v 9181; /bin/hello_upx; echo rc=`$?" 2>&1 | Out-String
+          $l = $o -split "`n"
+          $k = 0; for ($i = 0; $i -lt $l.Count; $i++) { if ($l[$i] -match 'hello_upx.*execve|execve.*hello_upx') { $k = $i } }
+          "UPXSTRACE total $($l.Count) lines, exec at $k" | Tee-Object -Append -FilePath upxdiag.txt
+          $l[$k..($l.Count - 1)] | Where-Object { $_ -notmatch 'checkpoint|lockdown' } | Select-Object -First 160 | ForEach-Object { "UPXSTRACE " + $_.Substring(0, [Math]::Min($_.Length, 230)) } | Tee-Object -Append -FilePath upxdiag.txt
       - name: Diagnose dlopen (debug log)
         if: always() && env.ONLY == ''
         continue-on-error: true
