@@ -6,10 +6,7 @@
 # run the same commands under docker (runc, runsc) as the control.
 name: dr-fs
 on:
-  push:
-    branches: [dr-fs]
-    paths: [".github/workflows/dr-fs.yml", "test/spikes/dr/**", "pkg/sentry/mm/**", "pkg/sentry/loader/**", "pkg/sentry/platform/winstub/**"]
-  workflow_dispatch:
+  workflow_dispatch:   # (its push trigger named branch dr-fs; on windows only dispatch, build.yml triggers check)
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
