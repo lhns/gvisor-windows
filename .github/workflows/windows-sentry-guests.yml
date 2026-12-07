@@ -322,7 +322,7 @@ jobs:
           Set-Leg native
           foreach ($n in 9176..9184) {
             $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" -timeout=60s /bin/busybox sh -c "ulimit -v $n; /bin/hello_upx; echo rc=`$?" 2>&1 | Out-String
-            "UPXSWEEP $n : exit $LASTEXITCODE : $($o -replace "`r?`n", ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
+            "UPXSWEEP $n : exit $LASTEXITCODE : $(($o -split "`n" | Where-Object { $_ -notmatch '^[IW]\d{4} |winstub: ' } ) -join ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
           }
       - name: Diagnose dlopen (debug log)
         if: always() && env.ONLY == ''
