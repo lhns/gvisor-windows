@@ -3,7 +3,7 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, speed, appspeed, pgstart, startup, javaprof and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, appmem, speed, appspeed, pgstart, startup, javaprof and release-runsc only when named', default: ''}
       javaprof_steps: {description: 'javaprof: comma list of step:variant of tools/windows/bench/javaprof/step.sh', default: 'version:base,version:base:warm,javac:base:warm,javac:base:warm+noprof,run:base:warm,threads:base:warm,jshell:base:warm,javacheck:base:warm,javac:xint:warm,javac:c1:warm,javac:nocccp:warm,javac:xshareoff:warm,javac:cc32m:warm,javac:cpu1:warm,javac:serial:warm,jshell:cpu1:warm'}
       javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
@@ -12,6 +12,7 @@ on:
       speed_runs: {description: 'speed: comma list of mode[:label[:K=V+K=V]], run in this order (K=V: environment of that run)', default: 'native,rewrite,rewrite-fxsave'}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; label@SHA: runsc.exe built from that full commit SHA; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0; APPSPEED_APPS=a/b: only those app scripts)', default: 'default:v030,native,rewrite,rewrite-fxsave'}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
+      appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -694,6 +695,83 @@ jobs:
           path: |
             table.md
             check.md
+  # Engine memory after podman-portable's app check (docs/results/3zc-engine-working-set.md): release bundles and bundles with
+  # another commit's runsc.exe, interleaved on each runner, one pinned app-check.ps1 for all; three runners, rotated order.
+  appmem-windows:
+    if: contains(format(',{0},', inputs.jobs), ',appmem,')
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: lhns/podman-portable, ref: e4394ef4258d9a305268ac094274225b28403f46, path: pp}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Bundles
+        shell: pwsh
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\rel, C:\ci\b, C:\ci\out, C:\ci\h | Out-Null
+          $specs = '${{ inputs.appmem_runs }}' -split ',' | Where-Object { $_ } | ForEach-Object { ($_ -split ':')[1] } | Sort-Object -Unique
+          foreach ($spec in $specs) {
+            $tag, $sha = $spec -split '@', 2
+            if (-not (Test-Path "C:\ci\rel\$tag")) {
+              gh release download $tag -R lhns/podman-portable -p podman-portable-windows-amd64.zip -D "C:\ci\rel\$tag"; if ($LASTEXITCODE) { throw "download of $tag failed" }
+            }
+            $dir = "C:\ci\b\$($spec -replace '@', '_')"
+            Expand-Archive "C:\ci\rel\$tag\podman-portable-windows-amd64.zip" $dir
+            if ($sha) {
+              if (-not (Test-Path "C:\ci\refs\$sha\runsc.exe")) {
+                git fetch -q --depth 1 origin $sha; if ($LASTEXITCODE) { throw "fetch of $sha failed" }
+                git worktree add -f "C:\ci\src\$sha" $sha; if ($LASTEXITCODE) { throw "checkout of $sha failed" }
+                Push-Location "C:\ci\src\$sha"; $env:CGO_ENABLED = '0'   # as podman-portable's ci.yml builds it
+                go build -o "C:\ci\refs\$sha\runsc.exe" ./runsc; $b = $LASTEXITCODE; Pop-Location
+                if ($b) { throw "build of $sha failed" }
+              }
+              Copy-Item "C:\ci\refs\$sha\runsc.exe" "$dir\runsc.exe" -Force
+              # The zip launcher checks the files beside it by size against payload.json.
+              $j = Get-Content -Raw "$dir\payload.json" | ConvertFrom-Json
+              $e = @($j.files | Where-Object { $_.name -eq 'runsc.exe' }); if ($e.Count -ne 1) { throw "payload.json of $tag has no runsc.exe entry: $(Get-Content -Raw "$dir\payload.json")" }
+              $e[0].size = (Get-Item "$dir\runsc.exe").Length
+              [IO.File]::WriteAllText("$dir\payload.json", ($j | ConvertTo-Json -Depth 8 -Compress))
+            }
+            foreach ($n in 'podman', 'docker') { New-Item -ItemType HardLink -Path "$dir\$n.exe" -Target "$dir\podman-portable.exe" | Out-Null }
+            "$spec -> $dir, runsc.exe sha256 $((Get-FileHash "$dir\runsc.exe").Hash.Substring(0, 12)), $((Get-Item "$dir\runsc.exe").Length) bytes"
+          }
+      - name: Legs (standard user)
+        shell: pwsh
+        run: |
+          $legs = @('${{ inputs.appmem_runs }}' -split ',' | Where-Object { $_ })
+          $k = (${{ matrix.rep }} - 1) % $legs.Count; $legs = @($legs[$k..($legs.Count - 1)]) + @(if ($k) { $legs[0..($k - 1)] })
+          $i = 0
+          foreach ($r in $legs) {
+            $i++; $label, $spec, $extra = $r -split ':', 3
+            $leg = "$label-${{ matrix.rep }}$i"
+            Write-Host "== leg $leg ($spec, $extra)"
+            & tools/windows/ci/run-as-standard-user.ps1 `
+              -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\appmem-run.ps1",'-Bundle',"C:\ci\b\$($spec -replace '@', '_')",'-Label',$leg,'-Out','C:\ci\out','-AppCheck',"$PWD\pp",'-DataHome',"C:\ci\h\$i",'-Extra',"+$extra" `
+              -GrantPath C:\ci\b,$PWD -WritablePath C:\ci\out,C:\ci\h,C:\ci\b -TimeoutSeconds 4200
+            Get-Process runsc, podman-portable -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          '### MEMLEG lines', '', '```', (Get-Content C:\ci\out\memleg.txt), '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          exit 0
+      - name: Engine logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\out\logs | Out-Null
+          Get-ChildItem C:\ci\h -Directory | ForEach-Object { $d = "C:\ci\out\logs\$($_.Name)"; New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item "$($_.FullName)\podman-portable\instances\default\logs\*" $d -ErrorAction SilentlyContinue }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-appmem-${{ matrix.rep }}
+          path: 'C:\ci\out'
   # Java speed diagnosis (docs/results/3a-java-speed-diagnosis.md): each JVM step alone in runsc.exe with GVISOR_PROFSTATS,
   # per mode, and the same steps under runc and upstream runsc (systrap) on Linux.
   javaprof-image:
