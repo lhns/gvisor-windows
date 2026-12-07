@@ -26,7 +26,8 @@ switch ($mode) {
 New-Item -ItemType Directory -Force $DataHome, $Out | Out-Null
 $env:LOCALAPPDATA = $DataHome
 $env:RUNSC_MEM_DUMP = '1'
-$script:ML = @{ Label = $Label; Out = $Out; Home = $DataHome; Exe = "$Bundle\podman-portable.exe"; Restarts = 0; Seq = 0 }
+# Global: Invoke-MemRestart runs from the -EngineCtl script, where $script: is that script's scope.
+$global:ML = @{ Label = $Label; Out = $Out; Home = $DataHome; Exe = "$Bundle\podman-portable.exe"; Restarts = 0; Seq = 0 }
 $podman = "$Bundle\podman.exe"   # the launcher under that name (hard link made by the workflow)
 
 function Get-MemTree([int]$rootPid) {
@@ -37,7 +38,7 @@ function Get-MemTree([int]$rootPid) {
 }
 # One point: host counters first (a memdump allocates), then optionally the Sentry's own breakdown.
 function Write-MemSample([string]$Point, [switch]$Dump, [switch]$Free) {
-  $m = $script:ML
+  $m = $global:ML
   $f = Get-Item "$($m.Home)\podman-portable\instances\default\engine.json" -ErrorAction SilentlyContinue
   if (-not $f) { "MEMLEG $($m.Label) $Point no-engine" | Tee-Object -Append "$($m.Out)\memleg.txt" | Write-Host; return }
   $s = Get-Content -Raw $f.FullName | ConvertFrom-Json
@@ -61,7 +62,7 @@ function Write-MemSample([string]$Point, [switch]$Dump, [switch]$Free) {
 }
 # The app check's engine restarts (-EngineCtl restart): the engine's state before it stops and right after the new one answers.
 function Invoke-MemRestart {
-  $m = $script:ML; $m.Restarts++
+  $m = $global:ML; $m.Restarts++
   Write-MemSample "before-stop-$($m.Restarts)" -Dump
   & $m.Exe stop
   & $m.Exe start
@@ -71,21 +72,21 @@ $ctl = "$DataHome\engine-ctl.ps1"
 @"
 param([string]`$Action = 'start')
 if (`$Action -eq 'restart' -and (Get-Command Invoke-MemRestart -ErrorAction SilentlyContinue)) { Invoke-MemRestart }
-elseif (`$Action -eq 'restart') { Write-Host 'engine-ctl: no Invoke-MemRestart in scope'; & '$($script:ML.Exe)' stop; & '$($script:ML.Exe)' start }
-else { & '$($script:ML.Exe)' `$Action }
+elseif (`$Action -eq 'restart') { Write-Host 'engine-ctl: no Invoke-MemRestart in scope'; & '$($global:ML.Exe)' stop; & '$($global:ML.Exe)' start }
+else { & '$($global:ML.Exe)' `$Action }
 "@ | Set-Content $ctl
 
 Write-Host "== leg $Label, mode $mode, bundle $Bundle, runsc sha256 $((Get-FileHash "$Bundle\runsc.exe").Hash.Substring(0, 12))"
-& $script:ML.Exe --version
-& $script:ML.Exe start
+& $global:ML.Exe --version
+& $global:ML.Exe start
 if ($LASTEXITCODE -ne 0) { Write-Host "MEMLEG $Label start failed"; exit 1 }
 # Images first, so the app check's first engine does not carry the pulls (the dev VM's store was warm).
 foreach ($i in 'docker.io/library/eclipse-temurin:21-jdk', 'docker.io/library/postgres:16', 'docker.io/library/nginx:alpine', 'mirror.gcr.io/library/alpine:3.20') {
   $t = Get-Date; & $podman pull -q $i 2>&1 | Out-Null
   Write-Host ("pull {0}: exit {1}, {2:N0} s" -f $i, $LASTEXITCODE, ((Get-Date) - $t).TotalSeconds)
 }
-& $script:ML.Exe stop
-& $script:ML.Exe start
+& $global:ML.Exe stop
+& $global:ML.Exe start
 Write-MemSample 'start' -Dump
 & "$AppCheck\ci\app-check.ps1" -Podman $podman -EngineCtl $ctl -AppsDir "$AppCheck\tests\apps" 2>&1 | Tee-Object -FilePath "$Out\$Label-app.txt" |
   Where-Object { "$_" -match '^APP (TIME|FAIL|PASS)|^MEMLEG|engine-ctl' } | ForEach-Object { Write-Host "$_" }
@@ -95,5 +96,5 @@ Start-Sleep -Seconds ([math]::Max(0, 60 - ((Get-Date) - $end).TotalSeconds))
 Write-MemSample 'idle60'
 Start-Sleep -Seconds ([math]::Max(0, 180 - ((Get-Date) - $end).TotalSeconds))
 Write-MemSample 'idle180' -Dump -Free
-& $script:ML.Exe stop
+& $global:ML.Exe stop
 exit 0
