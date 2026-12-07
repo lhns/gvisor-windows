@@ -47,35 +47,53 @@ THRESHOLDS = [
 
 # Merge gate (ADR 0052): (key, measure, kind, bound). kind "x" is a time (slowdown = candidate / baseline), "pct" a rate
 # (slowdown = baseline / candidate), "flush" a container sync over the Windows flush sets around it (candidate ratio /
-# baseline ratio). A row fails when its slowdown, median of 3 on both sides, is above the bound. Bounds: max(1.10,
-# 1 + 2 x the worst slowdown of identical engines in two columns), from the baseline-vs-baseline runs of results 3ze; a
-# row whose bound would be above 1.5 is too noisy to gate and is reported (bound None).
+# baseline ratio), "ovh" a podman run's host overhead in seconds (OVH: the host wall time less the timed steps inside,
+# per run). A row fails when its slowdown, median of 3 on both sides, is above the bound. Bounds (results 3ze): max(1.10,
+# 1 + 2 x the worst slowdown either way between identical engines in two columns, 20 pairs from runs 47316220106,
+# 47337248294, 47388294381, 47836437244), rounded up to 0.05; a row whose bound would be above 1.5 is too noisy to gate
+# and is reported (bound None). The ovh rows catch a fixed cost per podman run, which the long rows dilute (results 3za:
+# +1.7 s a run gave python_ovh 2.0-2.4x and pgsteady_ovh 1.65-1.81x, python_wall 1.6-1.9x but too noisy to gate).
 MERGE_ROWS = [
-    ("pgbench_tps_ro", "pgbench -S (tps)", "pct", None),
+    ("pgbench_tps_ro", "pgbench -S (tps)", "pct", 1.10),
     ("pgbench_tps", "pgbench TPC-B (tps)", "pct", None),
-    ("pgbench_tps_async", "TPC-B synchronous_commit=off (tps)", "pct", None),
+    ("pgbench_tps_async", "TPC-B synchronous_commit=off (tps)", "pct", 1.20),
     ("fsync_fsync", "one container fsync / Windows flush", "flush", None),
     ("fsync_fdatasync", "one container fdatasync / Windows flush", "flush", None),
-    ("pg_start", "postgres initdb + start (s)", "x", None),
+    ("dd_dsync_200", "dd of 200 dsync blocks (s)", "x", None),
+    ("fsync_wall", "whole podman run of fsync.sh, host wall (s)", "x", 1.10),
+    ("pg_start", "postgres initdb + start (s)", "x", 1.25),
     ("pgbench_init", "pgbench -i -s 5 (s)", "x", None),
+    ("postgres_wall", "whole podman run of postgres.sh, host wall (s)", "x", 1.10),
+    ("pgready_in", "postgres time-to-ready inside, first start after the pull (s)", "x", None),
     ("pgready_wall", "postgres time-to-ready, first start after the pull (s)", "x", None),
-    ("pgsteady_wall", "postgres time-to-ready, steady (s)", "x", None),
-    ("java_version", "java -version (s)", "x", None),
-    ("javac_check", "javac of Check.java (s)", "x", None),
-    ("javac", "javac of the test program (s)", "x", None),
-    ("jshell", "jshell -q (s)", "x", None),
-    ("java_threads", "Check threads, 8 threads (s)", "x", None),
+    ("pgsteady_in", "postgres time-to-ready inside, steady (s)", "x", 1.35),
+    ("pgsteady_wall", "postgres time-to-ready, steady (s)", "x", 1.40),
+    ("pgsteady_ovh", "pgsteady run, host overhead: wall less time-to-ready inside (s)", "ovh", 1.35),
+    ("java_version", "java -version (s)", "x", 1.45),
+    ("javac_check", "javac of Check.java (s)", "x", 1.35),
+    ("javac", "javac of the test program (s)", "x", 1.30),
+    ("jshell", "jshell -q (s)", "x", 1.40),
+    ("java_threads", "Check threads, 8 threads (s)", "x", 1.25),
+    ("java_gc30", "Check gc, 30 s (s)", "x", 1.10),
     ("java_run", "test program, 8 threads LongStream + HashMap (s)", "x", None),
+    ("java_wall", "whole podman run of java.sh, host wall (s)", "x", 1.15),
     ("node_start", "node -e 0 (s)", "x", None),
-    ("node_loop", "node 1e8 loop (s)", "x", None),
+    ("node_loop", "node 1e8 loop (s)", "x", 1.25),
+    ("node_wall", "whole podman run of node.sh, host wall (s)", "x", 1.50),
+    ("node_ovh", "node run, host overhead: wall less start and loop (s)", "ovh", None),
     ("python_start", "python -c pass (s)", "x", None),
     ("python_work", "python sqlite + sha256 (s)", "x", None),
-    ("redis_set", "redis-benchmark SET (req/s)", "pct", None),
-    ("redis_get", "redis-benchmark GET (req/s)", "pct", None),
     ("python_wall", "whole podman run of python.sh, host wall (s)", "x", None),
+    ("python_ovh", "python run, host overhead: wall less start and work (s)", "ovh", 1.25),
+    ("redis_set", "redis-benchmark SET (req/s)", "pct", 1.15),
+    ("redis_get", "redis-benchmark GET (req/s)", "pct", 1.25),
     ("redis_wall", "whole podman run of redis.sh, host wall (s)", "x", None),
-    ("cpu_loop", "CPU loop (s)", "x", None),
+    ("cpu_loop", "CPU loop (s)", "x", 1.30),
+    ("cpu_wall", "whole podman run of cpu.sh, host wall (s)", "x", 1.20),
+    ("cpu_ovh", "cpu run, host overhead: wall less the loop (s)", "ovh", None),
 ]
+OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
+       "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}
 # VOID: the native column's CPU-loop time over Linux runsc's (the baseline's in a merge run, the candidate's in a release
 # run; native, as the rewrite modes add their own cost to the loop). Above this the runner is too slow for the raw
 # release limits: results 3ze, from every appspeed run with a check (passing runs up to 1.41x, CPU-only failures from 1.73x).
@@ -133,10 +151,21 @@ def release(gating):
     return fails
 
 
+def ovh(col, key):
+    """median over the runs of wall less the timed steps inside, None where a value is missing"""
+    wall, parts = OVH[key]
+    vals = [t.rows[col].get(k) for k in (wall,) + parts]
+    if any(not v or len(v) < 3 or None in v for v in vals):
+        return None
+    return t.med_of([vals[0][i] - sum(v[i] for v in vals[1:]) for i in range(3)])
+
+
 def slowdown(base, cand, key, kind):
     """(baseline value, candidate value, slowdown) for one row, None where a value is missing"""
     if kind == "flush":
         b, c = t.med_of(t.fsync_ratios(base, key)), t.med_of(t.fsync_ratios(cand, key))
+    elif kind == "ovh":
+        b, c = ovh(base, key), ovh(cand, key)
     else:
         b, c = t.med(base, key), t.med(cand, key)
     if not b or not c:
