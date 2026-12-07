@@ -106,6 +106,7 @@ gantt
     Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-07
     UPX stub runs its patched copy :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
     Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
+    Rare fault-window test failure :platform_fs_return_window_flaky, 2026-12-07, 2026-12-07
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -245,7 +246,7 @@ gantt
     Merge the finished branches :ops_integration_v070, 2026-12-03, 2026-12-05
     Delete merged branches :ops_stale_branches, 2026-12-03, 2026-12-07
     Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-07
-    Merge speed gate against release :active, ops_merge_speed_gate, 2026-12-07, 2026-12-07
+    Merge speed gate against release :ops_merge_speed_gate, 2026-12-07, 2026-12-07
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

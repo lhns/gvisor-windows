@@ -92,6 +92,7 @@ flowchart TB
     platform_dynamorio_single_segment[/"✔ Single-segment<br/>DynamoRIO, unpatched<br/>program"/]
     platform_java_hang_once>"⏸ Java step hung once<br/>under lockdown"]
     platform_memory_release_test_flaky>"⚠ Memory release test<br/>reads host commit"]
+    platform_fs_return_window_flaky>"⏸ Rare fault-window<br/>test failure"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -185,11 +186,11 @@ flowchart TB
     platform_kernel_driver_mode ~~~ platform_dynamorio_single_segment
     platform_pico_provider ~~~ platform_java_hang_once
     platform_upx_anon_rx_segv ~~~ platform_memory_release_test_flaky
-    platform_dynamorio_single_segment ~~~ platform_64k_mapping_conflicts
-    platform_java_hang_once ~~~ platform_hardware_acceleration
-    platform_memory_release_test_flaky ~~~ platform_binary_translation_fallback
+    platform_dynamorio_single_segment ~~~ platform_fs_return_window_flaky
+    platform_java_hang_once ~~~ platform_64k_mapping_conflicts
+    platform_memory_release_test_flaky ~~~ platform_hardware_acceleration
+    platform_fs_return_window_flaky ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
-    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -253,7 +254,7 @@ flowchart TB
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_stub_blocked_by_defender,platform_upx_anon_rx_segv,platform_memory_release_test_flaky finding
     class platform_java_fix_decided decided
-    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
+    class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_fs_return_window_flaky,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement next
 ```
@@ -351,6 +352,7 @@ flowchart TB
 | `platform-upx-anon-rx-segv` | UPX stub runs its patched copy | defect | windows-ci | next | unrated | 2026-12-04 |  | platform-rx-anon-data-patched |  |  |  | docs/results/3w-dynamorio-in-the-sandbox.md; docs/results/3x-platform-leftovers.md; https://github.com/lhns/gvisor-windows/actions/runs/47331994003; https://github.com/lhns/gvisor-windows/actions/runs/47337760090; https://github.com/lhns/gvisor-windows/actions/runs/47353179175; https://github.com/lhns/gvisor-windows/actions/runs/47356894764 |
 | `platform-appcontainer-stubs-default` | AppContainer stubs by default | owner-decision | owner | next | n/a |  |  | platform-stub-network-block |  |  |  | https://github.com/lhns/gvisor-windows/blob/appcontainer-stubs/docs/results/3z-appcontainer-stubs.md |
 | `platform-dynamorio-single-segment` | Single-segment DynamoRIO, unpatched program | experiment | windows-ci | done | successful | 2026-12-04 | 2026-12-04 | platform-dynamorio-mode |  |  |  | docs/results/3y-dynamorio-single-segment.md; docs/adr/0049-translator-note-and-unpatched-translated-processes.md |
+| `platform-fs-return-window-flaky` | Rare fault-window test failure | defect | windows-ci | parked | unrated | 2026-12-07 |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -443,6 +445,7 @@ flowchart TB
 | `platform-upx-anon-rx-segv` | UPX stub runs its patched copy |  |  | A program packed with UPX 4 dies with a segmentation fault in every mode: its stub copies its own code, with the platform's patches in it, to new memory and runs the copy, whose jumps point back to where they were made. | Found by results 3w (the dr-spike branch, not merged). First cause fixed by results 3x: the eager sweep patched 0f 05 pairs in the compressed payload; files with neither section headers nor .eh_frame_hdr are now patched a page at a time when the page runs (ADR 0047). Open: the stub page runs, is patched (e9 rel32 jumps to veneers), is copied with rep movsq into an anonymous page and run there (run 47356894764). Plan: restore patches the guest copied before a lazy page is patched, with records rebuilt for pieces from the text cache. Guest hello_upx is a known case until then. Fixed when: hello_upx passes in all three legs as a required case. |  |  |  |  |
 | `platform-appcontainer-stubs-default` | AppContainer stubs by default |  |  | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. | ADR 0050 is Proposed with the variant off; flipping it changes the default in parseSandbox and the ADR status. Merge after the v0.7.0 release. |  |  |  |  |
 | `platform-dynamorio-single-segment` | Single-segment DynamoRIO, unpatched program | The program's memory is not patched, so `jitdata rx` keeps its bytes: without DynamoRIO the same leg patches them. |  | A build option in the owner's DynamoRIO fork keeps all its TLS in %fs and makes every program syscall from its own text; the engine sees a note on DynamoRIO and leaves the program's memory unpatched, so python, java and javac run byte-exact in the native leg, at 3.4x on a CPU loop and 23x on javac. | DynamoRIO branch single-segment-fs (4280650, 8992818, 1ab6a43, 6fcc995); gvisor-windows branch dr-fs, runs 47361095269, 47367740981, 47378139831; standard ci green on dr-fs (47378141182). Release build only: the debug build dies of SIGFPE at exit in the sandbox (KSTATS dump), not under runc or runsc. Rewrite legs refuse with ENOEXEC. Default build unchanged against its base 3acfae0 (31/31 subset, same times); that base already crashes the JVM under runsc. Open: whether a syscall stub got ud2 instead of a relocation; client libraries without the note; ADR 0047's lazy patching skips translated address spaces since the merge into windows (mm execRouteOf, TestExecRoute in windows-sentry). |  |  |  |  |
+| `platform-fs-return-window-flaky` | Rare fault-window test failure |  |  | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. | ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. |  |  |  |  |
 
 ### Folded items per node
 

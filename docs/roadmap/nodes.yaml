@@ -4942,7 +4942,7 @@
   title: Merge speed gate against release
   track: ops
   kind: tooling
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
   - docs/adr/0052-merge-speed-gate-against-the-last-release-on-the-same-runner.md
@@ -4957,8 +4957,26 @@
   lane: windows-ci
   start: '2026-12-07'
   waiting_on: merge of branch merge-gate into windows
-  end: ''
+  end: '2026-12-07'
   folded: []
   overview: false
   plain: Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
-  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node.'
+  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on.'
+- id: platform-fs-return-window-flaky
+  title: Rare fault-window test failure
+  track: platform
+  kind: defect
+  state: parked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-07'
+  end: ''
+  folded: []
+  overview: false
+  plain: TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
+  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass.'

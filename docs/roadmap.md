@@ -209,6 +209,7 @@ flowchart TB
 | Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
 | UPX stub runs its patched copy | ⚠ open | A program packed with UPX 4 dies with a segmentation fault in every mode: its stub copies its own code, with the platform's patches in it, to new memory and runs the copy, whose jumps point back to where they were made. |
 | AppContainer stubs by default | ○ next | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. |
+| Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -229,7 +230,6 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
-| Merge speed gate against release | ⏳ waiting | Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -255,9 +255,7 @@ flowchart TB
 ## Built, waiting
 
 <!-- BEGIN GENERATED: built-waiting -->
-**merge of branch merge-gate into windows**
-
-- `ops-merge-speed-gate`: Merge speed gate against release
+_None._
 <!-- END GENERATED: built-waiting -->
 
 ## Waiting on the owner
@@ -278,7 +276,7 @@ Generated on 2026-12-07.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 54 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 55 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -339,6 +337,7 @@ Generated on 2026-12-07.
 - `ops-integration-v070`: Merge the finished branches (✔ done · successful). The branches that waited for v0.6.0 are merged one at a time with the full gate set after each: isolation, resource limits with their warnings, the stub lockdown, and stub creation with the guest range reserved; then v0.7.0.
 - `runsc-unix-forward-serialised`: Socket forward slowed every podman run (✔ fixed). After the fix of the socket forward for lost end of input, every podman run through the forwarded unix socket took about 1.7 s longer, in every mode, which pushed the steady postgres start over its 3x limit. The forward's sockets let only one call run at a time, so each answer waited for the other direction's pending read. They are now created for concurrent calls.
 - `ops-engine-working-set-v070`: Engine memory grew since v0.6.0 (✔ fixed). The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it.
+- `ops-merge-speed-gate`: Merge speed gate against release (✔ done · unrated). Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
 
 </details>
 
@@ -562,11 +561,11 @@ Generated on 2026-12-07.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 87 nodes (70 done, 2 in progress, 4 next, 9 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 88 nodes (70 done, 2 in progress, 4 next, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (36 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 31 nodes (28 done, 1 in progress, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 31 nodes (29 done, 2 next)
 <!-- END GENERATED: tracks -->
