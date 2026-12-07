@@ -696,7 +696,7 @@ jobs:
             table.md
             check.md
   # Engine memory after podman-portable's app check (docs/results/3zc-engine-working-set.md): release bundles and bundles with
-  # another commit's runsc.exe, interleaved on each runner, one pinned app-check.ps1 for all; three runners, rotated order.
+  # another commit's runsc.exe, interleaved on each runner, one pinned app-check.ps1 for all (8f0b227: the script of v0.6.0 and of the dev VM checks of results 3o and 3zb; run 47728404014 used e4394ef, with the healthcheck burst); three runners, rotated order.
   appmem-windows:
     if: contains(format(',{0},', inputs.jobs), ',appmem,')
     strategy:
@@ -708,7 +708,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: {repository: lhns/podman-portable, ref: e4394ef4258d9a305268ac094274225b28403f46, path: pp}
+        with: {repository: lhns/podman-portable, ref: 8f0b227b5f0e021e59e47213304dddda93b5ca8a, path: pp}
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod, cache: false}
       - name: Bundles
