@@ -320,9 +320,9 @@ jobs:
         run: |
           . tools/windows/ci/leg.ps1
           Set-Leg native
-          foreach ($n in 8960..9216 | Where-Object { $_ % 4 -eq 0 }) {
-            $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" -timeout=60s /bin/busybox sh -c "ulimit -v $n; exec /bin/hello_upx" 2>&1 | Out-String
-            "UPXSWEEP $n : exit $LASTEXITCODE : $(($o -split "`n" | Select-Object -Last 4) -join ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
+          foreach ($n in 9176..9184) {
+            $o = & ./sentryguest.exe -sysmounts "-tar=out/rootfs.tar" -timeout=60s /bin/busybox sh -c "ulimit -v $n; /bin/hello_upx; echo rc=`$?" 2>&1 | Out-String
+            "UPXSWEEP $n : exit $LASTEXITCODE : $($o -replace "`r?`n", ' / ')" | Tee-Object -Append -FilePath upxdiag.txt
           }
       - name: Diagnose dlopen (debug log)
         if: always() && env.ONLY == ''
