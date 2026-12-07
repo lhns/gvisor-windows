@@ -228,8 +228,7 @@ type Loader struct {
 	startupTimer *timing.Timer
 
 	// PreSeccompCallback is called right before installing seccomp filters.
-	// procSelfFD is the open /proc/self/fd descriptor, or -1 if none is open.
-	PreSeccompCallback func(procSelfFD int)
+	PreSeccompCallback func()
 
 	// PostStartCallback, if set, is called once Run has successfully started
 	// the sandbox, right before the result is reported to the controller (and
@@ -1377,20 +1376,96 @@ func createMemoryFile(appHugePages bool, hostTHP HostTHP) (*pgalloc.MemoryFile, 
 	return mf, nil
 }
 
-func (l *Loader) rootHostFSAccess() filter.HostFSAccess {
+// hostFSAccess returns the host filesystem seccomp level to install for
+// containers, starting from at least minAccess when directfs is enabled.
+func (l *Loader) hostFSAccess(minAccess filter.HostFSAccess, containers []*containerInfo) filter.HostFSAccess {
 	if !l.root.conf.DirectFS {
 		return filter.HostFSNone
 	}
-	return filter.HostFSReadWrite
+	// The seccomp filters cannot change after the sandbox starts, and the
+	// mounts of the containers that start later are not known yet.
+	if l.noRootContainer.enabled || specutils.SpecContainerType(l.root.spec) != specutils.ContainerTypeUnspecified {
+		return filter.HostFSReadWrite
+	}
+	access := max(minAccess, filter.HostFSNone)
+	if access >= filter.HostFSReadWrite {
+		return filter.HostFSReadWrite
+	}
+	for _, cont := range containers {
+		need, err := containerHostFSAccess(cont.conf, cont.spec, cont.goferMountConfs, l.mountHints, cont.devGoferFD != nil)
+		if err != nil {
+			return filter.HostFSReadWrite
+		}
+		access = max(access, need)
+		if access >= filter.HostFSReadWrite {
+			return filter.HostFSReadWrite
+		}
+	}
+	if access > filter.HostFSNone && access < filter.HostFSReadWrite {
+		// Precompiled seccomp programs only exist for HostFSNone and
+		// HostFSReadWrite when a device proxy is enabled.
+		hasDeviceProxy := specutils.NVProxyEnabled(l.root.spec, l.root.conf) ||
+			specutils.TPUProxyEnabled(l.root.spec, l.root.conf) ||
+			specutils.RDMAEnabled(l.root.spec, l.root.conf)
+		if hasDeviceProxy {
+			return filter.HostFSReadWrite
+		}
+	}
+	return access
 }
 
-func (l *Loader) restoreHostFSAccess() filter.HostFSAccess {
-	if !l.root.conf.DirectFS {
-		return filter.HostFSNone
+func (l *Loader) rootHostFSAccess() filter.HostFSAccess {
+	return l.hostFSAccess(filter.HostFSNone, []*containerInfo{&l.root})
+}
+
+// restoreHostFSAccess returns the host filesystem seccomp level to install
+// when restoring containers from a checkpoint with the given metadata.
+func (l *Loader) restoreHostFSAccess(containers []*containerInfo, metadata map[string]string) (filter.HostFSAccess, error) {
+	// The restored mounts are those of the checkpointed sandbox. They can
+	// need more access than the mounts of the given containers if the
+	// configuration changed after the checkpoint.
+	saved, err := savedHostFSAccess(metadata)
+	if err != nil {
+		return filter.HostFSNone, err
 	}
-	// The restored mounts are those of the checkpointed sandbox, which can
-	// need more access than the mounts of the restore configuration.
-	return filter.HostFSReadWrite
+	return l.hostFSAccess(saved, containers), nil
+}
+
+// savedHostFSAccess returns the access to the host filesystem that the seccomp
+// filters of a checkpointed sandbox allowed, from the metadata of its
+// checkpoint. Missing or unrecognized metadata returns an error.
+func savedHostFSAccess(metadata map[string]string) (filter.HostFSAccess, error) {
+	saved, ok := metadata[hostFSKey]
+	if !ok {
+		return filter.HostFSNone, fmt.Errorf("missing %q checkpoint metadata", hostFSKey)
+	}
+	for access := filter.HostFSNone; access <= filter.HostFSReadWrite; access++ {
+		if access.String() == saved {
+			return access, nil
+		}
+	}
+	return filter.HostFSNone, fmt.Errorf("invalid %q checkpoint metadata value %q", hostFSKey, saved)
+}
+
+// hostFSAccessForSave returns the host filesystem seccomp level to record in
+// checkpoint metadata. It returns an error if the sandbox has not yet installed
+// seccomp filters.
+//
+// +checklocksexclude:l.mu
+func (l *Loader) hostFSAccessForSave() (filter.HostFSAccess, error) {
+	l.mu.Lock()
+	state := l.state
+	hostFS := l.hostFS
+	l.mu.Unlock()
+	switch state {
+	case started, restoringStarted, restored:
+	default:
+		return filter.HostFSNone, fmt.Errorf("cannot checkpoint sandbox in state %s", state)
+	}
+	if l.root.conf.DisableSeccomp && l.root.conf.DirectFS {
+		return filter.HostFSReadWrite, nil
+	}
+	return hostFS, nil
 }
 
 // +checklocksexclude:l.mu
@@ -1403,77 +1478,33 @@ func (l *Loader) checkDirectFSMount() error {
 	return nil
 }
 
-func subcontainerHostFSAccess(conf *config.Config, spec *specs.Spec, mountConfs []specutils.GoferMountConf, mountHints *sentryapi.PodMountHints, hasDevGofer bool) (filter.HostFSAccess, error) {
+// containerHostFSAccess returns the access to the host filesystem that the
+// Sentry needs for the gofer mounts and the device gofer of a container.
+func containerHostFSAccess(conf *config.Config, spec *specs.Spec, mountConfs []specutils.GoferMountConf, mountHints *sentryapi.PodMountHints, hasDevGofer bool) (filter.HostFSAccess, error) {
 	if !conf.DirectFS {
 		return filter.HostFSNone, nil
 	}
 	if len(mountConfs) == 0 {
 		return filter.HostFSNone, fmt.Errorf("missing root gofer mount config")
 	}
+	if err := checkRootfsConf(mountConfs[0]); err != nil {
+		return filter.HostFSNone, err
+	}
 	if hasDevGofer {
 		return filter.HostFSReadWrite, nil
 	}
-	need := filter.HostFSNone
-	if mountConfs[0].ShouldUseLisafs() {
-		var suppressDirectFS bool
-		if spec != nil {
-			rootfsHint, err := sentryapi.NewRootfsHint(spec)
-			if err != nil {
-				return filter.HostFSNone, fmt.Errorf("parsing rootfs hint: %w", err)
-			}
-			suppressDirectFS = rootfsHint != nil && rootfsHint.SuppressDirectFS
-		}
-		if !suppressDirectFS {
-			if mountConfs[0].ShouldUseOverlayfs() {
-				need = max(need, filter.HostFSReadOnly)
-			} else {
-				return filter.HostFSReadWrite, nil
-			}
-		}
+	need := hostFSAccess(conf, mountConfs[0], mountConfs[0].ShouldUseOverlayfs())
+	if need == filter.HostFSReadWrite {
+		return need, nil
 	}
-	mountIdx := 1 // First mount config is the root.
-	if spec != nil {
-		for _, m := range spec.Mounts {
-			isErofs := specutils.IsErofsMount(m)
-			if !isErofs {
-				specutils.MaybeConvertToBindMount(&m)
-			}
-			if !specutils.HasMountConfig(m) {
-				continue
-			}
-			if mountIdx >= len(mountConfs) {
-				return filter.HostFSNone, fmt.Errorf("missing gofer mount config for mount %q (dest: %q)", m.Source, m.Destination)
-			}
-			mc := mountConfs[mountIdx]
-			mountIdx++
-			if !mc.ShouldUseTmpfs() && mc.ShouldUseErofs() != isErofs {
-				return filter.HostFSNone, fmt.Errorf("mount %q (dest: %q, type: %q) does not match gofer mount config %v", m.Source, m.Destination, m.Type, mc)
-			}
-			if !mc.ShouldUseLisafs() {
-				continue
-			}
-			var hint *sentryapi.MountHint
-			if mountHints != nil {
-				hint = mountHints.FindMount(m.Source)
-			}
-			if hint != nil && hint.SuppressDirectFS {
-				continue
-			}
-			if mc.ShouldUseOverlayfs() && (hint == nil || !hint.ShouldShareMount()) {
-				need = max(need, filter.HostFSReadOnly)
-			} else {
-				return filter.HostFSReadWrite, nil
-			}
-		}
+	mounts, err := mountInfos(compileMounts(spec, conf), mountConfs, mountHints)
+	if err != nil {
+		return filter.HostFSNone, err
 	}
-	for ; mountIdx < len(mountConfs); mountIdx++ {
-		if mountConfs[mountIdx].ShouldUseLisafs() {
-			if mountConfs[mountIdx].ShouldUseOverlayfs() {
-				need = max(need, filter.HostFSReadOnly)
-			} else {
-				return filter.HostFSReadWrite, nil
-			}
-		}
+	for i := range mounts {
+		m := &mounts[i]
+		// Shared master mounts have no overlay.
+		need = max(need, hostFSAccess(conf, m.goferMountConf, m.goferMountConf.ShouldUseOverlayfs() && !m.shared()))
 	}
 	return need, nil
 }
@@ -1483,7 +1514,7 @@ func (l *Loader) checkSubcontainerHostFSAccess(conf *config.Config, spec *specs.
 	if l.root.conf.DisableSeccomp {
 		return nil
 	}
-	need, err := subcontainerHostFSAccess(conf, spec, mountConfs, l.mountHints, hasDevGofer)
+	need, err := containerHostFSAccess(conf, spec, mountConfs, l.mountHints, hasDevGofer)
 	if err != nil {
 		return err
 	}
@@ -1506,22 +1537,19 @@ func (l *Loader) prepareSeccompFilters(hostFS filter.HostFSAccess) error {
 	if l.procSelfFD == 0 {
 		return fmt.Errorf("invalid procSelfFD: 0")
 	}
-	if !l.root.conf.DisableSeccomp {
-		if hostFS == filter.HostFSNone {
-			if l.procSelfFD > 0 {
-				gofer.SetProcSelfFD(-1)
-				if err := unix.Close(l.procSelfFD); err != nil {
-					return fmt.Errorf("closing procSelfFD: %w", err)
-				}
-				l.procSelfFD = -1
-			}
-		} else if l.procSelfFD < 0 {
-			return fmt.Errorf("host filesystem access level %v requires procSelfFD", hostFS)
-		}
+	if !l.root.conf.DisableSeccomp && hostFS != filter.HostFSNone && l.procSelfFD < 0 {
+		return fmt.Errorf("host filesystem access level %v requires procSelfFD", hostFS)
 	}
 	if l.PreSeccompCallback != nil {
-		l.PreSeccompCallback(l.procSelfFD)
+		l.PreSeccompCallback()
 		l.startupTimer.Reached("pre-seccomp callback done")
+	}
+	if !l.root.conf.DisableSeccomp && hostFS == filter.HostFSNone && l.procSelfFD > 0 {
+		gofer.SetProcSelfFD(-1)
+		if err := unix.Close(l.procSelfFD); err != nil {
+			return fmt.Errorf("closing procSelfFD: %w", err)
+		}
+		l.procSelfFD = -1
 	}
 	return nil
 }
@@ -1758,7 +1786,9 @@ func (l *Loader) run() error {
 	if err := l.k.Start(); err != nil {
 		return err
 	}
+	// LINT.IfChange
 	l.startupTimer.Reached("kernel started")
+	// LINT.ThenChange(../container/boot_bench_test.go)
 	l.root.procArgs.StartupTimeline.End()
 	l.root.procArgs.StartupTimeline = nil
 	switch l.state {
@@ -1946,9 +1976,9 @@ func (l *Loader) createContainerProcess(info *containerInfo) (*kernel.ThreadGrou
 	} else if fdTable, ttyFile, err = createFDTable(ctx, info.spec.Process.Terminal, info.stdioFDs, info.passFDs, info.spec.Process.User, info.containerName); err != nil {
 		return nil, nil, fmt.Errorf("importing fds: %w", err)
 	}
+	// CreateProcess takes its own reference if it succeeds.
+	defer fdTable.DecRef(ctx)
 	info.procArgs.StartupTimeline.Reached("FD table created")
-	// CreateProcess takes a reference on fdTable if successful. We won't need
-	// ours either way.
 	info.procArgs.FDTable = fdTable
 
 	if ttyFile != nil {
@@ -2049,8 +2079,6 @@ func (l *Loader) createContainerProcess(info *containerInfo) (*kernel.ThreadGrou
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating process: %w", err)
 	}
-	// CreateProcess takes a reference on FDTable if successful.
-	info.procArgs.FDTable.DecRef(ctx)
 
 	// Install seccomp filters with the new task if there are any.
 	filter, err := buildOCISeccompFilter(info.conf, info.spec)
@@ -2089,32 +2117,43 @@ func (l *Loader) startGoferMonitor(info *containerInfo) {
 		log.Warningf("could not find a suitable gofer FD to monitor")
 		return
 	}
-	go func() {
-		log.Debugf("Monitoring gofer health for container %q", info.cid)
-		events := []unix.PollFd{
-			{
-				Fd:     int32(goferFD),
-				Events: unix.POLLHUP | unix.POLLRDHUP,
-			},
-		}
-		_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
-			// Use ppoll instead of poll because it's already allowed in seccomp.
-			n, err := unix.Ppoll(events, nil, nil)
-			return uintptr(n), 0, err
-		})
-		if err != nil {
-			panic(fmt.Sprintf("Error monitoring gofer FDs: %s", err))
-		}
+	go l.monitorGofer(info.cid, goferFD)
+}
 
-		tg, _ := l.threadGroupFromID(execID{cid: info.cid})
-		if tg == nil {
-			return
-		}
-		log.Infof("Gofer socket disconnected, killing container %q", info.cid)
-		if err := l.signalAllProcesses(info.cid, int32(linux.SIGKILL)); err != nil {
-			log.Warningf("Error killing container %q after gofer stopped: %s", info.cid, err)
-		}
-	}()
+// monitorGofer waits for goferFD to disconnect and kills cid's processes if
+// any task in cid has not yet begun exiting. It returns true if SIGKILL was
+// sent (for testing).
+func (l *Loader) monitorGofer(cid string, goferFD int) bool {
+	log.Debugf("Monitoring gofer health for container %q", cid)
+	events := []unix.PollFd{
+		{
+			Fd:     int32(goferFD),
+			Events: unix.POLLHUP | unix.POLLRDHUP,
+		},
+	}
+	_, _, err := specutils.RetryEintr(func() (uintptr, uintptr, error) {
+		// Use ppoll instead of poll because it's already allowed in seccomp.
+		n, err := unix.Ppoll(events, nil, nil)
+		return uintptr(n), 0, err
+	})
+	if err != nil {
+		panic(fmt.Sprintf("Error monitoring gofer FDs: %s", err))
+	}
+
+	tg, err := l.threadGroupFromID(execID{cid: cid})
+	if tg == nil {
+		log.Debugf("Gofer socket disconnected for container %q, no running thread group (%v); skipping SIGKILL", cid, err)
+		return false
+	}
+	if !l.k.HasNonExitingContainerTasks(cid) {
+		log.Debugf("Gofer socket disconnected for container %q, but all tasks are exiting; skipping SIGKILL", cid)
+		return false
+	}
+	log.Infof("Gofer socket disconnected, killing container %q", cid)
+	if err := l.signalAllProcesses(cid, int32(linux.SIGKILL)); err != nil {
+		log.Warningf("Error killing container %q after gofer stopped: %s", cid, err)
+	}
+	return true
 }
 
 // destroySubcontainer stops a container if it is still running and cleans up
@@ -2558,8 +2597,9 @@ func newSandboxNetstackCreator(conf *config.Config, clock tcpip.Clock, uid uniqu
 // Linux kernel does. The initial network namespace is configured separately in
 // Network.CreateLinksAndRoutes and keeps its addresses and UP state.
 //
-// TODO(gvisor.dev/issue/15559): Support SIOCSIFFLAGS. Until then, applications
-// that bring the loopback interface up with ioctl(2), such as nsjail, fail.
+// Without SIOCSIFFLAGS support, applications such as nsjail fail to bring
+// the loopback interface up with ioctl(2). See
+// https://github.com/google/gvisor/pull/15559.
 func (c *sandboxNetstackCreator) CreateStack() (inet.Stack, error) {
 	return c.createStack(false /* loopbackUp */)
 }
@@ -2734,6 +2774,10 @@ func (l *Loader) signalAllProcesses(cid string, signo int32) error {
 	// Pause the kernel to prevent new processes from being created while
 	// the signal is delivered. This prevents process leaks when SIGKILL is
 	// sent to the entire container.
+	//
+	// TODO(gvisor.dev/issue/18121): Prevent racing forks without a sandbox-wide
+	// Kernel.Pause(), which can wedge if an exiting task is blocked in an
+	// uninterruptible FUSE flush against an in-sandbox FUSE server.
 	l.k.Pause()
 	defer l.k.Unpause()
 	return l.k.SendContainerSignal(cid, &linux.SignalInfo{Signo: signo})

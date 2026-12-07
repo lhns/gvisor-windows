@@ -225,10 +225,7 @@ func (d *DirtyMemoryStats) Copy() (dirty, writeback uint64) {
 //
 // N.B. Please keep the struct in sync with the API. Notably, changes to this
 // struct requires a version bump and addition of compatibility logic in the
-// control server. As a special-case, adding fields without re-ordering existing
-// ones do not require a version bump because the mapped page we use is
-// initially zeroed. Any added field will be ignored by an older API and will be
-// zero if read by a newer API.
+// control server.
 type RTMemoryStats struct {
 	RTMapped atomicbitops.Uint64
 }
