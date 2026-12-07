@@ -4799,21 +4799,22 @@
   title: Engine memory grew since v0.6.0
   track: ops
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3zb-v070-release-verdict.md
-  verdict_quote: ''
-  headline: ''
+  - docs/results/3zc-engine-working-set.md
+  verdict_quote: 'the v0.7.0 engine did not grow: under the same app check on the same runner its runsc.exe is at or below v0.6.0''s at every point, in working set and private bytes, and both are back to about 160-240 MB working set after 180 s idle'
+  headline: no growth; a reading 10 s after an engine restart
   depends_on: []
   replaced_by: []
-  lane: windows-local
+  lane: windows-ci
   start: '2026-12-05'
-  end: ''
+  end: '2026-12-07'
   folded: []
   overview: false
   plain: The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it.
-  notes: 'Measured with scratchpad vm-appcheck.ps1 on candidates a05ea81, 8fc865b, 41cab64 (results 3zb). Target: back to v0.6.0''s level or explained.'
+  notes: 'Measured with scratchpad vm-appcheck.ps1 on candidates a05ea81, 8fc865b, 41cab64 (results 3zb). Target: back to v0.6.0''s level or explained. Results 3zc (windows-profile appmem, run 47728404014): the dev VM figure is the engine about 10 s after the app check''s last engine restart (665-822 MB in CI for both versions); 567 MB came from v0.6.0''s shorter app check. No fix; owner may still want the dev VM check to read the engine after an idle wait.'
 - id: platform-java-hang-once
   title: Java step hung once under lockdown
   track: platform
