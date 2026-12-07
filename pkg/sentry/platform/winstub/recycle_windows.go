@@ -153,6 +153,7 @@ func (as *addressSpace) reset() string {
 	as.siteCache, as.restartAt, as.ud2Sites, as.fsCache, as.fsVen = n.siteCache, n.restartAt, n.ud2Sites, n.fsCache, nil
 	as.fsUD2, as.fsSplit, as.fsWhy, as.fsHits = n.fsUD2, n.fsSplit, n.fsWhy, n.fsHits
 	as.tails, as.tailExact, as.heads, as.edges, as.textData = n.tails, n.tailExact, n.heads, n.edges, n.textData
+	as.clearBreakpoints()
 	as.hist, as.histOK, as.bases, as.histNew = [32]byte{}, true, [2]uint64{}, false
 	as.absAt, as.relAt, as.shared, as.jr = nil, nil, nil, nil
 	as.holesDone.Store(false)

@@ -28,11 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: test/guests
-      # The guests depend only on test/guests (bump v3 to rebuild: the base images float).
+      # The guests depend only on test/guests (bump v4 to rebuild: the base images float).
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v3-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v4-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: cache
         with:
@@ -68,7 +68,7 @@ jobs:
           docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c             'apk add --no-cache gcc musl-dev >/dev/null && gcc -O1 -fstack-protector-all -o out/hello_musl test/guests/hello.c && cp -L /lib/ld-musl-x86_64.so.1 out/ld-musl'
           R=root
           mkdir -p $R/bin $R/lib $R/lib64 $R/t
-          cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl $R/bin/
+          cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl out/hello_upx $R/bin/
           cp out/libplug.so out/libnosep.so $R/lib/
           cp out/ld-musl $R/lib/ld-musl-x86_64.so.1
           ln -s ld-musl-x86_64.so.1 $R/lib/libc.musl-x86_64.so.1
@@ -89,7 +89,7 @@ jobs:
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v3-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v4-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: out
@@ -114,8 +114,8 @@ jobs:
             @{n='lowbase_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='lowbase1ff_asm'; lowbase=$true; out="hello from asm${nl}ud2 path ok${nl}"; code=0},
             @{n='hello_glibc'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
-            # UPX copies its own stub page after it ran, patches and all, and runs the copy: known (node platform-upx-anon-rx-segv).
-            @{n='hello_upx'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7; known=$true},
+            # UPX copies its own stub page and runs the copy; its lazy pages are patched by the flow of the code (walk.go).
+            @{n='hello_upx'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
@@ -133,6 +133,7 @@ jobs:
             @{n='dyn_glibc'; a=@('/bin/hello_dyn'); out=$hello; code=7},
             @{n='dyn_glibc_nopie'; a=@('/bin/hello_dyn_nopie'); out=$hello; code=7},
             @{n='dyn_musl'; a=@('/bin/hello_musl'); out=$hello; code=7},
+            @{n='upx_tar'; a=@('/bin/hello_upx'); out=$hello; code=7},
             @{n='dlopen_glibc'; a=@('/bin/dlopen_glibc'); out="dlopen ok: plug=46 tls=8 cos=1.0${nl}"; code=0},
             @{n='nosep_data'; a=@('/bin/nosep'); out="nosep ok${nl}"; code=0},
             @{n='jitdata'; a=@('/bin/jitdata'); out="jitdata ok${nl}"; code=0},

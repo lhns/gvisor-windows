@@ -207,7 +207,6 @@ flowchart TB
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Java step hung once under lockdown | ⏸ parked | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. |
 | Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
-| UPX stub runs its patched copy | ⚠ open | A program packed with UPX 4 dies with a segmentation fault in every mode: its stub copies its own code, with the platform's patches in it, to new memory and runs the copy, whose jumps point back to where they were made. |
 | AppContainer stubs by default | ○ next | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. |
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -241,7 +240,6 @@ flowchart TB
 - `platform-sentry-confinement`: Confine the engine process
 - `ops-stale-branches`: Delete merged branches
 - `platform-memory-release-test-flaky`: Memory release test reads host commit
-- `platform-upx-anon-rx-segv`: UPX stub runs its patched copy
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -276,7 +274,7 @@ Generated on 2026-12-07.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 55 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 56 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -338,6 +336,7 @@ Generated on 2026-12-07.
 - `runsc-unix-forward-serialised`: Socket forward slowed every podman run (✔ fixed). After the fix of the socket forward for lost end of input, every podman run through the forwarded unix socket took about 1.7 s longer, in every mode, which pushed the steady postgres start over its 3x limit. The forward's sockets let only one call run at a time, so each answer waited for the other direction's pending read. They are now created for concurrent calls.
 - `ops-engine-working-set-v070`: Engine memory grew since v0.6.0 (✔ fixed). The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it.
 - `ops-merge-speed-gate`: Merge speed gate against release (✔ done · unrated). Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
+- `platform-upx-anon-rx-segv`: UPX stub patches its stage 2 (✔ fixed). A program packed with UPX 4 died in every mode: its stub decompresses stage 2 from compressed bytes in its own page, and the platform had patched syscall and %fs look-alikes in those bytes when the page first ran. Such pages are now patched only where the running code reaches.
 
 </details>
 
@@ -561,7 +560,7 @@ Generated on 2026-12-07.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 88 nodes (70 done, 2 in progress, 4 next, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 88 nodes (71 done, 2 in progress, 3 next, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 28 nodes (25 done, 1 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (36 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 6 nodes (6 done)

@@ -200,7 +200,9 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 		}
 	case routeLazy:
 		if lm, ok := mm.as.(platform.LazyTextMapper); ok {
-			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit)
+			// A file's code is told from its data by the flow of what runs; anonymous
+			// memory has no such file bytes to follow.
+			return lm.MapFileLazy(ar.Start, pma.file, fr, perms, precommit, pma.textData != nil && pma.textData.Lazy)
 		}
 	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {

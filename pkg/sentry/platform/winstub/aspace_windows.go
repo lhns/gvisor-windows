@@ -105,6 +105,10 @@ type view struct {
 	// the mappings of a translated process other than the translator's): no
 	// consumer of patched text may treat it as one.
 	raw bool
+	// walk: the view is (a page of) the lazy text of a file, patched by the flow of
+	// the code that runs (walk.go); the lazy view and the pages patched from it
+	// share it.
+	walk *walkText
 }
 
 // rwx reports whether v is guest memory mapped writable and executable (ADR 0031).
@@ -192,6 +196,13 @@ type addressSpace struct {
 	relMu sync.Mutex
 
 	lastScanNS int64 // trace: time of the last scan lookup
+
+	// The execute breakpoints on unreached syscall candidates of lazy file text
+	// (dr_windows.go): drMu guards them, and thread.drHave.
+	drMu     sync.Mutex
+	drWant   drSet
+	drDirty  bool // drWant changed since the threads were last told
+	drLogged bool
 
 	// hist is the history of text operations of this address space, histOK false
 	// once it is not tracked (textcache_windows.go).
@@ -508,7 +519,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, false)
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -516,13 +527,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, true)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, true)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText, raw bool) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText, file, raw bool) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -556,27 +567,6 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	if !isSec && prot&protW != 0 {
 		return errNoSection
 	}
-	// A read-only mapping of a file that is a read-only section (an erofs image)
-	// is shared with the other processes: the stub maps the file's own pages.
-	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 && shareReadOnly {
-		if h := rf.ReadOnlySection(); h != 0 {
-			as.mu.Lock()
-			err := as.removeRange(lo, hi)
-			if err == nil {
-				err = as.mapView(&view{lo: lo, hi: hi, sec: uintptr(h), off: fr.Start, prot: protR, lazy: lazy})
-			}
-			as.mu.Unlock()
-			if err == nil {
-				return nil
-			}
-			debugf("mapping the image section at %#x failed (%v); copying", lo, err)
-		}
-	}
-	var srs []pgalloc.SectionRange
-	if isSec && !isText {
-		srs = sf.Sections(fr)
-	}
-
 	read := func(content []byte) ([]byte, error) {
 		if content == nil {
 			content = make([]byte, fr.Length())
@@ -590,11 +580,44 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		}
 		return content, nil
 	}
+	// The lazy text of a file is patched by the flow of the code that runs: the
+	// mapping's original bytes are kept for the walk, whatever the view holds.
+	var walk *walkText
+	if lazy && file {
+		orig, err := read(nil)
+		if err != nil {
+			return err
+		}
+		walk = newWalkText(lo, hi, orig)
+	}
+	// A read-only mapping of a file that is a read-only section (an erofs image)
+	// is shared with the other processes: the stub maps the file's own pages.
+	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 && shareReadOnly {
+		if h := rf.ReadOnlySection(); h != 0 {
+			as.mu.Lock()
+			err := as.removeRange(lo, hi)
+			if err == nil {
+				err = as.mapView(&view{lo: lo, hi: hi, sec: uintptr(h), off: fr.Start, prot: protR, lazy: lazy, walk: walk})
+			}
+			as.mu.Unlock()
+			if err == nil {
+				return nil
+			}
+			debugf("mapping the image section at %#x failed (%v); copying", lo, err)
+		}
+	}
+	var srs []pgalloc.SectionRange
+	if isSec && !isText {
+		srs = sf.Sections(fr)
+	}
+
 	var content []byte
 	var buf *[]byte // (content of text, back to textBufs if the cache has its patch)
 	if !isSec && !isText {
 		var err error
-		if content, err = read(nil); err != nil {
+		if walk != nil {
+			content = walk.orig // (newPrivate copies it)
+		} else if content, err = read(nil); err != nil {
 			return err
 		}
 	} else if isText {
@@ -621,7 +644,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		if err != nil {
 			return err
 		}
-		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps, lazy: lazy}
+		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps, lazy: lazy, walk: walk}
 		if raw {
 			v.prot, v.raw = prot, true
 		}
@@ -632,7 +655,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return nil
 	}
 	if isText {
-		return as.mapText(lo, hi, content, buf, data, unsure)
+		return as.mapText(lo, hi, content, buf, data, unsure, nil)
 	}
 	// Anonymous memory to be patched lazily (lazy): the shared memory, read-only.
 	// Execute with write (a JIT's code cache): the shared memory, writable and
@@ -644,7 +667,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		va := lo + (sr.FileOffset - fr.Start)
 		v := &view{lo: va, hi: va + sr.Length, sec: uintptr(sr.Section), off: sr.SectionOffset, prot: prot}
 		if lazy {
-			v.prot, v.lazy = protR, true
+			v.prot, v.lazy, v.walk = protR, true, walk
 		}
 		if err := as.mapView(v); err != nil {
 			return err
@@ -656,12 +679,19 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // mapText patches content, the text that is to be mapped read-execute at
 // [lo,hi), and maps it (taking the patch from the text cache if it has one). What
 // was mapped there is removed already; the caller holds as.mu. buf is content's
-// buffer if it came from textBufs.
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange) error {
+// buffer if it came from textBufs. reach (not nil) makes it a piece of lazy file
+// text: the runs of reached instructions, relative to lo (walk.go).
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
-	rel := textInfo{relData(lo, hi, data), relData(lo, hi, unsure)}
+	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure)}
+	if reach != nil {
+		rel.walked = true
+		for _, r := range reach {
+			rel.reach = append(rel.reach, rng{uint64(r.lo), uint64(r.hi)})
+		}
+	}
 	k.data = dataKey(rel)
 	want := as.basesWith(k, lo)
 	e := as.textLookup(k, content, want)
@@ -1036,6 +1066,10 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	}
 	// The bytes the next piece decodes from: from the last instruction boundary at
 	// least 16 bytes before the end if the decoder knows one, else the last bytes.
+	tail0f := scan.tail0f
+	if ti.walked && !u.inReach(len(buf)-1, len(buf)) {
+		tail0f = false // (a 0x0f that no reached instruction starts is data)
+	}
 	tail, tailOK := tailRaw, false
 	for _, b := range scan.tailB { // (descending)
 		if c := b - len(pre) - (len(content) - len(tailRaw)); c >= 0 && len(tailRaw)-c >= 16 {
@@ -1052,17 +1086,17 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 		as.jot(mUD2, lo-1)
 	}
 	lowE.head05 = head
-	highE.tail0f = scan.tail0f
+	highE.tail0f = tail0f
 	as.edges[lo], as.edges[hi] = lowE, highE
 	// The piece above was mapped first: decode the seam again. (Text that was cut by an
 	// unmap has no kept start; a syscall across such a seam is handled by fixHead.)
 	if h := as.heads[hi]; h != nil {
-		if as.reseam(hi, h, tail, tailOK, scan.tail0f && highE.head05) {
+		if as.reseam(hi, h, tail, tailOK, tail0f && highE.head05) {
 			highE.head05 = false
 			as.edges[hi] = highE
 		}
 	}
-	if scan.tail0f && highE.head05 {
+	if tail0f && highE.head05 {
 		if as.jr != nil {
 			as.jr.inPlace = true // (fixHead patches in place what the relocation records do not describe)
 		}

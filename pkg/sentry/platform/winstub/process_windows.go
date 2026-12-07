@@ -108,6 +108,10 @@ type thread struct {
 	// from the Sentry or had its %fs base repaired (GVISOR_PROFSTATS: was the base
 	// lost with or without another debug event in between).
 	evMark atomic.Uint64
+
+	// drHave: the execute breakpoints programmed in the Windows thread (dr_windows.go);
+	// the stop of the thread (stopMu) guards it.
+	drHave drSet
 }
 
 func (t *thread) u64(off int) *uint64 { return (*uint64)(unsafe.Add(t.page, off)) }
@@ -314,6 +318,10 @@ func (as *addressSpace) createThread(t *thread) error {
 		return fmt.Errorf("CreateRemoteThread: %w", err)
 	}
 	t.hThread, t.tid, t.teb, t.dyn = h, tid, 0, nil // a new thread: a new TEB (readTebSlot), no veneer of the old one
+	t.drHave = drSet{}
+	if want := as.breakpoints(); want != (drSet{}) && writeBreakpoints(h, want) { // (it is suspended still)
+		t.drHave = want
+	}
 	as.tmu.Lock()
 	as.byTid[tid] = t
 	as.tmu.Unlock()
@@ -657,6 +665,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		kind, addr := ev.u64(48), ev.u64(56)
 		if kind == accessKindExecute && as.patchLazy(addr, rip) {
 			as.setClass("av: lazy page patched at its first fetch")
+			as.drApply(t)
 			return dbgContinue
 		}
 		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
@@ -743,6 +752,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		as.setClass("int3: to the Sentry")
 		as.park(t, ctx, request{kind: reqFault, sig: 5, code: 128, addr: rip})
 	case excSingleStep:
+		if as.drHit(t, ctx, rip) {
+			break
+		}
 		as.setClass("single step")
 		as.park(t, ctx, request{kind: reqFault, sig: 5, code: 2, addr: rip})
 	case excIntDivide, excIntOverflow:

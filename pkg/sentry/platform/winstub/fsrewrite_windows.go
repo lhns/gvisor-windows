@@ -426,13 +426,17 @@ func (as *addressSpace) fsRunInline(t *thread, ctx *ctxBuf, rip uint64, orig []b
 //
 // The same goes for an %fs instruction in patched text that patchFS left alone
 // because no FDE covers it (a possible table, textInfo.unsure): the patcher did
-// not miss it. Any other %fs fault in text is a miss (the caller logs it).
+// not miss it. The same goes for one in the lazy text of a file that the flow of
+// the code did not reach (walk.go). Any other %fs fault in text is a miss (the
+// caller logs it).
 func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	as.mu.Lock()
 	v := as.findView(rip)
 	rwx := v != nil && v.rwx()
 	left := false
-	if v != nil && !rwx {
+	if v != nil && v.walk != nil && v.priv != nil {
+		left = true // lazy file text: an %fs instruction no reached instruction covers
+	} else if v != nil && !rwx {
 		for _, r := range as.textData[v.lo].unsure {
 			if rip-v.lo >= r.lo && rip-v.lo < r.hi {
 				left = true

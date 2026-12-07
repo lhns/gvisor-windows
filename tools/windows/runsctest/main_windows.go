@@ -146,6 +146,7 @@ func main() {
 		{"forkexec", func() error { return profileRun("forkexec", "i=0; while [ $i -lt 100 ]; do /bin/true; i=$((i+1)); done") }},
 		// Not in the default run: fails today (docs/results/3-runsc-boot.md).
 		{"erofs", testErofs},
+		{"erofsupx", testErofsUpx},
 	}
 	want := map[string]bool{}
 	for _, n := range strings.Split(*only, ",") {
@@ -165,7 +166,7 @@ func main() {
 	}
 	failed := 0
 	for _, t := range tests {
-		if (len(want) > 0 && !want[t.name]) || (len(want) == 0 && (t.name == "erofs" || t.name == "hostfs" || t.name == "case" || t.name == "strace" || t.name == "restart" || t.name == "aptrename" || t.name == "mountkeep" || t.name == "devnull" || t.name == "ovlsub" || t.name == "ovlopaque" || t.name == "lifecycle" || t.name == "bench" || t.name == "noop" || t.name == "mounts" || t.name == "untar-trace" || t.name == "untar" || t.name == "forkexec" || t.name == "sockfs" || t.name == "fsstress" || t.name == "cfr" || t.name == "debian" || t.name == "openssl" || t.name == "gogc" || t.name == "siglat")) {
+		if (len(want) > 0 && !want[t.name]) || (len(want) == 0 && (t.name == "erofs" || t.name == "erofsupx" || t.name == "hostfs" || t.name == "case" || t.name == "strace" || t.name == "restart" || t.name == "aptrename" || t.name == "mountkeep" || t.name == "devnull" || t.name == "ovlsub" || t.name == "ovlopaque" || t.name == "lifecycle" || t.name == "bench" || t.name == "noop" || t.name == "mounts" || t.name == "untar-trace" || t.name == "untar" || t.name == "forkexec" || t.name == "sockfs" || t.name == "fsstress" || t.name == "cfr" || t.name == "debian" || t.name == "openssl" || t.name == "gogc" || t.name == "siglat")) {
 			continue
 		}
 		start := time.Now()
@@ -201,7 +202,7 @@ func must(err error) {
 // bundle writes an OCI bundle for args and returns its folder.
 func bundle(name string, args []string, terminal bool) string {
 	rootPath := *rootfs
-	if name == "erofs" {
+	if name == "erofs" || name == "erofsupx" {
 		rootPath = *image
 	}
 	dir := filepath.Join(*workDir, "bundle-"+name)
@@ -311,6 +312,18 @@ func testErofs() error {
 	*image, _ = filepath.Abs(*image)
 	r, err := runsc("erofs", []string{"/bin/sh", "-c", "echo hi; cat /etc/hostname; echo x > /tmp/f && cat /tmp/f; exit 3"}, nil)
 	return expect(r, err, "hi\nciguest\nx\n", 3)
+}
+
+// testErofsUpx runs a UPX-packed program from the image: its lazy text comes from the
+// image's own section (ReadOnlySectionFile) and is patched by the flow of the code.
+func testErofsUpx() error {
+	if *image == "" {
+		fmt.Println("no -image, skipped")
+		return nil
+	}
+	*image, _ = filepath.Abs(*image)
+	r, err := runsc("erofsupx", []string{"/bin/hello_upx"}, nil)
+	return expect(r, err, "hello from glibc: argc=1 tv=5 work=10 heap=ok\n", 7)
 }
 
 func testStdin() error {
