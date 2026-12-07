@@ -438,9 +438,11 @@ type TextDataMapper interface {
 // page when it first runs (gvisor-windows: winstub, ADR 0047). MapFileLazy is
 // MapFile for an executable mapping of anonymous memory (a vma without a
 // Mappable) or of a file with nothing to tell its code from its data
-// (memmap.TextData.Lazy).
+// (memmap.TextData.Lazy). file is true for the latter: the file's bytes are
+// the code, so the platform may follow the flow of the code that runs to tell the
+// code in a page from the data next to it.
 type LazyTextMapper interface {
-	MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error
+	MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, file bool) error
 }
 
 // UnpatchedMapper is implemented by an AddressSpace that patches the code it maps

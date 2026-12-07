@@ -33,7 +33,7 @@ func (h *harness) mapAnon(mm *testMM, addr uint64, fr memmap.FileRange, at hosta
 	if !ok {
 		h.t.Fatalf("the address space does not implement platform.LazyTextMapper")
 	}
-	if err := am.MapFileLazy(hostarch.Addr(addr), h.mf, fr, at, false); err != nil {
+	if err := am.MapFileLazy(hostarch.Addr(addr), h.mf, fr, at, false, false); err != nil {
 		h.t.Fatalf("MapFileLazy(%#x, %v, %v): %v", addr, fr, at, err)
 	}
 }
@@ -115,7 +115,7 @@ func TestLazyFileText(t *testing.T) {
 	copy(data[pageSz:], blob)
 	f := &bytesFile{data: data}
 	lm := mm.as.(platform.LazyTextMapper)
-	if err := lm.MapFileLazy(base, f, memmap.FileRange{Start: 0, End: 2 * pageSz}, rx, false); err != nil {
+	if err := lm.MapFileLazy(base, f, memmap.FileRange{Start: 0, End: 2 * pageSz}, rx, false, true); err != nil {
 		t.Fatalf("MapFileLazy: %v", err)
 	}
 	patched := func(page int) bool {

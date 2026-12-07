@@ -59,12 +59,12 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false, false, false)
 }
 
 // MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
-func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true, false)
+func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit, file bool) error {
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true, file, false)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.

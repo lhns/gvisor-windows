@@ -508,7 +508,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, false)
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -516,13 +516,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, true)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, true)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText, raw bool) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText, file, raw bool) error {
 	if as.dead.Load() {
 		return errDead
 	}
