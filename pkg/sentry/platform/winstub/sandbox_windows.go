@@ -30,12 +30,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Stub sandbox variants, selected by WINSTUB_SANDBOX (default lockdown). A guest
+// Stub sandbox variants, selected by WINSTUB_SANDBOX (default appcontainer). A guest
 // runs natively in its stub process and can call ntdll directly, so the stub's
 // token decides what the guest can reach; see sandbox_windows_test.go for what
 // each variant is checked against. off is the plain start (the user's token, no
 // process mitigations, no job), for debugging; lockdown and appcontainer always
-// have the mitigations and the job (ADR 0040).
+// have the mitigations and the job (ADR 0040). appcontainer, the default since
+// ADR 0054, also denies sockets and the registry; lockdown is the fallback.
 type sandboxVariant int
 
 const (
@@ -106,11 +107,21 @@ type sandbox struct {
 	ilWarn atomic.Bool
 }
 
+// noReserveSandbox is what WINSTUB_RESERVE_CREATE=0 with no WINSTUB_SANDBOX selects: "" refuses to start; "lockdown" falls back with a log line (owner call, 2026-12-08).
+const noReserveSandbox = ""
+
 func parseSandbox() (*sandbox, error) {
-	// Default: lockdown with mitigations and job (ADR 0040).
+	// Default: appcontainer (ADR 0054), which needs the reserved creation.
 	name := os.Getenv("WINSTUB_SANDBOX")
 	if name == "" {
-		name = "lockdown"
+		name = "appcontainer"
+		if !reserveCreate {
+			if noReserveSandbox == "" {
+				return nil, fmt.Errorf("winstub: WINSTUB_RESERVE_CREATE=0 needs WINSTUB_SANDBOX=lockdown (or off): the default sandbox, appcontainer, needs the reserved creation (ADR 0050, ADR 0054)")
+			}
+			name = noReserveSandbox
+			log.Printf("winstub: WINSTUB_RESERVE_CREATE=0: the default sandbox, appcontainer, needs the reserved creation; using %s", name)
+		}
 	}
 	sb := &sandbox{}
 	found := false

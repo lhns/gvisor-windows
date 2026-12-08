@@ -2,8 +2,11 @@
 param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [string]$Only = 'all', [string]$FsMode = 'default', [string]$Java = '0')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
-$appcontainer = $FsMode -like '*-appcontainer'   # AppContainer stubs (WINSTUB_SANDBOX=appcontainer, results 3z)
-$FsMode = $FsMode -replace '-appcontainer$', ''
+# Suffixes, in this order: <mode>[-noreserve][-lockdown|-appcontainer]. AppContainer stubs are the default (ADR 0054);
+# -lockdown selects the lockdown token, and -noreserve implies it (AppContainer needs the reserved creation).
+$sandbox = ''
+if ($FsMode -like '*-appcontainer') { $sandbox = 'appcontainer'; $FsMode = $FsMode -replace '-appcontainer$', '' }
+elseif ($FsMode -like '*-lockdown') { $sandbox = 'lockdown'; $FsMode = $FsMode -replace '-lockdown$', '' }
 $noreserve = $FsMode -like '*-noreserve'
 $FsMode = $FsMode -replace '-noreserve$', ''
 # A "-jvmdiag" suffix adds JVM variants (no JIT, C1 only) to the Java check (results 2x).
@@ -15,8 +18,8 @@ if ($FsMode -like '*-overlay') { $FsMode = $FsMode -replace '-overlay$', ''; $St
 # Engine settings of the platform under test.
 # (rewrite-fxsave: rewrite mode as on a CPU without XSAVE, the development VM: no XSAVE or AVX for the guest)
 if ($FsMode -in 'native', 'rewrite', 'rewrite-fxsave') { Set-Leg $FsMode }
-if ($noreserve) { $env:WINSTUB_RESERVE_CREATE = '0' } # ADR 0035 (after Set-Leg, which clears it)
-if ($appcontainer) { $env:WINSTUB_SANDBOX = 'appcontainer' }
+if ($noreserve) { $env:WINSTUB_RESERVE_CREATE = '0'; if (-not $sandbox) { $sandbox = 'lockdown' } } # ADR 0035 (after Set-Leg, which clears it)
+if ($sandbox) { $env:WINSTUB_SANDBOX = $sandbox }
 # Step 5 diagnostics (docs/results/2r-step5-overlay.md): native mode plus a probe in the build (state of /dev/null and the mounts when apt fails);
 # native-diag adds the runsc strace of the file system calls of the whole sandbox (large logs).
 if ($FsMode -eq 'native-probe' -or $FsMode -eq 'native-diag') { $env:WINSTUB_FSMODE = 'native'; $env:ACC_STEP5_PROBE = '1' }

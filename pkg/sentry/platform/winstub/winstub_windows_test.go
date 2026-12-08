@@ -26,6 +26,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -77,6 +78,9 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	p, err := New(platform.Options{})
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "winstub: start-up check") {
+			t.Fatal(err) // (a sandbox that does not start is a failure, not a missing platform)
+		}
 		t.Skipf("platform unavailable: %v", err)
 	}
 	t.Cleanup(p.Close)

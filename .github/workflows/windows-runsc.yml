@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'runsctest cases to run, e.g. erofs,hostfs (default: the whole suite)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035; implies lockdown) and -lockdown (lockdown-token stubs, ADR 0054) or -appcontainer (explicit; the default sandbox) (default: the three plus native-lockdown)', default: ''}
       runsc_ref: {description: 'build runsc.exe from this commit instead (bisecting with this branch tests)', default: ''}
       env: {description: 'comma list of NAME=value for runsc (runsctest -env)', default: ''}
       kat_cap: {description: 'openssl: OPENSSL_ia32cap for the guest', default: ''}
@@ -33,7 +33,7 @@ jobs:
             test/guests
             tools/windows/bench
       - id: legs
-        run: echo "legs=$(echo '${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}' | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/')" >> "$GITHUB_OUTPUT"
+        run: echo "legs=$(echo '${{ inputs.legs || 'native,rewrite,rewrite-fxsave,native-lockdown' }}' | sed 's/ //g; s/,/","/g; s/^/["/; s/$/"]/')" >> "$GITHUB_OUTPUT"
       # The guests depend only on these inputs (bump v3 to rebuild: the base images float).
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
@@ -91,8 +91,8 @@ jobs:
     env:
       WINSTUB_FSMODE: ${{ startsWith(matrix.mode, 'native') && 'native' || 'rewrite' }}
       WINSTUB_FPMODE: ${{ startsWith(matrix.mode, 'rewrite-fxsave') && 'fxsave' || '' }}
-      WINSTUB_RESERVE_CREATE: ${{ endsWith(matrix.mode, '-noreserve') && '0' || '' }}
-      WINSTUB_SANDBOX: ${{ endsWith(matrix.mode, '-appcontainer') && 'appcontainer' || '' }}
+      WINSTUB_RESERVE_CREATE: ${{ contains(matrix.mode, '-noreserve') && '0' || '' }}
+      WINSTUB_SANDBOX: ${{ endsWith(matrix.mode, '-appcontainer') && 'appcontainer' || (endsWith(matrix.mode, '-lockdown') || contains(matrix.mode, '-noreserve')) && 'lockdown' || '' }}
     steps:
       - uses: actions/checkout@v4
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently

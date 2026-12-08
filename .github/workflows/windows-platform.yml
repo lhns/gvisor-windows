@@ -1,6 +1,7 @@
 # Phase 1c: the winstub platform (pkg/sentry/platform/winstub) on a hosted Windows
-# runner (FSGSBASE): syscalls, faults, interrupts, a second address space. Three
-# legs (ADR 0020: native %fs, forced rewrite mode, rewrite mode without XSAVE), run
+# runner (FSGSBASE): syscalls, faults, interrupts, a second address space. Four
+# legs (ADR 0020: native %fs, forced rewrite mode, rewrite mode without XSAVE; ADR 0054: native
+# with lockdown-token stubs, the fallback sandbox), run
 # in a loop in one job. Called by ci.yml on push; dispatch it alone with
 # `gh workflow run windows-platform --ref <branch> -f only=<test regex> -f legs=native`.
 name: windows-platform
@@ -15,14 +16,14 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the test names to run (default all)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035; implies lockdown) and -lockdown (lockdown-token stubs, ADR 0054) or -appcontainer (explicit; the default sandbox) (default: the three plus native-lockdown)', default: ''}
       count: {description: 'runs of each test in a row (-test.count, for flakiness)', default: '1'}
       measure: {description: 'also run the measurement steps (cost of a veneer, spin tuning, sandbox variants)', type: boolean, default: false}
 concurrency:
   group: windows-platform-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
   cancel-in-progress: true
 env:
-  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
+  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave,native-lockdown' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
   # Not run by itself: the process the CPU job tests re-execute.

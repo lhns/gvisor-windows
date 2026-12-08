@@ -156,7 +156,7 @@ func New(opts platform.Options) (*Platform, error) {
 	// Translated processes (ADR 0049) need the native %fs mode: they run their
 	// application from a code cache that no rewrite of %fs instructions reaches.
 	mm.TranslatedSupported = !rewrite
-	return &Platform{
+	p := &Platform{
 		sandbox:   sb,
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
 		xmask:     xmask,
@@ -170,7 +170,49 @@ func New(opts platform.Options) (*Platform, error) {
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		tripwire:  envOn("WINSTUB_TRIPWIRE", true), // on in releases too (owner, 2026-11-30)
 		preRepair: !rewrite && envOn("WINSTUB_FSPREREPAIR", true),
-	}, nil
+	}
+	if sb.variant != sbOff {
+		if err := p.selfTest(); err != nil {
+			p.Close()
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// selfTestHook replaces the stub creation of selfTest (tests only).
+var selfTestHook func() error
+
+// selfTest starts one stub under the selected sandbox, so that a host where it
+// does not work fails at start, not in the guest. The stub is kept for the
+// first address space.
+func (p *Platform) selfTest() error {
+	var as *addressSpace
+	var err error
+	if selfTestHook != nil {
+		err = selfTestHook()
+	} else {
+		as, err = p.newASRetry()
+	}
+	if err != nil {
+		return errors.New(selfTestMessage(p.sandbox.variant, err))
+	}
+	p.recycleMu.Lock()
+	p.recycled = append(p.recycled, as)
+	p.recycleMu.Unlock()
+	return nil
+}
+
+// selfTestMessage is the error of a start whose self-test failed.
+func selfTestMessage(v sandboxVariant, err error) string {
+	msg := fmt.Sprintf("winstub: start-up check: cannot start a stub process under the %s sandbox: %v", v, err)
+	switch v {
+	case sbAppContainer:
+		msg += "; set WINSTUB_SANDBOX=lockdown to run stubs under the lockdown token instead (ADR 0054)"
+	case sbLockdown:
+		msg += "; WINSTUB_SANDBOX=off starts stubs with the user's token (for diagnosis only)"
+	}
+	return msg + antivirusHint(err)
 }
 
 // Close ends the recycled stubs. The stub file stays for the next start
@@ -213,7 +255,17 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 	if as := p.takeRecycled(); as != nil {
 		return as, nil
 	}
-	// A stub that does not come up (a rare loader stall) is tried again.
+	as, err := p.newASRetry()
+	if err != nil {
+		reportStartFailure(err)
+		return nil, err
+	}
+	return as, nil
+}
+
+// newASRetry starts a stub; one that does not come up (a rare loader stall) is
+// tried again.
+func (p *Platform) newASRetry() (*addressSpace, error) {
 	var err error
 	for try := 0; try < 3; try++ {
 		var as *addressSpace
@@ -222,7 +274,6 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 		}
 		debugf("NewAddressSpace attempt %d: %v", try+1, err)
 	}
-	reportStartFailure(err)
 	return nil, err
 }
 
@@ -249,10 +300,15 @@ func reportStartFailure(err error) {
 
 func startFailureMessage(err error) string {
 	msg := fmt.Sprintf("winstub: cannot start a stub process (the guest sees out of memory): %v", err)
+	return msg + antivirusHint(err)
+}
+
+// antivirusHint is what to add to a start failure caused by a blocked stub executable.
+func antivirusHint(err error) string {
 	if errors.Is(err, windows.ERROR_VIRUS_INFECTED) || errors.Is(err, windows.ERROR_VIRUS_DELETED) {
-		msg += "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
+		return "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
 	}
-	return msg
+	return ""
 }
 
 // NewContext implements platform.Platform.
