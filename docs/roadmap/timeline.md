@@ -185,7 +185,7 @@ gantt
     Fewer flushes per database commit :fs_dir_fsync_cost, 2026-12-03, 2026-12-04
     Count flushes of one podman run :fs_podman_run_flush_count, 2026-12-08, 2026-12-08
     Cut Podman's database flushes? :fs_podman_sqlite_durability_decision, 2026-12-08, 2026-12-08
-    Prove SQLite WAL on host folders :active, fs_sqlite_wal_host_folder, 2026-12-08, 2026-12-08
+    Prove SQLite WAL on host folders :fs_sqlite_wal_host_folder, 2026-12-08, 2026-12-08
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

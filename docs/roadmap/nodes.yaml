@@ -5396,6 +5396,7 @@
   - https://github.com/lhns/gvisor-windows/actions/runs/47963578922
   - https://github.com/lhns/gvisor-windows/actions/runs/48019000181
   - https://github.com/lhns/podman-portable/actions/runs/48049178960
+  - https://github.com/lhns/podman-portable/actions/runs/48068040083
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -5407,26 +5408,28 @@
   folded: []
   overview: false
   plain: The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode.
-  notes: 'Branch start-hotspot. 192 MB still wiped once, 256 MB not; about 330 MB more private memory. Gates on the branch: podman-windows 48018984133, windows-platform 48018994525, windows-profile hotspot+appspeed 48019000181 (pending). Entry composition counters (winstub text cache stored (MB)) decide whether shrinking entries is contained. Raised to 384 MB for headroom (the set counts 262 MB). Memory check at 256 MB: podman-portable workloads oom,soak 48049178960 pass (soak rewrite-fxsave private 495 to 705 MB). Repeated on 384 MB.'
+  notes: 'Branch start-hotspot. 192 MB still wiped once, 256 MB not; about 330 MB more private memory. Gates on the branch: podman-windows 48018984133, windows-platform 48018994525, windows-profile hotspot+appspeed 48019000181 (pending). Entry composition counters (winstub text cache stored (MB)) decide whether shrinking entries is contained. Raised to 384 MB for headroom (the set counts 262 MB). Memory check at 256 MB: podman-portable workloads oom,soak 48049178960 pass (soak rewrite-fxsave private 495 to 705 MB). Repeated on 384 MB. 384 MB memory check 48068040083: all pass; soak rewrite-fxsave private 595 to 784 MB, oom peak private 788 MB. Gates on the merged head ea804162cb pending.'
 - id: fs-sqlite-wal-host-folder
   title: Prove SQLite WAL on host folders
   track: fs
   kind: experiment
-  state: in-progress
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - docs/results/3zf-run-hotspot.md
   - https://github.com/lhns/gvisor-windows/actions/runs/48019000181
   - https://github.com/lhns/gvisor-windows/actions/runs/48049079635
-  verdict_quote: ''
+  - https://github.com/lhns/gvisor-windows/actions/runs/48068050075
+  - https://github.com/lhns/podman-portable/actions/runs/48074286824
+  verdict_quote: Killing the engine after 371 successful create/run commands lost none of them.
   headline: ''
   depends_on:
   - fs-podman-sqlite-durability-decision
   replaced_by: []
   lane: windows-ci
   start: '2026-12-08'
-  end: ''
+  end: '2026-12-08'
   folded: []
   overview: false
   plain: Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it.
-  notes: 'tools/windows/bench/wal-check.sh, kind wal of the hotspot job, with a rollback-journal control. Gates the podman-portable branch sqlite-wal. Run 48049079635: concurrent writers and reader, hard engine kill with -shm/-wal left: integrity ok, no row gap, WAL and control alike. The mid-transaction SIGKILL missed (the transaction had committed); repeated with 50M rows.'
+  notes: 'tools/windows/bench/wal-check.sh, kind wal of the hotspot job, with a rollback-journal control. Gates the podman-portable branch sqlite-wal. Run 48049079635: concurrent writers and reader, hard engine kill with -shm/-wal left: integrity ok, no row gap, WAL and control alike. The mid-transaction SIGKILL missed (the transaction had committed); repeated with 50M rows. Run 48068050075: a 50M-row transaction killed while running left 0 rows, integrity ok. podman-portable walflush 48074286824: 33 to 0 flushes per run, crash test 371 of 371.'
