@@ -49,14 +49,21 @@ import (
 // %fs instructions inside them are patched, and no window covers a byte outside
 // them; every other site stays as the file has it (compressed data in a packer's
 // stub page looks like code).
+//
+// A piece of lazy anonymous text (ADR 0047) has "starts": the addresses where a
+// thread first fetched from it, instruction starts for certain. The decoder resumes
+// there, so data before such an entry cannot swallow the instruction (UPX's hatch,
+// `syscall; pop %rdx; ret` written right after the data that ends a text segment).
 
 // textInfo is what as.textData keeps of a piece: its data and unsure ranges
 // (offsets in the piece), and for a piece of lazy file text (walked) the runs of
-// reached instructions.
+// reached instructions; for a piece of lazy anonymous text the known instruction
+// starts.
 type textInfo struct {
 	data, unsure []rng
 	walked       bool
 	reach        []rng
+	starts       []uint64
 }
 
 // fsUnsureOn is false with WINSTUB_FDERULE=0: the unsure ranges are ignored, for
@@ -95,12 +102,16 @@ func dataKey(ti textInfo) string {
 	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 16+16*(len(ti.data)+len(ti.unsure)+len(ti.reach)))
+	b := make([]byte, 0, 24+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*len(ti.starts))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.starts)))
 	for _, r := range slices.Concat(ti.data, ti.unsure, ti.reach) {
 		b = binary.LittleEndian.AppendUint64(b, r.lo)
 		b = binary.LittleEndian.AppendUint64(b, r.hi)
+	}
+	for _, a := range ti.starts {
+		b = binary.LittleEndian.AppendUint64(b, a)
 	}
 	if ti.walked {
 		b = append(b, 1)
@@ -109,11 +120,19 @@ func dataKey(ti textInfo) string {
 }
 
 // empty reports whether there are no ranges.
-func (ti textInfo) empty() bool { return len(ti.data) == 0 && len(ti.unsure) == 0 && !ti.walked }
+func (ti textInfo) empty() bool {
+	return len(ti.data) == 0 && len(ti.unsure) == 0 && !ti.walked && len(ti.starts) == 0
+}
 
 // shifted returns the ranges of ti after offset by, relative to by.
 func (ti textInfo) shifted(by uint64) textInfo {
-	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), ti.walked, shiftData(ti.reach, by)}
+	var starts []uint64
+	for _, a := range ti.starts {
+		if a >= by {
+			starts = append(starts, a-by)
+		}
+	}
+	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), ti.walked, shiftData(ti.reach, by), starts}
 }
 
 // unsureCtx is what patchCode knows of the unsure ranges of the piece in its buffer.
@@ -124,6 +143,7 @@ type unsureCtx struct {
 
 	walked bool  // the piece is lazy file text: only reach is patched
 	reach  []rng // the runs of reached instructions, offsets in the buffer, sorted
+	starts []int // known instruction starts, offsets in the buffer
 }
 
 // unsureCtx returns the unsure ranges for a buffer where the piece starts at off
@@ -135,6 +155,9 @@ func (ti textInfo) unsureCtx(off, hi int, above []byte) unsureCtx {
 	}
 	for _, r := range ti.unsure {
 		u.r = append(u.r, rng{uint64(off) + r.lo, uint64(off) + r.hi})
+	}
+	for _, a := range ti.starts {
+		u.starts = append(u.starts, off+int(a))
 	}
 	return u
 }
@@ -160,8 +183,9 @@ func inRuns(r []rng, lo, hi int) bool {
 
 // stops returns the forced decoder boundaries (scanText) of a buffer of n bytes: the
 // end of each range that lies inside it, and the start of each run of reached
-// instructions (the decoder is in step with the flow there). A range that ends at
-// the end of the piece has no boundary: the code after it is in another piece.
+// instructions and each known start (the decoder is in step with the flow there).
+// A range that ends at the end of the piece has no boundary: the code after it is
+// in another piece.
 func (u unsureCtx) stops(n int) []int {
 	var out []int
 	for _, r := range u.r {
@@ -169,9 +193,14 @@ func (u unsureCtx) stops(n int) []int {
 			out = append(out, h)
 		}
 	}
-	if len(u.reach) > 0 {
+	if len(u.reach) > 0 || len(u.starts) > 0 {
 		for _, r := range u.reach {
 			if l := int(r.lo); l > 0 && l < n {
+				out = append(out, l)
+			}
+		}
+		for _, l := range u.starts {
+			if l > 0 && l < n {
 				out = append(out, l)
 			}
 		}
