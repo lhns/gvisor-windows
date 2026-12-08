@@ -259,21 +259,24 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	// dataWindow bytes left is a cut side.
 	ownFixed := false
 	// Lazy file text: a site that no reached instruction covers is left as it is,
-	// and no window covers it.
-	for i := 0; u.walked && i < len(scan.sites); i++ {
+	// and no window covers it. Lazy anonymous text: so is every %fs site (ADR 0053).
+	for i := 0; (u.walked || u.anon) && i < len(scan.sites); i++ {
 		site := &scan.sites[i]
+		if !u.walked && !site.fs {
+			continue
+		}
 		n := 2
 		if site.fs {
 			n = site.win[site.s].n
 		}
-		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || inRuns(u.reach, site.off, site.off+n) {
+		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || u.walked && inRuns(u.reach, site.off, site.off+n) {
 			continue
 		}
 		if !ownFixed {
 			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
 		}
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
-		debugf("site %#x left: no reached instruction covers it (fs %v)", base+uint64(site.off), site.fs)
+		debugf("site %#x left: no reached instruction covers it, or %%fs in anonymous text (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs {
 			st.fsLeft++
 		} else {

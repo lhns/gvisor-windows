@@ -35,7 +35,8 @@ import (
 // its place and the thread runs the fetch again. A page that never runs keeps the
 // guest's bytes; data in a page that runs code is patched, as in any text. The
 // fetch address is an instruction start for certain, and the sweep of the page
-// resumes there (lazyEntry): data before it must not swallow it.
+// resumes there (lazyEntry): data before it must not swallow it. Its %fs sites
+// are not patched (ADR 0053): fsFault runs those that execute.
 //
 // A lazy view is a view of the shared memory like a read-only mapping: the text
 // cache and the history of text operations know text views only, and the patch of
@@ -105,22 +106,23 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 // or, when an instruction that begins in the page below runs over into this one
 // (the fault is at lo, rip below it), the end of that instruction. The caller
 // holds as.mu.
+// It is never nil: an empty result still marks the page as lazy anonymous text.
 func (as *addressSpace) lazyEntry(addr, rip, lo uint64, content []byte) []uint64 {
 	if rip == addr {
 		return []uint64{addr - lo}
 	}
 	if addr != lo || rip >= lo || lo-rip >= 15 {
-		return nil
+		return []uint64{}
 	}
 	below, ok := as.readStub(rip, int(lo-rip))
 	if !ok {
-		return nil
+		return []uint64{}
 	}
 	b := append(below, content[:15]...)
 	if x, _, ok := step(b, 0); ok && x.n > len(below) {
 		return []uint64{uint64(x.n - len(below))}
 	}
-	return nil
+	return []uint64{}
 }
 
 // walkText is the domain of one lazy mapping of a file (platform.LazyTextMapper with
