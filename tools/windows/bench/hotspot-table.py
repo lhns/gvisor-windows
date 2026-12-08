@@ -117,7 +117,7 @@ def main(d):
 
     print('## PROFSTATS per Windows session\n')
     want = re.compile(r'^PROFSTATS (?:(fdatasync|fsync|sync_file_range|syncfs|msync|execve)\s+(\d+)\s+([\d.]+)'
-                      r'|key (winhost (?:NtFlushBuffersFileEx|FlushFileBuffers).*?|winstub text cache: reset.*?|winstub text: .*?)\s+(\d+)\s+([\d.]+) ms$)')
+                      r'|key (winhost (?:NtFlushBuffersFileEx|FlushFileBuffers).*?|winstub text cache: reset.*?|winstub text cache stored.*?|winstub text: .*?)\s+(\d+)\s+([\d.]+) ms$)')
     for f in sorted(glob.glob(os.path.join(d, '**', '*.profstats'), recursive=True)):
         print(f'### {os.path.basename(f)[len("hotspot-"):-len(".profstats")]}\n')
         print('| counter | count | ms |')
@@ -130,6 +130,11 @@ def main(d):
                 print(f'| {name} | {n} | {ms} |')
         print()
 
+    for f in sorted(glob.glob(os.path.join(d, '**', 'hotspot-*-wal.txt'), recursive=True)):
+        print(f'## SQLite on the host folder, {os.path.basename(f)}\n')
+        print('```')
+        print(open(f, encoding='utf-8', errors='replace').read().strip())
+        print('```\n')
     print('## Wall times (HOTSPOT lines)\n')
     print('| leg | name | values | median |')
     print('|---|---|---|---|')
