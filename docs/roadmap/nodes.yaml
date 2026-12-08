@@ -5433,3 +5433,24 @@
   overview: false
   plain: Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it.
   notes: 'tools/windows/bench/wal-check.sh, kind wal of the hotspot job, with a rollback-journal control. Gates the podman-portable branch sqlite-wal. Run 48049079635: concurrent writers and reader, hard engine kill with -shm/-wal left: integrity ok, no row gap, WAL and control alike. The mid-transaction SIGKILL missed (the transaction had committed); repeated with 50M rows. Run 48068050075: a 50M-row transaction killed while running left 0 rows, integrity ok. podman-portable walflush 48074286824: 33 to 0 flushes per run, crash test 371 of 371.'
+- id: platform-fxsave-avx-state-lost
+  title: AVX-512 state lost in rewrite-fxsave
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/48074286824
+  - https://github.com/lhns/podman-portable/actions/runs/47810680525
+  - https://github.com/lhns/podman-portable/actions/runs/47948822645
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: In rewrite-fxsave mode on a CPU with AVX-512, a program that asks the CPU directly (not /proc/cpuinfo) uses AVX-512 and gets wrong results, because the engine saves only the SSE part of its registers.
+  notes: 'podman-portable workload cpu, rewrite-fxsave: on AMD EPYC 9V74 (AVX-512) binary-v512 ran and vector-state failed (upper vector register state lost across context switches; run 48074286824); on EPYC 7763 (no AVX-512) it ends with SIGILL from the hardware (47810680525, 47948822645), so the passes were the runner, not the engine hiding it. WINSTUB_FPMODE=fxsave removes AVX/XSAVE only from the Sentry''s feature set (pkg/cpuid/native_amd64.go: /proc/cpuinfo and emulated CPUID); CPUID runs natively in the stub, numpy dispatches AVX512F there. Nothing reads WINSTUB_KEEP_AVX512 (pinned a2a7864692). binary-v2 (AVX2) passed on the same runner. Repro runs: workloads cpu,oom x3 on pin-post070 (48096598038, 48096613988, 48096634727) and on sqlite-wal (48096654441, 48096672317, 48096692447). Fix options: XSAVE-based save when the host has it even in fxsave mode, or refuse fxsave mode on AVX hosts outside tests.'

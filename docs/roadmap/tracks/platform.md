@@ -100,6 +100,7 @@ flowchart TB
     platform_textcache_bound_decision{{"✔ Raise the text cache<br/>bound?"}}
     platform_upx_rewrite_unwind_abort>"⚠ UPX programs abort<br/>in the rewrite modes"]
     platform_textcache_default_256["▶ Text cache bound 384<br/>MB by default"]
+    platform_fxsave_avx_state_lost>"⚠ AVX-512 state lost<br/>in rewrite-fxsave"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -203,11 +204,11 @@ flowchart TB
     platform_stub_recycle_per_container ~~~ platform_textcache_bound_decision
     platform_textcache_bound ~~~ platform_upx_rewrite_unwind_abort
     platform_textcache_bound_decision ~~~ platform_textcache_default_256
+    platform_upx_rewrite_unwind_abort ~~~ platform_fxsave_avx_state_lost
     platform_upx_rewrite_unwind_abort ~~~ platform_64k_mapping_conflicts
-    platform_upx_rewrite_unwind_abort ~~~ platform_hardware_acceleration
-    platform_textcache_default_256 ~~~ platform_binary_translation_fallback
+    platform_textcache_default_256 ~~~ platform_hardware_acceleration
+    platform_fxsave_avx_state_lost ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
-    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -276,7 +277,7 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky,platform_upx_rewrite_unwind_abort finding
+    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky,platform_upx_rewrite_unwind_abort,platform_fxsave_avx_state_lost finding
     class platform_java_fix_decided,platform_appcontainer_stubs_default,platform_textcache_bound_decision decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_fs_return_window_flaky,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary,platform_textcache_default_256 inprog
@@ -384,6 +385,7 @@ flowchart TB
 | `platform-textcache-bound-decision` | Raise the text cache bound? | owner-decision | owner | done | n/a | 2026-12-08 | 2026-12-08 | platform-textcache-bound |  |  |  | docs/results/3zf-run-hotspot.md |
 | `platform-upx-rewrite-unwind-abort` | UPX programs abort in the rewrite modes | defect | windows-ci | in-progress | unrated | 2026-12-08 |  | platform-upx-anon-rx-segv |  |  |  | gvisor-windows branch upx-tool, results 3zg (draft, not merged) |
 | `platform-textcache-default-256` | Text cache bound 384 MB by default | feature | windows-ci | in-progress | unrated | 2026-12-08 |  | platform-textcache-bound-decision |  |  |  | docs/results/3zf-run-hotspot.md; https://github.com/lhns/gvisor-windows/actions/runs/47963578922; https://github.com/lhns/gvisor-windows/actions/runs/48019000181; https://github.com/lhns/podman-portable/actions/runs/48049178960; https://github.com/lhns/podman-portable/actions/runs/48068040083 |
+| `platform-fxsave-avx-state-lost` | AVX-512 state lost in rewrite-fxsave | defect | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/48074286824; https://github.com/lhns/podman-portable/actions/runs/47810680525; https://github.com/lhns/podman-portable/actions/runs/47948822645 |
 
 ### Details per node
 
@@ -483,6 +485,7 @@ flowchart TB
 | `platform-textcache-bound-decision` | Raise the text cache bound? |  |  | The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode. | Waits on the 192/256/384 MB arms of run 47963578922: a bound a little over one run's set may stop the wipes for much less memory. WINSTUB_TEXTCACHE_MB=512 works today as an opt-in. Decided 2026-12-08: the smallest bound without a wipe in run 47963578922, 256 MB, is the default (platform-textcache-default-256). |  |  |  |  |
 | `platform-upx-rewrite-unwind-abort` | UPX programs abort in the rewrite modes |  |  | A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges. | Found while checking ADR 0051's result on real UPX binaries, after platform-upx-anon-rx-segv was closed on hello_upx. Work is on branch upx-tool (results 3zg, draft). The rating of platform-upx-anon-rx-segv is unchanged. |  |  |  |  |
 | `platform-textcache-default-256` | Text cache bound 384 MB by default |  |  | The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. | Branch start-hotspot. 192 MB still wiped once, 256 MB not; about 330 MB more private memory. Gates on the branch: podman-windows 48018984133, windows-platform 48018994525, windows-profile hotspot+appspeed 48019000181 (pending). Entry composition counters (winstub text cache stored (MB)) decide whether shrinking entries is contained. Raised to 384 MB for headroom (the set counts 262 MB). Memory check at 256 MB: podman-portable workloads oom,soak 48049178960 pass (soak rewrite-fxsave private 495 to 705 MB). Repeated on 384 MB. 384 MB memory check 48068040083: all pass; soak rewrite-fxsave private 595 to 784 MB, oom peak private 788 MB. Gates on the merged head ea804162cb pending. |  |  |  |  |
+| `platform-fxsave-avx-state-lost` | AVX-512 state lost in rewrite-fxsave |  |  | In rewrite-fxsave mode on a CPU with AVX-512, a program that asks the CPU directly (not /proc/cpuinfo) uses AVX-512 and gets wrong results, because the engine saves only the SSE part of its registers. | podman-portable workload cpu, rewrite-fxsave: on AMD EPYC 9V74 (AVX-512) binary-v512 ran and vector-state failed (upper vector register state lost across context switches; run 48074286824); on EPYC 7763 (no AVX-512) it ends with SIGILL from the hardware (47810680525, 47948822645), so the passes were the runner, not the engine hiding it. WINSTUB_FPMODE=fxsave removes AVX/XSAVE only from the Sentry's feature set (pkg/cpuid/native_amd64.go: /proc/cpuinfo and emulated CPUID); CPUID runs natively in the stub, numpy dispatches AVX512F there. Nothing reads WINSTUB_KEEP_AVX512 (pinned a2a7864692). binary-v2 (AVX2) passed on the same runner. Repro runs: workloads cpu,oom x3 on pin-post070 (48096598038, 48096613988, 48096634727) and on sqlite-wal (48096654441, 48096672317, 48096692447). Fix options: XSAVE-based save when the host has it even in fxsave mode, or refuse fxsave mode on AVX hosts outside tests. |  |  |  |  |
 
 ### Folded items per node
 

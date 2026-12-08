@@ -212,6 +212,7 @@ flowchart TB
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
 | UPX programs abort in the rewrite modes | ⚠ open | A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges. |
 | Text cache bound 384 MB by default | ▶ in progress | The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. |
+| AVX-512 state lost in rewrite-fxsave | ⚠ open | In rewrite-fxsave mode on a CPU with AVX-512, a program that asks the CPU directly (not /proc/cpuinfo) uses AVX-512 and gets wrong results, because the engine saves only the SSE part of its registers. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -258,6 +259,7 @@ flowchart TB
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB
 - `sentry-keyring-release`: Free keyrings in the Sentry
+- `platform-fxsave-avx-state-lost`: AVX-512 state lost in rewrite-fxsave
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -589,7 +591,7 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 94 nodes (74 done, 4 in progress, 2 next, 2 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 95 nodes (74 done, 4 in progress, 3 next, 2 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 41 nodes (39 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)

@@ -114,6 +114,7 @@ gantt
     Raise the text cache bound? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
     UPX programs abort in the rewrite modes :active, platform_upx_rewrite_unwind_abort, 2026-12-08, 2026-12-08
     Text cache bound 384 MB by default :active, platform_textcache_default_256, 2026-12-08, 2026-12-08
+    AVX-512 state lost in rewrite-fxsave :platform_fxsave_avx_state_lost, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
