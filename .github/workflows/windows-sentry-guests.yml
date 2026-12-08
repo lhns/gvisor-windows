@@ -165,7 +165,7 @@ jobs:
             @{n='go_stress'; a=@('/bin/gostress'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0},
             @{n='upx_go_stress'; a=@('/bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0},
             # The same packed program three times in one Sentry: the later runs take their pages from the text cache.
-            @{n='upx_go_stress_again'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/gostress_upx >/dev/null && /bin/gostress_upx >/dev/null && /bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
+            @{n='upx_go_stress_again'; debug=$true; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/gostress_upx >/dev/null && /bin/gostress_upx >/dev/null && /bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
           )
           foreach ($t in $tcases) { $t.tar = $true }
           $cases += $tcases
