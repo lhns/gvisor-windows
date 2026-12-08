@@ -1,7 +1,7 @@
 # Where one `podman run --rm alpine true` spends its time (docs/results/3zf-run-hotspot.md), as the standard CI user, one
 # engine session per call, GVISOR_PROFSTATS on (the counters land in the engine's .err when it stops):
-#  -Kind strace: runsc --strace of the sync syscalls (debug logs on); a warm-up run, then 3 measured runs, each framed by
-#    the byte sizes of the log files before and after it (hotspot-<label>.frames), for tools/windows/bench/flush-tally.py.
+#  -Kind strace: runsc --strace of the sync syscalls (debug logs on); a warm-up run, then 3 measured runs, 3 s apart, for
+#    tools/windows/bench/hotspot-table.py (which splits them by time: the sizes in hotspot-<label>.frames are stale on Windows).
 #  -Kind cache: -N timed runs (WINSTUB_TEXTCACHE_MB and the like from -Extra) and the peak working set of runsc.exe.
 #  -Kind phase: -N timed runs, -N of create / start -a / rm timed apart, one --log-level=debug run with each line's arrival
 #    time, and the engine's events of one run with their nanosecond times.

@@ -4,7 +4,7 @@
 Usage: hotspot-table.py <dir>   (the results-hotspot-* artifacts, searched recursively)
 
 - Flushes: the sync syscalls of one measured `podman run --rm alpine true` by file, per leg. Windows and Linux runsc legs
-  come from runsc --strace (" E fdatasync(0x7 /path)" records between the log sizes of *.frames), the native Linux legs
+  come from runsc --strace (" E fdatasync(0x7 /path)" records, the last three bursts), the native Linux legs
   from strace -f -y. Store paths are normalised (64-hex ids, graphroot, runroot, libpod tmp dir).
 - The PROFSTATS of each Windows session: guest sync syscalls against the host flushes, and the text cache counters.
 - The HOTSPOT lines (wall times) and the events of the phase run.
@@ -22,6 +22,7 @@ SYNCS = ('fsync', 'fdatasync', 'sync_file_range', 'syncfs', 'sync', 'msync')
 def norm(p):
     p = re.sub(r'[0-9a-f]{64}', '<id>', p)
     p = re.sub(r' \(deleted\)$', '', p)
+    p = re.sub(r'(/\.tmp-[^/]*?)[.=]?\d{6,}$', r'\1*', p)   # (random suffixes of temporary files)
     m = re.search(r'containers/storage(/.*)?$', p)
     if m:
         return ('<run>' if p.startswith('/run') else '<graph>') + (m.group(1) or '')
@@ -46,35 +47,34 @@ GV = re.compile(r' E (' + '|'.join(SYNCS) + r')\((?:0x[0-9a-f]+ ([^,)]*))?')
 ST = re.compile(r'^\d+\s+(' + '|'.join(SYNCS) + r')\((?:\d+<([^>]*)>)?')
 
 
+TS = re.compile(r'^[IWED]\d{4} (\d\d):(\d\d):(\d\d\.\d+)')
+
+
 def gvisor_runs(frames):
-    """Per measured run, Counter of (syscall, path), from the frames file and the logs next to it."""
+    """Per measured run, Counter of (syscall, path), from the runsc logs next to the frames file. The runs are the last
+    three bursts of strace records (more than 2.5 s apart: the script sleeps 3 s after each run); the byte sizes in the
+    frames file are not used, as Windows reports stale sizes for files runsc holds open."""
     base = os.path.dirname(frames)
     label = os.path.basename(frames)[:-len('.frames')]
-    logs = None
+    logs = base
     for cand in (os.path.join(base, 'logs-' + label.replace('hotspot-', '')), os.path.join(base, 'logs-runsc')):
         if os.path.isdir(cand):
             logs = cand
             break
-    snaps = []
-    for line in open(frames, encoding='utf-8', errors='replace'):
-        tag, _, rest = line.strip().partition(' ')
-        snaps.append(dict(kv.rsplit('=', 1) for kv in rest.split(',') if '=' in kv))
-    runs = []
-    for a, b in zip(snaps, snaps[1:]):
-        c = collections.Counter()
-        for name, end in b.items():
-            f = os.path.join(logs or base, name)
-            if not os.path.exists(f):
-                continue
-            with open(f, 'rb') as fh:
-                fh.seek(int(a.get(name, 0)))
-                chunk = fh.read(int(end) - int(a.get(name, 0))).decode('utf-8', 'replace')
-            for l in chunk.splitlines():
-                m = GV.search(l)
-                if m:
-                    c[(m.group(1), norm(m.group(2) or ''))] += 1
-        runs.append(c)
-    return label, runs
+    recs = []
+    for f in glob.glob(os.path.join(logs, '*')):
+        for l in open(f, encoding='utf-8', errors='replace'):
+            m, t = GV.search(l), TS.match(l)
+            if m and t:
+                recs.append((int(t.group(1)) * 3600 + int(t.group(2)) * 60 + float(t.group(3)), m.group(1), norm(m.group(2) or '')))
+    recs.sort()
+    groups, last = [], None
+    for t, sc, path in recs:
+        if last is None or t - last > 2.5:
+            groups.append(collections.Counter())
+        groups[-1][(sc, path)] += 1
+        last = t
+    return label, groups[-3:]
 
 
 def strace_run(f):
@@ -150,9 +150,12 @@ def main(d):
             if len(p) >= 3 and p[0].isdigit():
                 ev.append((int(p[0]), p[1], p[2]))
         ev = [e for e in ev if e[1] == 'container']
+        # (--since takes whole seconds: earlier containers show up too; the debug run is the last create on)
+        creates = [i for i, e in enumerate(ev) if e[2] == 'create']
+        ev = ev[creates[-1]:] if creates else []
         if ev:
             t0 = ev[0][0]
-            print('| event | ms after the first |')
+            print('| event | ms after create |')
             print('|---|---|')
             for t, _, s in ev:
                 print(f'| {s} | {(t - t0) / 1e6:.0f} |')
