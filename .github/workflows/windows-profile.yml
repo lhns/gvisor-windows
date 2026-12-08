@@ -13,7 +13,7 @@ on:
       gate: {description: 'appspeed: merge (each mode against the baseline of tools/windows/bench/baseline-ref on the same runner, ADR 0052) or release (the raw limits against Linux runsc)', type: choice, options: [merge, release], default: merge}
       appspeed_runs: {description: 'appspeed: comma list of mode[:label[:K=V+K=V]], run in this order (label v030: the v0.3.0 release runsc; label@SHA: runsc.exe built from that full commit SHA; K=V: environment of that run, e.g. WINSTUB_TRIPWIRE=0; APPSPEED_APPS=a/b: only those app scripts). Empty: the columns of the gate (merge: base-MODE@baseline and MODE, interleaved; release: default:v030,native,rewrite,rewrite-fxsave)', default: ''}
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
-      dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox; other values run the text cache on only)', default: 'default'}
+      dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox, appcontainer; other values run the text cache on only)', default: 'default'}
       appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
       hotspot_runs: {description: 'hotspot: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/hotspot-run.ps1 (kind strace, cache or phase; K=V: environment of that session), run in this order', default: 'strace:rewrite-fxsave,strace:native,phase:rewrite-fxsave,phase:native,cache:rewrite-fxsave:c128-a,cache:rewrite-fxsave:c2048-a:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c512:WINSTUB_TEXTCACHE_MB=512,cache:rewrite-fxsave:c2048-b:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c128-b,cache:native:n128,cache:native:n2048:WINSTUB_TEXTCACHE_MB=2048'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
@@ -321,24 +321,23 @@ jobs:
           }
           $g = @('-sysmounts', '-timeout=600s', '-tar=dl/fsroot.tar', '-env=PATH=/usr/bin:/bin,HOME=/tmp')
           foreach ($sbx in ('${{ inputs.dyn_sandboxes || 'default' }}' -split ',')) {
-          $tcs = if ($sbx -eq 'default') { @('', 'reloc-off', '0') } else { @('') }
+          $tcs = if ($sbx -eq 'default') { @('', '0') } else { @('') }
           foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
             Set-Leg $leg
             $env:WINSTUB_SANDBOX = if ($sbx -eq 'default') { '' } else { $sbx }   # (after Set-Leg, which resets it)
             foreach ($name in $work.Keys) {
               foreach ($tc in $tcs) {
                 $env:WINSTUB_TEXTCACHE = if ($tc -eq '0') { '0' } else { '' }
-                $env:WINSTUB_TEXTRELOC = if ($tc -eq 'reloc-off') { '0' } else { '' }
                 $t = @()
                 for ($i = 0; $i -lt 5; $i++) {
                   $o = & C:\ci\bin\sentryguest.exe @g @($work[$name]) 2>&1 | Out-String
-                  if ($i -eq 0) { $o -split "`n" | Select-String 'winstub: sandbox \S+ mitigations' | Select-Object -First 1 | ForEach-Object { "SANDBOXLINE $leg $name $sbx $($_.Line.Trim())" | Tee-Object -Append out/loops.txt } }
+                  if ($i -eq 0) { $o -split "`n" | Select-String 'winstub: sandbox \S+\s*$' | Select-Object -First 1 | ForEach-Object { "SANDBOXLINE $leg $name $sbx $($_.Line.Trim())" | Tee-Object -Append out/loops.txt } }
                   if ($o -match 'code 0, signaled false.*run ([0-9.]+)(ms|s)') { $v = [double]$Matches[1]; if ($Matches[2] -eq 'ms') { $v /= 1000 }; $t += $v } else { "no time in $leg $name run $i"; ($o -split "`n" | Select-Object -Last 15) -join "`n" }
                 }
                 $m = ($t | Sort-Object)[[int]($t.Count / 2)]
-                "DYNFORKEXEC $leg $name textcache=$(if ($tc -eq '0') { 'off' } elseif ($tc) { 'on,relocation-off' } else { 'on' })$(if ($sbx -ne 'default') { " sandbox=$sbx" }) median=$m s (runs: $($t -join ' '))" | Tee-Object -Append out/loops.txt
+                "DYNFORKEXEC $leg $name textcache=$(if ($tc -eq '0') { 'off' } else { 'on' })$(if ($sbx -ne 'default') { " sandbox=$sbx" }) median=$m s (runs: $($t -join ' '))" | Tee-Object -Append out/loops.txt
               }
-              $env:WINSTUB_TEXTCACHE = ''; $env:WINSTUB_TEXTRELOC = ''
+              $env:WINSTUB_TEXTCACHE = ''
               $env:GVISOR_PROFSTATS = '1'
               $o = & C:\ci\bin\sentryguest.exe -profstats @g @($work[$name]) 2>&1 | Out-String
               Remove-Item Env:GVISOR_PROFSTATS

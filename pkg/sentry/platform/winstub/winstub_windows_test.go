@@ -26,6 +26,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -77,6 +78,9 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	p, err := New(platform.Options{})
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "winstub: start-up check") {
+			t.Fatal(err) // (a sandbox that does not start is a failure, not a missing platform)
+		}
 		t.Skipf("platform unavailable: %v", err)
 	}
 	t.Cleanup(p.Close)
@@ -1341,7 +1345,7 @@ func availPhysMB() uint64 {
 }
 
 // TestShareReadOnlySection maps a read-only image section into 20 address spaces
-// whose guests read all of it, with and without sharing, and compares the memory.
+// whose guests read all of it, and reports the memory.
 func TestShareReadOnlySection(t *testing.T) {
 	const imgSize, procs = 16 << 20, 20
 	f, err := os.CreateTemp("", "winstub-image-*")
@@ -1372,119 +1376,45 @@ func TestShareReadOnlySection(t *testing.T) {
 	file := &sectionFile{bytesFile{data: unsafe.Slice((*byte)(unsafe.Pointer(view)), imgSize)}, sec}
 
 	a := &asm{base: textBase}
-	touch := a.emit(0x48, 0x8b, 0x07) // L: mov rax,[rdi]
-	a.emit(0x48, 0x01, 0xc3)          // add rbx,rax
+	touch := a.emit(0x48, 0x8b, 0x07)          // L: mov rax,[rdi]
+	a.emit(0x48, 0x01, 0xc3)                   // add rbx,rax
 	a.emit(0x48, 0x81, 0xc7, 0x00, 0x10, 0, 0) // add rdi,4096
-	a.emit(0x48, 0xff, 0xc9)          // dec rcx
-	a.emit(0x75, 0xee)                // jnz L
-	a.emit(0x48, 0x89, 0xdf)          // mov rdi,rbx
+	a.emit(0x48, 0xff, 0xc9)                   // dec rcx
+	a.emit(0x75, 0xee)                         // jnz L
+	a.emit(0x48, 0x89, 0xdf)                   // mov rdi,rbx
 	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)
 
 	h := newHarness(t)
-	for _, share := range []bool{true, false} {
-		shareReadOnly = share
-		runtime.GC()
-		c0, _ := memState()
-		p0 := availPhysMB()
-		var mapT, runT time.Duration
-		var mms []*testMM
-		for i := 0; i < procs; i++ {
-			mm := h.newMM()
-			mms = append(mms, mm)
-			h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
-			t0 := time.Now()
-			if err := mm.as.MapFile(0x4000000, file, memmap.FileRange{Start: 0, End: imgSize}, hostarch.Read, false); err != nil {
-				t.Fatalf("MapFile: %v", err)
-			}
-			mapT += time.Since(t0)
-			c := h.p.NewContext(pkgcontext.Background())
-			ac := newAC(touch, 0)
-			ac.StateData().Regs.Rdi, ac.StateData().Regs.Rcx = 0x4000000, imgSize/pageSz
-			t1 := time.Now()
-			if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != want {
-				t.Fatalf("share=%v: syscall %d, sum %d, want %d", share, nr, ac.StateData().Regs.Rdi, want)
-			}
-			runT += time.Since(t1)
-			c.Release()
+	runtime.GC()
+	c0, _ := memState()
+	p0 := availPhysMB()
+	var mapT, runT time.Duration
+	var mms []*testMM
+	for i := 0; i < procs; i++ {
+		mm := h.newMM()
+		mms = append(mms, mm)
+		h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+		t0 := time.Now()
+		if err := mm.as.MapFile(0x4000000, file, memmap.FileRange{Start: 0, End: imgSize}, hostarch.Read, false); err != nil {
+			t.Fatalf("MapFile: %v", err)
 		}
-		c1, _ := memState()
-		p1 := availPhysMB()
-		t.Logf("SHARE share=%v: %d address spaces each mapping and reading %d MiB: MapFile %v each, read %v each; system commit +%d MB, available physical memory -%d MB",
-			share, procs, imgSize>>20, (mapT / procs).Round(time.Microsecond), (runT / procs).Round(time.Microsecond), int64(c1)-int64(c0), int64(p0)-int64(p1))
-		for _, mm := range mms {
-			mm.as.Release()
+		mapT += time.Since(t0)
+		c := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(touch, 0)
+		ac.StateData().Regs.Rdi, ac.StateData().Regs.Rcx = 0x4000000, imgSize/pageSz
+		t1 := time.Now()
+		if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != want {
+			t.Fatalf("syscall %d, sum %d, want %d", nr, ac.StateData().Regs.Rdi, want)
 		}
+		runT += time.Since(t1)
+		c.Release()
 	}
-	shareReadOnly = true
-}
-
-// TestPolicyMatrix compares the spin policies at several thread counts: `threads`
-// busy contexts in a syscall loop plus one probe context whose round trips are
-// timed one by one.
-func TestPolicyMatrix(t *testing.T) {
-	if os.Getenv("WINSTUB_MATRIX") == "" {
-		t.Skip("set WINSTUB_MATRIX=1")
-	}
-	h := newHarness(t)
-	g := buildGuest()
-	mm := h.newMM()
-	h.setup(mm, g)
-	defer func(p int) { spinPolicy = p }(spinPolicy)
-	names := map[int]string{policyAdaptive: "adaptive", policyLimit: "limit", policyAlways: "always", policyTokens: "tokens"}
-	for _, pol := range []int{policyAlways, policyLimit, policyAdaptive, policyTokens} {
-		spinPolicy = pol
-		for _, threads := range []int{1, 2, 4, 8, 16, 32} {
-			const dur = 1500 * time.Millisecond
-			counts := make([]int, threads)
-			stop := make(chan struct{})
-			var wg sync.WaitGroup
-			for w := 0; w < threads; w++ {
-				wg.Add(1)
-				go func(w int) {
-					defer wg.Done()
-					c := h.p.NewContext(pkgcontext.Background())
-					defer c.Release()
-					ac := newAC(g.loop, 0)
-					for {
-						select {
-						case <-stop:
-							return
-						default:
-						}
-						if _, _, err := c.Switch(pkgcontext.Background(), mm, ac, -1); err != nil {
-							return
-						}
-						counts[w]++
-					}
-				}(w)
-			}
-			var lat []time.Duration
-			probe := h.p.NewContext(pkgcontext.Background())
-			pac := newAC(g.loop, 0)
-			end := time.Now().Add(dur)
-			for time.Now().Before(end) {
-				t0 := qpc()
-				if _, _, err := probe.Switch(pkgcontext.Background(), mm, pac, -1); err != nil {
-					t.Fatalf("probe: %v", err)
-				}
-				lat = append(lat, time.Duration(qpc()-t0))
-			}
-			close(stop)
-			wg.Wait()
-			probe.Release()
-			sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-			total, lo, hi := len(lat), len(lat), len(lat)
-			if threads > 0 {
-				total, lo, hi = 0, counts[0], counts[0]
-			}
-			for _, c := range counts {
-				total += c
-				lo, hi = min(lo, c), max(hi, c)
-			}
-			n := len(lat)
-			t.Logf("MATRIX %-8s threads=%2d: %7.0f k syscalls/s; per thread min/mean/max %d/%d/%d; probe p50 %v p99 %v p99.9 %v max %v",
-				names[pol], threads, float64(total+n)/dur.Seconds()/1000, lo, total/threads, hi, lat[n/2], lat[n*99/100], lat[n*999/1000], lat[n-1])
-		}
+	c1, _ := memState()
+	p1 := availPhysMB()
+	t.Logf("SHARE: %d address spaces each mapping and reading %d MiB: MapFile %v each, read %v each; system commit +%d MB, available physical memory -%d MB",
+		procs, imgSize>>20, (mapT / procs).Round(time.Microsecond), (runT / procs).Round(time.Microsecond), int64(c1)-int64(c0), int64(p0)-int64(p1))
+	for _, mm := range mms {
+		mm.as.Release()
 	}
 }
 
@@ -1585,9 +1515,15 @@ func TestVeneerSurvivesNewAddressSpace(t *testing.T) {
 // ud2 sites, saved tails); the latter must not redirect the new code, and the
 // per-site table entries must follow the new syscall number.
 func TestAddressReuseAfterUnmap(t *testing.T) {
-	// A: `mov $39,%eax; syscall` at textBase, a relocated site behind a jmp.
+	// A: `mov $39,%eax; syscall` after padding, a relocated site behind a jmp.
+	// (Sites in the first zoneNoContext bytes of a piece only get ud2, which
+	// records no restart target.)
+	const pad = 64
 	build := func(nr uint32, post [3]byte) (code []byte, imm, reloc uint64) {
 		a := &asm{base: textBase}
+		for range pad {
+			a.emit(0x90)
+		}
 		a.emit(0xb8)
 		a.emit(le32(nr)...)
 		imm = a.emit(0x0f, 0x05)
@@ -1659,10 +1595,12 @@ func TestAddressReuseAfterUnmap(t *testing.T) {
 	// Entering B at the address that was a restart target of A runs B's code.
 	mm.as.Unmap(textBase, pageSz)
 	plain := &asm{base: textBase}
-	plain.emit(0x90, 0x90, 0x90, 0x90, 0x90)
-	plain.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov eax,500; syscall at A's first site
+	for plain.pc() < immA {
+		plain.emit(0x90)
+	}
+	plain.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov eax,500; syscall, entered at A's first site
 	h.mapAt(mm, textBase, h.pages(plain.b, 1), rx)
-	r.Rip, r.Rax = textBase+5, 0
+	r.Rip, r.Rax = immA, 0
 	if nr := h.syscall(c, mm, ac); nr != 500 {
 		t.Fatalf("C: syscall %d, want 500", nr)
 	}
@@ -1703,5 +1641,48 @@ func TestFSInstructionSplitAcrossPieces(t *testing.T) {
 				t.Fatalf("syscall %d(%#x), want 500(0x77)", nr, r.Rdi)
 			}
 		})
+	}
+}
+
+// TestFSVEXSplitAcrossPieces: the same for a VEX-encoded %fs instruction (BMI2
+// shrx %rax,%fs:0x28,%rax) that x86asm cannot decode, cut after each of its
+// prefix and VEX bytes. Its length comes from fsVexLen, and the pieces must
+// be rewritten whatever the mapping order.
+func TestFSVEXSplitAcrossPieces(t *testing.T) {
+	if !cpuid.HostFeatureSet().HasFeature(cpuid.X86FeatureBMI2) {
+		t.Skip("no BMI2")
+	}
+	insn := []byte{0x64, 0xc4, 0xe2, 0xfb, 0xf7, 0x04, 0x25, 0x28, 0, 0, 0}
+	tail := []byte{0x48, 0x89, 0xc7, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05} // mov %rax,%rdi; mov $500,%eax; syscall
+	for _, cut := range []int{1, 2, 3, 4, 6} {
+		for _, lowFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("cut %d low first %v", cut, lowFirst), func(t *testing.T) {
+				page0 := make([]byte, pageSz)
+				for i := range page0 {
+					page0[i] = 0x90
+				}
+				copy(page0[pageSz-cut:], insn[:cut])
+				page1 := append(append([]byte(nil), insn[cut:]...), tail...)
+				h := newHarness(t)
+				mm := h.newMM()
+				lo, hi := h.pages(page0, 1), h.pages(page1, 1)
+				if lowFirst {
+					h.mapAt(mm, textBase, lo, rx)
+					h.mapAt(mm, textBase+pageSz, hi, rx)
+				} else {
+					h.mapAt(mm, textBase+pageSz, hi, rx)
+					h.mapAt(mm, textBase, lo, rx)
+				}
+				h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+				c := h.p.NewContext(pkgcontext.Background())
+				defer c.Release()
+				ac := newAC(textBase+pageSz-uint64(cut), 0)
+				r := &ac.StateData().Regs
+				r.Fs_base, r.Rax = tlsBase, 0 // shift count 0: rax = the qword at %fs:0x28
+				if nr := h.syscall(c, mm, ac); nr != 500 || r.Rdi != 0x1111 {
+					t.Fatalf("syscall %d(%#x), want 500(0x1111)", nr, r.Rdi)
+				}
+			})
+		}
 	}
 }

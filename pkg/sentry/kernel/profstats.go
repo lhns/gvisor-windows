@@ -3,8 +3,8 @@
 package kernel
 
 import (
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"fmt"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
 	"os"
 	"sort"
@@ -35,8 +35,8 @@ func ProfNow() int64 { return profNow() }
 // DumpProfStats writes the counters, the syscalls sorted by total time.
 func DumpProfStats(w io.Writer, name func(sysno uintptr) string) {
 	type row struct {
-		no     int
-		n, ns  int64
+		no    int
+		n, ns int64
 	}
 	var rows []row
 	var tn, tns int64

@@ -42,28 +42,28 @@ func relocPiece(nr byte) (code []byte, noPost, withPost, imm int) {
 		a.emit(0x90) // (sites in the first bytes of a piece get only the safe patch: zoneNoContext)
 	}
 	noPost = len(a.b)
-	a.emit(0xbf, nr, 0, 0, 0)  // mov edi,nr
-	a.emit(0x48, 0x89, 0xf8)   // mov rax,rdi
-	a.emit(0x0f, 0x05)         // syscall (veneer)
-	a.emit(0x48, 0x89, 0xc7)   // mov rdi,rax
+	a.emit(0xbf, nr, 0, 0, 0)   // mov edi,nr
+	a.emit(0x48, 0x89, 0xf8)    // mov rax,rdi
+	a.emit(0x0f, 0x05)          // syscall (veneer)
+	a.emit(0x48, 0x89, 0xc7)    // mov rdi,rax
 	a.emit(0xb8, 0xf4, 1, 0, 0) // mov eax,500
-	a.emit(0x0f, 0x05)         // syscall (imm)
-	a.emit(0xeb, 0x00)         // jmp +0: the next instruction is a branch target
+	a.emit(0x0f, 0x05)          // syscall (imm)
+	a.emit(0xeb, 0x00)          // jmp +0: the next instruction is a branch target
 	withPost = len(a.b)
-	a.emit(0x31, 0xc0)         // xor eax,eax
-	a.emit(0x0f, 0x05)         // syscall (shared veneer: returns into it)
-	a.emit(0x48, 0x89, 0xc7)   // mov rdi,rax
+	a.emit(0x31, 0xc0)       // xor eax,eax
+	a.emit(0x0f, 0x05)       // syscall (shared veneer: returns into it)
+	a.emit(0x48, 0x89, 0xc7) // mov rdi,rax
 	a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05)
-	a.emit(0xeb, 0x1e)                           // jmp L (the windows up to L never run)
-	a.emit(0x48, 0x8b, 0x05, 0x00, 0x01, 0, 0)   // mov rax,[rip+0x100]
-	a.emit(0x64, 0x8b, 0x01)                     // mov eax,%fs:(%rcx)
-	a.emit(0x90)                                 // nop (the next one is a branch target)
-	a.emit(0x64, 0x48, 0x8b, 0x00)               // mov %fs:(%rax),%rax
-	a.emit(0x48, 0x8b, 0x50, 0x10)               // mov 0x10(%rax),%rdx: at offset 4, a pinned slot (ADR 0026)
-	a.emit(0x90)                                 // nop
-	a.emit(0x64, 0x48, 0x8b, 0x01)               // mov %fs:(%rcx),%rax
-	a.emit(0x0f, 0x85, 1, 0, 0, 0)               // jne imm: a window that ends in a jcc
-	a.emit(0x90)                                 // L
+	a.emit(0xeb, 0x1e)                         // jmp L (the windows up to L never run)
+	a.emit(0x48, 0x8b, 0x05, 0x00, 0x01, 0, 0) // mov rax,[rip+0x100]
+	a.emit(0x64, 0x8b, 0x01)                   // mov eax,%fs:(%rcx)
+	a.emit(0x90)                               // nop (the next one is a branch target)
+	a.emit(0x64, 0x48, 0x8b, 0x00)             // mov %fs:(%rax),%rax
+	a.emit(0x48, 0x8b, 0x50, 0x10)             // mov 0x10(%rax),%rdx: at offset 4, a pinned slot (ADR 0026)
+	a.emit(0x90)                               // nop
+	a.emit(0x64, 0x48, 0x8b, 0x01)             // mov %fs:(%rcx),%rax
+	a.emit(0x0f, 0x85, 1, 0, 0, 0)             // jne imm: a window that ends in a jcc
+	a.emit(0x90)                               // L
 	imm = len(a.b)
 	a.emit(0xb8, 39, 0, 0, 0, 0x0f, 0x05) // mov eax,39; syscall
 	code = a.b

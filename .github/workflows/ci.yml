@@ -33,6 +33,13 @@ jobs:
         continue-on-error: true
         run: go vet -p 2 ./pkg/sentry/platform/winstub ./pkg/sentry/platform/winstub/stubasm ./pkg/sentry/platform/winstub/pe ./runsc/winrunsc ./tools/windows/sentryguest
       - run: go vet -p 2 ./pkg/tcpip/winnat/
+  gofmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - run: tools/windows/ci/gofmt-check.sh
   platform:
     needs: bin
     uses: ./.github/workflows/windows-platform.yml

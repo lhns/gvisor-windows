@@ -875,7 +875,6 @@ func (i *ioCtrl) StateTypeName() string {
 func (i *ioCtrl) StateFields() []string {
 	return []string{
 		"c",
-		"parent",
 		"detached",
 		"weight",
 		"devWeights",
@@ -889,11 +888,10 @@ func (i *ioCtrl) beforeSave() {}
 func (i *ioCtrl) StateSave(stateSinkObject state.Sink) {
 	i.beforeSave()
 	stateSinkObject.Save(0, &i.c)
-	stateSinkObject.Save(1, &i.parent)
-	stateSinkObject.Save(2, &i.detached)
-	stateSinkObject.Save(3, &i.weight)
-	stateSinkObject.Save(4, &i.devWeights)
-	stateSinkObject.Save(5, &i.max)
+	stateSinkObject.Save(1, &i.detached)
+	stateSinkObject.Save(2, &i.weight)
+	stateSinkObject.Save(3, &i.devWeights)
+	stateSinkObject.Save(4, &i.max)
 }
 
 func (i *ioCtrl) afterLoad(context.Context) {}
@@ -901,11 +899,10 @@ func (i *ioCtrl) afterLoad(context.Context) {}
 // +checklocksignore
 func (i *ioCtrl) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &i.c)
-	stateSourceObject.Load(1, &i.parent)
-	stateSourceObject.Load(2, &i.detached)
-	stateSourceObject.Load(3, &i.weight)
-	stateSourceObject.Load(4, &i.devWeights)
-	stateSourceObject.Load(5, &i.max)
+	stateSourceObject.Load(1, &i.detached)
+	stateSourceObject.Load(2, &i.weight)
+	stateSourceObject.Load(3, &i.devWeights)
+	stateSourceObject.Load(4, &i.max)
 }
 
 func (f *ioFile) StateTypeName() string {

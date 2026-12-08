@@ -1,11 +1,11 @@
 package winnat
 
 import (
-	"fmt"
-	"net/http"
 	"context"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"sync"

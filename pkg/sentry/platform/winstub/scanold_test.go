@@ -276,4 +276,3 @@ func splitFSAtOld(code []byte, list []ins, from int) int {
 	}
 	return -1
 }
-

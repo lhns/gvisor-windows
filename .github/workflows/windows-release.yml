@@ -1,13 +1,10 @@
 # The runsc zip (runsc.exe, hello/busybox bundle, README, NOTICE, LICENSE) and its clean-machine test: the zip
-# extracted into a fresh standard user's profile, hello and a busybox shell command run. Called by ci.yml and
-# release.yml; both provide the tmp-win-bin artifact (runsc.exe) and the runsc guests cache (hello, busybox; saved
-# by windows-runsc). called from ci.yml it uploads the artifact runsc-windows-amd64-<shortsha> (14 days); called
-# from release.yml (github.workflow is the caller's) a one-day tmp-runsc-zip that release.yml's publish job reads.
+# extracted into a fresh standard user's profile, hello and a busybox shell command run. Called by ci.yml, which
+# provides the tmp-win-bin artifact (runsc.exe) and the runsc guests cache (hello, busybox; saved by windows-runsc).
+# It uploads the artifact runsc-windows-amd64-<shortsha> (14 days).
 name: windows-release
 on:
   workflow_call:
-    inputs:
-      zip-name: {type: string, default: gvisor-windows-bundle.zip}
   workflow_dispatch:
 concurrency:
   group: windows-release-${{ github.ref }}-${{ github.event_name }}
@@ -25,14 +22,9 @@ jobs:
             test/guests
       - id: names
         shell: bash
-        env: {ZIP: "${{ inputs.zip-name }}", CALLER: "${{ github.workflow }}"}
         run: |
           short=${GITHUB_SHA::7}
-          if [ "$CALLER" = release ]; then
-            echo "zip=$ZIP" >> "$GITHUB_OUTPUT"; echo "artifact=tmp-runsc-zip" >> "$GITHUB_OUTPUT"; echo "days=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "zip=runsc-windows-amd64-$short.zip" >> "$GITHUB_OUTPUT"; echo "artifact=runsc-windows-amd64-$short" >> "$GITHUB_OUTPUT"; echo "days=14" >> "$GITHUB_OUTPUT"
-          fi
+          echo "zip=runsc-windows-amd64-$short.zip" >> "$GITHUB_OUTPUT"; echo "artifact=runsc-windows-amd64-$short" >> "$GITHUB_OUTPUT"; echo "days=14" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with: {name: tmp-win-bin, path: 'C:\ci\bin'}
       # the guests windows-runsc built and cached (same key); a miss fails the job

@@ -15,9 +15,9 @@
 package winnat
 
 import (
-	"net/http"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
@@ -94,7 +94,7 @@ type NAT struct {
 	published map[uint16]net.Listener // by host port, for Unpublish
 	gwConns   chan net.Conn
 
-	closed    bool
+	closed bool
 }
 
 func addr(a netip.Addr) tcpip.Address { return a }

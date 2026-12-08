@@ -366,8 +366,8 @@ func audit(path, disFile string) error {
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 	type grp struct {
-		n   int
-		ex  []string
+		n  int
+		ex []string
 	}
 	groups := map[string]*grp{}
 	last, agree := uint64(0), true

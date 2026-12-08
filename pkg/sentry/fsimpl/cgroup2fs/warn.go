@@ -23,11 +23,6 @@ import (
 // asks UnenforcedWarnings at the first exec of a container and prints the
 // lines to the container's stderr.
 
-// cpuWeightEnforced says whether cpu.weight (--cpu-shares) has an effect: it
-// does, as a Windows job weight (measured, ADR 0038). Return false to make
-// cpu.weight warn again.
-func cpuWeightEnforced() bool { return true }
-
 // UnenforcedWarnings implements kernel.Cgroup2.UnenforcedWarnings. It looks at
 // the settings of the cgroup itself, not at the ones it inherits.
 func (c *cgroup) UnenforcedWarnings() []string {
@@ -36,9 +31,6 @@ func (c *cgroup) UnenforcedWarnings() []string {
 		return nil
 	}
 	var lines []string
-	if cc, ok := set[kernel.Cgroup2CPU].(*cpu); ok && cc.c == c && !cpuWeightEnforced() && cc.weight.Load() != 100 {
-		lines = append(lines, "--cpu-shares is not enforced")
-	}
 	if m, ok := set[kernel.Cgroup2Memory].(*memory); ok && m.c == c && m.lowBytes.Load() != 0 {
 		lines = append(lines, "--memory-reservation is not enforced")
 	}

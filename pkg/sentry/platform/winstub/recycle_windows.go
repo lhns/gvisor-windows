@@ -17,7 +17,6 @@
 package winstub
 
 import (
-	"os"
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -33,9 +32,6 @@ import (
 // placeholders. A new generation begins (as.gen): a platform context that still holds
 // a thread of the old one leaves it alone (winContext.tgen).
 
-// recycleOn can be turned off (WINSTUB_RECYCLE=0).
-var recycleOn = os.Getenv("WINSTUB_RECYCLE") != "0"
-
 // maxRecycled bounds the emptied stubs kept; more are terminated.
 const maxRecycled = 4
 
@@ -45,13 +41,13 @@ func (p *Platform) release(as *addressSpace) {
 	// Its owner's threads are gone: other address spaces may have its shared
 	// veneers' space (now, not after the emptying in the background).
 	as.dropVeneers()
-	if !recycleOn || as.dead.Load() || as.released.Load() || as.cpuJob.Load() != nil {
+	if as.dead.Load() || as.released.Load() || as.cpuJob.Load() != nil {
 		as.kill()
 		return
 	}
-	p.spareMu.Lock()
+	p.recycleMu.Lock()
 	full := p.closed || len(p.recycled) >= maxRecycled
-	p.spareMu.Unlock()
+	p.recycleMu.Unlock()
 	if full {
 		as.kill()
 		return
@@ -74,8 +70,8 @@ func (p *Platform) recycle(as *addressSpace) bool {
 		Trace("as: not recycled (%s)", why)
 		return false
 	}
-	p.spareMu.Lock()
-	defer p.spareMu.Unlock()
+	p.recycleMu.Lock()
+	defer p.recycleMu.Unlock()
 	if p.closed || len(p.recycled) >= maxRecycled {
 		return false
 	}
@@ -87,8 +83,8 @@ func (p *Platform) recycle(as *addressSpace) bool {
 
 // takeRecycled returns an emptied stub, or nil.
 func (p *Platform) takeRecycled() *addressSpace {
-	p.spareMu.Lock()
-	defer p.spareMu.Unlock()
+	p.recycleMu.Lock()
+	defer p.recycleMu.Unlock()
 	for len(p.recycled) > 0 {
 		as := p.recycled[len(p.recycled)-1]
 		p.recycled = p.recycled[:len(p.recycled)-1]

@@ -24,7 +24,7 @@ type shadowEntry struct {
 }
 
 const (
-	maxShadow   = 100000
+	maxShadow = 100000
 )
 
 type shadowState struct {
@@ -142,4 +142,3 @@ func (fs *FS) noteMeta(dir ID, name string, a Attr, m *Metadata) Attr {
 	a.Mode, a.UID, a.GID = m2.Mode, m2.UID, m2.GID
 	return a
 }
-

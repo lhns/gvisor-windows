@@ -38,7 +38,7 @@ func TestStubLayout(t *testing.T) {
 		v sandboxVariant
 		n int
 	}{{sbAppContainer, 100}, {sbLockdown, 50}} {
-		sb := &sandbox{variant: c.v, mitigations: true, job: true}
+		sb := &sandbox{variant: c.v}
 		if err := sb.init(h.p.stubPath); err != nil {
 			t.Fatalf("%s: %v", c.v, err)
 		}

@@ -46,11 +46,13 @@ func (t *Task) warnUnenforced() {
 	}
 	msg := []byte(strings.Join(lines, ""))
 	done := make(chan struct{})
+	// The goroutine outlives the task's own context (which only its goroutine may use), so it uses the kernel's.
+	ctx := t.Kernel().SupervisorContext()
 	go func() {
 		defer close(done)
-		defer fd.DecRef(t)
+		defer fd.DecRef(ctx)
 		if fd.IsWritable() {
-			fd.Write(t, usermem.BytesIOSequence(msg), vfs.WriteOptions{})
+			fd.Write(ctx, usermem.BytesIOSequence(msg), vfs.WriteOptions{})
 		}
 	}()
 	select {
