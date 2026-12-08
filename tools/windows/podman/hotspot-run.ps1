@@ -68,7 +68,7 @@ switch ($Kind) {
     Emit 'committed_delta_mb' ([math]::Round(((Committed) - $commit0) / 1KB))
   }
   'wal' {
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(([IO.File]::ReadAllText("$repo	ools\windowsench\wal-check.sh") -replace "`r`n", "`n")))
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(([IO.File]::ReadAllText("$repo\tools\windows\bench\wal-check.sh") -replace "`r`n", "`n")))
     $jm = if ($env:WAL_MODE) { $env:WAL_MODE } else { 'wal' }
     $wf = "$Out\hotspot-$Label-wal.txt"
     function Wal([string]$step, [string[]]$more = @()) {
@@ -79,9 +79,9 @@ switch ($Kind) {
     Wal 'writer' @('-d', '--name', 'walw') | Out-Null
     Start-Sleep -Seconds 20
     "engine killed hard (taskkill /T /F) under the writer" | Tee-Object -Append $wf
-    & taskkill /PID ([int](Get-Content "$workunsc.pid")) /T /F 2>&1 | Out-Null
+    & taskkill /PID ([int](Get-Content "$work\runsc.pid")) /T /F 2>&1 | Out-Null
     Start-Sleep -Seconds 5
-    try { & "$repo	ools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { "engine restart failed: $_" | Tee-Object -Append $wf; exit 1 }
+    try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet } catch { "engine restart failed: $_" | Tee-Object -Append $wf; & taskkill /IM runsc.exe /T /F 2>&1 | Out-Null; exit 1 }
     & $podman --url $url ps -a 2>&1 | Tee-Object -Append $wf
     & $podman --url $url rm -f walw 2>&1 | Out-Null
     Wal 'check' @('--rm') | Tee-Object -Append $wf
