@@ -73,3 +73,28 @@ func TestSelfTestFailure(t *testing.T) {
 		t.Errorf("error %q", err)
 	}
 }
+
+// WINSTUB_RESERVE_CREATE=0 without WINSTUB_SANDBOX refuses to start and names the
+// fallback (ADR 0054); with the sandbox chosen it starts.
+func TestNoReserveNeedsSandbox(t *testing.T) {
+	saved := reserveCreate
+	reserveCreate = false
+	defer func() { reserveCreate = saved }()
+	t.Setenv("WINSTUB_SANDBOX", "")
+	_, err := parseSandbox()
+	if noReserveSandbox == "" {
+		if err == nil || !strings.Contains(err.Error(), "WINSTUB_SANDBOX=lockdown") {
+			t.Errorf("no sandbox: %v", err)
+		}
+	} else if err != nil {
+		t.Errorf("no sandbox (fallback %s): %v", noReserveSandbox, err)
+	}
+	t.Setenv("WINSTUB_SANDBOX", "lockdown")
+	if sb, err := parseSandbox(); err != nil || sb.variant != sbLockdown {
+		t.Errorf("lockdown: %v", err)
+	}
+	t.Setenv("WINSTUB_SANDBOX", "appcontainer")
+	if _, err := parseSandbox(); err == nil {
+		t.Errorf("appcontainer without the reserved creation started")
+	}
+}
