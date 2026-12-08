@@ -62,7 +62,7 @@ func hostFolderForMount(m *specs.Mount) (gofer.HostFolderOptions, bool) {
 // isHostFolderOption reports whether o is an option of hostFolderOptions.
 func isHostFolderOption(o string) bool {
 	switch o {
-	case "emulate-symlinks", "case-sensitive", "cache=exclusive", "cache=watched", "cache=shared", "park-handles=on", "park-handles=off":
+	case "emulate-symlinks", "case-sensitive", "cache=exclusive", "cache=watched", "cache=shared", "park-handles=on", "park-handles=off", "host-atime":
 		return true
 	}
 	for _, p := range []string{"owner=", "file-mode=", "dir-mode=", "reserve="} {
@@ -79,7 +79,8 @@ func isHostFolderOption(o string) bool {
 // and cache=exclusive. The default revalidates on every use. park-handles=off
 // keeps no host handle open between calls (ADR 0036; the default is on).
 // reserve=BYTES keeps that much free space for writers with CAP_SYS_RESOURCE
-// (ADR 0044; default 0: none).
+// (ADR 0044; default 0: none). host-atime drops guest atime changes so the
+// host keeps its own last-access time (ADR 0055; default: pass-through).
 func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -120,6 +121,8 @@ func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 			hf.Watched = true
 		case o == "park-handles=off":
 			hf.NoParkHandles = true
+		case o == "host-atime":
+			hf.HostAtime = true
 		case o == "park-handles=on":
 			hf.NoParkHandles = false
 		case o == "cache=shared":

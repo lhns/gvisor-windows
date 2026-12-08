@@ -3674,7 +3674,7 @@
   folded: []
   overview: false
   plain: On the dev VM, an Alpine image layer unpacked on 2026-11-29 by an older build lacked files (libz.so.1.3.2, /etc/alpine-release) yet counted as complete, so every image built on it failed. In CI a pull killed mid-unpack never left such a layer, on the current build or on v0.5.0 (v0.4.0 and older not run); closed as not reproduced, cause on the dev VM unknown.
-  notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. Not reproduced (results 3s): workload layerkill (podman-portable) kills runsc.exe during a pull at 22 points per image (keyed to the k-th layer record or a time), restarts the engine and compares the image with a clean pull. Current build: 264 kills in 3 modes (runs 47131438891, 47134593449), 229 before the pull ended, 27 with a layer marked incomplete; every image complete except 8 registry refusals. v0.5.0 (09d5132a0, run 47138589745): nginx:alpine 44 of 44 complete; python:3.12-slim could not restart after its removal (node fs-unlink-directory-symlink). Alpine layers hold no directory links, so that bug does not explain the dev VM. Open: other interruptions (a killed rmi or build). Final run 47152093593 (pin adff1bf0e, 3 modes): 132 more kills, 0 FAIL, 3 registry refusals; 396 kills in all on the current build.'
+  notes: 'Found 2026-12-01 with build dev-043e401f (gvisor-windows 45b330f1a): nginx:alpine and alpine:3.20/latest missing the files inside the container and in the layer diff folder on Windows. The store had seen several older builds and engine runs killed for low memory, so an interrupted unpack is the likely cause; not reproduced. Open: whether an interrupted pull can leave a layer that podman treats as complete. Not reproduced (results 3s): workload layerkill (podman-portable) kills runsc.exe during a pull at 22 points per image (keyed to the k-th layer record or a time), restarts the engine and compares the image with a clean pull. Current build: 264 kills in 3 modes (runs 47131438891, 47134593449), 229 before the pull ended, 27 with a layer marked incomplete; every image complete except 8 registry refusals. v0.5.0 (09d5132a0, run 47138589745): nginx:alpine 44 of 44 complete; python:3.12-slim could not restart after its removal (node fs-unlink-directory-symlink). Alpine layers hold no directory links, so that bug does not explain the dev VM. Open: other interruptions (a killed rmi or build). Final run 47152093593 (pin adff1bf0e, 3 modes): 132 more kills, 0 FAIL, 3 registry refusals; 396 kills in all on the current build. 2026-12-08: dev-VM stores under %TEMP% (ppgv2, ppgv3, ppgv4) show a Temp cleaner deleting unread layer files by last-access age; see fs-host-atime.'
 - id: ops-stage2-vm-fsync
   title: Durable write on the dev VM
   track: ops
@@ -5323,3 +5323,23 @@
   - docs/reviews or podman-portable docs/reviews/2026-12-08-cleanup-review.md
   notes: 'Findings from the 2026-12-08 review, owner decisions the same day; branch cleanup-flip (with the AppContainer flip). Fixed: G2 (fsFault, fsSplitRun and splitFSAt use insnLen, the sweep''s step, so a VEX %fs instruction split between pieces runs instead of SIGILL; fail-first test TestFSVEXSplitAcrossPieces, run 48057560991), G8 (warnUnenforced writes with the supervisor context), G4 (windows-platform builds the test list from -test.list; four tests had never run), G5 (port files gofmt''d, gofmt job in ci), G3 (the spin-limit step). Dropped: winstub''s own spare stubs, the limit/always/adaptive spin policies, the compare-only switches (EAGER, TEXTDATA, TEXTRELOC, RECYCLE, THREADREUSE, NOSHARE, REPLACE_STALLED, the DELTACHECK and FSLOG env reads), GVISOR_NO_FAULT_STACK, WINSTUB_KEEP_AVX512 setters, sandbox variants low and lockdown-noimp with _MITIGATIONS/_JOB, dead cgroup2fs fields, release.yml and ten dispatch-only workflows; measurement steps behind windows-platform''s measure input; one envOn rule for boolean switches. ADRs 0046, 0047, 0049, 0051 Accepted. scan.go split into five files and text patching moved to text_windows.go (moves only, last commit; upx-tool''s mapText/patchText hunks will need re-applying there). Merged into windows 2026-12-09; ci 48076589173 green. TestAddressReuseAfterUnmap was a stale test (sites in the first 48 bytes after an unmapped page get ud2, no restart target), fixed in a606cfa556.'
   waiting_on: the gates on cleanup-flip, then the merge
+- id: fs-host-atime
+  title: Host access time for the image store
+  track: fs
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/adr/0055-host-atime-for-the-image-store.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-layer-missing-files
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: Store files keep a real Windows access time, so a Temp cleaner does not see freshly pulled image files as months unread.
+  notes: 'Mount option host-atime drops guest atime changes (branch store-damage). Open: Windows CI run.'

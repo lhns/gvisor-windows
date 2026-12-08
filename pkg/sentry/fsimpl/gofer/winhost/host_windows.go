@@ -36,6 +36,11 @@ type Options struct {
 	// programs can always replace or exclusively open the mount's files
 	// (ADR 0036).
 	NoParkHandles bool
+	// HostAtime keeps NTFS's own last-access time: SetAttr accepts an atime
+	// and does not write it (ADR 0055). A Temp cleaner that deletes by
+	// last-access age then does not see files extracted with an old tar time
+	// as unread.
+	HostAtime bool
 }
 
 // FS is a mounted Windows folder.
@@ -1295,9 +1300,10 @@ func (fs *FS) SetAttr(id ID, s SetAttr) error {
 		}
 		changed, data = true, true
 	}
-	if s.HasAtime || s.HasMtime {
+	hasAtime := s.HasAtime && !fs.opts.HostAtime
+	if hasAtime || s.HasMtime {
 		bi := fileBasicInfo{} // zero fields stay unchanged
-		if s.HasAtime {
+		if hasAtime {
 			bi.LastAccessTime = unixNsToFt(s.Atime)
 		}
 		if s.HasMtime {

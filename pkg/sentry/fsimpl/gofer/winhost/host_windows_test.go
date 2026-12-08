@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/sys/windows"
@@ -767,6 +768,36 @@ func TestTimes(t *testing.T) {
 	}
 	if st.Btime == 0 || st.Ctime == 0 {
 		t.Errorf("btime/ctime missing: %+v", st)
+	}
+}
+
+func TestHostAtime(t *testing.T) {
+	at, mt := int64(1_000_000_000_123_456_700), int64(1_500_000_000_987_654_300)
+	for _, host := range []bool{true, false} {
+		fs, _ := newFS(t, Options{HostAtime: host})
+		a := mustCreate(t, fs, fs.Root(), "f", Spec{Mode: 0o644})
+		before := time.Now().Add(-time.Minute).UnixNano()
+		if err := fs.SetAttr(a.ID, SetAttr{HasAtime: true, Atime: at, HasMtime: true, Mtime: mt}); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := fs.Stat(a.ID)
+		if st.Mtime != mt {
+			t.Errorf("HostAtime=%v: mtime = %d, want %d", host, st.Mtime, mt)
+		}
+		if host && st.Atime < before {
+			t.Errorf("HostAtime: atime = %d, want recent (>= %d)", st.Atime, before)
+		}
+		if !host && st.Atime != at {
+			t.Errorf("atime = %d, want %d", st.Atime, at)
+		}
+		// Only an atime: succeeds, nothing written.
+		b := mustCreate(t, fs, fs.Root(), "g", Spec{Mode: 0o644})
+		if err := fs.SetAttr(b.ID, SetAttr{HasAtime: true, Atime: at}); err != nil {
+			t.Fatalf("atime only: %v", err)
+		}
+		if st, _ := fs.Stat(b.ID); host && st.Atime < before {
+			t.Errorf("HostAtime: atime-only set changed atime to %d", st.Atime)
+		}
 	}
 }
 
