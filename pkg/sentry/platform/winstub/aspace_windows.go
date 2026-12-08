@@ -126,7 +126,7 @@ type addressSpace struct {
 	released atomic.Bool
 	// cpuJob is the CPU group the stub joined (cpujob_windows.go): it cannot leave
 	// it, so it is not recycled.
-	cpuJob atomic.Pointer[cpuJob]
+	cpuJob   atomic.Pointer[cpuJob]
 	loopDone chan struct{}
 	started  chan error
 
@@ -156,9 +156,9 @@ type addressSpace struct {
 	fsSplit   map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address
 	fsWhy     map[uint64]string // why a %fs instruction stayed ud2, and how often the debugger ran it (diagnostics)
 	fsHits    map[uint64]uint32
-	tails     map[uint64][]byte // original last bytes of the text ranges mapped, by end address
-	tailExact map[uint64]bool   // the tail starts on an instruction boundary the decoder found
-	heads     map[uint64][]byte // original first bytes of text mapped with nothing below it, by start address (reseam)
+	tails     map[uint64][]byte   // original last bytes of the text ranges mapped, by end address
+	tailExact map[uint64]bool     // the tail starts on an instruction boundary the decoder found
+	heads     map[uint64][]byte   // original first bytes of text mapped with nothing below it, by start address (reseam)
 	textData  map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
 	privs     []*privSection
 	edges     map[uint64]edge
@@ -182,7 +182,7 @@ type addressSpace struct {
 	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
-	evClass                              string        // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
+	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread
 	slots                                [stubasm.MaxThreads]*thread
@@ -218,7 +218,7 @@ func newAddressSpace(p *Platform) *addressSpace {
 	return &addressSpace{
 		p: p, loopDone: make(chan struct{}), started: make(chan error, 1),
 		histOK: true,
-		vcur: stubasm.Veneers, siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{},
+		vcur:   stubasm.Veneers, siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{},
 		ud2Sites: map[uint64]bool{}, fcur: stubasm.FSVeneers, ftop: stubasm.VeneersShared, fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, fsWhy: map[uint64]string{}, fsHits: map[uint64]uint32{}, tails: map[uint64][]byte{}, tailExact: map[uint64]bool{}, heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, byTid: map[uint32]*thread{}, edges: map[uint64]edge{},
 	}
 }
@@ -732,8 +732,8 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 				}
 			}
 			if buf != nil {
-					textBufs.Put(buf)
-				}
+				textBufs.Put(buf)
+			}
 			as.p.texts.hits.Add(1)
 			what := "cached patch"
 			if moved {
@@ -970,8 +970,8 @@ const (
 	// PEB, first TEB and stack of a stub created with the low range reserved
 	// (create_windows.go), and the 256 KiB after it where a low-box stub's stack
 	// goes (appcontainer_windows.go, results 3z).
-	holeEnd hostarch.Addr = 0x8024_0000
-	holeName                = "[winstub-reserved]"
+	holeEnd  hostarch.Addr = 0x8024_0000
+	holeName               = "[winstub-reserved]"
 )
 
 // patchText scans and patches the text content that will be mapped at [lo,hi)

@@ -78,16 +78,16 @@ type Platform struct {
 
 	// Spare stub processes, started in the background so that a fork or an exec does
 	// not wait for a process to be created (WINSTUB_SPARES, default 0: no gain measured).
-	spareMu  sync.Mutex
-	spares   []*addressSpace
-	sparing  bool // a goroutine is starting spares
-	closed   bool
-	nSpares  int
+	spareMu sync.Mutex
+	spares  []*addressSpace
+	sparing bool // a goroutine is starting spares
+	closed  bool
+	nSpares int
 	// Emptied stubs of released address spaces (recycle_windows.go).
-	recycled               []*addressSpace
+	recycled                []*addressSpace
 	nRecycled, nRecycleFail atomic.Uint64
-	sandbox  *sandbox // how stub processes are created (WINSTUB_SANDBOX)
-	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
+	sandbox                 *sandbox // how stub processes are created (WINSTUB_SANDBOX)
+	tripwire                bool     // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 	// preRepair (native mode): at each debug event, the other threads in guest code
 	// continue through their %fs repair routine (results 3r; WINSTUB_FSPREREPAIR=0 turns it off).
 	preRepair bool

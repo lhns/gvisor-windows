@@ -326,7 +326,7 @@ func (c *cgroup) RmDir(ctx context.Context, name string, child kernfs.Inode) err
 	c.InodeAttrs.DecLinks()
 
 	delete(c.children, childCgroup)
-	childCgroup.deleted.Store(true) // +checklocksforce: c.fs.treeMu is locked
+	childCgroup.deleted.Store(true)                                     // +checklocksforce: c.fs.treeMu is locked
 	if m, ok := childCgroup.ctrls[kernel.Cgroup2Memory].(*memory); ok { // +checklocksforce: c.fs.treeMu is locked
 		m.detach()
 	}

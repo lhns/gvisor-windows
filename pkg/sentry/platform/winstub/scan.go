@@ -352,12 +352,12 @@ type fsRaw struct {
 	pre         []byte // legacy prefixes except the segment override
 	rex         byte   // 0 if there is none
 	opc         []byte
-	reg         byte // modrm.reg
-	regx        int  // reg with its extension bit (REX.R, VEX.R)
+	reg         byte   // modrm.reg
+	regx        int    // reg with its extension bit (REX.R, VEX.R)
 	vex         []byte // the VEX prefix (2 or 3 bytes), if any
 	vvvv        int    // VEX.vvvv: may name a general register (BMI)
-	scale       byte // sib.scale bits
-	base, index int  // register numbers, -1 for none
+	scale       byte   // sib.scale bits
+	base, index int    // register numbers, -1 for none
 	disp        int32
 	tail        []byte // bytes after the displacement (immediates)
 }
@@ -1571,9 +1571,9 @@ type FSClassCount struct {
 
 // FSReport is the result of ScanFS.
 type FSReport struct {
-	Total    int // %fs memory instructions
-	Unsupp   int // of those, in an encoding the rewrite does not handle
-	Rip      int // supported ones whose best window relocates a rip-relative load
+	Total     int          // %fs memory instructions
+	Unsupp    int          // of those, in an encoding the rewrite does not handle
+	Rip       int          // supported ones whose best window relocates a rip-relative load
 	Near, Far FSClassCount // jump rel32 (5 bytes), jump through a low slot (7 bytes)
 }
 

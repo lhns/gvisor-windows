@@ -17,9 +17,9 @@
 package winstub
 
 import (
-	"syscall"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -48,7 +48,7 @@ type winContext struct {
 	// ac's (every stop); PullFullState copies it.
 	needRestore bool
 	tgen        uint64 // the generation of t's stub (recycle_windows.go)
-	cpu         int32 // the task's CPU number at the last Switch, for the vDSO's getcpu
+	cpu         int32  // the task's CPU number at the last Switch, for the vDSO's getcpu
 	needPull    bool
 	nreq        int
 

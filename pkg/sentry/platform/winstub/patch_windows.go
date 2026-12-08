@@ -29,8 +29,8 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // siteStats counts what the scanner found and did.
@@ -227,7 +227,6 @@ const (
 	zoneContext   = 8
 )
 
-//
 // keep lists byte ranges that are already patched and stay so (a re-patch of the start
 // of a range, see reseam); the sites inside are left alone and no patch overlaps them.
 // u describes the unsure ranges of the piece in code (unsureCtx).

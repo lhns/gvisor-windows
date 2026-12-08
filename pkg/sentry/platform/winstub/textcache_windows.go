@@ -231,7 +231,7 @@ func (as *addressSpace) histUnmap(lo, hi uint64) {
 	if traceOn {
 		Trace("text history: unmap %#x-%#x (bases %#x %#x)", lo, hi, as.bases[0], as.bases[1])
 	}
-	for r, rr := range []rng{{lo, min(hi, 1 << 32)}, {max(lo, 1<<32), hi}} {
+	for r, rr := range []rng{{lo, min(hi, 1<<32)}, {max(lo, 1<<32), hi}} {
 		if rr.lo < rr.hi && as.bases[r] != 0 {
 			as.histMix("uU"[r], rr.lo-as.bases[r], rr.hi-as.bases[r], 0)
 		}

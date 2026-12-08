@@ -13,7 +13,6 @@
 package main
 
 import (
-	"strconv"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,26 +33,26 @@ import (
 )
 
 var (
-	runscExe = flag.String("runsc", "runsc.exe", "runsc.exe")
-	rootfs   = flag.String("rootfs", "", "rootfs folder (bin/busybox, bin/hello, ...)")
-	workDir  = flag.String("work", "", "writable folder for bundles and logs")
-	image    = flag.String("image", "", "erofs image of the same rootfs (enables the erofs test)")
-	only     = flag.String("only", "", "comma-separated test names (default all)")
-	timeout  = flag.Duration("timeout", 120*time.Second, "per test")
+	runscExe      = flag.String("runsc", "runsc.exe", "runsc.exe")
+	rootfs        = flag.String("rootfs", "", "rootfs folder (bin/busybox, bin/hello, ...)")
+	workDir       = flag.String("work", "", "writable folder for bundles and logs")
+	image         = flag.String("image", "", "erofs image of the same rootfs (enables the erofs test)")
+	only          = flag.String("only", "", "comma-separated test names (default all)")
+	timeout       = flag.Duration("timeout", 120*time.Second, "per test")
 	stressWorkers = flag.Int("stress-workers", 6, "fsstress: parallel mount namespaces")
 	stressStrace  = flag.Bool("stress-strace", false, "fsstress: run with runsc --strace")
 	stressIters   = flag.Int("stress-iters", 600, "fsstress: iterations per worker")
 	winstubDebug  = flag.Bool("winstub-debug", false, "WINSTUB_DEBUG=1 for runsc (patching log lines in stderr)")
 	gcSecs        = flag.Int("gc-secs", 20, "gogc: seconds to run")
-	fsMode   = flag.String("fsmode", "", "WINSTUB_FSMODE for runsc (native or rewrite)")
-	fsLog    = flag.Bool("fslog", false, "WINSTUB_FSLOG=1 for runsc (threads moved out of %fs veneers, in stderr)")
-	fsUD2    = flag.Bool("fsud2", false, "WINSTUB_FSUD2=1 for runsc (every %fs instruction through the debugger)")
-	fpMode   = flag.String("fpmode", "", "WINSTUB_FPMODE for runsc (fxsave)")
-	envList  = flag.String("env", "", "comma list of NAME=value for runsc (diagnostic knobs such as WINSTUB_TEXTCACHE=0)")
-	katIters = flag.Int("kat-iters", 20, "openssl: rounds of the known-answer checks")
-	katCap   = flag.String("kat-cap", "", "openssl: OPENSSL_ia32cap for the guest (masks CPU features)")
-	noRsv    = flag.Bool("noreserve", false, "WINSTUB_RESERVE_CREATE=0 for runsc (ADR 0035)")
-	sandbox  = flag.String("sandbox", "", "WINSTUB_SANDBOX for runsc (appcontainer: ADR 0050)")
+	fsMode        = flag.String("fsmode", "", "WINSTUB_FSMODE for runsc (native or rewrite)")
+	fsLog         = flag.Bool("fslog", false, "WINSTUB_FSLOG=1 for runsc (threads moved out of %fs veneers, in stderr)")
+	fsUD2         = flag.Bool("fsud2", false, "WINSTUB_FSUD2=1 for runsc (every %fs instruction through the debugger)")
+	fpMode        = flag.String("fpmode", "", "WINSTUB_FPMODE for runsc (fxsave)")
+	envList       = flag.String("env", "", "comma list of NAME=value for runsc (diagnostic knobs such as WINSTUB_TEXTCACHE=0)")
+	katIters      = flag.Int("kat-iters", 20, "openssl: rounds of the known-answer checks")
+	katCap        = flag.String("kat-cap", "", "openssl: OPENSSL_ia32cap for the guest (masks CPU features)")
+	noRsv         = flag.Bool("noreserve", false, "WINSTUB_RESERVE_CREATE=0 for runsc (ADR 0035)")
+	sandbox       = flag.String("sandbox", "", "WINSTUB_SANDBOX for runsc (appcontainer: ADR 0050)")
 )
 
 type result struct {
@@ -140,10 +140,14 @@ func main() {
 		{"pipehalfclose", testPipeHalfClose},
 		{"pipeunix", testPipeUnix},
 		{"mounts", func() error { return profileRun("mounts", "cat /proc/self/mountinfo; pwd; ls -la /tmp") }},
-		{"untar-trace", func() error { return profileRun("untar-trace", "mkdir -p /tmp/u && tar -xf /small.tar -C /tmp/u ./pkg0 ./pkg1") }},
+		{"untar-trace", func() error {
+			return profileRun("untar-trace", "mkdir -p /tmp/u && tar -xf /small.tar -C /tmp/u ./pkg0 ./pkg1")
+		}},
 		{"noop", func() error { return profileRun("noop", "/bin/true") }},
 		{"untar", func() error { return profileRun("untar", "mkdir -p /tmp/u && tar -xf /small.tar -C /tmp/u") }},
-		{"forkexec", func() error { return profileRun("forkexec", "i=0; while [ $i -lt 100 ]; do /bin/true; i=$((i+1)); done") }},
+		{"forkexec", func() error {
+			return profileRun("forkexec", "i=0; while [ $i -lt 100 ]; do /bin/true; i=$((i+1)); done")
+		}},
 		// Not in the default run: fails today (docs/results/3-runsc-boot.md).
 		{"erofs", testErofs},
 		{"erofsupx", testErofsUpx},
@@ -663,6 +667,7 @@ func rootfsOptions() string {
 	}
 	return "file-mode=0755"
 }
+
 // testSockfs is the reproducer for conmon's attach socket (Podman: "dial unixpacket
 // /proc/self/fd/N: connect: connection refused"): test/guests/unixsock binds a
 // SOCK_SEQPACKET socket and connects to it directly and through /proc/self/fd, on tmpfs

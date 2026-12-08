@@ -23,7 +23,9 @@ env:
   LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
-  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLayout,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureResync,TestFSUnsurePieceEdge,TestScanCacheStops,TestDataAround,TestScanStops,TestScanStopsChunks,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData,TestLazyAnonText,TestLazyFileText,TestLazyELF,TestWalkSynthetic,TestWalkIncremental,TestWalkUPXStub,TestWalkLazyFile,TestWalkLazyFSIndirect
+  # Not run by themselves: TestCPUJobHelper is the process the CPU job tests re-execute;
+  # TestPolicyMatrix only measures, with WINSTUB_MATRIX set.
+  EXCLUDE_TESTS: TestCPUJobHelper,TestPolicyMatrix
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -57,7 +59,7 @@ jobs:
           $env:WINSTUB_RELOC_BINARIES = (@($py.FullName) + (Get-ChildItem C:/elfs | Where-Object { $_.Name -ne $py.Name } | ForEach-Object { $_.FullName })) -join ' '
           "reloc binaries: $env:WINSTUB_RELOC_BINARIES"
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-          $all = $env:ALL_TESTS -split ','
+          $all = Get-TestList
           $sel = if ($env:ONLY) { $all | Where-Object { $_ -match $env:ONLY } } else { $all }
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
@@ -174,7 +176,7 @@ jobs:
             }
           }
           # Second pass, admin only: the whole suite under lockdown with mitigations and the job.
-          $all = $env:ALL_TESTS -split ','
+          $all = Get-TestList
           $full = @{ WINSTUB_SANDBOX = 'lockdown'; WINSTUB_SANDBOX_MITIGATIONS = '1'; WINSTUB_SANDBOX_JOB = '1'; WINSTUB_ESCAPE_EXPECT = '' }
           foreach ($k in $full.Keys) { Set-Item -Path "env:$k" -Value $full[$k] }
           foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {

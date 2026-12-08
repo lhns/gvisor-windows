@@ -546,7 +546,7 @@ func (as *addressSpace) abandon(err error) error {
 // fullState is the whole patch state, for deltaCheck.
 type fullState struct {
 	s     *patchSnap
-	area  map[uint64][]byte // the used stub area, by range start
+	area  map[uint64][]byte  // the used stub area, by range start
 	views map[[3]uint64]bool // the text views (lo, hi, section id)
 }
 
