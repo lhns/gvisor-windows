@@ -1515,9 +1515,15 @@ func TestVeneerSurvivesNewAddressSpace(t *testing.T) {
 // ud2 sites, saved tails); the latter must not redirect the new code, and the
 // per-site table entries must follow the new syscall number.
 func TestAddressReuseAfterUnmap(t *testing.T) {
-	// A: `mov $39,%eax; syscall` at textBase, a relocated site behind a jmp.
+	// A: `mov $39,%eax; syscall` after padding, a relocated site behind a jmp.
+	// (Sites in the first zoneNoContext bytes of a piece only get ud2, which
+	// records no restart target.)
+	const pad = 64
 	build := func(nr uint32, post [3]byte) (code []byte, imm, reloc uint64) {
 		a := &asm{base: textBase}
+		for range pad {
+			a.emit(0x90)
+		}
 		a.emit(0xb8)
 		a.emit(le32(nr)...)
 		imm = a.emit(0x0f, 0x05)
@@ -1589,10 +1595,12 @@ func TestAddressReuseAfterUnmap(t *testing.T) {
 	// Entering B at the address that was a restart target of A runs B's code.
 	mm.as.Unmap(textBase, pageSz)
 	plain := &asm{base: textBase}
-	plain.emit(0x90, 0x90, 0x90, 0x90, 0x90)
-	plain.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov eax,500; syscall at A's first site
+	for plain.pc() < immA {
+		plain.emit(0x90)
+	}
+	plain.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov eax,500; syscall, entered at A's first site
 	h.mapAt(mm, textBase, h.pages(plain.b, 1), rx)
-	r.Rip, r.Rax = textBase+5, 0
+	r.Rip, r.Rax = immA, 0
 	if nr := h.syscall(c, mm, ac); nr != 500 {
 		t.Fatalf("C: syscall %d, want 500", nr)
 	}
