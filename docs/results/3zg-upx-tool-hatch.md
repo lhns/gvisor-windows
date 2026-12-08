@@ -23,7 +23,8 @@ UPX 4.2.4's own stub page 0x88d000 has eight `0f 05` pairs. The walk reaches thr
 ## 5. Open: the rewrite modes
 - **Symptom.** In the rewrite legs both `upx_tool` cases print `terminate called after throwing an instance of 'CantPackException'` and abort (windows-sentry-guests 48025342101). goupx fails the same way in the rewrite modes (podman-portable 48025497962). No exception handler is found, so the unwinding or its tables are damaged. Native mode patches no %fs instructions and passes.
 - **Not the hatch page.** The decompressed segment (NRV2E blocks of the packed file, checked against the tripwire's bytes) has two 0x64 bytes in page 0x5fe000, both in `64 9x` (xchg, no memory operand), so neither is an %fs site.
-- **Diagnosis run** 48043090733 (pending): `upx_plain` (the same program unpacked by `upx -d`: file text with its sections) tells whether rewrite breaks this program in general; `upx_tool_fsud2` (every %fs through the debugger) tells veneer windows from patched data; `upx_tool` runs with `WINSTUB_DEBUG`.
+- **Narrowed, not confirmed** (run 48043090733). `upx_plain`, the same program unpacked by `upx -d` and run as file text with its sections, passes in the rewrite legs. So the failure belongs to lazily patched anonymous text, not to this program under rewrite. `upx_tool_fsud2` (every %fs instruction through the debugger, no veneer) fails the same way, so veneer windows are not the cause; the bytes at %fs sites are. The debug log confirms page 0x5fe000 was first fetched at the hatch, 0x5feae4.
+- **Confirming run** 48048258629 (diagnostic commit 225e752249, reverted): lazy anonymous text keeps every %fs site as it is, and the debugger runs those that execute. If `upx_tool` passes, the changed %fs-site bytes are the cause; `upx_tool_pack` against `upx_plain_pack` gives the worst-case cost of leaving them to the debugger.
 
 ## Gates (head 83032aeeb5)
 | workflow | run | result |
