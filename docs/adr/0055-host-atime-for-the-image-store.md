@@ -1,6 +1,6 @@
 # 0055. Host access time for the image store
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-09, on the advisor's recommendation)
 - Date: 2026-12-08
 
 ## Context
@@ -18,3 +18,4 @@
 - **Everything on such a mount loses guest atime changes** (`touch -a`, `cp -p`, tar's atime). For podman-portable's store that is image files, and also container writable layers and named volumes.
 - **It only delays loss.** A file unread for 7 days is still deleted by such a cleaner, and where NTFS last-access updates are off, reads do not refresh it. Keeping the data folder out of `%TEMP%` is the real protection (podman-portable warns about it).
 - **A runsc without this ADR ignores the option** with a warning.
+
