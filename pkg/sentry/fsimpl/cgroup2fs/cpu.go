@@ -75,10 +75,9 @@ type cpuThrottle struct {
 	// used is the CPU time in microseconds charged in the current period,
 	// including the overshoot carried over from earlier ones.
 	used int64
-	// armed is true while timer is running, i.e. while the controller has been
-	// charged and the period has not ended without use.
+	// armed is true while the period timer is running, i.e. while the controller
+	// has been charged and the period has not ended without use.
 	armed bool
-	timer *time.Timer
 
 	// on is true while the controller is throttled. ch is closed, and replaced
 	// by nil, when it stops; it is read without mu.

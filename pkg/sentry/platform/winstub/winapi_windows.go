@@ -19,7 +19,6 @@ package winstub
 import (
 	"fmt"
 	"log"
-	"os"
 	"sync/atomic"
 	"unsafe"
 
@@ -88,7 +87,7 @@ const (
 // tripping vet's unsafeptr check.
 func ptr(a uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&a)) }
 
-var debugEnabled = os.Getenv("WINSTUB_DEBUG") != ""
+var debugEnabled = envOn("WINSTUB_DEBUG", false)
 
 func debugf(format string, a ...any) {
 	if debugEnabled {

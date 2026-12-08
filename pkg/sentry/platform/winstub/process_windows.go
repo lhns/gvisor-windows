@@ -43,6 +43,17 @@ var (
 	ctlSpin  = envInt("WINSTUB_CTLSPIN", 20000)
 )
 
+// envOn reads a boolean switch: unset or empty gives def, "0" false, anything else true.
+func envOn(name string, def bool) bool {
+	switch v := os.Getenv(name); v {
+	case "":
+		return def
+	case "0":
+		return false
+	}
+	return true
+}
+
 func envInt(name string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(name)); err == nil {
 		return v
@@ -91,7 +102,7 @@ type thread struct {
 	started  bool
 	lastKind int
 	// idle: the Windows thread of a freed slot still runs, waiting for a reply;
-	// allocThread hands it out again (threadReuse).
+	// allocThread hands it out again.
 	idle bool
 	lost bool // its thread was ended in a hurry: the slot is not used again
 
@@ -210,7 +221,7 @@ func (as *addressSpace) freeThread(t *thread, gen uint64) {
 	as.tmu.Lock()
 	h := t.hThread
 	terminate := t.started && !as.dead.Load() && h != 0
-	if terminate && threadReuse && t.state() == 1 && t.idx != 0 {
+	if terminate && t.state() == 1 && t.idx != 0 {
 		// Keep the thread for the next context: creating one costs a CreateRemoteThread
 		// and ntdll's thread start-up, more than a millisecond.
 		t.idle = true
@@ -255,17 +266,6 @@ func (as *addressSpace) freeThread(t *thread, gen uint64) {
 	}
 }
 
-// threadReuse keeps the Windows threads of freed slots (WINSTUB_THREADREUSE=0 turns it off).
-var threadReuse = os.Getenv("WINSTUB_THREADREUSE") != "0"
-
-// replaceStalled re-enables the old rule that ends and recreates a thread that has not
-// run after three seconds (WINSTUB_REPLACE_STALLED=1). It was a workaround for the
-// hang whose cause was a Go stack that moved under a debug-event buffer
-// (docs/results/1l-platform-stability.md); ending a thread that is inside ntdll's
-// start-up can leave the loader lock held, so it is off by default and a thread that
-// does not start in 15 s is an error (docs/results/1m-platform-repair.md).
-var replaceStalled = envInt("WINSTUB_REPLACE_STALLED", 0) != 0
-
 // startThread creates the Windows thread of t; it begins at the page's registers.
 func (as *addressSpace) startThread(t *thread) error {
 	// One thread is created at a time, and the next only after this one runs the
@@ -273,41 +273,23 @@ func (as *addressSpace) startThread(t *thread) error {
 	// debugger sometimes never get past their start.
 	as.createMu.Lock()
 	defer as.createMu.Unlock()
-	wait, tries := 15000, 0
-	if replaceStalled {
-		wait, tries = 3000, 3
+	// A thread that does not start in 15 s is an error (docs/results/1m-platform-repair.md);
+	// ending one that is inside ntdll's start-up can leave the loader lock held.
+	const wait = 15000
+	if err := as.createThread(t); err != nil {
+		return err
 	}
-	for try := 0; ; try++ {
-		if err := as.createThread(t); err != nil {
-			return err
-		}
-		for i := 0; i < wait && atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0; i++ {
-			if as.dead.Load() {
-				return nil
-			}
-			time.Sleep(time.Millisecond)
-		}
-		if atomic.LoadUint32(t.u32(stubasm.PgRunning)) != 0 {
+	for i := 0; i < wait && atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0; i++ {
+		if as.dead.Load() {
 			return nil
 		}
-		if try >= tries {
-			if !replaceStalled {
-				as.nThreadReplaced.Add(1) // (counted in the dump: a thread that never started)
-				return fmt.Errorf("winstub: thread %d (tid %d) did not start in %d s", t.idx, t.tid, wait/1000)
-			}
-			return nil
-		}
-		debugf("thread %d (tid %d) never started; replacing it", t.idx, t.tid)
-		as.nThreadReplaced.Add(1)
-		h := t.hThread
-		pTerminateThread.Call(h, 0)
-		pWaitSingle.Call(h, 5000)
-		as.tmu.Lock()
-		delete(as.byTid, t.tid)
-		as.tmu.Unlock()
-		pCloseHandle.Call(h)
-		t.hThread = 0
+		time.Sleep(time.Millisecond)
 	}
+	if atomic.LoadUint32(t.u32(stubasm.PgRunning)) != 0 {
+		return nil
+	}
+	as.nThreadReplaced.Add(1) // (counted in the dump: a thread that never started)
+	return fmt.Errorf("winstub: thread %d (tid %d) did not start in %d s", t.idx, t.tid, wait/1000)
 }
 
 func (as *addressSpace) createThread(t *thread) error {

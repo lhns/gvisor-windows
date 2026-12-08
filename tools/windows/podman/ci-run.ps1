@@ -2,12 +2,10 @@
 param([Parameter(Mandatory)][string]$Root, [string]$StorageDriver = 'overlay', [string]$Only = 'all', [string]$FsMode = 'default', [string]$Java = '0')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
-# A "-notextdata" suffix (native-notextdata) scans data in executable segments as code, as before ADR 0029.
 $appcontainer = $FsMode -like '*-appcontainer'   # AppContainer stubs (WINSTUB_SANDBOX=appcontainer, results 3z)
 $FsMode = $FsMode -replace '-appcontainer$', ''
 $noreserve = $FsMode -like '*-noreserve'
 $FsMode = $FsMode -replace '-noreserve$', ''
-if ($FsMode -like '*-notextdata') { $FsMode = $FsMode -replace '-notextdata$', ''; $env:WINSTUB_TEXTDATA = '0' }
 # A "-jvmdiag" suffix adds JVM variants (no JIT, C1 only) to the Java check (results 2x).
 if ($FsMode -like '*-jvmdiag') { $FsMode = $FsMode -replace '-jvmdiag$', ''; $env:JVM_DIAG = '1' }
 # The storage driver is overlay (ADR 0021); a "-vfs" suffix on a mode (native-vfs, rewrite-vfs) selects vfs. A "-overlay" suffix (native-overlay)
@@ -19,12 +17,10 @@ if ($FsMode -like '*-overlay') { $FsMode = $FsMode -replace '-overlay$', ''; $St
 if ($FsMode -in 'native', 'rewrite', 'rewrite-fxsave') { Set-Leg $FsMode }
 if ($noreserve) { $env:WINSTUB_RESERVE_CREATE = '0' } # ADR 0035 (after Set-Leg, which clears it)
 if ($appcontainer) { $env:WINSTUB_SANDBOX = 'appcontainer' }
-if ($FsMode -eq 'native-replace') { $env:WINSTUB_FSMODE = 'native'; $env:WINSTUB_REPLACE_STALLED = '1' }
 # Step 5 diagnostics (docs/results/2r-step5-overlay.md): native mode plus a probe in the build (state of /dev/null and the mounts when apt fails);
 # native-diag adds the runsc strace of the file system calls of the whole sandbox (large logs).
 if ($FsMode -eq 'native-probe' -or $FsMode -eq 'native-diag') { $env:WINSTUB_FSMODE = 'native'; $env:ACC_STEP5_PROBE = '1' }
 if ($FsMode -eq 'native-diag') { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=mknod,mknodat,open,openat,chmod,fchmod,fchmodat,setuid,setresuid,setgid,setresgid,setgroups,execve,mount,umount2,unshare,setns,pivot_root,chroot,rename,renameat,renameat2,symlink,symlinkat,link,linkat,unlink,unlinkat,rmdir,mkdir,mkdirat,stat,lstat,newfstatat,statx,access,faccessat,faccessat2,readlink,readlinkat,getdents64' }
-if ($FsMode -eq 'goavx512off') { $env:ENGINE_GODEBUG = 'cpu.avx512=off' }
 # State of the platform (goroutines, stub threads, debug-event counts) 20 s after the start, while the engine is still coming up.
 New-Item -ItemType Directory -Force "$Root\std\engine\logs" | Out-Null
 $env:RUNSC_HANG_DUMP = "$Root\std\engine\logs\state-20s.txt:20"

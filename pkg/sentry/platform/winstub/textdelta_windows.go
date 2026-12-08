@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"sort"
@@ -74,9 +73,9 @@ type journal struct {
 }
 
 // deltaCheck compares every delta with a full comparison of the state before and
-// after the patch (tests, WINSTUB_DELTACHECK=1); deltaBad counts the differences.
+// after the patch (set by the tests); deltaBad counts the differences.
 var (
-	deltaCheck = os.Getenv("WINSTUB_DELTACHECK") == "1"
+	deltaCheck bool
 	deltaBad   atomic.Uint64
 )
 

@@ -156,11 +156,7 @@ func (c *cgroup) newController(cType kernel.Cgroup2Ctrl) controller {
 		}
 		return &cpuset{c: c, parent: cpusetParent}
 	case kernel.Cgroup2IO:
-		var ioParent *ioCtrl
-		if parent != nil {
-			ioParent = parent.(*ioCtrl)
-		}
-		return newIOCtrl(c, ioParent)
+		return newIOCtrl(c)
 	default:
 		return nil
 	}

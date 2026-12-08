@@ -1,6 +1,6 @@
 # 0047. Code without a file, or in a file that does not separate code from data, is patched a page at a time, when the page first runs
 
-- Status: Proposed (worker, 2026-12-04; direction from the owner, 2026-12-04, after rejecting "accept the limit"; the number is provisional until the coordinator assigns it)
+- Status: Accepted (owner, 2026-12-08; proposed by a worker, 2026-12-04; direction from the owner, 2026-12-04, after rejecting "accept the limit")
 - Date: 2026-12-04
 - Changes: ADR 0030's and ADR 0031's "Not changed" item for memory without a file, and for ELF files with neither section headers nor PT_GNU_EH_FRAME. Other file text is still scanned and patched when it is mapped.
 

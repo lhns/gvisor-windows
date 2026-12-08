@@ -17,7 +17,7 @@ foreach ($kv in ($Extra.TrimStart('+') -split '\+' | Where-Object { $_ })) {
 }
 switch ($mode) {
   'native' { $env:WINSTUB_FSMODE = 'native' }
-  'rewrite' { $env:WINSTUB_FSMODE = 'rewrite'; $env:WINSTUB_KEEP_AVX512 = '1' }
+  'rewrite' { $env:WINSTUB_FSMODE = 'rewrite' }
   'rewrite-fxsave' { $env:WINSTUB_FSMODE = 'rewrite'; $env:WINSTUB_FPMODE = 'fxsave' }
   'default' { }
   default { throw "unknown mode $mode" }

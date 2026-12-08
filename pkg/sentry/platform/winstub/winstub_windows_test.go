@@ -1341,7 +1341,7 @@ func availPhysMB() uint64 {
 }
 
 // TestShareReadOnlySection maps a read-only image section into 20 address spaces
-// whose guests read all of it, with and without sharing, and compares the memory.
+// whose guests read all of it, and reports the memory.
 func TestShareReadOnlySection(t *testing.T) {
 	const imgSize, procs = 16 << 20, 20
 	f, err := os.CreateTemp("", "winstub-image-*")
@@ -1381,110 +1381,36 @@ func TestShareReadOnlySection(t *testing.T) {
 	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)
 
 	h := newHarness(t)
-	for _, share := range []bool{true, false} {
-		shareReadOnly = share
-		runtime.GC()
-		c0, _ := memState()
-		p0 := availPhysMB()
-		var mapT, runT time.Duration
-		var mms []*testMM
-		for i := 0; i < procs; i++ {
-			mm := h.newMM()
-			mms = append(mms, mm)
-			h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
-			t0 := time.Now()
-			if err := mm.as.MapFile(0x4000000, file, memmap.FileRange{Start: 0, End: imgSize}, hostarch.Read, false); err != nil {
-				t.Fatalf("MapFile: %v", err)
-			}
-			mapT += time.Since(t0)
-			c := h.p.NewContext(pkgcontext.Background())
-			ac := newAC(touch, 0)
-			ac.StateData().Regs.Rdi, ac.StateData().Regs.Rcx = 0x4000000, imgSize/pageSz
-			t1 := time.Now()
-			if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != want {
-				t.Fatalf("share=%v: syscall %d, sum %d, want %d", share, nr, ac.StateData().Regs.Rdi, want)
-			}
-			runT += time.Since(t1)
-			c.Release()
+	runtime.GC()
+	c0, _ := memState()
+	p0 := availPhysMB()
+	var mapT, runT time.Duration
+	var mms []*testMM
+	for i := 0; i < procs; i++ {
+		mm := h.newMM()
+		mms = append(mms, mm)
+		h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+		t0 := time.Now()
+		if err := mm.as.MapFile(0x4000000, file, memmap.FileRange{Start: 0, End: imgSize}, hostarch.Read, false); err != nil {
+			t.Fatalf("MapFile: %v", err)
 		}
-		c1, _ := memState()
-		p1 := availPhysMB()
-		t.Logf("SHARE share=%v: %d address spaces each mapping and reading %d MiB: MapFile %v each, read %v each; system commit +%d MB, available physical memory -%d MB",
-			share, procs, imgSize>>20, (mapT / procs).Round(time.Microsecond), (runT / procs).Round(time.Microsecond), int64(c1)-int64(c0), int64(p0)-int64(p1))
-		for _, mm := range mms {
-			mm.as.Release()
+		mapT += time.Since(t0)
+		c := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(touch, 0)
+		ac.StateData().Regs.Rdi, ac.StateData().Regs.Rcx = 0x4000000, imgSize/pageSz
+		t1 := time.Now()
+		if nr := h.syscall(c, mm, ac); nr != 500 || ac.StateData().Regs.Rdi != want {
+			t.Fatalf("syscall %d, sum %d, want %d", nr, ac.StateData().Regs.Rdi, want)
 		}
+		runT += time.Since(t1)
+		c.Release()
 	}
-	shareReadOnly = true
-}
-
-// TestPolicyMatrix compares the spin policies at several thread counts: `threads`
-// busy contexts in a syscall loop plus one probe context whose round trips are
-// timed one by one.
-func TestPolicyMatrix(t *testing.T) {
-	if os.Getenv("WINSTUB_MATRIX") == "" {
-		t.Skip("set WINSTUB_MATRIX=1")
-	}
-	h := newHarness(t)
-	g := buildGuest()
-	mm := h.newMM()
-	h.setup(mm, g)
-	defer func(p int) { spinPolicy = p }(spinPolicy)
-	names := map[int]string{policyAdaptive: "adaptive", policyLimit: "limit", policyAlways: "always", policyTokens: "tokens"}
-	for _, pol := range []int{policyAlways, policyLimit, policyAdaptive, policyTokens} {
-		spinPolicy = pol
-		for _, threads := range []int{1, 2, 4, 8, 16, 32} {
-			const dur = 1500 * time.Millisecond
-			counts := make([]int, threads)
-			stop := make(chan struct{})
-			var wg sync.WaitGroup
-			for w := 0; w < threads; w++ {
-				wg.Add(1)
-				go func(w int) {
-					defer wg.Done()
-					c := h.p.NewContext(pkgcontext.Background())
-					defer c.Release()
-					ac := newAC(g.loop, 0)
-					for {
-						select {
-						case <-stop:
-							return
-						default:
-						}
-						if _, _, err := c.Switch(pkgcontext.Background(), mm, ac, -1); err != nil {
-							return
-						}
-						counts[w]++
-					}
-				}(w)
-			}
-			var lat []time.Duration
-			probe := h.p.NewContext(pkgcontext.Background())
-			pac := newAC(g.loop, 0)
-			end := time.Now().Add(dur)
-			for time.Now().Before(end) {
-				t0 := qpc()
-				if _, _, err := probe.Switch(pkgcontext.Background(), mm, pac, -1); err != nil {
-					t.Fatalf("probe: %v", err)
-				}
-				lat = append(lat, time.Duration(qpc()-t0))
-			}
-			close(stop)
-			wg.Wait()
-			probe.Release()
-			sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-			total, lo, hi := len(lat), len(lat), len(lat)
-			if threads > 0 {
-				total, lo, hi = 0, counts[0], counts[0]
-			}
-			for _, c := range counts {
-				total += c
-				lo, hi = min(lo, c), max(hi, c)
-			}
-			n := len(lat)
-			t.Logf("MATRIX %-8s threads=%2d: %7.0f k syscalls/s; per thread min/mean/max %d/%d/%d; probe p50 %v p99 %v p99.9 %v max %v",
-				names[pol], threads, float64(total+n)/dur.Seconds()/1000, lo, total/threads, hi, lat[n/2], lat[n*99/100], lat[n*999/1000], lat[n-1])
-		}
+	c1, _ := memState()
+	p1 := availPhysMB()
+	t.Logf("SHARE: %d address spaces each mapping and reading %d MiB: MapFile %v each, read %v each; system commit +%d MB, available physical memory -%d MB",
+		procs, imgSize>>20, (mapT / procs).Round(time.Microsecond), (runT / procs).Round(time.Microsecond), int64(c1)-int64(c0), int64(p0)-int64(p1))
+	for _, mm := range mms {
+		mm.as.Release()
 	}
 }
 

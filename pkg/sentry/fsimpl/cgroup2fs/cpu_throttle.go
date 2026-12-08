@@ -52,7 +52,7 @@ func (cc *cpu) charge(d time.Duration) bool {
 	t.used += d.Microseconds()
 	if !t.armed {
 		t.armed = true
-		t.timer = time.AfterFunc(time.Duration(cc.periodUSec.Load())*time.Microsecond, cc.endPeriod)
+		time.AfterFunc(time.Duration(cc.periodUSec.Load())*time.Microsecond, cc.endPeriod)
 	}
 	if !t.on && t.used >= quota {
 		cc.startThrottleLocked()
@@ -100,7 +100,7 @@ func (cc *cpu) endPeriod() {
 		cc.stopThrottleLocked()
 	}
 	if t.used > 0 || t.on {
-		t.timer = time.AfterFunc(time.Duration(cc.periodUSec.Load())*time.Microsecond, cc.endPeriod)
+		time.AfterFunc(time.Duration(cc.periodUSec.Load())*time.Microsecond, cc.endPeriod)
 	} else {
 		t.armed = false
 	}

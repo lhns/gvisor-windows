@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -56,9 +55,6 @@ type ReadOnlySectionFile interface {
 	memmap.File
 	ReadOnlySection() windows.Handle
 }
-
-// shareReadOnly can be turned off (WINSTUB_NOSHARE) to compare with copying.
-var shareReadOnly = os.Getenv("WINSTUB_NOSHARE") == ""
 
 var (
 	errDead        = errors.New("winstub: the stub process is gone")
@@ -592,7 +588,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	}
 	// A read-only mapping of a file that is a read-only section (an erofs image)
 	// is shared with the other processes: the stub maps the file's own pages.
-	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 && shareReadOnly {
+	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 {
 		if h := rf.ReadOnlySection(); h != 0 {
 			as.mu.Lock()
 			err := as.removeRange(lo, hi)
@@ -704,19 +700,16 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		n, why, moved := snap, "", bases != want
 		if moved {
 			// Made at other places: move it there (textreloc_windows.go).
-			n, why = nil, "relocation off"
-			if textRelocOn {
-				var d [2]uint64
-				why = ""
-				for r := range d {
-					if (bases[r] == 0) != (want[r] == 0) {
-						why = "regions differ"
-					}
-					d[r] = want[r] - bases[r]
+			var d [2]uint64
+			n, why = nil, ""
+			for r := range d {
+				if (bases[r] == 0) != (want[r] == 0) {
+					why = "regions differ"
 				}
-				if why == "" {
-					n, why = as.relocSnap(snap, d)
-				}
+				d[r] = want[r] - bases[r]
+			}
+			if why == "" {
+				n, why = as.relocSnap(snap, d)
 			}
 		}
 		if n != nil {
