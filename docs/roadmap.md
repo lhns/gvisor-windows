@@ -210,7 +210,7 @@ flowchart TB
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
-| UPX programs abort in the rewrite modes | ⚠ open | A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges. |
+| UPX's block headers mark its compressed bytes as data | ⛔ blocked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
 | Text cache bound 384 MB by default | ▶ in progress | The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. |
 | AVX-512 state lost in rewrite-fxsave | ⚠ open | In rewrite-fxsave mode on a CPU with AVX-512, a program that asks the CPU directly (not /proc/cpuinfo) uses AVX-512 and gets wrong results, because the engine saves only the SSE part of its registers. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -296,7 +296,7 @@ Generated on 2026-12-08.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 65 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 66 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -368,6 +368,7 @@ Generated on 2026-12-08.
 - `workloads-podman-run-phases`: Split one podman run into phases (✔ done · successful). Of a 0.83 s podman run on CI, the container itself runs for about 20 ms; the rest is Podman creating, starting and removing it.
 - `ops-cleanup-2026-12`: Clean up the platform after v0.7.0 (✔ done · unrated). A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files.
 - `platform-appcontainer-stubs-default`: AppContainer stubs by default (✔ done · n/a). The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
+- `platform-upx-tool-missed-syscall`: UPX itself dies on an unpatched syscall (✔ fixed). The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
 
 </details>
 
@@ -591,7 +592,7 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 95 nodes (74 done, 4 in progress, 3 next, 2 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 96 nodes (75 done, 3 in progress, 3 next, 3 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 41 nodes (39 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)

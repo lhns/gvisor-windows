@@ -4974,7 +4974,8 @@
   kind: defect
   state: parked
   outcome: unrated
-  evidence: []
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/48094098184
   verdict_quote: ''
   headline: ''
   depends_on: []
@@ -4985,7 +4986,7 @@
   folded: []
   overview: false
   plain: TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
-  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass.'
+  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. Recurred 2026-12-08: windows-platform 48094098184 (branch start-hotspot, ea804162cb), one leg, TestFSReturnIntoWindow only.'
 - id: net-forwarder-api-probe
   title: Probe forwarder API from a container
   track: net
@@ -5343,14 +5344,32 @@
   overview: false
   plain: Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
   notes: 'Owner decision 2026-12-08. Branch upstream-merge merges upstream go c37b92619e (range 26a23e1b54..c37b92619e). Conflicts in gofer.go (POSIX ACL xattrs kept with upstream''s lock annotation), usage/memory.go (upstream''s memfd sealing moved to usage_host_linux.go), runsc/boot/vfs.go (upstream''s GoferMountConf host-FS checks plus the Windows host root and host-folder mounts, ADR 0005; owner_xattr, ADR 0041) and runsc/gofer/fs/lisafs.go (both Config fields). Upstream API changes adapted: gofer createAndOpenChildLocked/getOrCreateInode, netip address types in winnat. Done when: the gates pass on the branch and it is merged into windows. Merged into windows 2026-12-08. Gates: ci 47949724635, podman-windows 47949730849, podman-acceptance-linux 47949736697 green; merge speed gate 47949745250 failed one row (pgbench -S native 1.197x), rerun 47963343065 PASS 0 FAIL (that row 1.010x) - runner noise.'
-- id: platform-upx-rewrite-unwind-abort
-  title: UPX programs abort in the rewrite modes
+- id: platform-upx-tool-missed-syscall
+  title: UPX itself dies on an unpatched syscall
   track: platform
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
-  - gvisor-windows branch upx-tool, results 3zg (draft, not merged)
+  - docs/results/3zg-upx-tool-hatch.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/48024640972
+  - https://github.com/lhns/gvisor-windows/actions/runs/48025248889
+  - https://github.com/lhns/gvisor-windows/actions/runs/48025342101
+  - https://github.com/lhns/podman-portable/actions/runs/48025497962
+  - https://github.com/lhns/gvisor-windows/actions/runs/48043090733
+  - https://github.com/lhns/gvisor-windows/actions/runs/48048258629
+  - docs/adr/0053-fs-sites-of-lazy-anonymous-text-not-patched.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/48051450506
+  - https://github.com/lhns/gvisor-windows/actions/runs/48052109670
+  - https://github.com/lhns/podman-portable/actions/runs/48052582139
+  - https://github.com/lhns/podman-portable/actions/runs/48052599326
+  - https://github.com/lhns/gvisor-windows/actions/runs/48068631166
+  - https://github.com/lhns/gvisor-windows/actions/runs/48074173771
+  - https://github.com/lhns/gvisor-windows/actions/runs/48077462237
+  - https://github.com/lhns/podman-portable/actions/runs/48071102349
+  - https://github.com/lhns/podman-portable/actions/runs/48074250686
+  - https://github.com/lhns/gvisor-windows/actions/runs/48096189545
+  - https://github.com/lhns/podman-portable/actions/runs/48096271154
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -5358,11 +5377,32 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-08'
+  end: '2026-12-09'
+  folded: []
+  overview: false
+  plain: The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
+  notes: 'Branch upx-tool. Cause: UPX''s hatch (syscall; pop %rdx; ret), written right after the data that ends the decompressed text segment in anonymous memory, was swallowed by the linear sweep of the lazy page (ADR 0047). Fix: the page''s first fetch address is a forced decoder boundary (textInfo.starts). Native mode passes (guests upx_tool, upx_tool_pack; podman-portable goupx build, pack and run). The rewrite modes then end with terminate after a CantPackException: open, diagnosis run 48043090733. Counterpart of podman-portable''s engine-win-lazy-text-missed-syscall. Narrowed by run 48043090733: upx_plain (unpacked) passes in rewrite and upx_tool_fsud2 fails, so the %fs-site bytes changed in lazy anonymous pages are the suspect; not confirmed, confirming run 48048258629. Confirmed by run 48051450506 and decided as ADR 0053 (proposed, the coordinator''s pick pending the owner): lazy anonymous text patches no %fs site; fsFault runs them. Fail-first platform run 48052109670. Gates on 311d48ea8f green and merge speed gate PASS; podman-portable goupx 48052582139 builds, packs and runs in the build in all three modes, but goupx-run hit the FS tripwire in rewrite (threads; fix 517cb7789a, guest upx_go_stress, fail-first run 48068631166). dotnet 48052599326 unchanged. Thread race reproduced by upx_go_stress_again (48074173771) and fixed (48077462237, 40 of 40); goupx green twice with the fix (48071102349, 48074250686). ADR 0053 accepted 2026-12-09 (owner did not object). Merged windows (fd21e922bb), whose placeholder node platform-upx-rewrite-unwind-abort this node replaces. Merged into windows 2026-12-09. Gates on 1474d4e3ba: windows-platform 48096179166, sentry-guests 48096189545 (upx_tool, upx_tool_pack, upx_go_stress, upx_go_stress_again in all legs), runsc, fs, net, podman-windows green; merge speed gate 48096247754 PASS 0 FAIL; podman-portable goupx 48096271154: build, pack, test and goupx-run pass in all three modes (only the known apt-upgrade store wedge is red).'
+- id: platform-upx-stub-block-headers
+  title: UPX's block headers mark its compressed bytes as data
+  track: platform
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence:
+  - docs/results/3zg-upx-tool-hatch.md
+  - docs/adr/0051-lazy-file-text-patched-by-the-flow-of-the-code.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-upx-anon-rx-segv
+  replaced_by: []
+  lane: windows-ci
+  start: ''
   end: ''
   folded: []
   overview: false
-  plain: A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges.
-  notes: Found while checking ADR 0051's result on real UPX binaries, after platform-upx-anon-rx-segv was closed on hello_upx. Work is on branch upx-tool (results 3zg, draft). The rating of platform-upx-anon-rx-segv is unchanged.
+  plain: A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data.
+  notes: 'Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4''s own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates.'
 - id: ops-cleanup-2026-12
   title: Clean up the platform after v0.7.0
   track: ops

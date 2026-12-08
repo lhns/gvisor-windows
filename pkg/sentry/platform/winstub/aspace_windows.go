@@ -650,7 +650,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return nil
 	}
 	if isText {
-		return as.mapText(lo, hi, content, buf, data, unsure, nil)
+		return as.mapText(lo, hi, content, buf, data, unsure, nil, nil)
 	}
 	// Anonymous memory to be patched lazily (lazy): the shared memory, read-only.
 	// Execute with write (a JIT's code cache): the shared memory, writable and
