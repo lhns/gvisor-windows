@@ -39,6 +39,7 @@ flowchart TB
     ops_stale_branches["○ Delete merged<br/>branches"]
     ops_engine_working_set_v070>"✔ Engine memory grew<br/>since v0.6.0"]
     ops_merge_speed_gate["✔ Merge speed gate<br/>against release"]
+    ops_upstream_merge_2026_12["▶ Upstream merge,<br/>December 2026"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -69,8 +70,8 @@ flowchart TB
     ops_stage1_dev_vm_new_pin ~~~ ops_stale_branches
     ops_pg_after_pull_reported ~~~ ops_engine_working_set_v070
     ops_integration_v070 ~~~ ops_merge_speed_gate
-    ops_stale_branches ~~~ ops_merge_speed_gate
-    ops_engine_working_set_v070 ~~~ ops_merge_speed_gate
+    ops_stale_branches ~~~ ops_upstream_merge_2026_12
+    ops_engine_working_set_v070 ~~~ ops_upstream_merge_2026_12
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -85,6 +86,7 @@ flowchart TB
     ops_stage2_verdict --> ops_stage1_dev_vm_new_pin
     ops_stage2_verdict --> ops_pg_after_pull_reported
     ops_stage2_check --> ops_merge_speed_gate
+    ops_upstream_merges --> ops_upstream_merge_2026_12
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -104,6 +106,7 @@ flowchart TB
     class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_cleanup_port_code,ops_stage1_dev_vm_new_pin,ops_merge_speed_gate unrated
     class ops_stale_branches next
+    class ops_upstream_merge_2026_12 inprog
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -143,6 +146,7 @@ flowchart TB
 | `ops-stale-branches` | Delete merged branches | tooling | windows-ci | next | unrated | 2026-12-03 |  |  |  |  |  | docs/results/3o-release-verdict.md |
 | `ops-engine-working-set-v070` | Engine memory grew since v0.6.0 | defect | owner | done | unrated | 2026-12-05 | 2026-12-07 |  |  |  | not reproduced in CI; v0.7.0 lower | docs/results/3zb-v070-release-verdict.md; docs/results/3zc-engine-working-set.md |
 | `ops-merge-speed-gate` | Merge speed gate against release | tooling | windows-ci | done | unrated | 2026-12-07 | 2026-12-07 | ops-stage2-check, runsc-unix-forward-serialised |  |  |  | docs/adr/0052-merge-speed-gate-against-the-last-release-on-the-same-runner.md; docs/results/3ze-merge-speed-gate.md; https://github.com/lhns/gvisor-windows/actions/runs/47878818749 |
+| `ops-upstream-merge-2026-12` | Upstream merge, December 2026 | tooling | linux-ci | in-progress | unrated | 2026-12-08 |  | ops-upstream-merges |  |  |  |  |
 
 ### Details per node
 
@@ -156,7 +160,7 @@ flowchart TB
 | `ops-windows-ci-standard-user` | Windows CI as a standard user | a standard user on stock windows-latest can resolve DNS, fetch https://github.com and publish a guest port on 127.0.0.1 through a netstack NAT with no admin rights, and CI proves the account really was unprivileged. |  | CI on windows-latest creates a standard user and runs every Windows test as that user. | Done when: a workflow runs a test as a freshly created non-admin user and fails if anything needs elevation. |  |  |  |  |
 | `ops-syscall-test-strategy` | Choose how to run gVisor's tests |  |  | The Go branch ships no tests; decide whether gVisor's unit and syscall tests run from a master checkout with Bazel or get ported. | Done when: an ADR records the choice. |  |  |  |  |
 | `ops-syscall-tests-on-windows` | gVisor syscall tests on Windows | 83.6% of the cases that pass on Linux pass (11298 of 14620, 138 of 256 binaries complete) | 83.6% | gVisor's own syscall test suite runs against the Windows port to show which Linux calls work. | Done when: the suite runs in CI on Windows and its pass rate is published. |  |  |  |  |
-| `ops-upstream-merges` | Merge upstream gVisor regularly | a weekly workflow now merges `google/gvisor` `go` into a branch from `windows`, builds it and opens an issue when that fails |  | Regularly take in upstream gVisor's Go branch so the port does not drift. | Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and opens or updates one issue on conflict or build failure; dry run merged 4 commits cleanly. |  |  |  |  |
+| `ops-upstream-merges` | Merge upstream gVisor regularly | a weekly workflow now merges `google/gvisor` `go` into a branch from `windows`, builds it and opens an issue when that fails |  | Regularly take in upstream gVisor's Go branch so the port does not drift. | Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and on a conflict or build failure fails the run with the conflicting files and commit count in the job summary and an error annotation (2026-12-08: issues are disabled on the repository, so the earlier issue report of the 2026-12-07 conflict was lost). Dry run merged 4 commits cleanly. Merges by hand: ops-upstream-merge-2026-12. |  |  |  |  |
 | `ops-portable-packaging` | Portable zip, no installer |  |  | Ship runsc for Windows as a zip or per-user installer that needs no admin. | The Podman bundle moved to lhns/podman-portable (ADR 0023); this repo ships runsc.exe plus a hello bundle, tested from a fresh standard user profile. Draft releases come from release.yml after the heavy suites pass on the same sha. |  |  |  |  |
 | `ops-run-on-a-work-machine` | Try it on a real work machine |  |  | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. | Defender with real-time protection tolerated the debugged stubs on the development VM until 2026-11-29, when its behaviour model started quarantining them (platform-stub-blocked-by-defender). What the work machine adds: corporate security software and native mode (FSGSBASE). Report: does podman-portable-windows-amd64.exe v0.5.0 start (SmartScreen or a security product blocking it?), does `podman-portable-windows-amd64.exe podman run --rm alpine echo ok` print ok, and which CPU mode status reports. 2026-12-03: use v0.6.0 (or later). |  |  |  |  |
 | `ops-ci-build-once` | Build once, run suites on demand |  |  | One ci.yml builds runsc.exe and the test binaries once and calls every Windows suite; worker branches start no runs and dispatch only what they need. About 62 to 40 job-minutes per push. | Next lever: merge the 16 small Linux acceptance jobs. Also uploads a runsc-windows-amd64-<shortsha> package (runsc.exe, hello bundle, README) for trying it on a work machine. |  |  |  |  |
@@ -179,6 +183,7 @@ flowchart TB
 | `ops-stale-branches` | Delete merged branches |  |  | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. | Housekeeping after the merge train. |  |  |  |  |
 | `ops-engine-working-set-v070` | Engine memory grew since v0.6.0 | in CI the v0.7.0 engine uses no more memory than v0.6.0's | not reproduced in CI; v0.7.0 lower | The engine's working set on the dev VM after the app check is 744-819 MB in v0.7.0 against 567 MB in v0.6.0; find what grew and cut it. | Measured with scratchpad vm-appcheck.ps1 on candidates a05ea81, 8fc865b, 41cab64 (results 3zb). Target: back to v0.6.0's level or explained. Results 3zc (windows-profile appmem, runs 47734430488 with the dev VM's app-check script and 47728404014 with the current one): same script, same runner, v0.7.0's runsc.exe has a lower working set at every point and equal private bytes; at 180 s idle its memory-file commit is 148-158 MB against 328-344 MB. The dev VM readings (339-863 MB, one each, the moment the check ends) are not a trend. Owner: close as not reproduced, or read the engine after an idle wait in the dev VM check. Closed as not reproduced (owner delegated, 2026-12-07): in CI v0.7.0's engine uses no more memory than v0.6.0's and releases more when idle (results 3zc); the dev VM reading was a single moment at the end of the check, now taken also after 60 s and 180 s idle. |  |  |  |  |
 | `ops-merge-speed-gate` | Merge speed gate against release |  |  | Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun. | Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za's regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop's bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on. |  | merge of branch merge-gate into windows |  |  |
+| `ops-upstream-merge-2026-12` | Upstream merge, December 2026 |  |  | Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07). | Owner decision 2026-12-08. Branch upstream-merge merges upstream go c37b92619e (range 26a23e1b54..c37b92619e). Conflicts in gofer.go (POSIX ACL xattrs kept with upstream's lock annotation), usage/memory.go (upstream's memfd sealing moved to usage_host_linux.go), runsc/boot/vfs.go (upstream's GoferMountConf host-FS checks plus the Windows host root and host-folder mounts, ADR 0005; owner_xattr, ADR 0041) and runsc/gofer/fs/lisafs.go (both Config fields). Upstream API changes adapted: gofer createAndOpenChildLocked/getOrCreateInode, netip address types in winnat. Done when: the gates pass on the branch and it is merged into windows. |  |  |  |  |
 
 ### Folded items per node
 
