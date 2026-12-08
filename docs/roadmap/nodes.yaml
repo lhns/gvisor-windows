@@ -1116,7 +1116,7 @@
   folded: []
   overview: false
   plain: Regularly take in upstream gVisor's Go branch so the port does not drift.
-  notes: Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and opens or updates one issue on conflict or build failure; dry run merged 4 commits cleanly.
+  notes: 'Weekly workflow merges google/gvisor go into an upstream-merge-<date> branch, builds both GOOS, and on a conflict or build failure fails the run with the conflicting files and commit count in the job summary and an error annotation (2026-12-08: issues are disabled on the repository, so the earlier issue report of the 2026-12-07 conflict was lost). Dry run merged 4 commits cleanly. Merges by hand: ops-upstream-merge-2026-12.'
 - id: ops-portable-packaging
   title: Portable zip, no installer
   track: ops
@@ -5322,3 +5322,24 @@
   overview: false
   plain: The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode.
   notes: 'Waits on the 192/256/384 MB arms of run 47963578922: a bound a little over one run''s set may stop the wipes for much less memory. WINSTUB_TEXTCACHE_MB=512 works today as an opt-in.'
+- id: ops-upstream-merge-2026-12
+  title: Upstream merge, December 2026
+  track: ops
+  kind: tooling
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/47949724635
+  - https://github.com/lhns/gvisor-windows/actions/runs/47963343065
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-upstream-merges
+  replaced_by: []
+  lane: linux-ci
+  start: '2026-12-08'
+  end: '2026-12-08'
+  folded: []
+  overview: false
+  plain: Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
+  notes: 'Owner decision 2026-12-08. Branch upstream-merge merges upstream go c37b92619e (range 26a23e1b54..c37b92619e). Conflicts in gofer.go (POSIX ACL xattrs kept with upstream''s lock annotation), usage/memory.go (upstream''s memfd sealing moved to usage_host_linux.go), runsc/boot/vfs.go (upstream''s GoferMountConf host-FS checks plus the Windows host root and host-folder mounts, ADR 0005; owner_xattr, ADR 0041) and runsc/gofer/fs/lisafs.go (both Config fields). Upstream API changes adapted: gofer createAndOpenChildLocked/getOrCreateInode, netip address types in winnat. Done when: the gates pass on the branch and it is merged into windows. Merged into windows 2026-12-08. Gates: ci 47949724635, podman-windows 47949730849, podman-acceptance-linux 47949736697 green; merge speed gate 47949745250 failed one row (pgbench -S native 1.197x), rerun 47963343065 PASS 0 FAIL (that row 1.010x) - runner noise.'

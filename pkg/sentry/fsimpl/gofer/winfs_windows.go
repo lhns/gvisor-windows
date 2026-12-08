@@ -273,7 +273,7 @@ func (fs *filesystem) newWinDentry(host *winhost.FS, a *winhost.Attr) (*dentry, 
 		i winInode
 	}{}
 	var cacheHit bool
-	temp.d.inode = fs.getOrCreateInode(key, fileType, isDir, /* dontCache */
+	temp.d.inode, _ = fs.getOrCreateInode(key, fileType, isDir /* dontCache */, nil /* endpoint */,
 		func() { cacheHit = true },
 		func() *inode {
 			temp.i.host = host

@@ -54,6 +54,9 @@ const (
 
 // Config holds configuration options for the fsgofer server.
 type Config struct {
+	// DeviceGofer indicates whether this gofer serves /dev for the sentry's device proxies.
+	DeviceGofer bool
+
 	// HostUDS signals whether the gofer can connect to host unix domain sockets.
 	HostUDS config.HostUDS
 
@@ -98,6 +101,12 @@ type Config struct {
 	// sentry keeps the owners of files and directories in an xattr, which a
 	// socket cannot carry).
 	UnmappedOwners bool
+
+	// RejectDirOrSymlinkRoot rejects mounting a directory or symlink root.
+	// Set when the gofer's seccomp filter was narrowed on the assumption that
+	// this connection's mount root is neither a directory nor a symlink, to
+	// guard against the path changing type before Mount opens it.
+	RejectDirOrSymlinkRoot bool
 }
 
 var procSelfFD *rwfd.FD
@@ -171,6 +180,14 @@ func (i *connectionImpl) Mount(c *lisafs.Connection, mountNode *lisafs.Node) (*l
 	if err := checkSupportedFileType(uint32(stat.Mode)); err != nil {
 		log.Warningf("Mount: checkSupportedFileType() failed for file %q with mode %#o: %v", mountPath, stat.Mode, err)
 		return nil, lisafs.Statx{}, -1, err
+	}
+
+	if i.config.RejectDirOrSymlinkRoot {
+		switch uint32(stat.Mode) & unix.S_IFMT {
+		case unix.S_IFDIR, unix.S_IFLNK:
+			log.Warningf("Mount: rejecting directory or symlink root %q with mode %#o", mountPath, stat.Mode)
+			return nil, lisafs.Statx{}, -1, unix.EPERM
+		}
 	}
 
 	clientHostFD := -1
@@ -472,14 +489,24 @@ func (fd *controlFDLisa) SetStat(stat lisafs.SetStatReq) (failureMask uint32, fa
 	return
 }
 
+// walkHostFD obtains a control FD without opening a device for I/O on the
+// device gofer. An exclusive device such as a VFIO group must remain
+// available for the client's subsequent open.
+func (fd *controlFDLisa) walkHostFD(name string) (int, error) {
+	if fd.Conn().Impl().(*connectionImpl).config.DeviceGofer {
+		return unix.Openat(fd.hostFD, name, openFlags|unix.O_PATH, 0)
+	}
+	return tryOpen(func(flags int) (int, error) {
+		return unix.Openat(fd.hostFD, name, flags, 0)
+	})
+}
+
 // Walk implements lisafs.ControlFDImpl.Walk.
 //
 // +checklocksread:fd.ControlFD.conn.server.renameMu
 // +checklocksexclude:fd.ControlFD.conn.fdsMu
 func (fd *controlFDLisa) Walk(name string) (*lisafs.ControlFD, lisafs.Statx, error) {
-	childHostFD, err := tryOpen(func(flags int) (int, error) {
-		return unix.Openat(fd.hostFD, name, flags, 0)
-	})
+	childHostFD, err := fd.walkHostFD(name)
 	if err != nil {
 		return nil, lisafs.Statx{}, err
 	}
@@ -585,6 +612,9 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 			})
 			return nil, -1, unix.EPERM
 		}
+		// Open must never wait in open(2) for a peer, whatever flags the
+		// client sends: the Sentry emulates blocking opens of named pipes.
+		flags |= unix.O_NONBLOCK
 	case unix.S_IFSOCK:
 		if !impl.config.HostUDS.AllowOpen() {
 			logRejectedUdsOpenOnce.Do(func() {
@@ -615,6 +645,8 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 	if err != nil {
 		return nil, -1, err
 	}
+	cu := cleanup.Make(func() { unix.Close(openHostFD) })
+	defer cu.Clean()
 
 	hostFDToDonate := -1
 	switch {
@@ -640,6 +672,7 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
 	}
 
 	openFD := fd.newOpenFDLisa(openHostFD, flags)
+	cu.Release()
 	return openFD.FD(), hostFDToDonate, nil
 }
 

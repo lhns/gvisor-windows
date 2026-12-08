@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Merges google/gvisor's `go` branch into a new branch cut from `windows`, builds it for
 # Windows and Linux like build.yml does, and pushes that branch. On a merge conflict or a build
-# failure it opens (or updates) one issue titled "Upstream merge needs attention".
+# failure the run fails with the report (files, commit count) in the job summary and an error
+# annotation; issues are disabled on the repository, so the red run is the alert.
 # It never pushes to `windows` and never writes to google/gvisor (the upstream remote is only fetched).
-# Needs: a checkout of this repository with full history, Go, and GH_TOKEN for gh.
-# Env: BASE_BRANCH (windows), UPSTREAM_URL, UPSTREAM_BRANCH (go), DRY_RUN=1 (no push, no issue).
+# Needs: a checkout of this repository with full history and Go.
+# Env: BASE_BRANCH (windows), UPSTREAM_URL, UPSTREAM_BRANCH (go), DRY_RUN=1 (no push).
 set -uo pipefail
 
 base=${BASE_BRANCH:-windows}
 up_url=${UPSTREAM_URL:-https://github.com/google/gvisor.git}
 up_branch=${UPSTREAM_BRANCH:-go}
-title="Upstream merge needs attention"
 branch="upstream-merge-$(date -u +%Y-%m-%d)"
 repo=${GITHUB_REPOSITORY:-lhns/gvisor-windows}
 run_url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-0}"
 body=$(mktemp)
-
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 
 git config user.name "upstream-merge"
 git config user.email "upstream-merge@users.noreply.github.com"
@@ -78,6 +78,7 @@ fi
 
 if [ -z "$problem" ]; then
 	echo "ok: $branch is $behind upstream commits ahead of $base and builds"
+	echo "Upstream merge OK: \`$branch\` is $behind upstream commits ahead of \`$base\` and builds." >>"$summary"
 	exit 0
 fi
 
@@ -88,15 +89,15 @@ fi
 } >>"$body"
 echo "problem: $problem"
 cat "$body"
-if [ -n "${DRY_RUN:-}" ]; then
-	echo "dry run: would open or update the issue \"$title\""
-	exit 0
-fi
-num=$(gh issue list -R "$repo" --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
-if [ -n "$num" ]; then
-	gh issue edit "$num" -R "$repo" --body-file "$body"
+{
+	echo "## Upstream merge needs attention ($problem)"
+	echo
+	cat "$body"
+} >>"$summary"
+if [ "$problem" = conflict ]; then
+	msg="$behind upstream commits conflict in $(echo "$files" | wc -l) files: $(echo "$files" | paste -sd' ')"
 else
-	gh issue create -R "$repo" --title "$title" --body-file "$body"
+	msg="$behind upstream commits merge cleanly but the build fails; see branch $branch"
 fi
-# The run is red too, so the failure is visible in the Actions tab.
+echo "::error title=Upstream merge needs attention ($problem)::$msg"
 exit 1
