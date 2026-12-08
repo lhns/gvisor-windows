@@ -138,7 +138,7 @@ jobs:
             @{n='dyn_glibc_nopie'; a=@('/bin/hello_dyn_nopie'); out=$hello; code=7},
             @{n='dyn_musl'; a=@('/bin/hello_musl'); out=$hello; code=7},
             @{n='upx_tar'; a=@('/bin/hello_upx'); out=$hello; code=7},
-            @{n='upx_tool'; debug=$true; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0},
+            @{n='upx_tool'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0},
             @{n='upx_tool_pack'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx -q --best --lzma -o /t/h /bin/hello_glibc >/dev/null && /t/h'); out=$hello; code=7},
             @{n='dlopen_glibc'; a=@('/bin/dlopen_glibc'); out="dlopen ok: plug=46 tls=8 cos=1.0${nl}"; code=0},
             @{n='nosep_data'; a=@('/bin/nosep'); out="nosep ok${nl}"; code=0},
