@@ -1705,3 +1705,46 @@ func TestFSInstructionSplitAcrossPieces(t *testing.T) {
 		})
 	}
 }
+
+// TestFSVEXSplitAcrossPieces: the same for a VEX-encoded %fs instruction (BMI2
+// shrx %rax,%fs:0x28,%rax) that x86asm cannot decode, cut after each of its
+// prefix and VEX bytes. Its length comes from fsVexLen, and the pieces must
+// be rewritten whatever the mapping order.
+func TestFSVEXSplitAcrossPieces(t *testing.T) {
+	if !cpuid.HostFeatureSet().HasFeature(cpuid.X86FeatureBMI2) {
+		t.Skip("no BMI2")
+	}
+	insn := []byte{0x64, 0xc4, 0xe2, 0xfb, 0xf7, 0x04, 0x25, 0x28, 0, 0, 0}
+	tail := []byte{0x48, 0x89, 0xc7, 0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05} // mov %rax,%rdi; mov $500,%eax; syscall
+	for _, cut := range []int{1, 2, 3, 4, 6} {
+		for _, lowFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("cut %d low first %v", cut, lowFirst), func(t *testing.T) {
+				page0 := make([]byte, pageSz)
+				for i := range page0 {
+					page0[i] = 0x90
+				}
+				copy(page0[pageSz-cut:], insn[:cut])
+				page1 := append(append([]byte(nil), insn[cut:]...), tail...)
+				h := newHarness(t)
+				mm := h.newMM()
+				lo, hi := h.pages(page0, 1), h.pages(page1, 1)
+				if lowFirst {
+					h.mapAt(mm, textBase, lo, rx)
+					h.mapAt(mm, textBase+pageSz, hi, rx)
+				} else {
+					h.mapAt(mm, textBase+pageSz, hi, rx)
+					h.mapAt(mm, textBase, lo, rx)
+				}
+				h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+				c := h.p.NewContext(pkgcontext.Background())
+				defer c.Release()
+				ac := newAC(textBase+pageSz-uint64(cut), 0)
+				r := &ac.StateData().Regs
+				r.Fs_base, r.Rax = tlsBase, 0 // shift count 0: rax = the qword at %fs:0x28
+				if nr := h.syscall(c, mm, ac); nr != 500 || r.Rdi != 0x1111 {
+					t.Fatalf("syscall %d(%#x), want 500(0x1111)", nr, r.Rdi)
+				}
+			})
+		}
+	}
+}
