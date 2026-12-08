@@ -64,10 +64,11 @@ import (
 var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 
 // textCacheBytes bounds what the cache keeps (original bytes, sections and
-// deltas); past it, it starts over. 256 MB holds what a `podman run` patches in
-// rewrite-fxsave, where 128 MB started over about once per run (docs/results/
-// 3zf-run-hotspot.md; 3g-patch-cache.md). WINSTUB_TEXTCACHE_MB changes it.
-var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 256) << 20
+// deltas); past it, it starts over. A `podman run` in rewrite-fxsave keeps
+// 262 MB, where 128 MB started over about once per run; 384 MB leaves headroom
+// for workloads that patch more (docs/results/3zf-run-hotspot.md, 3g-patch-
+// cache.md). WINSTUB_TEXTCACHE_MB changes it.
+var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 384) << 20
 
 // maxSameBytes bounds the entries with the same bytes under one key (made at
 // other bases, after a refused relocation).

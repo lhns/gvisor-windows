@@ -211,7 +211,7 @@ flowchart TB
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
-| Text cache bound 256 MB by default | ▶ in progress | The engine keeps up to 256 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. |
+| Text cache bound 384 MB by default | ▶ in progress | The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -267,7 +267,7 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
-- `platform-textcache-default-256`: Text cache bound 256 MB by default
+- `platform-textcache-default-256`: Text cache bound 384 MB by default
 - `fs-sqlite-wal-host-folder`: Prove SQLite WAL on host folders
 <!-- END GENERATED: running -->
 

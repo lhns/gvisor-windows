@@ -23,9 +23,9 @@ concurrent)
   wait
   echo "RESULT failures $(cat w?.log r.log | grep -c FAIL)"
   echo "RESULT rows $(q 'SELECT count(*) FROM t WHERE w BETWEEN 1 AND 4;') of 400"
-  sqlite3 t.db "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) INSERT INTO t SELECT 9, x FROM c;" >/dev/null 2>&1 &
-  p=$!; sleep 2; kill -9 $p; wait $p 2>/dev/null
-  echo "RESULT killed_txn_rows $(q 'SELECT count(*) FROM t WHERE w=9;') (0 or 2000000)"
+  sqlite3 t.db "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<50000000) INSERT INTO t SELECT 9, x FROM c;" >/dev/null 2>&1 &
+  p=$!; sleep 1; kill -9 $p && echo "RESULT killed_txn running when killed"; wait $p 2>/dev/null
+  echo "RESULT killed_txn_rows $(q 'SELECT count(*) FROM t WHERE w=9;') (0 or 50000000)"
   echo "RESULT integrity $(q 'PRAGMA integrity_check;')"
   echo "RESULT files $(ls t.db* | tr '\n' ' ')"
   ;;
