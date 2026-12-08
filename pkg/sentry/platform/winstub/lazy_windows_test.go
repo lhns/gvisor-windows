@@ -163,3 +163,33 @@ func TestLazyAnonEntryBoundary(t *testing.T) {
 		t.Fatalf("syscall %d, want 39", nr)
 	}
 }
+
+// TestLazyAnonFSData: an %fs look-alike in a lazy anonymous page that runs code
+// keeps its bytes (ADR 0053): a decompressed program's read-only data and exception
+// tables share its text pages, and UPX's tool failed in the rewrite modes when
+// they were patched. A real %fs instruction there faults and fsFault runs it.
+func TestLazyAnonFSData(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	as := mm.as.(*addressSpace)
+	const base = 0xB00000
+	const data, entry = 0x100, 0x200
+	look := []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0} // mov %fs:0x28,%rax, in step with the sweep
+	page := make([]byte, pageSz)
+	copy(page[data:], look)
+	copy(page[entry:], []byte{0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0xc3})
+	fr := h.pages(page, 1)
+	h.mapAnon(mm, base, fr, rx)
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	if nr := h.syscall(c, mm, newAC(base+entry, 0)); nr != 39 {
+		t.Fatalf("syscall %d, want 39", nr)
+	}
+	b, ok := as.readStub(base+data, len(look))
+	if !ok {
+		t.Fatalf("page not readable")
+	}
+	if !bytes.Equal(b, look) {
+		t.Fatalf("the %%fs look-alike changed: % x, want % x", b, look)
+	}
+}
