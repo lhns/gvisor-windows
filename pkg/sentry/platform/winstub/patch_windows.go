@@ -260,13 +260,16 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	ownFixed := false
 	// Lazy file text: a site that no reached instruction covers is left as it is,
 	// and no window covers it.
-	for i := 0; u.walked && i < len(scan.sites); i++ {
+	for i := 0; (u.walked || len(u.starts) > 0) && i < len(scan.sites); i++ {
 		site := &scan.sites[i]
+		if !u.walked && !site.fs {
+			continue // DIAGNOSTIC: lazy anonymous text keeps every %fs site as it is
+		}
 		n := 2
 		if site.fs {
 			n = site.win[site.s].n
 		}
-		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || inRuns(u.reach, site.off, site.off+n) {
+		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || u.walked && inRuns(u.reach, site.off, site.off+n) {
 			continue
 		}
 		if !ownFixed {
