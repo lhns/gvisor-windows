@@ -207,10 +207,11 @@ flowchart TB
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Java step hung once under lockdown | ⏸ parked | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. |
 | Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
-| AppContainer stubs by default | ○ next | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. |
+| AppContainer stubs by default | ▶ in progress | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. |
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
+| UPX programs abort in the rewrite modes | ⚠ open | A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -265,6 +266,10 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
+
+**owner**
+
+- `platform-appcontainer-stubs-default`: AppContainer stubs by default
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -580,7 +585,7 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 90 nodes (71 done, 2 in progress, 3 next, 2 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 91 nodes (71 done, 4 in progress, 2 next, 2 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (36 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
