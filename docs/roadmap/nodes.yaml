@@ -5344,3 +5344,27 @@
   overview: false
   plain: Store files keep a real Windows access time, so a Temp cleaner does not see freshly pulled image files as months unread.
   notes: 'Mount option host-atime drops guest atime changes (branch store-damage). Open: Windows CI run. 2026-12-08: Merged into windows 2026-12-08; merge gate 48134034325 PASS, platform, podman, fs and sentry gates green on the branch.'
+- id: platform-fxsave-avx-state-lost
+  title: FP state follows XCR0 in fxsave mode
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0056-fp-state-format-follows-xcr0.md
+  - https://github.com/lhns/podman-portable/actions/runs/48138974506
+  - https://github.com/lhns/podman-portable/actions/runs/48143389472
+  - https://github.com/lhns/podman-portable/actions/runs/48143370848
+  - https://github.com/lhns/gvisor-windows/actions/runs/48143332726
+  - https://github.com/lhns/gvisor-windows/actions/runs/48143363168
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-08
+  end: 2026-12-08
+  folded: []
+  overview: false
+  plain: In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled.
+  notes: 'podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path. 2026-12-08: Fail-first on the same base: vecstate with gvisor_ref 3455695920 lost ymm-high/zmm/opmask on signal return 500/500, fork child 50/50, async signal 2/20 in rewrite-fxsave (48143370848); with the fix every row kept (48143389472). Gates on fxsave-state green: platform 48143332726, sentry-guests 48143340954, runsc 48143351226, podman-windows 48143357263, merge gate 48143363168 PASS. Merged into windows 2026-12-08; ADR 0056 Accepted.'
