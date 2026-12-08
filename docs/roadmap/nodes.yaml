@@ -5259,6 +5259,9 @@
   - docs/adr/0053-fs-sites-of-lazy-anonymous-text-not-patched.md
   - https://github.com/lhns/gvisor-windows/actions/runs/48051450506
   - https://github.com/lhns/gvisor-windows/actions/runs/48052109670
+  - https://github.com/lhns/podman-portable/actions/runs/48052582139
+  - https://github.com/lhns/podman-portable/actions/runs/48052599326
+  - https://github.com/lhns/gvisor-windows/actions/runs/48068631166
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -5270,7 +5273,7 @@
   folded: []
   overview: false
   plain: The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
-  notes: 'Branch upx-tool. Cause: UPX''s hatch (syscall; pop %rdx; ret), written right after the data that ends the decompressed text segment in anonymous memory, was swallowed by the linear sweep of the lazy page (ADR 0047). Fix: the page''s first fetch address is a forced decoder boundary (textInfo.starts). Native mode passes (guests upx_tool, upx_tool_pack; podman-portable goupx build, pack and run). The rewrite modes then end with terminate after a CantPackException: open, diagnosis run 48043090733. Counterpart of podman-portable''s engine-win-lazy-text-missed-syscall. Narrowed by run 48043090733: upx_plain (unpacked) passes in rewrite and upx_tool_fsud2 fails, so the %fs-site bytes changed in lazy anonymous pages are the suspect; not confirmed, confirming run 48048258629. Confirmed by run 48051450506 and decided as ADR 0053 (proposed, the coordinator''s pick pending the owner): lazy anonymous text patches no %fs site; fsFault runs them. Fail-first platform run 48052109670.'
+  notes: 'Branch upx-tool. Cause: UPX''s hatch (syscall; pop %rdx; ret), written right after the data that ends the decompressed text segment in anonymous memory, was swallowed by the linear sweep of the lazy page (ADR 0047). Fix: the page''s first fetch address is a forced decoder boundary (textInfo.starts). Native mode passes (guests upx_tool, upx_tool_pack; podman-portable goupx build, pack and run). The rewrite modes then end with terminate after a CantPackException: open, diagnosis run 48043090733. Counterpart of podman-portable''s engine-win-lazy-text-missed-syscall. Narrowed by run 48043090733: upx_plain (unpacked) passes in rewrite and upx_tool_fsud2 fails, so the %fs-site bytes changed in lazy anonymous pages are the suspect; not confirmed, confirming run 48048258629. Confirmed by run 48051450506 and decided as ADR 0053 (proposed, the coordinator''s pick pending the owner): lazy anonymous text patches no %fs site; fsFault runs them. Fail-first platform run 48052109670. Gates on 311d48ea8f green and merge speed gate PASS; podman-portable goupx 48052582139 builds, packs and runs in the build in all three modes, but goupx-run hit the FS tripwire in rewrite (threads; fix 517cb7789a, guest upx_go_stress, fail-first run 48068631166). dotnet 48052599326 unchanged.'
 - id: platform-upx-stub-block-headers
   title: UPX's block headers mark its compressed bytes as data
   track: platform

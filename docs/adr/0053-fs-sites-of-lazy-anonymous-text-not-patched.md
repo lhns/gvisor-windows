@@ -18,4 +18,5 @@
 ## Consequences
 - Data next to code in anonymous memory keeps its %fs look-alikes in every mode (`TestLazyAnonFSData`); UPX's own tool runs in the rewrite modes.
 - Cost: one debug event per execution of an %fs instruction in such memory. `upx --best --lzma` of a 800 KB program took 826 and 856 ms against 728 and 827 ms for the unpacked tool (rewrite, rewrite-fxsave; results 3zg). A JIT that keeps code read-execute with mprotect and reads TLS through %fs in a hot loop pays it per access; HotSpot's code cache is writable and executable and does not (ADR 0031).
+- With threads, a fetch fault on a page another thread patched meanwhile now runs again instead of going to the Sentry, and `fsFault` takes lazy views of anonymous text too: an %fs instruction whose fault was in flight while its page was mapped lazily again met the FS tripwire (a UPX-packed Go program, results 3zg).
 - Residual: a syscall look-alike in data in a page that runs is still patched (`jitdata rx`, ADR 0047).
