@@ -1,6 +1,6 @@
 # 3zg: UPX itself runs: the first fetch of a lazy anonymous page is an instruction start
 
-Verdict: (pending the gates) `upx --version` and `upx --best --lzma` of UPX 4.2.4 died on the tripwire in all three modes because the sweep of a lazy anonymous page (ADR 0047) decoded UPX's hatch as part of the data before it. The sweep now resumes at the address of the page's first fetch. The limit of four execute breakpoints for unreached syscalls in lazy file text (ADR 0051) is not the cause, and no exact design without that limit exists on x86 for UPX's own stub page (section 3).
+Verdict: `upx --version` and `upx --best --lzma` of UPX 4.2.4 died on the tripwire in all three modes because the sweep of a lazy anonymous page (ADR 0047) decoded UPX's hatch as part of the data before it. The sweep now resumes at the address of the page's first fetch, and UPX runs natively, in the guests and in podman-portable's `podman build`. In the rewrite modes it now ends with `terminate called after throwing an instance of 'CantPackException'`, a separate defect still being diagnosed (section 5). The limit of four execute breakpoints for unreached syscalls in lazy file text (ADR 0051) is not the cause, and no exact design without that limit exists on x86 for UPX's own stub page (section 3).
 
 Branch `upx-tool`, off `windows` at 7fb623ede4. Node `platform-upx-tool-missed-syscall`.
 
@@ -20,14 +20,19 @@ UPX 4.2.4's own stub page 0x88d000 has eight `0f 05` pairs. The walk reaches thr
 - Guests: `upx_tool` (`upx --version`) and `upx_tool_pack` (`upx -q --best --lzma` of `hello_glibc`, then run the result), required in all legs.
 - Platform: `TestLazyAnonEntryBoundary`, an anonymous page whose first fetch is a syscall after `00 b8 26 20 00`.
 
+## 5. Open: the rewrite modes
+- **Symptom.** In the rewrite legs both `upx_tool` cases print `terminate called after throwing an instance of 'CantPackException'` and abort (windows-sentry-guests 48025342101). goupx fails the same way in the rewrite modes (podman-portable 48025497962). No exception handler is found, so the unwinding or its tables are damaged. Native mode patches no %fs instructions and passes.
+- **Not the hatch page.** The decompressed segment (NRV2E blocks of the packed file, checked against the tripwire's bytes) has two 0x64 bytes in page 0x5fe000, both in `64 9x` (xchg, no memory operand), so neither is an %fs site.
+- **Diagnosis run** 48043090733 (pending): `upx_plain` (the same program unpacked by `upx -d`: file text with its sections) tells whether rewrite breaks this program in general; `upx_tool_fsud2` (every %fs through the debugger) tells veneer windows from patched data; `upx_tool` runs with `WINSTUB_DEBUG`.
+
 ## Gates (head 83032aeeb5)
 | workflow | run | result |
 |--|--|--|
-| windows-sentry-guests | 48025342101 | pending |
-| windows-runsc | 48025349128 | pending |
-| windows-fs | 48025355644 | pending |
-| windows-net | 48025363304 | pending |
-| podman-windows, three modes | 48025371689 | pending |
-| windows-profile, appspeed gate=merge | 48025379525 | pending |
-| windows-platform | to dispatch | pending |
-| podman-portable workloads goupx (hard-apps) | 48025497962 | pending |
+| windows-platform | 48026000622 | success |
+| windows-sentry-guests | 48025342101 | failure: `upx_tool`, `upx_tool_pack` in the rewrite legs (section 5); native green; `jitdata_rx` known |
+| windows-runsc | 48025349128 | success |
+| windows-fs | 48025355644 | success |
+| windows-net | 48025363304 | success |
+| podman-windows, three modes | 48025371689 | success |
+| windows-profile, appspeed gate=merge | 48025379525 | PASS 0 FAIL |
+| podman-portable workloads goupx (hard-apps) | 48025497962 | native: build, pack, test and run pass; `engine-alive-at-end` fails on overlay's stale temp dirs, as in 48017948827 before (unrelated). Rewrite modes: `CantPackException` |

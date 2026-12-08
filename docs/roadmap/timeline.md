@@ -109,6 +109,7 @@ gantt
     Rare fault-window test failure :platform_fs_return_window_flaky, 2026-12-07, 2026-12-08
     Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-08
     Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-08
+    UPX itself dies on an unpatched syscall :active, platform_upx_tool_missed_syscall, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -262,5 +263,5 @@ gantt
     Upstream merge, December 2026 :ops_upstream_merge_2026_12, 2026-12-08, 2026-12-08
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `platform-upx-stub-block-headers`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

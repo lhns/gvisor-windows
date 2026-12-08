@@ -95,9 +95,11 @@ flowchart TB
     platform_fs_return_window_flaky>"⏸ Rare fault-window<br/>test failure"]
     platform_stub_recycle_cost[/"⛔ Measure stub<br/>recycling cost"/]
     platform_stub_recycle_per_container["⛔ Recycle stubs only<br/>within a container"]
+    platform_upx_tool_missed_syscall>"⚠ UPX itself dies on<br/>an unpatched syscall"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
+    platform_upx_stub_block_headers["⛔ UPX's block headers<br/>mark its compressed<br/>bytes as data"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -191,11 +193,11 @@ flowchart TB
     platform_dynamorio_single_segment ~~~ platform_fs_return_window_flaky
     platform_java_hang_once ~~~ platform_stub_recycle_cost
     platform_memory_release_test_flaky ~~~ platform_stub_recycle_per_container
-    platform_fs_return_window_flaky ~~~ platform_64k_mapping_conflicts
-    platform_stub_recycle_cost ~~~ platform_hardware_acceleration
-    platform_stub_recycle_per_container ~~~ platform_binary_translation_fallback
-    platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
-    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
+    platform_fs_return_window_flaky ~~~ platform_upx_tool_missed_syscall
+    platform_stub_recycle_cost ~~~ platform_64k_mapping_conflicts
+    platform_stub_recycle_per_container ~~~ platform_hardware_acceleration
+    platform_upx_tool_missed_syscall ~~~ platform_binary_translation_fallback
+    platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -237,8 +239,10 @@ flowchart TB
     platform_dynamorio_mode --> platform_dynamorio_single_segment
     platform_stub_network_block --> platform_stub_recycle_cost
     platform_stub_recycle_cost --> platform_stub_recycle_per_container
+    platform_upx_anon_rx_segv --> platform_upx_tool_missed_syscall
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
+    platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     linkStyle 98,99 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
@@ -259,12 +263,12 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky finding
+    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky,platform_upx_tool_missed_syscall finding
     class platform_java_fix_decided decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_fs_return_window_flaky,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement next
-    class platform_stub_recycle_cost,platform_stub_recycle_per_container blocked
+    class platform_stub_recycle_cost,platform_stub_recycle_per_container,platform_upx_stub_block_headers blocked
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -363,6 +367,8 @@ flowchart TB
 | `platform-fs-return-window-flaky` | Rare fault-window test failure | defect | windows-ci | parked | unrated | 2026-12-07 |  |  |  |  |  |  |
 | `platform-stub-recycle-cost` | Measure stub recycling cost | experiment | windows-ci | blocked | unrated | 2026-12-08 |  | platform-appcontainer-stubs-default |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container | feature | windows-ci | blocked | unrated | 2026-12-08 |  | platform-stub-recycle-cost |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `platform-upx-tool-missed-syscall` | UPX itself dies on an unpatched syscall | defect | windows-ci | in-progress | unrated | 2026-12-08 |  | platform-upx-anon-rx-segv |  |  |  | docs/results/3zg-upx-tool-hatch.md; https://github.com/lhns/gvisor-windows/actions/runs/48024640972; https://github.com/lhns/gvisor-windows/actions/runs/48025248889; https://github.com/lhns/gvisor-windows/actions/runs/48025342101; https://github.com/lhns/podman-portable/actions/runs/48025497962; https://github.com/lhns/gvisor-windows/actions/runs/48043090733 |
+| `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data | feature | windows-ci | blocked | unrated |  |  | platform-upx-anon-rx-segv |  |  |  | docs/results/3zg-upx-tool-hatch.md; docs/adr/0051-lazy-file-text-patched-by-the-flow-of-the-code.md |
 
 ### Details per node
 
@@ -458,6 +464,8 @@ flowchart TB
 | `platform-fs-return-window-flaky` | Rare fault-window test failure |  |  | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. | ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. |  |  |  |  |
 | `platform-stub-recycle-cost` | Measure stub recycling cost |  |  | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4, after the AppContainer flip (the flip changes stub start cost). Measure the fork cost (dyn-forkexec) before deciding about platform-stub-recycle-per-container. |  |  |  |  |
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container |  |  | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user's containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement. |  |  |  |  |
+| `platform-upx-tool-missed-syscall` | UPX itself dies on an unpatched syscall |  |  | The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it. | Branch upx-tool. Cause: UPX's hatch (syscall; pop %rdx; ret), written right after the data that ends the decompressed text segment in anonymous memory, was swallowed by the linear sweep of the lazy page (ADR 0047). Fix: the page's first fetch address is a forced decoder boundary (textInfo.starts). Native mode passes (guests upx_tool, upx_tool_pack; podman-portable goupx build, pack and run). The rewrite modes then end with terminate after a CantPackException: open, diagnosis run 48043090733. Counterpart of podman-portable's engine-win-lazy-text-missed-syscall. |  |  |  |  |
+| `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data |  |  | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. | Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4's own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates. |  |  |  |  |
 
 ### Folded items per node
 
