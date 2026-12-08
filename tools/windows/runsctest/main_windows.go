@@ -990,23 +990,8 @@ func testAvx512() error {
 		return err
 	}
 	fmt.Print(s.stdout, s.stderr)
-	// WINSTUB_FPMODE=fxsave stands in for a CPU without XSAVE: the Sentry saves 512 bytes of state and hides AVX from
-	// its feature set (pkg/cpuid), but the guest's own CPUID still shows an AVX-512 host, so state loss over a signal is
-	// expected there. No real CPU has AVX-512 without XSAVE.
-	// Only the two signal rounds may fail; the plain syscall rounds must pass.
-	if *fpMode == "fxsave" && s.code != 0 {
-		lost := true
-		for _, l := range strings.Split(failedLines(s.stdout), "; ") {
-			if !strings.Contains(l, "signal") {
-				lost = false
-			}
-		}
-		if lost {
-			fmt.Printf("avx512: zmm state lost over signals in forced fxsave mode (expected: %s)\n", failedLines(s.stdout))
-			s.code = 0
-			s.stdout = strings.ReplaceAll(s.stdout, "FAIL", "expected loss")
-		}
-	}
+	// No exception for WINSTUB_FPMODE=fxsave: the FP state follows XCR0, so zmm state survives signals in every mode
+	// (ADR 0056; until then forced fxsave lost it, and this test called that expected).
 	if p.code != 0 || s.code != 0 || strings.Contains(s.stdout, "FAIL") {
 		return fmt.Errorf("avx512: probe exit %d, state exit %d: %s", p.code, s.code, failedLines(s.stdout))
 	}

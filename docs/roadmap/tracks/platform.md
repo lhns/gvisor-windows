@@ -97,6 +97,7 @@ flowchart TB
     platform_stub_recycle_cost[/"⛔ Measure stub<br/>recycling cost"/]
     platform_stub_recycle_per_container["⛔ Recycle stubs only<br/>within a container"]
     platform_upx_tool_missed_syscall>"✔ UPX itself dies on<br/>an unpatched syscall"]
+    platform_fxsave_avx_state_lost>"⚠ FP state follows<br/>XCR0 in fxsave mode"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -198,10 +199,13 @@ flowchart TB
     platform_appcontainer_stubs_default ~~~ platform_stub_recycle_cost
     platform_stub_recycle_cost ~~~ platform_stub_recycle_per_container
     platform_stub_recycle_cost ~~~ platform_upx_tool_missed_syscall
-    platform_stub_recycle_cost ~~~ platform_64k_mapping_conflicts
-    platform_stub_recycle_per_container ~~~ platform_hardware_acceleration
-    platform_upx_tool_missed_syscall ~~~ platform_binary_translation_fallback
+    platform_stub_recycle_cost ~~~ platform_fxsave_avx_state_lost
+    platform_stub_recycle_per_container ~~~ platform_64k_mapping_conflicts
+    platform_upx_tool_missed_syscall ~~~ platform_hardware_acceleration
+    platform_fxsave_avx_state_lost ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
+    platform_hardware_acceleration ~~~ platform_upx_stub_block_headers
+    platform_binary_translation_fallback ~~~ platform_upx_stub_block_headers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -248,7 +252,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
-    linkStyle 101,102 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 104,105 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -268,7 +272,7 @@ flowchart TB
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
-    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky finding
+    class platform_stub_blocked_by_defender,platform_memory_release_test_flaky,platform_fxsave_avx_state_lost finding
     class platform_java_fix_decided,platform_appcontainer_stubs_default decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_fs_return_window_flaky,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback parked
     class platform_windows_security_boundary inprog
@@ -374,6 +378,7 @@ flowchart TB
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container | feature | windows-ci | blocked | unrated | 2026-12-08 |  | platform-stub-recycle-cost |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `platform-upx-tool-missed-syscall` | UPX itself dies on an unpatched syscall | defect | windows-ci | done | unrated | 2026-12-08 | 2026-12-09 | platform-upx-anon-rx-segv |  |  |  | docs/results/3zg-upx-tool-hatch.md; https://github.com/lhns/gvisor-windows/actions/runs/48024640972; https://github.com/lhns/gvisor-windows/actions/runs/48025248889; https://github.com/lhns/gvisor-windows/actions/runs/48025342101; https://github.com/lhns/podman-portable/actions/runs/48025497962; https://github.com/lhns/gvisor-windows/actions/runs/48043090733; https://github.com/lhns/gvisor-windows/actions/runs/48048258629; docs/adr/0053-fs-sites-of-lazy-anonymous-text-not-patched.md; https://github.com/lhns/gvisor-windows/actions/runs/48051450506; https://github.com/lhns/gvisor-windows/actions/runs/48052109670; https://github.com/lhns/podman-portable/actions/runs/48052582139; https://github.com/lhns/podman-portable/actions/runs/48052599326; https://github.com/lhns/gvisor-windows/actions/runs/48068631166; https://github.com/lhns/gvisor-windows/actions/runs/48074173771; https://github.com/lhns/gvisor-windows/actions/runs/48077462237; https://github.com/lhns/podman-portable/actions/runs/48071102349; https://github.com/lhns/podman-portable/actions/runs/48074250686; https://github.com/lhns/gvisor-windows/actions/runs/48096189545; https://github.com/lhns/podman-portable/actions/runs/48096271154 |
 | `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data | feature | windows-ci | blocked | unrated |  |  | platform-upx-anon-rx-segv |  |  |  | docs/results/3zg-upx-tool-hatch.md; docs/adr/0051-lazy-file-text-patched-by-the-flow-of-the-code.md |
+| `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode | defect | windows-ci | in-progress | unrated | 2026-12-08 |  |  |  |  |  | docs/adr/0056-fp-state-format-follows-xcr0.md; https://github.com/lhns/podman-portable/actions/runs/48138974506 |
 
 ### Details per node
 
@@ -471,6 +476,7 @@ flowchart TB
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container |  |  | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user's containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement. |  |  |  |  |
 | `platform-upx-tool-missed-syscall` | UPX itself dies on an unpatched syscall |  |  | The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it. | Branch upx-tool. Cause: UPX's hatch (syscall; pop %rdx; ret), written right after the data that ends the decompressed text segment in anonymous memory, was swallowed by the linear sweep of the lazy page (ADR 0047). Fix: the page's first fetch address is a forced decoder boundary (textInfo.starts). Native mode passes (guests upx_tool, upx_tool_pack; podman-portable goupx build, pack and run). The rewrite modes then end with terminate after a CantPackException: open, diagnosis run 48043090733. Counterpart of podman-portable's engine-win-lazy-text-missed-syscall. Narrowed by run 48043090733: upx_plain (unpacked) passes in rewrite and upx_tool_fsud2 fails, so the %fs-site bytes changed in lazy anonymous pages are the suspect; not confirmed, confirming run 48048258629. Confirmed by run 48051450506 and decided as ADR 0053 (proposed, the coordinator's pick pending the owner): lazy anonymous text patches no %fs site; fsFault runs them. Fail-first platform run 48052109670. Gates on 311d48ea8f green and merge speed gate PASS; podman-portable goupx 48052582139 builds, packs and runs in the build in all three modes, but goupx-run hit the FS tripwire in rewrite (threads; fix 517cb7789a, guest upx_go_stress, fail-first run 48068631166). dotnet 48052599326 unchanged. Thread race reproduced by upx_go_stress_again (48074173771) and fixed (48077462237, 40 of 40); goupx green twice with the fix (48071102349, 48074250686). ADR 0053 accepted 2026-12-09 (owner did not object). Merged windows (fd21e922bb), whose placeholder node platform-upx-rewrite-unwind-abort this node replaces. Merged into windows 2026-12-09. Gates on 1474d4e3ba: windows-platform 48096179166, sentry-guests 48096189545 (upx_tool, upx_tool_pack, upx_go_stress, upx_go_stress_again in all legs), runsc, fs, net, podman-windows green; merge speed gate 48096247754 PASS 0 FAIL; podman-portable goupx 48096271154: build, pack, test and goupx-run pass in all three modes (only the known apt-upgrade store wedge is red). |  |  |  |  |
 | `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data |  |  | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. | Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4's own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates. |  |  |  |  |
+| `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode |  |  | In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled. | podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path. |  |  |  |  |
 
 ### Folded items per node
 

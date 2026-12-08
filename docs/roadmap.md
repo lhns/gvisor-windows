@@ -211,6 +211,7 @@ flowchart TB
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
 | UPX's block headers mark its compressed bytes as data | ⛔ blocked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
+| FP state follows XCR0 in fxsave mode | ⚠ open | In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -582,7 +583,7 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 92 nodes (73 done, 2 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 93 nodes (73 done, 3 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (36 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)

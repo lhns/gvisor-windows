@@ -5323,3 +5323,24 @@
   - docs/reviews or podman-portable docs/reviews/2026-12-08-cleanup-review.md
   notes: 'Findings from the 2026-12-08 review, owner decisions the same day; branch cleanup-flip (with the AppContainer flip). Fixed: G2 (fsFault, fsSplitRun and splitFSAt use insnLen, the sweep''s step, so a VEX %fs instruction split between pieces runs instead of SIGILL; fail-first test TestFSVEXSplitAcrossPieces, run 48057560991), G8 (warnUnenforced writes with the supervisor context), G4 (windows-platform builds the test list from -test.list; four tests had never run), G5 (port files gofmt''d, gofmt job in ci), G3 (the spin-limit step). Dropped: winstub''s own spare stubs, the limit/always/adaptive spin policies, the compare-only switches (EAGER, TEXTDATA, TEXTRELOC, RECYCLE, THREADREUSE, NOSHARE, REPLACE_STALLED, the DELTACHECK and FSLOG env reads), GVISOR_NO_FAULT_STACK, WINSTUB_KEEP_AVX512 setters, sandbox variants low and lockdown-noimp with _MITIGATIONS/_JOB, dead cgroup2fs fields, release.yml and ten dispatch-only workflows; measurement steps behind windows-platform''s measure input; one envOn rule for boolean switches. ADRs 0046, 0047, 0049, 0051 Accepted. scan.go split into five files and text patching moved to text_windows.go (moves only, last commit; upx-tool''s mapText/patchText hunks will need re-applying there). Merged into windows 2026-12-09; ci 48076589173 green. TestAddressReuseAfterUnmap was a stale test (sites in the first 48 bytes after an unmapped page get ud2, no restart target), fixed in a606cfa556.'
   waiting_on: the gates on cleanup-flip, then the merge
+
+- id: platform-fxsave-avx-state-lost
+  title: FP state follows XCR0 in fxsave mode
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/adr/0056-fp-state-format-follows-xcr0.md
+  - https://github.com/lhns/podman-portable/actions/runs/48138974506
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-08
+  end: ''
+  folded: []
+  overview: false
+  plain: In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled.
+  notes: 'podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path.'

@@ -111,6 +111,7 @@ gantt
     Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-08
     Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-08
     UPX itself dies on an unpatched syscall :platform_upx_tool_missed_syscall, 2026-12-08, 2026-12-09
+    FP state follows XCR0 in fxsave mode :active, platform_fxsave_avx_state_lost, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

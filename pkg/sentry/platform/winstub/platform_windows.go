@@ -121,8 +121,12 @@ func New(opts platform.Options) (*Platform, error) {
 	if err := pNtSetInfoProcess.Find(); err != nil {
 		return nil, err
 	}
-	// Without XSAVE (or with WINSTUB_FPMODE=fxsave, which also hides it from the
-	// guest, see pkg/cpuid) the stub saves the FP state with fxsave: 512 bytes.
+	// The FP state format follows what the OS enabled (ADR 0056): xsave with the
+	// XCR0 mask when OSXSAVE is set, fxsave (512 bytes) only when it is not. The
+	// guest's CPUID runs natively, so on an XSAVE host it uses AVX whatever the
+	// Sentry's feature set says, and a 512-byte state lost the upper registers
+	// over signal frames and fork. WINSTUB_FPMODE=fxsave is therefore ignored
+	// where XSAVE is on.
 	fxsave := !cpuid.HostFeatureSet().UseXsave()
 	fpSize, _ := cpuid.HostFeatureSet().ExtendedStateSize()
 	fpSize -= cpuid.HostFeatureSet().AMXExtendedStateSize()
@@ -133,7 +137,7 @@ func New(opts platform.Options) (*Platform, error) {
 		}
 	case "fxsave":
 		if !fxsave {
-			return nil, errors.New("winstub: WINSTUB_FPMODE=fxsave, but the CPU feature set still has XSAVE")
+			log.Printf("winstub: WINSTUB_FPMODE=fxsave ignored: the OS enabled XSAVE, the FP state follows XCR0 (ADR 0056)")
 		}
 	default:
 		return nil, fmt.Errorf("winstub: WINSTUB_FPMODE=%q: want xsave or fxsave", m)
@@ -145,6 +149,7 @@ func New(opts platform.Options) (*Platform, error) {
 	if !fxsave {
 		xmask = stubasm.XSaveMask()
 	}
+	log.Printf("winstub: FP state %s, %d bytes, mask %#x", map[bool]string{false: "xsave", true: "fxsave"}[fxsave], fpSize, xmask)
 	stubPath, err := stubFile(stubImage())
 	if err != nil {
 		return nil, err
