@@ -3,7 +3,7 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, appmem, speed, appspeed, pgstart, startup, javaprof and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, appmem, speed, appspeed, pgstart, startup, javaprof, hotspot and release-runsc only when named', default: ''}
       javaprof_steps: {description: 'javaprof: comma list of step:variant of tools/windows/bench/javaprof/step.sh', default: 'version:base,version:base:warm,javac:base:warm,javac:base:warm+noprof,run:base:warm,threads:base:warm,jshell:base:warm,javacheck:base:warm,javac:xint:warm,javac:c1:warm,javac:nocccp:warm,javac:xshareoff:warm,javac:cc32m:warm,javac:cpu1:warm,javac:serial:warm,jshell:cpu1:warm'}
       javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
@@ -15,6 +15,7 @@ on:
       mem_variants: {description: 'engine-memory: comma list of roots: erofs, erofs-rewrite, folder, folder-none', default: 'erofs,erofs-rewrite,folder,folder-none'}
       dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox; other values run the text cache on only)', default: 'default'}
       appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
+      hotspot_runs: {description: 'hotspot: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/hotspot-run.ps1 (kind strace, cache or phase; K=V: environment of that session), run in this order', default: 'strace:rewrite-fxsave,strace:native,phase:rewrite-fxsave,phase:native,cache:rewrite-fxsave:c128-a,cache:rewrite-fxsave:c2048-a:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c512:WINSTUB_TEXTCACHE_MB=512,cache:rewrite-fxsave:c2048-b:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c128-b,cache:native:n128,cache:native:n2048:WINSTUB_TEXTCACHE_MB=2048'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -460,7 +461,7 @@ jobs:
   # Speed table (docs/results/1w-speed-table.md): the same workloads through a Podman engine on Windows (three modes),
   # on Linux in this branch's runsc (systrap) and natively; also the start-up split of the Windows engine.
   speed-image:
-    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,') || contains(format(',{0},', inputs.jobs), ',pgstart,') || contains(format(',{0},', inputs.jobs), ',stress,')
+    if: contains(format(',{0},', inputs.jobs), ',speed,') || contains(format(',{0},', inputs.jobs), ',appspeed,') || contains(format(',{0},', inputs.jobs), ',startup,') || contains(format(',{0},', inputs.jobs), ',pgstart,') || contains(format(',{0},', inputs.jobs), ',stress,') || contains(format(',{0},', inputs.jobs), ',hotspot,')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -991,6 +992,69 @@ jobs:
       - run: python3 tools/windows/bench/pgstart-table.py dl | tee table.md
       - uses: actions/upload-artifact@v4
         with: {name: results-pgstart-table, path: table.md}
+  # Where one `podman run --rm alpine true` spends its time (docs/results/3zf-run-hotspot.md): the sync syscalls of one run by
+  # file (Windows engine against Podman natively and in Linux runsc), the phases of a run and the text cache bound.
+  hotspot-windows:
+    needs: speed-image
+    if: contains(format(',{0},', inputs.jobs), ',hotspot,')
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/podman-image
+        with: {podman-version: "6.2.0", restore-only: "true"}
+      - uses: ./.github/actions/winbin
+        with: {targets: "runsc"}
+      - uses: ./.github/actions/podman-client
+        with: {podman-version: "6.2.0"}
+      - name: The CPU
+        shell: pwsh
+        run: |
+          $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
+          Get-Content C:\ci\out\cpu-windows.txt
+      - name: Sessions (standard user)
+        shell: pwsh
+        run: |
+          $rc = 0   # (each session's exit code counts, not only the last one's)
+          foreach ($r in ('${{ inputs.hotspot_runs }}' -split ',' | Where-Object { $_ })) {
+            $kind, $mode, $label, $extra = $r -split ':', 4
+            if (-not $label) { $label = "$kind-$mode" }
+            $n = if ($kind -eq 'cache') { 20 } else { 10 }
+            & tools/windows/ci/run-as-standard-user.ps1 `
+              -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\hotspot-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Kind',$kind,'-Label',$label,'-Out','C:\ci\out','-N',"$n",'-Extra',"+$extra" `
+              -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 2400
+            if ($LASTEXITCODE -ne 0) { Write-Host "session ${r}: exit $LASTEXITCODE"; $rc = $LASTEXITCODE }
+          }
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-hotspot-windows, path: 'C:\ci\out'}
+  hotspot-linux:
+    if: contains(format(',{0},', inputs.jobs), ',hotspot,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install (upstream runsc release, apt podman)
+        run: for i in 1 2 3; do PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=. test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
+      - name: Sync syscalls of one run, stock Podman, Podman 6.2.0 natively and in runsc
+        run: bash tools/windows/bench/hotspot-linux.sh out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-hotspot-linux, path: out}
+  hotspot-table:
+    needs: [hotspot-windows, hotspot-linux]
+    if: always() && contains(format(',{0},', inputs.jobs), ',hotspot,')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: tools/windows/bench}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'results-hotspot-*', path: dl}
+      - run: python3 tools/windows/bench/hotspot-table.py dl | tee table.md
+      - uses: actions/upload-artifact@v4
+        with: {name: results-hotspot-table, path: table.md}
   # Does the release's runsc-linux-amd64 run a container alone (docs/results/1w-speed-table.md, item 4)?
   release-runsc:
     if: contains(format(',{0},', inputs.jobs), ',release-runsc,')
