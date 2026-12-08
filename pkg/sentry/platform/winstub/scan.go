@@ -1174,6 +1174,16 @@ func step(code []byte, off int) (x ins, next int, ok bool) {
 	return x, off + inst.Len, true
 }
 
+// insnLen is the length step gives the instruction at the start of b (CET,
+// %fs-prefixed VEX and BMI included), 0 if nothing decodes there. Every caller
+// that needs a length uses it, so that they agree with the sweep.
+func insnLen(b []byte) int {
+	if x, _, ok := step(b, 0); ok {
+		return x.n
+	}
+	return 0
+}
+
 // dataWindow is how far around a site looksLikeData looks.
 const dataWindow = 128
 
@@ -1690,16 +1700,7 @@ func Decoded(code []byte) (starts, fs []int) {
 func splitFSAt(code []byte, pos int) int {
 	for pos < len(code) {
 		padded := append(append(make([]byte, 0, len(code)-pos+15), code[pos:]...), make([]byte, 15)...)
-		n := 0
-		func() {
-			defer func() { recover() }()
-			if inst, err := x86asm.Decode(padded, 64); err == nil {
-				n = inst.Len
-			}
-		}()
-		if n == 0 {
-			n = fsVexLen(padded[:min(len(padded), 16)])
-		}
+		n := insnLen(padded)
 		if n == 0 {
 			pos++
 			continue

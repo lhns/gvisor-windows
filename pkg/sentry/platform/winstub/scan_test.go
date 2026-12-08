@@ -284,6 +284,45 @@ func TestDecodeBoundaries(t *testing.T) {
 	}
 }
 
+// TestInsnLen: the one length function agrees with the sweep's step on plain, CET,
+// unknown (BMI, mask, EVEX) and %fs-prefixed VEX instructions, followed by code or
+// by the zero padding splitFSAt and fsSplitRun give it.
+func TestInsnLen(t *testing.T) {
+	for _, c := range [][]byte{
+		{0x48, 0x89, 0xe5},
+		{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0},
+		{0x64, 0xc4, 0xe2, 0xfb, 0xf7, 0x04, 0x25, 0x98, 0x06, 0, 0}, // shrx %fs
+		{0x64, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x40, 0, 0, 0},          // vmovups %fs
+		{0x64, 0xc4, 0xe2, 0xf9, 0xf7, 0x41, 0xf8},
+		{0xf3, 0x0f, 0x1e, 0xfa},             // endbr64
+		{0xf3, 0x48, 0x0f, 0x1e, 0xc8},       // rdsspq
+		{0xf3, 0x0f, 0x01, 0x69, 0xf8},       // rstorssp
+		{0xc4, 0xe2, 0x78, 0xf2, 0xc1},       // andn
+		{0xc4, 0xe3, 0x7b, 0xf0, 0xc1, 0x05}, // rorx
+		{0xc5, 0xfb, 0x93, 0xc0},             // kmovd
+		{0x62, 0xf1, 0x7c, 0x48, 0x10, 0x00}, // EVEX vmovups
+		{0xc5, 0xf8, 0x77},                   // vzeroupper
+	} {
+		for _, tail := range [][]byte{make([]byte, 15), {0x48, 0x8b, 0x45, 0xc8, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}} {
+			b := append(append([]byte(nil), c...), tail...)
+			x, _, ok := step(b, 0)
+			want := 0
+			if ok {
+				want = x.n
+			}
+			if want != len(c) {
+				t.Errorf("step gives %d for % x, want %d", want, c, len(c))
+			}
+			if n := insnLen(b); n != want {
+				t.Errorf("insnLen of % x is %d, step gives %d", b, n, want)
+			}
+		}
+	}
+	if n := insnLen([]byte{0x06}); n != 0 { // invalid in 64-bit mode
+		t.Errorf("insnLen of an invalid byte is %d", n)
+	}
+}
+
 // TestFSVeneerBranch: a jmp or jcc that ends a window becomes an absolute jump
 // to its target in the veneer (a jcc over the window's end jump to a stub).
 func TestFSVeneerBranch(t *testing.T) {

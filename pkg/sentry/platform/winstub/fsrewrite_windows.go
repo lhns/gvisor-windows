@@ -30,7 +30,6 @@ import (
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
-	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
@@ -452,13 +451,7 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	if !ok || !hasFSPrefix(b) {
 		return false
 	}
-	n := 0
-	func() {
-		defer func() { recover() }()
-		if inst, err := x86asm.Decode(b, 64); err == nil {
-			n = inst.Len
-		}
-	}()
+	n := insnLen(b)
 	if n == 0 {
 		return false
 	}
@@ -495,13 +488,10 @@ func (as *addressSpace) fsSplitRun(t *thread, ctx *ctxBuf, a uint64) bool {
 		return true
 	}
 	joined := append(append([]byte(nil), head...), rest...)
-	n := 0
-	func() {
-		defer func() { recover() }()
-		if inst, err := x86asm.Decode(joined, 64); err == nil && inst.Len >= len(head) {
-			n = inst.Len
-		}
-	}()
+	n := insnLen(joined)
+	if n < len(head) {
+		n = 0
+	}
 	if n == 0 || !as.fsRunInline(t, ctx, a, joined[:n]) {
 		as.park(t, ctx, request{kind: reqFault, sig: 4, code: 1, addr: a})
 	}
