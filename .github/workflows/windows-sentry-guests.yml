@@ -28,11 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: test/guests
-      # The guests depend only on test/guests (bump v5 to rebuild: the base images float).
+      # The guests depend only on test/guests (bump v6 to rebuild: the base images float).
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v5-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v6-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: cache
         with:
@@ -71,6 +71,8 @@ jobs:
           cp out/clonesys out/clonesys_ns out/jitdata out/hello_dyn out/hello_dyn_nopie out/dlopen_glibc out/nosep out/exec out/signals out/clocks out/threads out/threads_dyn out/gostress out/gopodman out/hello_musl out/hello_upx out/hello_glibc $R/bin/
           # UPX itself (packed by UPX): its stage 2 runs the program's own syscalls from decompressed anonymous text.
           cp upx-4.2.4-amd64_linux/upx $R/bin/upx
+          # The same program unpacked (a control: file text with its sections, not lazy anonymous text).
+          cp upx-4.2.4-amd64_linux/upx $R/bin/upx_plain && ./upx-4.2.4-amd64_linux/upx -q -d $R/bin/upx_plain && file $R/bin/upx_plain
           cp out/libplug.so out/libnosep.so $R/lib/
           cp out/ld-musl $R/lib/ld-musl-x86_64.so.1
           ln -s ld-musl-x86_64.so.1 $R/lib/libc.musl-x86_64.so.1
@@ -91,7 +93,7 @@ jobs:
       # the key is the git object ids of the inputs, not hashFiles: CRLF checkouts on Windows hash differently
       - id: key
         shell: bash
-        run: echo "key=sentry-guests-v5-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
+        run: echo "key=sentry-guests-v6-$(git rev-parse HEAD:test/guests | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: out
@@ -128,7 +130,7 @@ jobs:
           )
           # clone() through a register-number site (veneer): the child resumes at the return address.
           # Anonymous memory written and then made read-execute is patched per page, when first run (ADR 0047); data in a page that runs code is still patched: known.
-          $known = @(@{n='jitdata_rx'; a=@('/bin/jitdata','rx'); out="jitdata rx ok${nl}"; code=0; known=$true}, @{n='clonesys'; a=@('/bin/clonesys'); out="child${nl}parent: child exited 3${nl}"; code=0}, @{n='clonesys_ns'; a=@('/bin/clonesys','ns'); out="child${nl}parent: child exited 3${nl}"; code=0})
+          $known = @(@{n='jitdata_rx'; a=@('/bin/jitdata','rx'); out="jitdata rx ok${nl}"; code=0; known=$true}, @{n='upx_plain'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx_plain --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0; known=$true}, @{n='upx_tool_fsud2'; fsud2=$true; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0; known=$true}, @{n='clonesys'; a=@('/bin/clonesys'); out="child${nl}parent: child exited 3${nl}"; code=0}, @{n='clonesys_ns'; a=@('/bin/clonesys','ns'); out="child${nl}parent: child exited 3${nl}"; code=0})
           foreach ($k in $known) { $k.tar = $true }
           $hello = "hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"
           $tcases = @(
@@ -136,7 +138,7 @@ jobs:
             @{n='dyn_glibc_nopie'; a=@('/bin/hello_dyn_nopie'); out=$hello; code=7},
             @{n='dyn_musl'; a=@('/bin/hello_musl'); out=$hello; code=7},
             @{n='upx_tar'; a=@('/bin/hello_upx'); out=$hello; code=7},
-            @{n='upx_tool'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0},
+            @{n='upx_tool'; debug=$true; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx --version | sed -n 1p'); out="upx 4.2.4${nl}"; code=0},
             @{n='upx_tool_pack'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/upx -q --best --lzma -o /t/h /bin/hello_glibc >/dev/null && /t/h'); out=$hello; code=7},
             @{n='dlopen_glibc'; a=@('/bin/dlopen_glibc'); out="dlopen ok: plug=46 tls=8 cos=1.0${nl}"; code=0},
             @{n='nosep_data'; a=@('/bin/nosep'); out="nosep ok${nl}"; code=0},
@@ -174,6 +176,7 @@ jobs:
               if ($c.flags) { $a += $c.flags }
               if ($c.tar) { $a += "-tar=out/rootfs.tar"; $a += $c.a } elseif ($c.img) { $a += "out/$($c.img)" } else { $a += "out/$($c.n)" }
               $env:WINSTUB_FSUD2 = if ($c.fsud2) { '1' } else { '' } # every %fs instruction through the debugger
+              $env:WINSTUB_DEBUG = if ($c.debug) { '1' } else { '' } # (diagnosis of upx_tool in the rewrite legs, results 3zg)
               $pass = 0
               for ($it = 0; $it -lt [int]$env:ITER; $it++) {
                 "===== $($c.n)" | Tee-Object -Append -FilePath guests-$leg.txt
