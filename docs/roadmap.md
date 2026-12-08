@@ -89,9 +89,9 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-0 of 90 rated nodes are confirmed by the owner.
+0 of 94 rated nodes are confirmed by the owner.
 
-Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`.
+Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`.
 <!-- END GENERATED: ratings -->
 
 ## Overview
@@ -286,13 +286,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-08.
+Generated on 2026-12-09.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 62 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 69 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -356,8 +356,15 @@ Generated on 2026-12-08.
 - `ops-merge-speed-gate`: Merge speed gate against release (✔ done · unrated). Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
 - `platform-upx-anon-rx-segv`: UPX stub patches its stage 2 (✔ fixed). A program packed with UPX 4 died in every mode: its stub decompresses stage 2 from compressed bytes in its own page, and the platform had patched syscall and %fs look-alikes in those bytes when the page first ran. Such pages are now patched only where the running code reaches.
 - `fs-host-atime`: Host access time for the image store (✔ done · unrated). Store files keep a real Windows access time, so a Temp cleaner does not see freshly pulled image files as months unread.
+- `fs-podman-run-flush-count`: Count flushes of one podman run (✔ done · successful). Each podman run makes 33 disk flushes on Windows, the same as Podman on Linux (its SQLite state database); the engine adds none, and a slow disk makes them cost seconds.
+- `fs-podman-sqlite-durability-decision`: Cut Podman's database flushes? (✔ done · n/a). The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash.
+- `fs-sqlite-wal-host-folder`: Prove SQLite WAL on host folders (✔ done · successful). Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it.
 - `ops-upstream-merge-2026-12`: Upstream merge, December 2026 (✔ done · unrated). Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
 - `platform-fxsave-avx-state-lost`: FP state follows XCR0 in fxsave mode (✔ fixed). In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled.
+- `platform-textcache-bound`: Measure the patched-text cache bound (✔ done · mixed). A bigger patched-code cache saves about 10% of a podman run in rewrite-fxsave mode but costs about 330 MB more memory; natively it saves nothing.
+- `platform-textcache-bound-decision`: Raise the text cache bound? (✔ done · n/a). The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode.
+- `platform-textcache-default-256`: Text cache bound 384 MB by default (✔ done · unrated). The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode.
+- `workloads-podman-run-phases`: Split one podman run into phases (✔ done · successful). Of a 0.83 s podman run on CI, the container itself runs for about 20 ms; the rest is Podman creating, starting and removing it.
 - `ops-cleanup-2026-12`: Clean up the platform after v0.7.0 (✔ done · unrated). A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files.
 - `platform-appcontainer-stubs-default`: AppContainer stubs by default (✔ done · n/a). The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
 - `platform-upx-tool-missed-syscall`: UPX itself dies on an unpatched syscall (✔ fixed). The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
@@ -584,11 +591,11 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 93 nodes (74 done, 2 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 96 nodes (77 done, 2 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 39 nodes (37 done, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
-- [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
+- [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 33 nodes (31 done, 2 next)
 <!-- END GENERATED: tracks -->

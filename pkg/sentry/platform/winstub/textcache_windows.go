@@ -64,9 +64,11 @@ import (
 var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 
 // textCacheBytes bounds what the cache keeps (original bytes, sections and
-// deltas); past it, it starts over. WINSTUB_TEXTCACHE_MB changes it (measurements,
-// docs/results/3g-patch-cache.md).
-var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 128) << 20
+// deltas); past it, it starts over. A `podman run` in rewrite-fxsave keeps
+// 262 MB, where 128 MB started over about once per run; 384 MB leaves headroom
+// for workloads that patch more (docs/results/3zf-run-hotspot.md, 3g-patch-
+// cache.md). WINSTUB_TEXTCACHE_MB changes it.
+var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 384) << 20
 
 // maxSameBytes bounds the entries with the same bytes under one key (made at
 // other bases, after a refused relocation).
@@ -375,6 +377,19 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	}
 	c.m[e.key] = append(c.m[e.key], e)
 	c.bytes += e.size
+	if profkeys.On { // what an entry holds (bytes in the ms column, as MB)
+		area, secs := 0, 0
+		for _, p := range d.area {
+			area += len(p.b)
+		}
+		for _, t := range d.texts {
+			secs += int(t.size)
+		}
+		profkeys.Count("winstub text cache stored (MB): original text", int64(len(orig)))
+		profkeys.Count("winstub text cache stored (MB): stub area", int64(area))
+		profkeys.Count("winstub text cache stored (MB): text sections", int64(secs))
+		profkeys.Count("winstub text cache stored (MB): all, as counted", int64(e.size))
+	}
 }
 
 func (e *textEntry) release() { e.after.release() }

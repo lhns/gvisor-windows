@@ -46,6 +46,9 @@ flowchart TB
     fs_engine_space_reserve_build["✔ Reserve room for the<br/>engine on a full disk"]
     fs_unlink_directory_symlink>"✔ Unlink of a<br/>directory symlink<br/>fails"]
     fs_dir_fsync_cost["✔ Fewer flushes per<br/>database commit"]
+    fs_podman_run_flush_count[/"✔ Count flushes of one<br/>podman run"/]
+    fs_podman_sqlite_durability_decision{{"✔ Cut Podman's<br/>database flushes?"}}
+    fs_sqlite_wal_host_folder[/"✔ Prove SQLite WAL on<br/>host folders"/]
     fs_host_atime["✔ Host access time for<br/>the image store"]
     fs_handle_release_on_oplock["⏸ Release parked<br/>handles on request"]
     fs_compat_layer_not_boundary ~~~ fs_windows_directfs
@@ -86,9 +89,13 @@ flowchart TB
     fs_engine_space_reserve ~~~ fs_engine_space_reserve_build
     fs_engine_space_reserve ~~~ fs_unlink_directory_symlink
     fs_engine_space_reserve ~~~ fs_dir_fsync_cost
-    fs_engine_space_reserve_build ~~~ fs_host_atime
-    fs_unlink_directory_symlink ~~~ fs_handle_release_on_oplock
-    fs_dir_fsync_cost ~~~ fs_handle_release_on_oplock
+    fs_engine_space_reserve_build ~~~ fs_podman_run_flush_count
+    fs_unlink_directory_symlink ~~~ fs_podman_run_flush_count
+    fs_dir_fsync_cost ~~~ fs_podman_run_flush_count
+    fs_podman_run_flush_count ~~~ fs_podman_sqlite_durability_decision
+    fs_podman_sqlite_durability_decision ~~~ fs_sqlite_wal_host_folder
+    fs_podman_sqlite_durability_decision ~~~ fs_host_atime
+    fs_podman_sqlite_durability_decision ~~~ fs_handle_release_on_oplock
     fs_compat_layer_not_boundary --> fs_windows_directfs
     fs_windows_directfs --> fs_change_notifications
     fs_windows_directfs --> fs_linux_metadata_on_ntfs
@@ -103,6 +110,8 @@ flowchart TB
     fs_host_handle_cache --> fs_park_handles_per_mount
     fs_full_disk_api_error --> fs_engine_space_reserve
     fs_engine_space_reserve --> fs_engine_space_reserve_build
+    fs_podman_run_flush_count --> fs_podman_sqlite_durability_decision
+    fs_podman_sqlite_durability_decision --> fs_sqlite_wal_host_folder
     fs_layer_missing_files --> fs_host_atime
     fs_host_handle_cache --> fs_handle_release_on_oplock
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
@@ -119,9 +128,9 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import,fs_handles_on_shares_decision,fs_engine_space_reserve decided
+    class fs_compat_layer_not_boundary,fs_persistent_storage_choice,fs_rootfs_import,fs_handles_on_shares_decision,fs_engine_space_reserve,fs_podman_sqlite_durability_decision decided
     class fs_persistent_image_storage,fs_attribute_cache mixed
-    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_layer_missing_files,fs_fsync_flush_fix,fs_dangling_symlink_owner,fs_watch_test_flaky,fs_full_disk_api_error,fs_unlink_directory_symlink succ
+    class fs_windows_directfs,fs_change_notifications,fs_linux_metadata_on_ntfs,fs_handles_do_not_block_users,fs_safe_save_keeps_metadata,fs_root_filesystem_source,fs_flaky_negative_cache_test,fs_standard_user_delete_rights,fs_case_sensitivity_without_admin,fs_unix_sockets_on_host_folders,fs_copied_file_too_short,fs_disown_children_nil_deref,fs_host_folder_mtime_resolution,fs_layer_store_corrupt_after_restart,fs_overlay_upper_on_host_folder,fs_overlay_native_diff,fs_layers_empty_on_slow_host,fs_layer_missing_files,fs_fsync_flush_fix,fs_dangling_symlink_owner,fs_watch_test_flaky,fs_full_disk_api_error,fs_unlink_directory_symlink,fs_podman_run_flush_count,fs_sqlite_wal_host_folder succ
     class fs_persistent_storage_impl,fs_host_open_cost,fs_host_handle_cache,fs_park_handles_per_mount,fs_engine_space_reserve_build,fs_host_atime unrated
     class fs_store_unwatched,fs_dir_fsync_cost dead
     class fs_handle_release_on_oplock parked
@@ -171,6 +180,9 @@ flowchart TB
 | `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk | feature | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 | fs-engine-space-reserve |  |  |  | docs/results/3q-full-disk-api.md; docs/adr/0044-space-reserve-for-the-engine.md; docs/adr/0045-park-handles-off-on-linux-gofer-mounts.md; docs/results/3t-space-reserve-and-full-share-recovery.md; https://github.com/lhns/gvisor-windows/actions/runs/47175023280 |
 | `fs-unlink-directory-symlink` | Unlink of a directory symlink fails | defect | windows-ci | done | unrated | 2026-12-03 | 2026-12-03 |  |  |  |  | docs/results/3s-killed-unpack.md |
 | `fs-dir-fsync-cost` | Fewer flushes per database commit | feature | windows-ci | done | dead-end | 2026-12-03 | 2026-12-04 |  |  |  | directory sync 0.04-0.28 ms of a 11-22 ms commit: nothing to cut | docs/results/3v-dir-fsync-cost.md; https://github.com/lhns/podman-portable/actions/runs/47214308008; https://github.com/lhns/podman-portable/actions/runs/47215929375; https://github.com/lhns/gvisor-windows/actions/runs/47215970289; https://github.com/lhns/gvisor-windows/actions/runs/47295716549 |
+| `fs-podman-run-flush-count` | Count flushes of one podman run | experiment | windows-ci | done | successful | 2026-12-08 | 2026-12-08 |  |  |  |  | docs/results/3zf-run-hotspot.md; https://github.com/lhns/gvisor-windows/actions/runs/47959014687 |
+| `fs-podman-sqlite-durability-decision` | Cut Podman's database flushes? | owner-decision | owner | done | n/a | 2026-12-08 | 2026-12-08 | fs-podman-run-flush-count |  |  |  | docs/results/3zf-run-hotspot.md |
+| `fs-sqlite-wal-host-folder` | Prove SQLite WAL on host folders | experiment | windows-ci | done | successful | 2026-12-08 | 2026-12-08 | fs-podman-sqlite-durability-decision |  |  |  | docs/results/3zf-run-hotspot.md; https://github.com/lhns/gvisor-windows/actions/runs/48019000181; https://github.com/lhns/gvisor-windows/actions/runs/48049079635; https://github.com/lhns/gvisor-windows/actions/runs/48068050075; https://github.com/lhns/podman-portable/actions/runs/48074286824 |
 | `fs-host-atime` | Host access time for the image store | feature | windows-ci | done | unrated | 2026-12-08 | 2026-12-08 | fs-layer-missing-files |  |  |  | docs/adr/0055-host-atime-for-the-image-store.md; https://github.com/lhns/gvisor-windows/actions/runs/48134034325 |
 
 ### Details per node
@@ -215,6 +227,9 @@ flowchart TB
 | `fs-engine-space-reserve-build` | Reserve room for the engine on a full disk |  |  | Containers get ENOSPC with 256 MiB of the volume still free (mount option reserve=, only writers with CAP_SYS_RESOURCE such as Podman itself may use it), so Podman still records exit codes and info, ps, create and run keep answering on a full disk, as rootful Podman does on an ext4 volume with reserved blocks. | Owner decision 2026-12-03 (fs-engine-space-reserve). Possible form from results 3q: a host-folder mount option reserve=<bytes> on the share, none on the store; needs an ADR and a filled-volume test in CI. Built on branch space-reserve (results 3t): ADR 0044 (reserve=, proposed) and ADR 0045 (park-handles=off on Linux gofer mounts, proposed; fixes podman-portable engine-linux-full-store-recovery: the Sentry kept deleted share files open from its dentry cache). Gates green: windows-fs 47158917382 and 47160781719, windows-runsc 47158924479, windows-sentry-guests 47158930691, windows-platform 47158937353, podman-windows (3 modes) 47159040193. podman-portable isolation-probes red 47159916768, green 47159933880 (no gaps); with a run row at the reserve: 47166387940 (one gap, accepted: the ext4-reserve baseline fails run inside crun), green 47170795667; podman-portable ci green 47166480024. ADR 0044 and ADR 0045 accepted by the owner 2026-12-03; windows-fs 47175023280. Merged into windows with the merge train for v0.7.0. |  |  |  |  |
 | `fs-unlink-directory-symlink` | Unlink of a directory symlink fails |  |  | Removing an image whose layers hold links to directories (Debian's /usr/share/doc links) failed on those links, and the engine then refused to start until the store was cleaned by hand; releases v0.5.0 and v0.6.0 have it, windows has the fix since 41b4a33e2. | unlink(2) of an NTFS directory symlink returned EISDIR: winhost.Unlink opened it with FILE_NON_DIRECTORY_FILE. Podman moves a removed layer into overlay/tempdirs and its next start failed with 'recover stale temp dirs ... is a directory' (podman-portable workloads run 47115906513, pin 4fc00e2f4: 2028 engine starts in one job). Fixed upstream by 890c3afb7 (junction work, merged with 41b4a33e2) without a test; tests from branch defects-2: winhost TestUnlinkDirectorySymlink, gofer TestVFSRemoveTreeWithDirectorySymlink. Red windows-fs 47128943949 (4193bd973), green 47131052197 (own fix) and 47135742705 (rebased on upstream's). podman-portable layerkill check restart-after-removing-*: green runs 47131438891, 47134593449. Final layerkill run 47152093593: the engine restarts after removing each image in all three modes. |  |  |  |  |
 | `fs-dir-fsync-cost` | Fewer flushes per database commit | it costs 0.04 to 0.28 ms per call, against 3 to 12 ms for each of the three file flushes | directory sync 0.04-0.28 ms of a 11-22 ms commit: nothing to cut | The extra flush per SQLite commit is the directory sync after the journal is created, but it costs a fraction of a millisecond; the commit's cost is the same three file flushes Windows SQLite makes. Directory syncs now use a plain flush, as Windows documents, with their own profile label. | Branch dir-fsync; results 3v. Premise refuted: before and after, sync_dir 0.10-0.23 ms per commit (steps.py with fdatasync, as SQLite); SyncDir host flush 0.04-0.28 ms per call against 4.2-12.2 ms per file data-sync flush (PROFSTATS, 1000 commits). Kept: SyncDir with FlushFileBuffers (FLUSH_FLAGS_FILE_DATA_SYNC_ONLY is documented invalid on directory handles; a refusal would have turned the data-sync flush off process-wide) and its own PROFSTATS label. Engine commit 0.71-1.11x Windows Python in both runs. No semantic change, no ADR. Gates green: windows-fs 47215970289 (after a rerun of an unrelated rename-timing test), sentry-guests 47295692146, runsc 47295697059, podman-windows 47295707990 (three modes), appspeed 47295716549 (stage2-check 0 FAIL; fsync 1.02-1.38x, fdatasync 0.52-0.91x a Windows flush). |  |  |  |  |
+| `fs-podman-run-flush-count` | Count flushes of one podman run | the 33 host flushes of each `podman run` are Podman's own |  | Each podman run makes 33 disk flushes on Windows, the same as Podman on Linux (its SQLite state database); the engine adds none, and a slow disk makes them cost seconds. | Per run: db.sql 11 + db.sql-journal 22 fdatasync on the host folder, 12 more on tmpfs; native Podman 6.2.0 the same file for file. Flush 6.5 ms on CI, 100-590 ms on the dev VM. The Linux runsc leg was void (netavark failed on the release runsc); rerun in 47963578922. Owner options: fs-podman-sqlite-durability-decision. |  |  |  |  |
+| `fs-podman-sqlite-durability-decision` | Cut Podman's database flushes? |  |  | The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash. | Podman 6.2.0 hard-codes _sync=FULL and the rollback journal (libpod/sqlite_state.go). Not proposed: the database on the runroot tmpfs (state lost at each engine restart). Decided 2026-12-08: patch Podman to WAL + synchronous=NORMAL, built from source in podman-portable (branch sqlite-wal), after a CI proof that WAL works on the host folder (fs-sqlite-wal-host-folder). |  |  |  |  |
+| `fs-sqlite-wal-host-folder` | Prove SQLite WAL on host folders | Killing the engine after 371 successful create/run commands lost none of them. |  | Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it. | tools/windows/bench/wal-check.sh, kind wal of the hotspot job, with a rollback-journal control. Gates the podman-portable branch sqlite-wal. Run 48049079635: concurrent writers and reader, hard engine kill with -shm/-wal left: integrity ok, no row gap, WAL and control alike. The mid-transaction SIGKILL missed (the transaction had committed); repeated with 50M rows. Run 48068050075: a 50M-row transaction killed while running left 0 rows, integrity ok. podman-portable walflush 48074286824: 33 to 0 flushes per run, crash test 371 of 371. |  |  |  |  |
 | `fs-host-atime` | Host access time for the image store |  |  | Store files keep a real Windows access time, so a Temp cleaner does not see freshly pulled image files as months unread. | Mount option host-atime drops guest atime changes (branch store-damage). Open: Windows CI run. 2026-12-08: Merged into windows 2026-12-08; merge gate 48134034325 PASS, platform, podman, fs and sentry gates green on the branch. |  |  |  |  |
 
 ### Folded items per node
