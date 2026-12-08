@@ -436,13 +436,8 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	left, anon := false, false
 	if v != nil && v.walk != nil && v.priv != nil {
 		left = true // lazy file text: an %fs instruction no reached instruction covers
-	} else if v != nil && !rwx && (as.textData[v.lo].anon || v.lazy && v.walk == nil) {
-		// Lazy anonymous text, patched or (mapped lazily again since the fault) not:
-		// no %fs site is patched, so the instruction is the guest's.
-		left, anon = true, true
-		if v.lazy {
-			debugf("%%fs at %#x in a lazy view of anonymous text (mapped lazily again since the fault)", rip)
-		}
+	} else if v != nil && !rwx && as.textData[v.lo].anon {
+		left, anon = true, true // lazy anonymous text: no %fs site is patched
 	} else if v != nil && !rwx {
 		for _, r := range as.textData[v.lo].unsure {
 			if rip-v.lo >= r.lo && rip-v.lo < r.hi {
