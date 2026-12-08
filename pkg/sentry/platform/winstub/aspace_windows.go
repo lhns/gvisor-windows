@@ -655,7 +655,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return nil
 	}
 	if isText {
-		return as.mapText(lo, hi, content, buf, data, unsure, nil, nil)
+		return as.mapText(lo, hi, content, buf, data, unsure, nil)
 	}
 	// Anonymous memory to be patched lazily (lazy): the shared memory, read-only.
 	// Execute with write (a JIT's code cache): the shared memory, writable and
@@ -680,13 +680,12 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // [lo,hi), and maps it (taking the patch from the text cache if it has one). What
 // was mapped there is removed already; the caller holds as.mu. buf is content's
 // buffer if it came from textBufs. reach (not nil) makes it a piece of lazy file
-// text: the runs of reached instructions, relative to lo (walk.go). starts are known
-// instruction starts, relative to lo (where lazy anonymous text was first fetched).
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span, starts []uint64) error {
+// text: the runs of reached instructions, relative to lo (walk.go).
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
-	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), starts: starts}
+	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure)}
 	if reach != nil {
 		rel.walked = true
 		for _, r := range reach {
