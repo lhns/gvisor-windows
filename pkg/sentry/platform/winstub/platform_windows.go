@@ -197,9 +197,11 @@ func (p *Platform) selfTest() error {
 	if err != nil {
 		return errors.New(selfTestMessage(p.sandbox.variant, err))
 	}
-	p.recycleMu.Lock()
-	p.recycled = append(p.recycled, as)
-	p.recycleMu.Unlock()
+	if as != nil { // (nil: the hook passed)
+		p.recycleMu.Lock()
+		p.recycled = append(p.recycled, as)
+		p.recycleMu.Unlock()
+	}
 	return nil
 }
 
