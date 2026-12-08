@@ -95,6 +95,7 @@ flowchart TB
     platform_fs_return_window_flaky>"⏸ Rare fault-window<br/>test failure"]
     platform_stub_recycle_cost[/"⛔ Measure stub<br/>recycling cost"/]
     platform_stub_recycle_per_container["⛔ Recycle stubs only<br/>within a container"]
+    platform_textcache_bound[/"✔ Measure the patched-<br/>text cache bound"/]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -191,11 +192,11 @@ flowchart TB
     platform_dynamorio_single_segment ~~~ platform_fs_return_window_flaky
     platform_java_hang_once ~~~ platform_stub_recycle_cost
     platform_memory_release_test_flaky ~~~ platform_stub_recycle_per_container
-    platform_fs_return_window_flaky ~~~ platform_64k_mapping_conflicts
-    platform_stub_recycle_cost ~~~ platform_hardware_acceleration
-    platform_stub_recycle_per_container ~~~ platform_binary_translation_fallback
+    platform_fs_return_window_flaky ~~~ platform_textcache_bound
+    platform_stub_recycle_cost ~~~ platform_64k_mapping_conflicts
+    platform_stub_recycle_per_container ~~~ platform_hardware_acceleration
+    platform_textcache_bound ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_binary_translation_fallback
-    platform_hardware_acceleration ~~~ platform_binary_translation_fallback
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -237,6 +238,7 @@ flowchart TB
     platform_dynamorio_mode --> platform_dynamorio_single_segment
     platform_stub_network_block --> platform_stub_recycle_cost
     platform_stub_recycle_cost --> platform_stub_recycle_per_container
+    platform_patch_cache --> platform_textcache_bound
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     linkStyle 98,99 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
@@ -255,7 +257,7 @@ flowchart TB
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment succ
-    class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode mixed
+    class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode,platform_textcache_bound mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
@@ -363,6 +365,8 @@ flowchart TB
 | `platform-fs-return-window-flaky` | Rare fault-window test failure | defect | windows-ci | parked | unrated | 2026-12-07 |  |  |  |  |  |  |
 | `platform-stub-recycle-cost` | Measure stub recycling cost | experiment | windows-ci | blocked | unrated | 2026-12-08 |  | platform-appcontainer-stubs-default |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container | feature | windows-ci | blocked | unrated | 2026-12-08 |  | platform-stub-recycle-cost |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `platform-textcache-bound` | Measure the patched-text cache bound | experiment | windows-ci | done | mixed | 2026-12-08 | 2026-12-08 | platform-patch-cache |  |  |  | docs/results/3zf-run-hotspot.md; https://github.com/lhns/gvisor-windows/actions/runs/47959014687 |
+| `platform-textcache-bound-decision` | Raise text cache bound to 512 MB? | owner-decision | owner | blocked | n/a | 2026-12-08 |  | platform-textcache-bound |  |  |  | docs/results/3zf-run-hotspot.md |
 
 ### Details per node
 
@@ -458,6 +462,8 @@ flowchart TB
 | `platform-fs-return-window-flaky` | Rare fault-window test failure |  |  | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. | ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. |  |  |  |  |
 | `platform-stub-recycle-cost` | Measure stub recycling cost |  |  | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4, after the AppContainer flip (the flip changes stub start cost). Measure the fork cost (dyn-forkexec) before deciding about platform-stub-recycle-per-container. |  |  |  |  |
 | `platform-stub-recycle-per-container` | Recycle stubs only within a container |  |  | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user's containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement. |  |  |  |  |
+| `platform-textcache-bound` | Measure the patched-text cache bound | The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave (0.83 against 0.75 s with no wipe) for about 330 MB more engine memory |  | A bigger patched-code cache saves about 10% of a podman run in rewrite-fxsave mode but costs about 330 MB more memory; natively it saves nothing. | 512 MB already holds the whole set (no reset). Eviction instead of the wipe evaluated and not built: entries chain by history, so only subtree eviction works, and the prize is 0.08 s per run. Shrinking each entry (3g: about 2.8 MB, mostly the stub area copy) is the lever. Default change: platform-textcache-bound-decision. |  |  |  |  |
+| `platform-textcache-bound-decision` | Raise text cache bound to 512 MB? |  |  | The owner decides whether the engine should spend about 330 MB more memory by default to make each podman run about 10% faster in rewrite-fxsave mode. | WINSTUB_TEXTCACHE_MB=512 works today as an opt-in. Memory measured as runsc.exe private bytes; section-backed text not counted. |  |  |  |  |
 
 ### Folded items per node
 

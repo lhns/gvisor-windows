@@ -5221,3 +5221,104 @@
   overview: false
   plain: The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
   notes: 'Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types.'
+- id: fs-podman-run-flush-count
+  title: Count flushes of one podman run
+  track: fs
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47959014687
+  verdict_quote: the 33 host flushes of each `podman run` are Podman's own
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: '2026-12-08'
+  folded: []
+  overview: false
+  plain: Each podman run makes 33 disk flushes on Windows, the same as Podman on Linux (its SQLite state database); the engine adds none, and a slow disk makes them cost seconds.
+  notes: 'Per run: db.sql 11 + db.sql-journal 22 fdatasync on the host folder, 12 more on tmpfs; native Podman 6.2.0 the same file for file. Flush 6.5 ms on CI, 100-590 ms on the dev VM. Unexplained: Linux runsc makes 3 + 6. Owner options: fs-podman-sqlite-durability-decision.'
+- id: workloads-podman-run-phases
+  title: Split one podman run into phases
+  track: workloads
+  kind: experiment
+  state: done
+  outcome: successful
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47959014687
+  verdict_quote: 'The phases of a run: create about 0.18 s, the container itself about 0.05 s, teardown about 0.3 s.'
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: '2026-12-08'
+  folded: []
+  overview: false
+  plain: Of a 0.83 s podman run on CI, the container itself runs for about 20 ms; the rest is Podman creating, starting and removing it.
+  notes: 'rewrite-fxsave events: create to init 277 ms, init to start 32, start to died 22, died to remove 317; native 151 / 21 / 48 / 232.'
+- id: platform-textcache-bound
+  title: Measure the patched-text cache bound
+  track: platform
+  kind: experiment
+  state: done
+  outcome: mixed
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47959014687
+  verdict_quote: The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave (0.83 against 0.75 s with no wipe) for about 330 MB more engine memory
+  headline: ''
+  depends_on:
+  - platform-patch-cache
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: '2026-12-08'
+  folded: []
+  overview: false
+  plain: A bigger patched-code cache saves about 10% of a podman run in rewrite-fxsave mode but costs about 330 MB more memory; natively it saves nothing.
+  notes: '512 MB already holds the whole set (no reset). Eviction instead of the wipe evaluated and not built: entries chain by history, so only subtree eviction works, and the prize is 0.08 s per run. Shrinking each entry (3g: about 2.8 MB, mostly the stub area copy) is the lever. Default change: platform-textcache-bound-decision.'
+- id: fs-podman-sqlite-durability-decision
+  title: Cut Podman's database flushes?
+  track: fs
+  kind: owner-decision
+  state: blocked
+  outcome: n/a
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-podman-run-flush-count
+  replaced_by: []
+  lane: owner
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash.
+  notes: 'Podman 6.2.0 hard-codes _sync=FULL and the rollback journal (libpod/sqlite_state.go). Not proposed: the database on the runroot tmpfs (state lost at each engine restart).'
+- id: platform-textcache-bound-decision
+  title: Raise text cache bound to 512 MB?
+  track: platform
+  kind: owner-decision
+  state: blocked
+  outcome: n/a
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-textcache-bound
+  replaced_by: []
+  lane: owner
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The owner decides whether the engine should spend about 330 MB more memory by default to make each podman run about 10% faster in rewrite-fxsave mode.
+  notes: WINSTUB_TEXTCACHE_MB=512 works today as an opt-in. Memory measured as runsc.exe private bytes; section-backed text not counted.

@@ -109,6 +109,8 @@ gantt
     Rare fault-window test failure :platform_fs_return_window_flaky, 2026-12-07, 2026-12-08
     Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-08
     Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-08
+    Measure the patched-text cache bound :platform_textcache_bound, 2026-12-08, 2026-12-08
+    Raise text cache bound to 512 MB? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -178,6 +180,8 @@ gantt
     Reserve room for the engine on a full d… :fs_engine_space_reserve_build, 2026-12-03, 2026-12-03
     Unlink of a directory symlink fails :fs_unlink_directory_symlink, 2026-12-03, 2026-12-03
     Fewer flushes per database commit :fs_dir_fsync_cost, 2026-12-03, 2026-12-04
+    Count flushes of one podman run :fs_podman_run_flush_count, 2026-12-08, 2026-12-08
+    Cut Podman's database flushes? :fs_podman_sqlite_durability_decision, 2026-12-08, 2026-12-08
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26
@@ -218,6 +222,7 @@ gantt
     Podman client over the named pipe :workloads_podman_client_on_pipe, 2026-11-28, 2026-11-28
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
     Slow first image pull :workloads_slow_cold_pull, 2026-11-28, 2026-11-29
+    Split one podman run into phases :workloads_podman_run_phases, 2026-12-08, 2026-12-08
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26
