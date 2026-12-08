@@ -21,7 +21,7 @@
 
 ## Consequences
 - Data in pages that never execute is no longer changed (guest `jitdata rxpage`, required; UPX's payload). jit1 keeps working: its page is patched at its first fetch.
-- Residual: data in a page that also runs code is patched, as before. `jitdata rx` keeps its blob in the page of the function it calls, and stays a known failure. A JIT that keeps such data next to its code (with mprotect-based W^X) can still find a syscall or %fs look-alike there changed.
+- Residual: data in a page that also runs code is patched, as before. (Its %fs look-alikes no longer: ADR 0053.) `jitdata rx` keeps its blob in the page of the function it calls, and stays a known failure. A JIT that keeps such data next to its code (with mprotect-based W^X) can still find a syscall or %fs look-alike there changed.
 - Cost: one debug event per anonymous page the first time it runs, and again after each mprotect back to RW and R-X. HotSpot's code cache is RWX and takes no such fault: javac and jshell counted none (results 3v).
 - A thread that faults on a lazy page that was replaced meanwhile goes the usual fault path.
 - Correction (2026-12-07, results 3zd): the next item is wrong. UPX's stub does not copy its patched code: it decompresses stage 2 from compressed bytes in its own running page, and the patch had changed `0f 05` pairs and %fs look-alikes in those bytes. ADR 0051 patches such pages by the flow of the code.

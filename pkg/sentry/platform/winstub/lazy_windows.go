@@ -33,7 +33,10 @@ import (
 // first instruction fetch from a page is an access violation of kind 8, a debug
 // event: patchLazy patches that page as text, maps the private copy read-execute in
 // its place and the thread runs the fetch again. A page that never runs keeps the
-// guest's bytes; data in a page that runs code is patched, as in any text.
+// guest's bytes; data in a page that runs code is patched, as in any text. The
+// fetch address is an instruction start for certain, and the sweep of the page
+// resumes there (lazyEntry): data before it must not swallow it. Its %fs sites
+// are not patched (ADR 0053): fsFault runs those that execute.
 //
 // A lazy view is a view of the shared memory like a read-only mapping: the text
 // cache and the history of text operations know text views only, and the patch of
@@ -67,6 +70,13 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	v := as.findView(lo)
+	if v != nil && !v.lazy && v.isText() {
+		// Another thread patched the page after this one's fetch faulted: run the
+		// fetch again. (Sent to the Sentry, the fault would map the range lazily
+		// again, under threads that run there.)
+		debugf("lazy page %#x: patched by another thread since the fetch of %#x faulted; fetch again", lo, addr)
+		return true
+	}
 	if v == nil || !v.lazy {
 		return false
 	}
@@ -87,7 +97,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	}
 	// A failure leaves the page unmapped: the thread faults again, now as for any
 	// address that is not mapped, and the Sentry maps it.
-	if err := as.mapText(lo, lo+page, content, nil, nil, nil, nil); err != nil {
+	if err := as.mapText(lo, lo+page, content, nil, nil, nil, nil, as.lazyEntry(addr, rip, lo, content)); err != nil {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
 	}
@@ -96,6 +106,30 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		profkeys.Count("winstub text: lazy page patched at its first fetch", qpc()-t0)
 	}
 	return true
+}
+
+// lazyEntry returns the instruction start that the first fetch of the lazy page at
+// lo shows, relative to lo, for the sweep to resume there (textInfo.starts): addr,
+// or, when an instruction that begins in the page below runs over into this one
+// (the fault is at lo, rip below it), the end of that instruction. The caller
+// holds as.mu.
+// It is never nil: an empty result still marks the page as lazy anonymous text.
+func (as *addressSpace) lazyEntry(addr, rip, lo uint64, content []byte) []uint64 {
+	if rip == addr {
+		return []uint64{addr - lo}
+	}
+	if addr != lo || rip >= lo || lo-rip >= 15 {
+		return []uint64{}
+	}
+	below, ok := as.readStub(rip, int(lo-rip))
+	if !ok {
+		return []uint64{}
+	}
+	b := append(below, content[:15]...)
+	if x, _, ok := step(b, 0); ok && x.n > len(below) {
+		return []uint64{uint64(x.n - len(below))}
+	}
+	return []uint64{}
 }
 
 // walkText is the domain of one lazy mapping of a file (platform.LazyTextMapper with
@@ -169,7 +203,7 @@ func (as *addressSpace) walkPage(d *walkText, a uint64) error {
 		reach = []span{}
 	}
 	delete(d.patched, a)
-	if err := as.mapText(a, a+lazyPage, content, nil, nil, nil, reach); err != nil {
+	if err := as.mapText(a, a+lazyPage, content, nil, nil, nil, reach, nil); err != nil {
 		return err
 	}
 	if v := as.findView(a); v != nil && v.priv != nil {

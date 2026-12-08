@@ -210,7 +210,7 @@ flowchart TB
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
-| UPX programs abort in the rewrite modes | ⚠ open | A UPX-packed program aborts with an unhandled C++ exception in the rewrite modes; native mode runs it once the upx-tool fix merges. |
+| UPX's block headers mark its compressed bytes as data | ⛔ blocked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -294,7 +294,7 @@ Generated on 2026-12-08.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 59 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 60 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -360,6 +360,7 @@ Generated on 2026-12-08.
 - `ops-upstream-merge-2026-12`: Upstream merge, December 2026 (✔ done · unrated). Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
 - `ops-cleanup-2026-12`: Clean up the platform after v0.7.0 (✔ done · unrated). A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files.
 - `platform-appcontainer-stubs-default`: AppContainer stubs by default (✔ done · n/a). The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
+- `platform-upx-tool-missed-syscall`: UPX itself dies on an unpatched syscall (✔ fixed). The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
 
 </details>
 
@@ -583,7 +584,7 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 91 nodes (72 done, 3 in progress, 2 next, 2 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 92 nodes (73 done, 2 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 39 nodes (36 done, 1 in progress, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
