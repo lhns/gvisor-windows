@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 package cgroup2fs
 
 import (
@@ -46,7 +45,6 @@ const (
 // +stateify savable
 type ioCtrl struct {
 	c        *cgroup
-	parent   *ioCtrl
 	detached atomicbitops.Bool
 
 	mu sync.Mutex `state:"nosave"`
@@ -57,10 +55,9 @@ type ioCtrl struct {
 	max map[string]string
 }
 
-func newIOCtrl(c *cgroup, parent *ioCtrl) *ioCtrl {
+func newIOCtrl(c *cgroup) *ioCtrl {
 	return &ioCtrl{
 		c:          c,
-		parent:     parent,
 		weight:     ioWeightDefault,
 		devWeights: make(map[string]int64),
 		max:        make(map[string]string),

@@ -19,7 +19,6 @@ package winstub
 import (
 	"fmt"
 	"log"
-	"os"
 	"sync/atomic"
 	"unsafe"
 
@@ -31,32 +30,32 @@ var (
 	kb  = windows.NewLazySystemDLL("kernelbase.dll")
 	ntd = windows.NewLazySystemDLL("ntdll.dll")
 
-	pVirtualAlloc2    = kb.NewProc("VirtualAlloc2")
-	pVirtualFreeEx    = k32.NewProc("VirtualFreeEx")
-	pVirtualProtectEx = k32.NewProc("VirtualProtectEx")
-	pVirtualQueryEx   = k32.NewProc("VirtualQueryEx")
-	pMapViewOfFile3   = kb.NewProc("MapViewOfFile3")
-	pUnmapViewOfFile2 = kb.NewProc("UnmapViewOfFile2")
-	pCreateMapping    = k32.NewProc("CreateFileMappingW")
-	pMapViewOfFile    = k32.NewProc("MapViewOfFile")
-	pUnmapViewOfFile  = k32.NewProc("UnmapViewOfFile")
-	pWaitDebugEvent   = k32.NewProc("WaitForDebugEvent")
-	pContinueDebug    = k32.NewProc("ContinueDebugEvent")
-	pGetCtx           = k32.NewProc("GetThreadContext")
-	pSetCtx           = k32.NewProc("SetThreadContext")
-	pSuspendThread    = k32.NewProc("SuspendThread")
-	pResumeThread     = k32.NewProc("ResumeThread")
-	pTerminateProcess = k32.NewProc("TerminateProcess")
-	pTerminateThread  = k32.NewProc("TerminateThread")
-	pCreateRemoteThr  = k32.NewProc("CreateRemoteThread")
-	pCloseHandle      = k32.NewProc("CloseHandle")
-	pCreateEventW     = k32.NewProc("CreateEventW")
-	pSetEvent         = k32.NewProc("SetEvent")
-	pWaitSingle       = k32.NewProc("WaitForSingleObject")
-	pDuplicateHandle  = k32.NewProc("DuplicateHandle")
-	pReadProcMem      = k32.NewProc("ReadProcessMemory")
-	pNtSetEvent       = ntd.NewProc("NtSetEvent")
-	pNtWaitSingle     = ntd.NewProc("NtWaitForSingleObject")
+	pVirtualAlloc2            = kb.NewProc("VirtualAlloc2")
+	pVirtualFreeEx            = k32.NewProc("VirtualFreeEx")
+	pVirtualProtectEx         = k32.NewProc("VirtualProtectEx")
+	pVirtualQueryEx           = k32.NewProc("VirtualQueryEx")
+	pMapViewOfFile3           = kb.NewProc("MapViewOfFile3")
+	pUnmapViewOfFile2         = kb.NewProc("UnmapViewOfFile2")
+	pCreateMapping            = k32.NewProc("CreateFileMappingW")
+	pMapViewOfFile            = k32.NewProc("MapViewOfFile")
+	pUnmapViewOfFile          = k32.NewProc("UnmapViewOfFile")
+	pWaitDebugEvent           = k32.NewProc("WaitForDebugEvent")
+	pContinueDebug            = k32.NewProc("ContinueDebugEvent")
+	pGetCtx                   = k32.NewProc("GetThreadContext")
+	pSetCtx                   = k32.NewProc("SetThreadContext")
+	pSuspendThread            = k32.NewProc("SuspendThread")
+	pResumeThread             = k32.NewProc("ResumeThread")
+	pTerminateProcess         = k32.NewProc("TerminateProcess")
+	pTerminateThread          = k32.NewProc("TerminateThread")
+	pCreateRemoteThr          = k32.NewProc("CreateRemoteThread")
+	pCloseHandle              = k32.NewProc("CloseHandle")
+	pCreateEventW             = k32.NewProc("CreateEventW")
+	pSetEvent                 = k32.NewProc("SetEvent")
+	pWaitSingle               = k32.NewProc("WaitForSingleObject")
+	pDuplicateHandle          = k32.NewProc("DuplicateHandle")
+	pReadProcMem              = k32.NewProc("ReadProcessMemory")
+	pNtSetEvent               = ntd.NewProc("NtSetEvent")
+	pNtWaitSingle             = ntd.NewProc("NtWaitForSingleObject")
 	pNtQueryInformationThread = ntd.NewProc("NtQueryInformationThread")
 )
 
@@ -88,7 +87,7 @@ const (
 // tripping vet's unsafeptr check.
 func ptr(a uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&a)) }
 
-var debugEnabled = os.Getenv("WINSTUB_DEBUG") != ""
+var debugEnabled = envOn("WINSTUB_DEBUG", false)
 
 func debugf(format string, a ...any) {
 	if debugEnabled {

@@ -18,7 +18,6 @@ package winstub
 
 import (
 	"encoding/binary"
-	"os"
 	"slices"
 	"unsafe"
 
@@ -45,9 +44,6 @@ import (
 // low region must be within reach of the stub area (5-byte jumps) and every piece of
 // the high region out of it (7-byte jumps), before and after; otherwise the piece is
 // patched as usual.
-
-// textRelocOn can be turned off (WINSTUB_TEXTRELOC=0) to compare.
-var textRelocOn = os.Getenv("WINSTUB_TEXTRELOC") != "0"
 
 // bigText is the size from which the counters count a piece as large (relocating
 // once copied the whole state, so only large pieces were relocated; results 3g).

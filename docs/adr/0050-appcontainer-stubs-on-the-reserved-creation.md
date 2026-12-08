@@ -1,6 +1,6 @@
 # 0050. AppContainer stubs on the reserved creation (opt-in)
 
-- Status: Proposed (default off; the owner decides the default)
+- Status: Accepted (owner, 2026-12-08; the default since ADR 0054)
 - Date: 2026-12-04
 
 ## Context

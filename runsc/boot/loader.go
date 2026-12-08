@@ -1296,7 +1296,7 @@ func createPlatform(conf *config.Config, numCPU int, deviceFile *fd.FD, sandboxI
 		return nil, fmt.Errorf("platform %q: %w", platformName, err)
 	}
 	if platformName == "winstub" {
-		// Starting the host process of an address space takes about 10 ms and fork and
+		// Starting the host process of an address space takes 4 to 6 ms (results 3z) and fork and
 		// execve need one each: keep spares ready (GVISOR_ASPOOL=0 turns this off).
 		spares := 2
 		if v := os.Getenv("GVISOR_ASPOOL"); v != "" {

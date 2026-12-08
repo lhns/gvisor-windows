@@ -31,9 +31,9 @@ import (
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/safemem"
-	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 )
 
@@ -46,8 +46,8 @@ import (
 // displacement are.
 
 const (
-	fdText    = 0xC00000
-	fdFar     = 0x3_0000_0000
+	fdText = 0xC00000
+	fdFar  = 0x3_0000_0000
 	// The %fs base: the middle of a data area. High enough that a real window's
 	// fixed TLS offset (TestFSRealWindows; glibc's reach several MiB below the
 	// base) lands in guest memory, mapped or not, and not in the stub's

@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"sort"
@@ -74,9 +73,9 @@ type journal struct {
 }
 
 // deltaCheck compares every delta with a full comparison of the state before and
-// after the patch (tests, WINSTUB_DELTACHECK=1); deltaBad counts the differences.
+// after the patch (set by the tests); deltaBad counts the differences.
 var (
-	deltaCheck = os.Getenv("WINSTUB_DELTACHECK") == "1"
+	deltaCheck bool
 	deltaBad   atomic.Uint64
 )
 
@@ -546,7 +545,7 @@ func (as *addressSpace) abandon(err error) error {
 // fullState is the whole patch state, for deltaCheck.
 type fullState struct {
 	s     *patchSnap
-	area  map[uint64][]byte // the used stub area, by range start
+	area  map[uint64][]byte  // the used stub area, by range start
 	views map[[3]uint64]bool // the text views (lo, hi, section id)
 }
 

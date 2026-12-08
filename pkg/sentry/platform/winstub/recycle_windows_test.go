@@ -30,9 +30,6 @@ import (
 // old owner's thread (it was not released before the address space) cannot touch the
 // thread the new owner got in the same slot.
 func TestRecycle(t *testing.T) {
-	if !recycleOn {
-		t.Skip("WINSTUB_RECYCLE=0")
-	}
 	h := newHarness(t)
 	code := func(nr byte) []byte { return []byte{0xb8, nr, 0, 0, 0, 0x0f, 0x05, 0xb8, nr + 1, 0, 0, 0, 0x0f, 0x05} }
 	newAS := func() *addressSpace {
@@ -54,9 +51,9 @@ func TestRecycle(t *testing.T) {
 	as1.Release() // the thread waits for its reply: the stub is emptied in the background
 	var as2 *addressSpace
 	for deadline := time.Now().Add(10 * time.Second); ; {
-		h.p.spareMu.Lock()
+		h.p.recycleMu.Lock()
 		n := len(h.p.recycled)
-		h.p.spareMu.Unlock()
+		h.p.recycleMu.Unlock()
 		if n > 0 {
 			as2 = newAS()
 			break

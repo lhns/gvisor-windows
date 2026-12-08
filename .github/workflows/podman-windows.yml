@@ -2,7 +2,7 @@
 # running in a runsc.exe sandbox, through a named pipe, as a standard user. Expected to fail at
 # first; docs/results/5-podman-windows.md lists the gaps per step.
 name: podman-windows
-# Called by ci.yml on push (runs=1) and by release.yml (all modes, runs=8). Dispatch it alone with
+# Called by ci.yml on push (runs=1). Dispatch it alone with
 # `gh workflow run podman-windows --ref <branch> -f only=4 -f modes=native -f runs=1`.
 on:
   workflow_call:

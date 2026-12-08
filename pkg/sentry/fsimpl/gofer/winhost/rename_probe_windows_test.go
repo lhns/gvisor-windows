@@ -20,11 +20,11 @@ func TestRenameReplaceProbe(t *testing.T) {
 		name        string
 		class       uint32
 		flags       uint32
-		holdDelete  bool // a handle with DELETE access on the target stays open
-		readTarget  bool // a read handle on the target stays open
-		writeTarget bool // a handle with write access stays open
+		holdDelete  bool   // a handle with DELETE access on the target stays open
+		readTarget  bool   // a read handle on the target stays open
+		writeTarget bool   // a handle with write access stays open
 		byIDAccess  uint32 // a handle opened by file ID with this access stays open
-		pinTarget   bool // the target is pinned (a guest file descriptor is open)
+		pinTarget   bool   // the target is pinned (a guest file descriptor is open)
 		setupTarget func(a Attr)
 	}
 	variants := []variant{

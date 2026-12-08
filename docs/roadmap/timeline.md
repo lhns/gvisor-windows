@@ -105,6 +105,7 @@ gantt
     Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-08
     Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-08
     UPX stub patches its stage 2 :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
+    AppContainer stubs by default :platform_appcontainer_stubs_default, 2026-12-08, 2026-12-09
     Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
     Rare fault-window test failure :platform_fs_return_window_flaky, 2026-12-07, 2026-12-08
     Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-08
@@ -261,7 +262,8 @@ gantt
     Engine memory grew since v0.6.0 :ops_engine_working_set_v070, 2026-12-05, 2026-12-07
     Merge speed gate against release :ops_merge_speed_gate, 2026-12-07, 2026-12-07
     Upstream merge, December 2026 :ops_upstream_merge_2026_12, 2026-12-08, 2026-12-08
+    Clean up the platform after v0.7.0 :ops_cleanup_2026_12, 2026-12-08, 2026-12-09
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-appcontainer-stubs-default`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

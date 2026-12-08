@@ -17,8 +17,8 @@
 package specutils
 
 import (
-	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/moby/sys/capability"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
 // gvisor-windows: the Windows host has no namespaces to set up (ADR 0008).

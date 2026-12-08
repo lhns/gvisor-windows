@@ -1,6 +1,6 @@
 # 0049. A translator announces itself with an ELF note; the platform leaves its program's memory unpatched
 
-- Status: Proposed (experiment worker, 2026-12-04, on the evidence of results 3y)
+- Status: Accepted (owner, 2026-12-08; proposed by an experiment worker, 2026-12-04, on the evidence of results 3y)
 - Date: 2026-12-04
 - Amends: ADR 0010 and ADR 0047 for translated processes only. Every other process is patched as before.
 - Builds on: ADR 0048 (draft, branch `dr-spike`), prerequisites 2 and 3.

@@ -30,26 +30,24 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Stub sandbox variants. A guest runs natively in its stub process and can call
-// ntdll directly, so the stub's token decides what the guest can reach. The
-// variants are experiments selected by WINSTUB_SANDBOX (default off), to learn
-// which configurations the stub survives on CI runners; see
-// sandbox_windows_test.go for what each is checked against.
+// Stub sandbox variants, selected by WINSTUB_SANDBOX (default appcontainer). A guest
+// runs natively in its stub process and can call ntdll directly, so the stub's
+// token decides what the guest can reach; see sandbox_windows_test.go for what
+// each variant is checked against. off is the plain start (the user's token, no
+// process mitigations, no job), for debugging; lockdown and appcontainer always
+// have the mitigations and the job (ADR 0040). appcontainer, the default since
+// ADR 0054, also denies sockets and the registry; lockdown is the fallback.
 type sandboxVariant int
 
 const (
-	sbOff           sandboxVariant = iota // the user's token
-	sbLow                                 // restricted token (no privileges, Administrators deny-only), low integrity
-	sbLockdown                            // Chromium USER_LOCKDOWN: NULL restricting SID, impersonation token during start-up
-	sbLockdownNoImp                       // lockdown without the start-up impersonation token
-	sbAppContainer                        // LPAC low-box token made by the engine, reserved creation only (appcontainer_windows.go)
+	sbOff          sandboxVariant = iota // the user's token
+	sbLockdown                           // Chromium USER_LOCKDOWN: NULL restricting SID, impersonation token during start-up
+	sbAppContainer                       // LPAC low-box token made by the engine, reserved creation only (appcontainer_windows.go)
 )
 
-var sandboxNames = []string{"off", "low", "lockdown", "lockdown-noimp", "appcontainer"}
+var sandboxNames = []string{"off", "lockdown", "appcontainer"}
 
 func (v sandboxVariant) String() string { return sandboxNames[v] }
-
-func (v sandboxVariant) isLockdown() bool { return v == sbLockdown || v == sbLockdownNoImp }
 
 const (
 	// winnt.h
@@ -93,13 +91,11 @@ type stubProc struct {
 // sandbox holds the per-Platform state of the selected variant: tokens, the
 // relocatable stub image and the job, built on first use.
 type sandbox struct {
-	variant     sandboxVariant
-	mitigations bool
-	job         bool
+	variant sandboxVariant
 
 	once    sync.Once
 	initErr error
-	primary windows.Token // lockdown, low
+	primary windows.Token // lockdown
 	imp     windows.Token // lockdown: impersonation token for the start-up
 	acStub  string        // appcontainer: the relocatable stub image
 	jobH    windows.Handle
@@ -111,21 +107,23 @@ type sandbox struct {
 	ilWarn atomic.Bool
 }
 
+// noReserveSandbox is what WINSTUB_RESERVE_CREATE=0 with no WINSTUB_SANDBOX selects: "" refuses to start; "lockdown" falls back with a log line (owner call, 2026-12-08).
+const noReserveSandbox = ""
+
 func parseSandbox() (*sandbox, error) {
-	// Default: lockdown with mitigations and job (ADR 0040). WINSTUB_SANDBOX=off
-	// is the old start (the user's token, no attributes, no job) unless the
-	// mitigations or the job are asked for with =1.
+	// Default: appcontainer (ADR 0054), which needs the reserved creation.
 	name := os.Getenv("WINSTUB_SANDBOX")
 	if name == "" {
-		name = "lockdown"
-	}
-	on := func(env string) bool {
-		if v := os.Getenv(env); v != "" {
-			return v == "1"
+		name = "appcontainer"
+		if !reserveCreate {
+			if noReserveSandbox == "" {
+				return nil, fmt.Errorf("winstub: WINSTUB_RESERVE_CREATE=0 needs WINSTUB_SANDBOX=lockdown (or off): the default sandbox, appcontainer, needs the reserved creation (ADR 0050, ADR 0054)")
+			}
+			name = noReserveSandbox
+			log.Printf("winstub: WINSTUB_RESERVE_CREATE=0: the default sandbox, appcontainer, needs the reserved creation; using %s", name)
 		}
-		return name != "off"
 	}
-	sb := &sandbox{mitigations: on("WINSTUB_SANDBOX_MITIGATIONS"), job: on("WINSTUB_SANDBOX_JOB")}
+	sb := &sandbox{}
 	found := false
 	for i, n := range sandboxNames {
 		if n == name {
@@ -140,18 +138,15 @@ func parseSandbox() (*sandbox, error) {
 		// the reserved creation only.
 		return nil, fmt.Errorf("winstub: WINSTUB_SANDBOX=appcontainer needs the reserved creation (WINSTUB_RESERVE_CREATE unset, ADR 0035)")
 	}
-	b2i := func(b bool) int {
-		if b {
-			return 1
-		}
-		return 0
-	}
-	log.Printf("winstub: sandbox %s mitigations=%d job=%d", sb.variant, b2i(sb.mitigations), b2i(sb.job))
+	log.Printf("winstub: sandbox %s", sb.variant)
 	return sb, nil
 }
 
 // plain reports whether stubs are created exactly as before the sandbox existed.
-func (sb *sandbox) plain() bool { return sb.variant == sbOff && !sb.mitigations && !sb.job }
+func (sb *sandbox) plain() bool { return sb.variant == sbOff }
+
+// hardened reports whether stubs get the process mitigations and the job.
+func (sb *sandbox) hardened() bool { return sb.variant != sbOff }
 
 func (sb *sandbox) close() {
 	if sb == nil {
@@ -213,7 +208,7 @@ func (sb *sandbox) init(stubPath string) error {
 }
 
 func (sb *sandbox) build(stubPath string) error {
-	if sb.job {
+	if sb.hardened() {
 		j, err := windows.CreateJobObject(nil, nil)
 		if err != nil {
 			return fmt.Errorf("CreateJobObject: %w", err)
@@ -237,9 +232,7 @@ func (sb *sandbox) build(stubPath string) error {
 			return err
 		}
 		return sb.buildAppContainer()
-	case sb.variant == sbLow:
-		return sb.buildLow()
-	case sb.variant.isLockdown():
+	case sb.variant == sbLockdown:
 		return sb.buildLockdown()
 	}
 	return nil
@@ -252,35 +245,6 @@ func selfToken() (windows.Token, error) {
 		return 0, fmt.Errorf("OpenProcessToken: %w", err)
 	}
 	return t, nil
-}
-
-func (sb *sandbox) buildLow() error {
-	self, err := selfToken()
-	if err != nil {
-		return err
-	}
-	defer self.Close()
-	// Administrators deny-only, if the token has it (CreateRestrictedToken
-	// may refuse a SID the token lacks).
-	var deny []windows.SIDAndAttributes
-	admin := mustSid("S-1-5-32-544")
-	if g, err := self.GetTokenGroups(); err == nil {
-		for _, a := range g.AllGroups() {
-			if windows.EqualSid(a.Sid, admin) {
-				deny = append(deny, windows.SIDAndAttributes{Sid: admin})
-			}
-		}
-	}
-	tok, err := restrict(self, deny, nil)
-	if err != nil {
-		return err
-	}
-	if err := setIL(tok, mustSid("S-1-16-4096")); err != nil {
-		tok.Close()
-		return fmt.Errorf("SetTokenInformation(low IL): %w", err)
-	}
-	sb.primary = tok
-	return nil
 }
 
 func (sb *sandbox) buildLockdown() error {
@@ -326,9 +290,6 @@ func (sb *sandbox) buildLockdown() error {
 		return fmt.Errorf("SetTokenInformation(low IL): %w", err)
 	}
 	sb.primary = prim
-	if sb.variant == sbLockdownNoImp {
-		return nil
-	}
 	same2, err := restrict(self, nil, same)
 	if err != nil {
 		return fmt.Errorf("restricted-same-access token: %w", err)
@@ -446,7 +407,7 @@ func (sb *sandbox) spawn(o spawnOpts) (windows.ProcessInformation, error) {
 
 // stubOpts is how the variant starts the stub image.
 func (sb *sandbox) stubOpts(stubPath string) spawnOpts {
-	return spawnOpts{cmdline: `"` + stubPath + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary, mitigations: sb.mitigations}
+	return spawnOpts{cmdline: `"` + stubPath + `"`, cwd: sb.sys32(), flags: stubCreationFlagsBase, token: sb.primary, mitigations: sb.hardened()}
 }
 
 // sys32 is the stub's working directory (nil if the variant keeps the caller's).
@@ -475,7 +436,7 @@ func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token) (stubPr
 		jobs   = [1]windows.Handle{sb.jobH}
 		extra  []psAttribute
 	)
-	if sb.mitigations {
+	if sb.hardened() {
 		mit = mitigationsAll
 	}
 	ac := sb.variant == sbAppContainer
@@ -491,10 +452,10 @@ func (sb *sandbox) spawnReserved(stubPath string, primary windows.Token) (stubPr
 	if mit != 0 {
 		extra = append(extra, psAttribute{attribute: psAttrMitigationOptions, size: unsafe.Sizeof(mit), value: uintptr(unsafe.Pointer(&mit))})
 	}
-	if sb.mitigations {
+	if sb.hardened() {
 		extra = append(extra, psAttribute{attribute: psAttrChildProcessPolicy, size: unsafe.Sizeof(child), value: uintptr(unsafe.Pointer(&child))})
 	}
-	if sb.job {
+	if sb.hardened() {
 		extra = append(extra, psAttribute{attribute: psAttrJobList, size: unsafe.Sizeof(jobs), value: uintptr(unsafe.Pointer(&jobs[0]))})
 	}
 	cwd := ""
@@ -564,9 +525,9 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 	}
 	jobNote := ""
 	switch {
-	case sb.job && reserveCreate:
+	case sb.hardened() && reserveCreate:
 		jobNote = " job assigned at creation"
-	case sb.job:
+	case sb.hardened():
 		if err := windows.AssignProcessToJobObject(sb.jobH, windows.Handle(pi.Process)); err != nil {
 			jobNote = fmt.Sprintf(" job assignment failed: %v", err)
 		} else {
@@ -588,7 +549,7 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 // afterPark runs once the anchor thread has parked: the start-up is over, so
 // the impersonation token goes and the primary token drops to untrusted.
 func (sb *sandbox) afterPark(as *addressSpace) error {
-	if !sb.variant.isLockdown() && sb.variant != sbAppContainer {
+	if sb.variant == sbOff {
 		return nil
 	}
 	if sb.imp != 0 || sb.lockImp != 0 {

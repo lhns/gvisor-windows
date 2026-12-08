@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	traceOn = os.Getenv("WINSTUB_TRACE") != ""
+	traceOn = envOn("WINSTUB_TRACE", false)
 	trace0  = qpc()
 	traceMu sync.Mutex
 )
@@ -42,9 +42,9 @@ func Trace(format string, a ...any) {
 }
 
 var (
-	pQPC     = k32.NewProc("QueryPerformanceCounter")
-	pQPF     = k32.NewProc("QueryPerformanceFrequency")
-	qpcFreq  float64
+	pQPC    = k32.NewProc("QueryPerformanceCounter")
+	pQPF    = k32.NewProc("QueryPerformanceFrequency")
+	qpcFreq float64
 )
 
 // qpc returns a high-resolution monotonic time in ns (Go's own clock ticks only

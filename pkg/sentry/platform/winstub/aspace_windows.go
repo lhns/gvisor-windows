@@ -17,11 +17,9 @@
 package winstub
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -56,9 +54,6 @@ type ReadOnlySectionFile interface {
 	memmap.File
 	ReadOnlySection() windows.Handle
 }
-
-// shareReadOnly can be turned off (WINSTUB_NOSHARE) to compare with copying.
-var shareReadOnly = os.Getenv("WINSTUB_NOSHARE") == ""
 
 var (
 	errDead        = errors.New("winstub: the stub process is gone")
@@ -126,7 +121,7 @@ type addressSpace struct {
 	released atomic.Bool
 	// cpuJob is the CPU group the stub joined (cpujob_windows.go): it cannot leave
 	// it, so it is not recycled.
-	cpuJob atomic.Pointer[cpuJob]
+	cpuJob   atomic.Pointer[cpuJob]
 	loopDone chan struct{}
 	started  chan error
 
@@ -156,9 +151,9 @@ type addressSpace struct {
 	fsSplit   map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address
 	fsWhy     map[uint64]string // why a %fs instruction stayed ud2, and how often the debugger ran it (diagnostics)
 	fsHits    map[uint64]uint32
-	tails     map[uint64][]byte // original last bytes of the text ranges mapped, by end address
-	tailExact map[uint64]bool   // the tail starts on an instruction boundary the decoder found
-	heads     map[uint64][]byte // original first bytes of text mapped with nothing below it, by start address (reseam)
+	tails     map[uint64][]byte   // original last bytes of the text ranges mapped, by end address
+	tailExact map[uint64]bool     // the tail starts on an instruction boundary the decoder found
+	heads     map[uint64][]byte   // original first bytes of text mapped with nothing below it, by start address (reseam)
 	textData  map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
 	privs     []*privSection
 	edges     map[uint64]edge
@@ -182,7 +177,7 @@ type addressSpace struct {
 	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
-	evClass                              string        // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
+	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread
 	slots                                [stubasm.MaxThreads]*thread
@@ -218,7 +213,7 @@ func newAddressSpace(p *Platform) *addressSpace {
 	return &addressSpace{
 		p: p, loopDone: make(chan struct{}), started: make(chan error, 1),
 		histOK: true,
-		vcur: stubasm.Veneers, siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{},
+		vcur:   stubasm.Veneers, siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{},
 		ud2Sites: map[uint64]bool{}, fcur: stubasm.FSVeneers, ftop: stubasm.VeneersShared, fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, fsWhy: map[uint64]string{}, fsHits: map[uint64]uint32{}, tails: map[uint64][]byte{}, tailExact: map[uint64]bool{}, heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, byTid: map[uint32]*thread{}, edges: map[uint64]edge{},
 	}
 }
@@ -592,7 +587,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	}
 	// A read-only mapping of a file that is a read-only section (an erofs image)
 	// is shared with the other processes: the stub maps the file's own pages.
-	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 && shareReadOnly {
+	if rf, ok := f.(ReadOnlySectionFile); ok && !isSec && !isText && !raw && prot&protW == 0 {
 		if h := rf.ReadOnlySection(); h != 0 {
 			as.mu.Lock()
 			err := as.removeRange(lo, hi)
@@ -672,136 +667,6 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		if err := as.mapView(v); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// mapText patches content, the text that is to be mapped read-execute at
-// [lo,hi), and maps it (taking the patch from the text cache if it has one). What
-// was mapped there is removed already; the caller holds as.mu. buf is content's
-// buffer if it came from textBufs. reach (not nil) makes it a piece of lazy file
-// text: the runs of reached instructions, relative to lo (walk.go).
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span) error {
-	// The same bytes patched after the same history before: take the result.
-	t0 := qpc()
-	k := as.textKeyFor(lo, hi)
-	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure)}
-	if reach != nil {
-		rel.walked = true
-		for _, r := range reach {
-			rel.reach = append(rel.reach, rng{uint64(r.lo), uint64(r.hi)})
-		}
-	}
-	k.data = dataKey(rel)
-	want := as.basesWith(k, lo)
-	e := as.textLookup(k, content, want)
-	refused := ""
-	if e != nil {
-		defer as.p.texts.done(e)
-		as.p.texts.mu.Lock()
-		snap, bases := e.after, e.bases
-		as.p.texts.mu.Unlock()
-		n, why, moved := snap, "", bases != want
-		if moved {
-			// Made at other places: move it there (textreloc_windows.go).
-			n, why = nil, "relocation off"
-			if textRelocOn {
-				var d [2]uint64
-				why = ""
-				for r := range d {
-					if (bases[r] == 0) != (want[r] == 0) {
-						why = "regions differ"
-					}
-					d[r] = want[r] - bases[r]
-				}
-				if why == "" {
-					n, why = as.relocSnap(snap, d)
-				}
-			}
-		}
-		if n != nil {
-			var before *fullState
-			if deltaCheck {
-				before = as.fullState()
-			}
-			err := as.applyDelta(n, e.histAfter, want)
-			if before != nil && err == nil {
-				if why := as.checkDelta(before, n); why != "" {
-					deltaBad.Add(1)
-					debugf("text delta applied differs from the full comparison: %s", why)
-				}
-			}
-			if buf != nil {
-					textBufs.Put(buf)
-				}
-			as.p.texts.hits.Add(1)
-			what := "cached patch"
-			if moved {
-				as.p.texts.relocs.Add(1)
-				what = "relocated patch"
-			}
-			if profkeys.On {
-				profkeys.Count("winstub text: "+what+sizeClass(lo, hi), qpc()-t0)
-			}
-			if traceOn {
-				Trace("text %#x-%#x: %s (bases %#x, %#x from %#x, %#x) %.3fms (err %v)", lo, hi, what, want[0], want[1], bases[0], bases[1], float64(qpc()-t0)/1e6, err)
-			}
-			return err
-		}
-		// Patched here, the state may differ from the relocated one: the
-		// history goes on as this address space's own (textStore).
-		refused = why
-		if profkeys.On {
-			profkeys.Count("winstub text: relocation refused, "+why, 0)
-		}
-	}
-	journal := textCacheOn && as.histOK
-	var orig []byte
-	if journal {
-		orig = append([]byte(nil), content...)
-		as.startJournal()
-	}
-	t1 := qpc()
-	st := as.patchText(content, lo, hi, rel)
-	t2 := qpc()
-	debugf("text %#x-%#x: %+v unsure ranges %d (fs veneers: %d of %d bytes)", lo, hi, st, len(rel.unsure), as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
-	ps, err := as.newPrivate(content)
-	if err == nil {
-		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}
-		if err = as.mapView(v); err != nil {
-			as.unrefPriv(ps)
-		} else {
-			as.jotViews(v)
-		}
-	}
-	if journal {
-		d, size, why := as.endJournal()
-		if err != nil {
-			if d != nil {
-				d.release()
-			}
-			as.histOK = false
-			return err
-		}
-		if d == nil && profkeys.On {
-			profkeys.Count("winstub text: no delta kept, "+why, 0)
-		}
-		as.textStore(k, lo, orig, d, size)
-	}
-	if err != nil {
-		return err
-	}
-	if profkeys.On {
-		why := "winstub text: patched, first time"
-		if refused != "" {
-			why = "winstub text: patched, relocation refused"
-		} else if !journal {
-			why = "winstub text: patched, cache off"
-		}
-		profkeys.Count(why+sizeClass(lo, hi), qpc()-t0)
-	}
-	if traceOn {
-		Trace("text %#x-%#x: patch %.3fms (scan %.3fms) section and cache %.3fms %+v", lo, hi, float64(t2-t1)/1e6, float64(as.lastScanNS)/1e6, float64(qpc()-t2)/1e6, st)
 	}
 	return nil
 }
@@ -970,339 +835,9 @@ const (
 	// PEB, first TEB and stack of a stub created with the low range reserved
 	// (create_windows.go), and the 256 KiB after it where a low-box stub's stack
 	// goes (appcontainer_windows.go, results 3z).
-	holeEnd hostarch.Addr = 0x8024_0000
-	holeName                = "[winstub-reserved]"
+	holeEnd  hostarch.Addr = 0x8024_0000
+	holeName               = "[winstub-reserved]"
 )
-
-// patchText scans and patches the text content that will be mapped at [lo,hi)
-// and handles a syscall instruction that straddles one of its ends: 0x0f ends
-// one range, 0x05 starts the next. Whichever range is mapped second turns the
-// 0x05 into 0x0b (ud2, the debugger path) so that the pair is never executable.
-// The caller holds as.mu.
-//
-// Text arrives in pieces, in any order, and a piece may begin in the middle of an
-// instruction. The decoder needs the real instruction boundaries at the start, so:
-//   - a piece mapped above one that is already there starts decoding in the bytes
-//     the lower piece ended with (as.tails, at a real boundary when the lower piece
-//     was decoded); only sites in the first bytes may still be unsure (zoneContext);
-//   - a piece mapped with nothing below it is decoded from its first byte, and the
-//     start of the original is kept (as.heads); when the piece below arrives,
-//     reseam decodes the seam again and repatches what the guess got wrong.
-//
-// data are the data ranges of the piece (offsets in it, ADR 0029): they are decoded
-// as nops (the kept head and tail bytes too) and no patch touches them.
-func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) siteStats {
-	data := ti.data
-	saved := maskData(content, 0, data)
-	defer unmaskData(content, 0, data, saved)
-	as.jot(mTextData, lo)
-	as.jot(mHeads, lo)
-	as.jot(mTails, hi)
-	as.jot(mTailExact, hi)
-	as.jot(mEdges, lo)
-	as.jot(mEdges, hi)
-	if !ti.empty() {
-		as.textData[lo] = ti
-	} else {
-		delete(as.textData, lo)
-	}
-	head := content[0] == 0x05
-	from := 0
-	if head && as.edges[lo].tail0f {
-		from = 1 // the 0x05 belongs to a syscall that starts in the range below
-	}
-	var pre []byte
-	exact := false
-	if from == 0 {
-		pre, exact = as.tails[lo], as.tailExact[lo]
-	}
-	tailRaw := append([]byte(nil), content[max(0, len(content)-tailKeep):]...)
-	if len(pre) == 0 && from == 0 {
-		as.heads[lo] = append([]byte(nil), content[:min(len(content), headKeep)]...)
-	} else {
-		delete(as.heads, lo)
-	}
-	buf, bufBase := content, lo
-	if len(pre) > 0 {
-		buf, bufBase = append(append([]byte(nil), pre...), content...), lo-uint64(len(pre))
-	}
-	zone := 0
-	if len(pre) > 0 {
-		if !exact {
-			zone = zoneContext
-		}
-	} else if from == 0 {
-		zone = zoneNoContext // the range may begin inside an instruction (the piece below may be mapped later)
-	}
-	// The unsure ranges of the piece, with the head of the piece above if it is
-	// there (read before reseam drops it).
-	u := ti.unsureCtx(len(pre), len(buf), as.heads[hi])
-	// An %fs instruction that starts at the end of this piece and ends in the next
-	// is neither piece's to patch: its first byte becomes int3 and the debugger
-	// runs it (fsSplit) once the rest is there. In an unsure range (a table may
-	// end there) it is left as it is: it faults like any %fs instruction there and
-	// fsFault runs it, reading the whole instruction across the pieces.
-	stop := len(buf)
-	if as.p.fsRewrite && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
-		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true, u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
-			stop = p
-		}
-	}
-	var splitBytes []byte
-	if stop < len(buf) {
-		splitBytes = append([]byte(nil), buf[stop:]...)
-	}
-	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), u)
-	if splitBytes != nil && u.contains(stop) {
-		debugf("%%fs instruction split at the end of %#x in an unsure range: left as it is", hi)
-	} else if splitBytes != nil {
-		buf[stop] = 0xCC
-		as.fsSplit[bufBase+uint64(stop)] = splitBytes
-		as.jot(mFSSplit, bufBase+uint64(stop))
-		debugf("%%fs instruction split at the end of %#x: starts at %#x", hi, bufBase+uint64(stop))
-	}
-	if len(pre) > 0 {
-		copy(content, buf[len(pre):])
-	}
-	// The bytes the next piece decodes from: from the last instruction boundary at
-	// least 16 bytes before the end if the decoder knows one, else the last bytes.
-	tail0f := scan.tail0f
-	if ti.walked && !u.inReach(len(buf)-1, len(buf)) {
-		tail0f = false // (a 0x0f that no reached instruction starts is data)
-	}
-	tail, tailOK := tailRaw, false
-	for _, b := range scan.tailB { // (descending)
-		if c := b - len(pre) - (len(content) - len(tailRaw)); c >= 0 && len(tailRaw)-c >= 16 {
-			tail, tailOK = tailRaw[c:], true
-			break
-		}
-	}
-	as.tails[hi], as.tailExact[hi] = tail, tailOK
-	debugf("edges at %#x: head05 %v from %d tail0f %v", lo, head, from, scan.tail0f)
-	lowE, highE := as.edges[lo], as.edges[hi]
-	if head && lowE.tail0f {
-		content[0] = 0x0B
-		as.ud2Sites[lo-1] = true
-		as.jot(mUD2, lo-1)
-	}
-	lowE.head05 = head
-	highE.tail0f = tail0f
-	as.edges[lo], as.edges[hi] = lowE, highE
-	// The piece above was mapped first: decode the seam again. (Text that was cut by an
-	// unmap has no kept start; a syscall across such a seam is handled by fixHead.)
-	if h := as.heads[hi]; h != nil {
-		if as.reseam(hi, h, tail, tailOK, tail0f && highE.head05) {
-			highE.head05 = false
-			as.edges[hi] = highE
-		}
-	}
-	if tail0f && highE.head05 {
-		if as.jr != nil {
-			as.jr.inPlace = true // (fixHead patches in place what the relocation records do not describe)
-		}
-		if as.fixHead(hi) {
-			as.ud2Sites[hi-1] = true
-			as.jot(mUD2, hi-1)
-			highE.head05 = false
-			as.edges[hi] = highE
-		}
-	}
-	return st
-}
-
-const (
-	headKeep = 576 // bytes of a piece's original start kept for reseam
-	tailKeep = 128 // bytes of a piece's original end kept for the piece above
-)
-
-// edge records, for an address where two ranges meet, what the range ending
-// there ends with (tail0f) and the range starting there begins with (head05).
-type edge struct{ tail0f, head05 bool }
-
-// reseam repatches the start of the piece mapped at lo, which was patched before the
-// piece below it (ending in tail) was known, so decoded from a guess at where its
-// first instruction begins. It decodes the seam again with the real bytes below, finds
-// where the guessed instruction boundaries (orig decoded from its first byte, as
-// patchText did) stop differing from the real ones, puts the original bytes back over
-// every patch that touches the part before that point, and patches that part again
-// from the real decoding. straddle: a syscall begins in the last byte below (0x0f) and
-// ends in the first byte of the piece (0x05); that byte becomes 0x0b. It reports
-// whether that byte was handled. The caller holds as.mu.
-func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle bool) bool {
-	delete(as.heads, lo)
-	as.jot(mHeads, lo)
-	n := len(orig)
-	// The real boundaries and the guessed ones, as offsets in the piece.
-	// The decoders force the boundaries of the unsure ranges as patchText did.
-	ti := as.textData[lo]
-	real := map[int]bool{}
-	pb := append(append([]byte(nil), tail...), orig...)
-	for _, x := range decodeRange(pb, 0, len(pb), nil, ti.unsureCtx(len(tail), 0, nil).stops(len(pb))) {
-		if x.off >= len(tail) {
-			real[x.off-len(tail)] = true
-		}
-	}
-	guess := map[int]bool{}
-	for _, x := range decodeRange(orig, 0, n, nil, ti.unsureCtx(0, 0, nil).stops(n)) {
-		guess[x.off] = true
-	}
-	last := -1 // the last offset where the two disagree
-	for p := 0; p < n-32; p++ {
-		if real[p] != guess[p] {
-			last = p
-		}
-	}
-	if last < 0 {
-		return false // the same instructions: nothing was wrong
-	}
-	end := -1 // the first boundary after the last disagreement
-	for p := last + 1; p < n-32; p++ {
-		if guess[p] {
-			end = p
-			break
-		}
-	}
-	if end < 0 {
-		debugf("reseam %#x: the decodings never agree in %d bytes", lo, n)
-		return false
-	}
-	v := as.findView(lo)
-	if v == nil || v.priv == nil || v.raw || v.hi < lo+uint64(n) {
-		debugf("reseam %#x: the piece is not in one private view", lo)
-		return false
-	}
-	cur, ok := as.readStub(lo, n)
-	if !ok {
-		return false
-	}
-	// The kept bytes have the piece's data as nops (patchText): so do these.
-	data := ti.data
-	raw := append([]byte(nil), cur...)
-	maskData(cur, 0, data)
-	// Patches are the bytes that differ from the original: runs of them. Every run
-	// that touches [0,end) goes back to the original in full, and everything up to its
-	// end is patched again.
-	type run struct{ lo, hi int }
-	var runs []run
-	for i := 0; i < n; i++ {
-		if cur[i] != orig[i] {
-			j := i
-			for j < n && cur[j] != orig[j] {
-				j++
-			}
-			runs = append(runs, run{i, j})
-			i = j
-		}
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, r := range runs {
-			if r.lo < end && r.hi > end {
-				end, changed = r.hi, true
-			}
-		}
-	}
-	if end+64 > n {
-		debugf("reseam %#x: the repatched part (%d bytes) reaches the end of the kept bytes", lo, end)
-		return false
-	}
-	var keep []rng
-	for _, r := range runs {
-		if r.lo >= end {
-			keep = append(keep, rng{uint64(len(tail) + r.lo), uint64(len(tail) + r.hi)})
-		}
-	}
-	as.purgeSites(lo, lo+uint64(end))
-	if !ti.empty() {
-		as.textData[lo] = ti // (the piece stays)
-		as.jot(mTextData, lo)
-	}
-	buf := append(append([]byte(nil), tail...), orig...)
-	zone := 0
-	if !exact {
-		zone = zoneContext
-	}
-	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep), ti.unsureCtx(len(tail), len(tail)+int(v.hi-lo), nil))
-	debugf("reseam %#x: tail % x | head % x | patched %+v exact %v", lo, tail[max(0, len(tail)-16):], orig[:24], rst, exact)
-	fix := append([]byte(nil), buf[len(tail):len(tail)+end]...)
-	for _, r := range data {
-		if int(r.lo) < end {
-			copy(fix[r.lo:min(int(r.hi), end)], raw[r.lo:])
-		}
-	}
-	if straddle {
-		fix[0] = 0x0B
-		as.ud2Sites[lo-1] = true
-		as.jot(mUD2, lo-1)
-	}
-	if err := as.writeText(v, lo, fix); err != nil {
-		debugf("reseam %#x: %v", lo, err)
-		return straddle
-	}
-	debugf("reseam %#x: the first %d bytes were decoded wrongly (disagreement up to %d); patched again", lo, end, last)
-	return straddle
-}
-
-// fixHead handles the range mapped at a whose first byte (0x05) completes a
-// syscall instruction that starts in the range below, which was mapped later:
-// the first byte becomes 0x0b (ud2) and, because the sweep over the range began
-// at the wrong offset, the rest is scanned again from offset 1 and the private
-// text updated in place.
-func (as *addressSpace) fixHead(a uint64) bool {
-	v := as.findView(a)
-	if v == nil || v.priv == nil || v.raw || v.lo != a {
-		return false
-	}
-	buf, ok := as.readStub(v.lo, int(v.hi-v.lo))
-	if !ok {
-		return false
-	}
-	orig := append([]byte(nil), buf...)
-	ti := as.textData[a]
-	data := ti.data
-	saved := maskData(buf, 0, data)
-	as.patchCode(buf, v.lo, 1, 0, 0, len(buf), keepData(0, data, nil), ti.unsureCtx(0, len(buf), nil))
-	unmaskData(buf, 0, data, saved)
-	buf[0] = 0x0B
-	if err := as.ownPriv(v); err != nil {
-		debugf("fixHead: %v", err)
-		return false
-	}
-	as.jotViews(v)
-	off := v.off
-	base := off &^ 0xFFFF
-	n := off - base + uint64(len(buf))
-	m, err := call(pMapViewOfFile, v.priv.h, fileMapWrite, uintptr(base>>32), uintptr(base&0xFFFFFFFF), uintptr(n))
-	if err != nil {
-		debugf("fixHead: %v", err)
-		return false
-	}
-	dst := unsafe.Slice((*byte)(ptr(m+uintptr(off-base))), len(buf))
-	for i := range buf {
-		if buf[i] != orig[i] {
-			dst[i] = buf[i]
-		}
-	}
-	pUnmapViewOfFile.Call(m)
-	return true
-}
-
-// writeText overwrites text that is mapped at addr in the private view v.
-func (as *addressSpace) writeText(v *view, addr uint64, b []byte) error {
-	if err := as.ownPriv(v); err != nil {
-		return err
-	}
-	as.jotViews(v)
-	off := v.off + (addr - v.lo)
-	base := off &^ 0xFFFF
-	m, err := call(pMapViewOfFile, v.priv.h, fileMapWrite, uintptr(base>>32), uintptr(base&0xFFFFFFFF), uintptr(off-base+uint64(len(b))))
-	if err != nil {
-		return err
-	}
-	copy(unsafe.Slice((*byte)(ptr(m+uintptr(off-base))), len(b)), b)
-	pUnmapViewOfFile.Call(m)
-	return nil
-}
 
 // viewDesc describes the view at a for the trace.
 func (as *addressSpace) viewDesc(a uint64) string {
@@ -1412,13 +947,4 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 		return false
 	})
 	return n != len(as.restartAt)+len(as.ud2Sites)+len(as.fsUD2)+len(as.fsSplit)+len(as.tails)+len(as.heads)+len(as.textData)
-}
-
-// sizeClass names the size class of a text piece in the counters: relocation
-// (bigText) once applied only to large pieces.
-func sizeClass(lo, hi uint64) string {
-	if hi-lo >= bigText {
-		return ", 64 KiB and up"
-	}
-	return ", under 64 KiB"
 }

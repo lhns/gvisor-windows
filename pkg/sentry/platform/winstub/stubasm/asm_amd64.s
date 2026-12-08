@@ -229,7 +229,7 @@ TEXT ·cpuid7(SB),NOSPLIT,$0-4
 	MOVL BX, ret+0(FP)
 	RET
 
-// Process instrumentation callback (the tripwire, WINSTUB_TRIPWIRE=1): the kernel
+// Process instrumentation callback (the tripwire: on by default, WINSTUB_TRIPWIRE=0 turns it off): the kernel
 // continues here, with R10 = the address it was about to return to, after every
 // system call (and some exceptions) of the stub process. A return to an address in
 // guest text that follows a `syscall` instruction (0f 05) is a guest syscall that

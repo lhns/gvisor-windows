@@ -164,8 +164,8 @@ func TestJobRate(t *testing.T) {
 func TestCPUJobInSandbox(t *testing.T) {
 	h := newHarness(t)
 	sb := h.p.sandbox
-	if !sb.job {
-		t.Skipf("the sandbox %s has no job (WINSTUB_SANDBOX_JOB)", sb.variant)
+	if !sb.hardened() {
+		t.Skipf("the sandbox %s has no job", sb.variant)
 	}
 	mm := h.newMM()
 	as := mm.as.(*addressSpace)
