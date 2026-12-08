@@ -1,0 +1,33 @@
+# 3zg: UPX itself runs: the first fetch of a lazy anonymous page is an instruction start
+
+Verdict: (pending the gates) `upx --version` and `upx --best --lzma` of UPX 4.2.4 died on the tripwire in all three modes because the sweep of a lazy anonymous page (ADR 0047) decoded UPX's hatch as part of the data before it. The sweep now resumes at the address of the page's first fetch. The limit of four execute breakpoints for unreached syscalls in lazy file text (ADR 0051) is not the cause, and no exact design without that limit exists on x86 for UPX's own stub page (section 3).
+
+Branch `upx-tool`, off `windows` at 7fb623ede4. Node `platform-upx-tool-missed-syscall`.
+
+## 1. The cause
+- **Where the syscall is.** The packed `upx` has two PT_LOADs: RW at 0x400000 (file size 0x1000, memory size 0x404dd8, where the program is decompressed) and R-X at 0x805000 (the file; stub at 0x88d000). The bytes at 0x5feae4 (`0f 05 5a c3`) are not in the file. UPX's stage 2 (`make_hatch_x86_64`, `amd64-linux.elf-main.c`) writes this hatch, `syscall; pop %rdx; ret`, at `p_vaddr + p_memsz` of the decompressed text segment in anonymous memory, makes the segment read-execute, and jumps to the hatch to unmap the stub. The page is lazy anonymous text (ADR 0047), not lazy file text (ADR 0051), so it is not among the breakpoint candidates.
+- **Why it was not patched.** ADR 0047 patches the whole page at its first fetch with a linear sweep from the page start. The hatch follows the data at the end of the segment: decoded from an even boundary, `00 b8 26 20 00 0f` is one instruction (`add %bh,0xf002026(%rax)`) and `05 5a c3 00 00` the next, so no syscall site was made. The hatch is the page's first fetch.
+- **Why `hello_upx` ran.** Its segment ends elsewhere, and the decoder happens to be in step at its hatch.
+
+## 2. The fix
+The fetch-fault address is an instruction start for certain. It is now a forced decoder boundary of the page's sweep (`textInfo.starts`, like the reached starts of ADR 0051), and part of the text cache key. When an instruction that begins in the page below runs into the page, the boundary is that instruction's end. Pages are still patched whole, as ADR 0047 decides.
+
+## 3. More than four unreached syscalls (not changed)
+UPX 4.2.4's own stub page 0x88d000 has eight `0f 05` pairs. The walk reaches three (stage 1, +0xd7a, +0xdbc, +0xdeb). Five stay unreached: +0x433 and +0x43b past the entry (the error path, real code), +0x616 past it (compressed fold), and 0x88d293 and 0x88d4b7 (the tail of the compressed program). The page runs while the decompressor reads those bytes as data, so it must stay executable and byte-exact. NX works on whole pages, and patching changes what the decompressor reads, so the four debug registers are the only exact guard there. Re-walking at new fetch faults, rotating breakpoints, or making candidate pages non-executable all leave five candidates in one running page. The remaining exact options are single-stepping that page (it runs the LZMA decoder) or a fact the file declares. ADR 0051 stands; the fifth candidate (0x88d4b7) is not run by `upx --version` or `--best --lzma`.
+
+## 4. Tests
+- Fail first: windows-sentry-guests 48024640972 (on 60c1e0f633): `upx_tool` and `upx_tool_pack` met the tripwire at 0x5feae6 in all three legs; `hello_upx` and `upx_tar` passed. windows-platform 48025248889 (on 37806fbabc, the fix taken out): `TestLazyAnonEntryBoundary` (pending).
+- Guests: `upx_tool` (`upx --version`) and `upx_tool_pack` (`upx -q --best --lzma` of `hello_glibc`, then run the result), required in all legs.
+- Platform: `TestLazyAnonEntryBoundary`, an anonymous page whose first fetch is a syscall after `00 b8 26 20 00`.
+
+## Gates (head 83032aeeb5)
+| workflow | run | result |
+|--|--|--|
+| windows-sentry-guests | 48025342101 | pending |
+| windows-runsc | 48025349128 | pending |
+| windows-fs | 48025355644 | pending |
+| windows-net | 48025363304 | pending |
+| podman-windows, three modes | 48025371689 | pending |
+| windows-profile, appspeed gate=merge | 48025379525 | pending |
+| windows-platform | to dispatch | pending |
+| podman-portable workloads goupx (hard-apps) | 48025497962 | pending |
