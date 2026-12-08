@@ -40,7 +40,7 @@ import (
 // side: placing veneers, and moving a stopped thread out of one.
 
 // fsForceUD2 (WINSTUB_FSUD2=1, a diagnostic) leaves every %fs instruction to the debugger path.
-var fsForceUD2 = os.Getenv("WINSTUB_FSUD2") != ""
+var fsForceUD2 = os.Getenv("WINSTUB_FSUD2") != "0" // DIAGNOSTIC (podman-portable dotnet with every %fs through the debugger), reverted in the next commit
 
 // fsLog (WINSTUB_FSLOG=1) logs the threads moved out of veneers.
 var fsLog = os.Getenv("WINSTUB_FSLOG") != ""
