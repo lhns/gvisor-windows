@@ -180,7 +180,7 @@ gantt
     Reserve room for the engine on a full d… :fs_engine_space_reserve_build, 2026-12-03, 2026-12-03
     Unlink of a directory symlink fails :fs_unlink_directory_symlink, 2026-12-03, 2026-12-03
     Fewer flushes per database commit :fs_dir_fsync_cost, 2026-12-03, 2026-12-04
-    Host access time for the image store :active, fs_host_atime, 2026-12-08, 2026-12-08
+    Host access time for the image store :fs_host_atime, 2026-12-08, 2026-12-08
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

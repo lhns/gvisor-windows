@@ -5327,10 +5327,11 @@
   title: Host access time for the image store
   track: fs
   kind: feature
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
   - docs/adr/0055-host-atime-for-the-image-store.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/48134034325
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -5338,8 +5339,8 @@
   replaced_by: []
   lane: windows-ci
   start: '2026-12-08'
-  end: ''
+  end: 2026-12-08
   folded: []
   overview: false
   plain: Store files keep a real Windows access time, so a Temp cleaner does not see freshly pulled image files as months unread.
-  notes: 'Mount option host-atime drops guest atime changes (branch store-damage). Open: Windows CI run.'
+  notes: 'Mount option host-atime drops guest atime changes (branch store-damage). Open: Windows CI run. 2026-12-08: Merged into windows 2026-12-08; merge gate 48134034325 PASS, platform, podman, fs and sentry gates green on the branch.'
