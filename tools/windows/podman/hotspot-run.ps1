@@ -30,6 +30,9 @@ if ($Kind -eq 'strace') {
   $quiet = $false
 }
 $img = 'mirror.gcr.io/library/alpine:3.20'
+# The system's committed bytes before the engine (KB; the patched text in sections is not in runsc's private bytes).
+function Committed { $o = Get-CimInstance Win32_OperatingSystem; $o.TotalVirtualMemorySize - $o.FreeVirtualMemory }
+$commit0 = Committed
 $sw = [Diagnostics.Stopwatch]::StartNew()
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 Emit 'engine_start_s' $sw.Elapsed.TotalSeconds.ToString('F2', [cultureinfo]::InvariantCulture)
@@ -59,6 +62,7 @@ switch ($Kind) {
     $p = Get-Process runsc -ErrorAction SilentlyContinue
     Emit 'runsc_peak_ws_mb' (($p | ForEach-Object { [math]::Round($_.PeakWorkingSet64 / 1MB) }) -join ' ')
     Emit 'runsc_private_mb' (($p | ForEach-Object { [math]::Round($_.PrivateMemorySize64 / 1MB) }) -join ' ')
+    Emit 'committed_delta_mb' ([math]::Round(((Committed) - $commit0) / 1KB))
   }
   'phase' {
     $t = @(); for ($i = 0; $i -lt $N; $i++) { $t += Run-Timed @('run', '--rm', $img, 'true') }

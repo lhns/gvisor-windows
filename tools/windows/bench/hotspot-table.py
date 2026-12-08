@@ -110,6 +110,9 @@ def main(d):
     print()
     for f in sorted(glob.glob(os.path.join(d, '**', '*-version.txt'), recursive=True)):
         print(f'- {os.path.basename(f)}: ' + ' '.join(open(f).read().split()))
+    for f in glob.glob(os.path.join(d, '**', 'exit-codes.txt'), recursive=True):
+        bad = [l.strip() for l in open(f) if l.split()[1:2] != ['0']]
+        print('- Linux podman runs: ' + ('all exit 0' if not bad else 'FAILED (that leg is void): ' + '; '.join(bad)))
     print()
 
     print('## PROFSTATS per Windows session\n')

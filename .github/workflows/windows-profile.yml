@@ -1036,8 +1036,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install (upstream runsc release, apt podman)
-        run: for i in 1 2 3; do PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=. test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Install (this branch's runsc, apt podman)
+        run: for i in 1 2 3; do BUILD_RUNSC=1 PODMAN_IMAGE=quay.io/podman/stable:v6.2.0 RESULTS_DIR=. test/e2e/podman-acceptance/harness/install.sh && break; sleep 20; done
       - name: Sync syscalls of one run, stock Podman, Podman 6.2.0 natively and in runsc
         run: bash tools/windows/bench/hotspot-linux.sh out
       - uses: actions/upload-artifact@v4
