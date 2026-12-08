@@ -14,5 +14,5 @@ function Set-Leg([string]$Mode) {
 # Get-TestList: every Test and Fuzz function of the test binary, minus $env:EXCLUDE_TESTS (comma list).
 function Get-TestList {
   $skip = @($env:EXCLUDE_TESTS -split ',' | Where-Object { $_ })
-  & C:\ciin\winstub.test.exe -test.list . | ForEach-Object { "$_" } | Where-Object { $_ -match '^(Test|Fuzz)' -and $skip -notcontains $_ }
+  & C:\ci\bin\winstub.test.exe -test.list . | ForEach-Object { "$_" } | Where-Object { $_ -match '^(Test|Fuzz)' -and $skip -notcontains $_ }
 }
