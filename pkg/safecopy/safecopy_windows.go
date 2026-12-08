@@ -7,7 +7,6 @@ package safecopy
 
 import (
 	"fmt"
-	"os"
 	"syscall"
 )
 
@@ -44,11 +43,6 @@ func installFaultHandlers() {
 // prologue's stack check.
 func ensureFaultStackAsm()
 
-// noFaultStack disables the helper (S9 experiment, branch dispatch-depth only).
-var noFaultStack = os.Getenv("GVISOR_NO_FAULT_STACK") != ""
-
 func ensureFaultStack() {
-	if !noFaultStack {
-		ensureFaultStackAsm()
-	}
+	ensureFaultStackAsm()
 }

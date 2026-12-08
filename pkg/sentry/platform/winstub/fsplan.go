@@ -1,0 +1,619 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build amd64
+
+package winstub
+
+import (
+	"encoding/binary"
+
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
+)
+
+// fsRaw is an %fs-prefixed instruction taken apart at the byte level.
+type fsRaw struct {
+	pre         []byte // legacy prefixes except the segment override
+	rex         byte   // 0 if there is none
+	opc         []byte
+	reg         byte   // modrm.reg
+	regx        int    // reg with its extension bit (REX.R, VEX.R)
+	vex         []byte // the VEX prefix (2 or 3 bytes), if any
+	vvvv        int    // VEX.vvvv: may name a general register (BMI)
+	scale       byte   // sib.scale bits
+	base, index int    // register numbers, -1 for none
+	disp        int32
+	tail        []byte // bytes after the displacement (immediates)
+}
+
+// parseFS takes apart a legacy-prefixed instruction with one %fs override and a
+// register-based memory operand. Everything else (VEX/EVEX, string operations,
+// moffs forms, rip-relative operands, address-size overrides) is not supported.
+func parseFS(b []byte) (r fsRaw, ok bool) {
+	i := 0
+	sawFS := false
+loop:
+	for ; i < len(b); i++ {
+		switch b[i] {
+		case 0x64:
+			sawFS = true
+		case 0x66, 0xF0, 0xF2, 0xF3:
+			r.pre = append(r.pre, b[i])
+		default:
+			break loop // includes 0x67 and the other segment prefixes
+		}
+	}
+	if !sawFS || i >= len(b) {
+		return r, false
+	}
+	if b[i]&0xF0 == 0x40 {
+		r.rex = b[i]
+		i++
+	}
+	if i >= len(b) {
+		return r, false
+	}
+	c0 := b[i]
+	switch c0 {
+	case 0x62, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xD7, 0x6C, 0x6D, 0x6E, 0x6F:
+		return r, false
+	case 0xC4, 0xC5:
+		n := 2
+		if c0 == 0xC4 {
+			n = 3
+		}
+		if len(r.pre) != 0 || i+n+1 > len(b) {
+			return r, false
+		}
+		r.vex = b[i : i+n]
+		rbit := int(^b[i+1]>>7) & 1
+		if n == 3 {
+			r.rex = 0x40 | (b[i+2]>>7)<<3 | byte(rbit)<<2 | (^b[i+1]>>6&1)<<1 | ^b[i+1]>>5&1
+			r.vvvv = int(^b[i+2]>>3) & 15
+		} else {
+			r.vvvv = int(^b[i+1]>>3) & 15
+		}
+		r.regx = rbit << 3
+		r.opc = b[i+n : i+n+1]
+		i += n + 1
+	case 0x0F:
+		if i+1 >= len(b) {
+			return r, false
+		}
+		n := 2
+		if b[i+1] == 0x38 || b[i+1] == 0x3A {
+			n = 3
+		}
+		if i+n >= len(b) {
+			return r, false
+		}
+		r.opc = b[i : i+n]
+		i += n
+	default:
+		r.opc = b[i : i+1]
+		i++
+	}
+	if i >= len(b) {
+		return r, false
+	}
+	mod, rm := b[i]>>6, b[i]&7
+	r.reg = (b[i] >> 3) & 7
+	r.regx |= int(r.reg)
+	if len(r.vex) == 0 && r.rex&4 != 0 {
+		r.regx |= 8
+	}
+	i++
+	if mod == 3 {
+		return r, false
+	}
+	if len(r.opc) == 2 && r.opc[0] == 0x0F && r.opc[1] == 0xC7 && r.reg == 1 {
+		return r, false // cmpxchg8b/16b: implicit rax, rbx, rcx, rdx
+	}
+	xb, xx := 0, 0
+	if r.rex&1 != 0 {
+		xb = 8
+	}
+	if r.rex&2 != 0 {
+		xx = 8
+	}
+	r.base, r.index = -1, -1
+	dispLen := 0
+	switch mod {
+	case 1:
+		dispLen = 1
+	case 2:
+		dispLen = 4
+	}
+	if rm == 4 {
+		if i >= len(b) {
+			return r, false
+		}
+		sib := b[i]
+		i++
+		r.scale = sib >> 6
+		if idx := int(sib>>3)&7 | xx; idx != 4 {
+			r.index = idx
+		}
+		if sib&7 == 5 && mod == 0 {
+			dispLen = 4
+		} else {
+			r.base = int(sib&7) | xb
+		}
+	} else if rm == 5 && mod == 0 {
+		return r, false // rip-relative
+	} else {
+		r.base = int(rm) | xb
+	}
+	if i+dispLen > len(b) {
+		return r, false
+	}
+	switch dispLen {
+	case 1:
+		r.disp = int32(int8(b[i]))
+	case 4:
+		r.disp = int32(binary.LittleEndian.Uint32(b[i:]))
+	}
+	i += dispLen
+	r.tail = b[i:]
+	return r, true
+}
+
+// regIsDigit reports whether the modrm.reg field of the instruction is an opcode
+// extension (/digit) rather than a register. Opcodes not listed count as register.
+func (r *fsRaw) regIsDigit() bool {
+	if len(r.vex) > 0 {
+		return false
+	}
+	switch len(r.opc) {
+	case 1:
+		switch o := r.opc[0]; {
+		case o >= 0x80 && o <= 0x83, o == 0x8F, o == 0xC0, o == 0xC1, o == 0xC6, o == 0xC7, o >= 0xD0 && o <= 0xDF, o == 0xF6, o == 0xF7, o == 0xFE, o == 0xFF:
+			return true
+		}
+	case 2:
+		if r.opc[0] == 0x0F {
+			switch o := r.opc[1]; {
+			case o == 0xBA, o >= 0x90 && o <= 0x9F, o == 0x18, o == 0xAE, o == 0xC7, o == 0x0D, o == 0x01, o == 0x00:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// byteReg reports whether modrm.reg names an 8-bit register (ah..bh without a REX
+// prefix, spl..dil with one).
+func (r *fsRaw) byteReg() bool {
+	if len(r.vex) > 0 {
+		return false
+	}
+	switch len(r.opc) {
+	case 1:
+		o := r.opc[0]
+		return o < 0x40 && o&7 <= 2 && o&1 == 0 || o == 0x84 || o == 0x86 || o == 0x88 || o == 0x8A
+	case 2:
+		return r.opc[0] == 0x0F && (r.opc[1] == 0xB0 || r.opc[1] == 0xC0)
+	}
+	return false
+}
+
+// branch returns 2 for a near `call *%fs:mem` (ff /2), 4 for a near `jmp
+// *%fs:mem` (ff /4), 0 for anything else. Its veneer loads the target and
+// branches with the guest's registers and return address (buildFSVeneer).
+func (r *fsRaw) branch() byte {
+	if len(r.vex) == 0 && len(r.pre) == 0 && len(r.tail) == 0 && len(r.opc) == 1 && r.opc[0] == 0xFF && (r.reg == 2 || r.reg == 4) {
+		return r.reg
+	}
+	return 0
+}
+
+// implicitRegs returns the registers among rax, rcx and rdx (bits 0 to 2) that the
+// instruction uses without naming them, conservatively (all three when unsure).
+func (r *fsRaw) implicitRegs() uint32 {
+	const all = 1<<0 | 1<<1 | 1<<2
+	if len(r.vex) > 0 {
+		return all
+	}
+	switch len(r.opc) {
+	case 1:
+		switch r.opc[0] {
+		case 0xF6, 0xF7: // mul, div, ...
+			return 1<<0 | 1<<2
+		case 0xD2, 0xD3: // shifts by %cl
+			return 1 << 1
+		case 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF: // x87
+			return 0
+		}
+		if o := r.opc[0]; o >= 0x80 && o <= 0x8F || o >= 0xC0 && o <= 0xC7 || o == 0xFE || o < 0x40 {
+			return 0
+		}
+		return all
+	case 2:
+		switch o := r.opc[1]; {
+		case r.opc[0] != 0x0F:
+			return all
+		case o == 0xB0 || o == 0xB1: // cmpxchg
+			return 1 << 0
+		case o == 0xA5 || o == 0xAD: // shld, shrd by %cl
+			return 1 << 1
+		case o == 0xAF, o == 0xB6, o == 0xB7, o == 0xBE, o == 0xBF, o == 0xC0, o == 0xC1, o >= 0x10 && o <= 0x17, o >= 0x28 && o <= 0x2F, o >= 0x40 && o <= 0x4F, o >= 0x50 && o <= 0x7F && o != 0x77, o >= 0x90 && o <= 0x9F, o >= 0xD0:
+			return 0 // moves, imul, movzx, xadd, cmov, setcc, SSE
+		}
+	}
+	return all
+}
+
+// scratch picks the register the veneer uses for the base: not one the
+// instruction uses (explicitly or, conservatively, implicitly). A register above
+// rdi needs a REX prefix, which the veneer adds unless that would turn an 8-bit
+// operand ah..bh into spl..dil. rax, rcx and rdx are the last resort.
+func (r *fsRaw) scratch() (int, bool) {
+	used := uint32(1 << 4) // rsp
+	reg := r.regx
+	digit := r.regIsDigit()
+	if !digit {
+		used |= 1 << reg
+	}
+	used |= 1 << r.vvvv
+	highByte := !digit && r.rex == 0 && r.byteReg() && reg >= 4 && reg <= 7
+	if highByte {
+		used |= 1 << (reg - 4) // ah, ch, dh, bh: parts of rax, rcx, rdx, rbx
+	}
+	if r.base >= 0 {
+		used |= 1 << r.base
+	}
+	if r.index >= 0 {
+		used |= 1 << r.index
+	}
+	implicit := r.implicitRegs()
+	cands := []int{3, 6, 7, 5}
+	if r.rex != 0 || len(r.vex) == 0 && !highByte {
+		cands = append(cands, 8, 9, 10, 11, 12, 13, 14, 15)
+	}
+	for _, c := range cands {
+		if used&(1<<c) == 0 {
+			return c, true
+		}
+	}
+	for _, c := range []int{2, 1, 0} {
+		if used&(1<<c) == 0 && implicit&(1<<c) == 0 {
+			return c, true
+		}
+	}
+	return 0, false
+}
+
+// emit encodes the instruction with its memory operand [r1 + index*scale + disp];
+// the segment override is dropped.
+func (r *fsRaw) emit(r1 int) []byte {
+	out := append([]byte(nil), r.pre...)
+	idx := 4
+	if r.index >= 0 {
+		idx = r.index
+	}
+	if len(r.vex) > 0 {
+		out = append(out, r.vex[0])
+		if len(r.vex) == 2 {
+			out = append(out, r.vex[1]) // (a register above r7 cannot be in it: scratch() does not pick one)
+		} else {
+			b1 := r.vex[1] | 0x60
+			if r.index >= 8 {
+				b1 &^= 0x40
+			}
+			if r1 >= 8 {
+				b1 &^= 0x20
+			}
+			out = append(out, b1, r.vex[2])
+		}
+	} else if r.rex != 0 || r1 >= 8 {
+		rex := byte(0x40) | r.rex&0x0C
+		if r.index >= 8 {
+			rex |= 2
+		}
+		if r1 >= 8 {
+			rex |= 1
+		}
+		out = append(out, rex)
+	}
+	out = append(out, r.opc...)
+	out = append(out, 0x80|r.reg<<3|4, r.scale<<6|byte(idx&7)<<3|byte(r1&7))
+	out = binary.LittleEndian.AppendUint32(out, uint32(r.disp))
+	return append(out, r.tail...)
+}
+
+// gsMov encodes `mov %gs:off,r` (load) or `mov r,%gs:off` (store), 64 bit.
+func gsMov(load bool, r int, off uint32) []byte {
+	op := byte(0x89)
+	if load {
+		op = 0x8B
+	}
+	b := []byte{0x65, 0x48 | byte(r>>3)<<2, op, byte(r&7)<<3 | 4, 0x25}
+	return binary.LittleEndian.AppendUint32(b, off)
+}
+
+// ---- windows --------------------------------------------------------------------
+
+// planFSWindow chooses the instructions list[a..b] (a <= s <= b, contiguous) that
+// a jump to a veneer replaces for the %fs instruction list[s]: at least minLen
+// bytes, no branch target except at the first instruction, every other
+// instruction copyable (ret/jmp only last), nothing free reports as taken.
+// A thread stopped inside the veneer is reported at the instruction it stands
+// for (fsFix). If that one starts after the jump, in its int3 filler, a thread
+// that returns there (a signal handler that returns with ret, as Go's
+// asyncPreempt does) traps and is sent into the veneer (windowResume). One that
+// starts under the jump's bytes must either be reported at the window start
+// (rollsBack) or never fault (noFault; interrupts wait until the thread is past
+// it, see interrupt). The %fs instruction always faults. The shortest such
+// window wins.
+func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
+	a, b, _, ok = planWindow(list, tgt, s, minLen, nil, free)
+	return
+}
+
+// Pinned slots (ADR 0026): the far jump `jmp *abs32` is ff 24 25 and the slot's
+// address; at window offsets 4 and 5 it has the address's bytes 1 and 2. A slot
+// whose address has 0xcc there puts an int3 under the jump where an instruction
+// of the window starts, so that instruction may fault and be reported there
+// like one in the filler (windowResume). pinAt4 and pinAt5 are the bits of the
+// pin mask.
+const (
+	pinAt4 = 1 << iota
+	pinAt5
+)
+
+// planFSPinned is planFSWindow for the 7-byte jump through a pinned slot, for
+// sites that have no window otherwise: an instruction under the jump that can
+// neither roll back nor is free of faults may start at offset 4 or 5. It
+// returns the offsets to pin. avail reports whether a slot of a kind (pin mask)
+// is left; nil: all are. The shortest window whose kind is left wins, so a site
+// whose shortest window needs a kind that is used up takes a longer one.
+func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	if avail == nil {
+		avail = func(uint8) bool { return true }
+	}
+	return planWindow(list, tgt, s, 7, avail, free)
+}
+
+// planWindow is planFSWindow, and planFSPinned when avail is set.
+func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
+	pin := avail != nil
+	contig := func(i int) bool { return i > 0 && list[i-1].off+list[i-1].n == list[i].off }
+	best := 1 << 30
+	for ia := s; ia >= 0 && ia >= s-3; ia-- {
+		if ia < s && !contig(ia+1) {
+			break
+		}
+		for ib := s; ib < len(list) && ib <= s+3; ib++ {
+			if ib > s && (!contig(ib) || list[s].op == x86asm.CALL || list[s].op == x86asm.JMP) {
+				break // (a call returns to the original bytes after it; nothing follows a jmp)
+			}
+			l := list[ib].off + list[ib].n - list[ia].off
+			if l < minLen || l >= best {
+				continue
+			}
+			good := true
+			var need uint8
+			for k := ia; k <= ib && good; k++ {
+				c := list[k].cls
+				if k != s && c != clsOK && c != clsRip && !((c == clsLastOnly || c == clsBranch) && k == ib) {
+					good = false
+				}
+				if k > ia && tgt[k] {
+					good = false
+				}
+				if o := list[k].off - list[ia].off; o > 0 && o < minLen && !rollsBack(list, ia, k) && (k == s || !list[k].noFault) {
+					switch {
+					case pin && o == 4:
+						need |= pinAt4
+					case pin && o == 5:
+						need |= pinAt5
+					default:
+						good = false
+					}
+				}
+			}
+			if good && (need == 0 || avail(need)) && free(list[ia].off, list[ib].off+list[ib].n) {
+				a, b, pins, best, ok = ia, ib, need, l, true
+			}
+		}
+	}
+	return
+}
+
+// ---- veneers ------------------------------------------------------------------------
+
+// fsBound maps an instruction start in a veneer to the one it came from.
+// roll: a thread stopped at it is reported at the window start when the
+// instruction lies under the jump (rollsBack).
+type fsBound struct {
+	v, o uint32
+	roll bool
+}
+
+// fsVeneer is the code for one %fs window (ADR 0020):
+//
+//	displaced instructions before the %fs one
+//	mov %r1,%gs:save            ; the guest's r1
+//	mov %gs:fsbase,%r1
+//	[lea (%r1,%base),%r1]
+//	the instruction with [%r1+...] in place of %fs:...
+//	mov %gs:save,%r1
+//	displaced instructions after it
+//	jmp *0(%rip) ; .quad end of the window
+//
+// A thread stopped inside it is moved back to the start of the %fs instruction
+// (or, once that instruction has completed, forward past it) and r1 restored.
+//
+// A near call or jmp through %fs memory (branch 2 or 4) ends its window and
+// becomes
+//
+//	mov %r1,%gs:save
+//	mov %gs:fsbase,%r1
+//	[lea (%r1,%base),%r1]
+//	mov [%r1+...],%r1           ; the target
+//	xchg %r1,%gs:save           ; r1 back, the slot holds the target
+//	push ret(%rip)              ; call: the guest's return address
+//	jmp *%gs:save
+//	ret: .quad the guest address after the call
+//
+// A thread stopped in it before the jmp is reported at the instruction, r1
+// restored up to the xchg and rsp raised again after the push (unwind).
+type fsVeneer struct {
+	code    []byte
+	bnd     []fsBound // every displaced instruction and the %fs one, in code order
+	r1      int
+	saved   uint32 // code offset of the first instruction after the save
+	restore uint32 // code offset of the restore
+	rlen    uint32 // its length
+	fsO     uint32 // window offset of the %fs instruction
+	afterO  uint32 // window offset of what follows it
+	winLen  uint32
+	abs     []uint32 // code offsets of the 8-byte guest addresses in it (relocation)
+	// A jcc that ends the window jumps to a stub at takenV (0: none) that jumps to
+	// its target, w0+takenO; a thread stopped there is reported at the target.
+	takenV uint32
+	takenO int64
+	branch byte   // 2 call, 4 jmp, 0 neither (fsRaw.branch)
+	jmpAt  uint32 // branch: code offset of the final jmp (after the push of a call)
+}
+
+// buildFSVeneer builds the veneer for the window list[a..b] of code, which is
+// mapped at base.
+func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer, bool) {
+	for k := a; k <= b; k++ {
+		if list[k].off < 0 || list[k].off+list[k].n > len(code) {
+			return nil, false
+		}
+	}
+	raw, ok := parseFS(code[list[s].off : list[s].off+list[s].n])
+	if !ok {
+		return nil, false
+	}
+	r1, ok := raw.scratch()
+	if !ok {
+		return nil, false
+	}
+	w0 := list[a].off
+	v := &fsVeneer{r1: r1, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
+	v.afterO = uint32(list[s].off + list[s].n - w0)
+	var c []byte
+	taken, hasTaken := 0, false // the target of a jcc at the end, as an offset in code
+	displace := func(k int) bool {
+		x := list[k]
+		v.bnd = append(v.bnd, fsBound{uint32(len(c)), uint32(x.off - w0), k > a && rollsBack(list, a, k)})
+		if x.cls == clsBranch {
+			// The last instruction (planWindow): jmp *0(%rip) to the target, or a
+			// jcc over the window's own end jump (14 bytes) to a stub that does.
+			cc, _ := branchCC(code[x.off : x.off+x.n])
+			if cc >= 0 {
+				c = append(c, 0x70|byte(cc), 14)
+				taken, hasTaken = x.tgt, true
+				return true
+			}
+			c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+			v.abs = append(v.abs, uint32(len(c)))
+			c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(x.tgt)))
+			return true
+		}
+		if x.cls != clsRip {
+			c = append(c, code[x.off:x.off+x.n]...)
+			return true
+		}
+		dst := int(x.rdst)
+		target := base + uint64(x.off+x.n) + uint64(int64(x.ripDisp))
+		c = append(c, 0x48|byte(dst>>3), 0xB8|byte(dst&7))
+		v.abs = append(v.abs, uint32(len(c)))
+		c = binary.LittleEndian.AppendUint64(c, target)
+		if x.rkind == ripLea {
+			return true
+		}
+		rex := byte(0x40) | byte(dst>>3)<<2 | byte(dst>>3)
+		if x.rkind == ripLoad64 {
+			rex |= 8
+		}
+		if rex != 0x40 {
+			c = append(c, rex)
+		}
+		c = append(c, 0x8B, 0x80|byte(dst&7)<<3|byte(dst&7))
+		if dst&7 == 4 {
+			c = append(c, 0x24)
+		}
+		c = binary.LittleEndian.AppendUint32(c, 0)
+		return true
+	}
+	for k := a; k < s; k++ {
+		displace(k)
+	}
+	v.bnd = append(v.bnd, fsBound{uint32(len(c)), v.fsO, s > a && rollsBack(list, a, s)})
+	c = append(c, gsMov(false, r1, stubasm.TebSave)...)
+	v.saved = uint32(len(c))
+	c = append(c, gsMov(true, r1, stubasm.TebFS)...)
+	if raw.base >= 0 {
+		// lea (%r1,%base),%r1; rsp cannot be an index, so it becomes the base.
+		sb, si := r1, raw.base
+		if raw.base == 4 {
+			sb, si = 4, r1
+		}
+		rex := byte(0x48) | byte(r1>>3)<<2 | byte(si>>3)<<1 | byte(sb>>3)
+		c = append(c, rex, 0x8D, 0x40|byte(r1&7)<<3|4, byte(si&7)<<3|byte(sb&7), 0)
+	}
+	if v.branch = raw.branch(); v.branch != 0 {
+		if b != s {
+			return nil, false
+		}
+		load := raw
+		load.opc, load.reg, load.rex = []byte{0x8B}, byte(r1&7), 0x48|byte(r1>>3)<<2
+		c = append(c, load.emit(r1)...)
+		v.restore = uint32(len(c))
+		c = append(c, 0x65, 0x48|byte(r1>>3)<<2, 0x87, byte(r1&7)<<3|4, 0x25) // xchg %r1,%gs:save
+		c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
+		v.rlen = uint32(len(c)) - v.restore
+		lit := -1
+		if v.branch == 2 {
+			c = append(c, 0xFF, 0x35) // push ret(%rip)
+			lit = len(c)
+			c = append(c, 0, 0, 0, 0)
+		}
+		v.jmpAt = uint32(len(c))
+		c = append(c, 0x65, 0xFF, 0x24, 0x25) // jmp *%gs:save
+		c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
+		if lit >= 0 {
+			binary.LittleEndian.PutUint32(c[lit:], uint32(len(c)-(lit+4)))
+			v.abs = append(v.abs, uint32(len(c)))
+			c = binary.LittleEndian.AppendUint64(c, base+uint64(list[s].off+list[s].n))
+		}
+		v.code = c
+		return v, true
+	}
+	c = append(c, raw.emit(r1)...)
+	v.restore = uint32(len(c))
+	c = append(c, gsMov(true, r1, stubasm.TebSave)...)
+	v.rlen = uint32(len(c)) - v.restore
+	for k := s + 1; k <= b; k++ {
+		displace(k)
+	}
+	v.bnd = append(v.bnd, fsBound{v: uint32(len(c)), o: v.winLen})
+	c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+	v.abs = append(v.abs, uint32(len(c)))
+	c = binary.LittleEndian.AppendUint64(c, base+uint64(w0)+uint64(v.winLen))
+	if hasTaken {
+		v.takenV, v.takenO = uint32(len(c)), int64(taken-w0)
+		c = append(c, 0xFF, 0x25, 0, 0, 0, 0)
+		v.abs = append(v.abs, uint32(len(c)))
+		c = binary.LittleEndian.AppendUint64(c, base+uint64(int64(taken)))
+	}
+	v.code = c
+	return v, true
+}

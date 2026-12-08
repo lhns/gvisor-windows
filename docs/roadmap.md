@@ -207,7 +207,6 @@ flowchart TB
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Java step hung once under lockdown | ⏸ parked | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. |
 | Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
-| AppContainer stubs by default | ○ next | The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry. |
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
@@ -279,7 +278,6 @@ _None._
 
 <!-- BEGIN GENERATED: waiting-on-owner -->
 - `ops-run-on-a-work-machine`: Try it on a real work machine
-- `platform-appcontainer-stubs-default`: AppContainer stubs by default
 - `net-publish-lan-decision`: Publish ports beyond loopback?
 - `net-host-loopback-decision`: Let containers reach host localhost?
 <!-- END GENERATED: waiting-on-owner -->
@@ -295,7 +293,7 @@ Generated on 2026-12-08.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 57 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 59 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -359,6 +357,8 @@ Generated on 2026-12-08.
 - `ops-merge-speed-gate`: Merge speed gate against release (✔ done · unrated). Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
 - `platform-upx-anon-rx-segv`: UPX stub patches its stage 2 (✔ fixed). A program packed with UPX 4 died in every mode: its stub decompresses stage 2 from compressed bytes in its own page, and the platform had patched syscall and %fs look-alikes in those bytes when the page first ran. Such pages are now patched only where the running code reaches.
 - `ops-upstream-merge-2026-12`: Upstream merge, December 2026 (✔ done · unrated). Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
+- `ops-cleanup-2026-12`: Clean up the platform after v0.7.0 (✔ done · unrated). A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files.
+- `platform-appcontainer-stubs-default`: AppContainer stubs by default (✔ done · n/a). The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
 
 </details>
 
@@ -582,11 +582,11 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 92 nodes (71 done, 3 in progress, 3 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 92 nodes (72 done, 3 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 38 nodes (36 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 32 nodes (30 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 33 nodes (31 done, 2 next)
 <!-- END GENERATED: tracks -->

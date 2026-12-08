@@ -16,7 +16,7 @@ type poolPlatform struct {
 
 // NewASPool returns p with up to spares address spaces created ahead of
 // time. Creating an address space is slow on a platform that starts a host
-// process for it (about 10 ms for the Windows stub, and fork and execve need
+// process for it (4 to 6 ms for the Windows stub, results 3z, and fork and execve need
 // one each); the pool takes that off the path of fork and execve and refills
 // itself in the background. Spaces made with non-default options are not
 // pooled. spares <= 0 returns p.

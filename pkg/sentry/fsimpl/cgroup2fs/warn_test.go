@@ -26,7 +26,7 @@ func TestUnenforcedWarnings(t *testing.T) {
 	parent := testCgroup(fs, nil, "/pod")
 	c := testCgroup(fs, parent, "/pod/ctr")
 	mem := &memory{c: c}
-	io := newIOCtrl(c, nil)
+	io := newIOCtrl(c)
 	set := c.closestCtrls.Load()
 	set[kernel.Cgroup2Memory] = mem
 	set[kernel.Cgroup2IO] = io

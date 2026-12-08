@@ -1,6 +1,6 @@
 # 0051. Lazy pages of files without section headers or unwind information: only sites reached by direct control flow are patched
 
-- Status: Proposed (worker, 2026-12-07; the rule is the owner's, 2026-12-07, on the evidence of results 3zd)
+- Status: Accepted (owner, 2026-12-08; proposed by a worker, 2026-12-07; the rule is the owner's, 2026-12-07, on the evidence of results 3zd)
 - Date: 2026-12-07
 - Changes: ADR 0047's "every site in a page that runs is patched", for lazy pages of files (`TextData.Lazy`) only. Anonymous memory keeps ADR 0047 as it is.
 

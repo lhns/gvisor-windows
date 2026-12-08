@@ -18,7 +18,6 @@ package winstub
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -43,7 +42,7 @@ import (
 // structures follows phnt (ntpsapi.h, ntrtl.h).
 
 // reserveCreate is cleared by WINSTUB_RESERVE_CREATE=0.
-var reserveCreate = os.Getenv("WINSTUB_RESERVE_CREATE") != "0"
+var reserveCreate = envOn("WINSTUB_RESERVE_CREATE", true)
 
 func init() {
 	if reserveCreate {

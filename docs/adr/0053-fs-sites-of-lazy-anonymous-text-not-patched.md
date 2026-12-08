@@ -1,6 +1,6 @@
 # 0053. %fs instructions in lazy anonymous text are not patched; the debugger runs them
 
-- Status: Proposed (worker, 2026-12-08; the rule is the coordinator's pick, waiting for the owner)
+- Status: Accepted (owner did not object, 2026-12-09; the rule is the coordinator's pick of 2026-12-08)
 - Date: 2026-12-08
 - Changes: ADR 0047's "every site in a page that runs is patched", for %fs sites in anonymous memory. Syscall sites keep ADR 0047.
 

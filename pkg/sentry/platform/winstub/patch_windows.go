@@ -29,8 +29,8 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // siteStats counts what the scanner found and did.
@@ -209,6 +209,14 @@ func (as *addressSpace) areaWrite(addr uint64, b []byte) {
 	as.jotArea(addr, len(b))
 }
 
+// The sites in the first zone bytes after the context get only the safe patch:
+// zoneNoContext when nothing is known about the bytes below, zoneContext when the
+// decoder started in the original tail of the range below.
+const (
+	zoneNoContext = 48
+	zoneContext   = 8
+)
+
 // patchCode rewrites every syscall instruction in code (the bytes that will be
 // mapped at base) before any of it can execute:
 //   - `mov $imm32,%eax|%rax; syscall` becomes `jmp *slot` through the trap table;
@@ -219,14 +227,6 @@ func (as *addressSpace) areaWrite(addr uint64, b []byte) {
 //
 // Bookkeeping for restarts and ud2 sites goes to as.restartAt and as.ud2Sites.
 // The caller holds as.mu.
-// The sites in the first zone bytes after the context get only the safe patch:
-// zoneNoContext when nothing is known about the bytes below, zoneContext when the
-// decoder started in the original tail of the range below.
-const (
-	zoneNoContext = 48
-	zoneContext   = 8
-)
-
 //
 // keep lists byte ranges that are already patched and stay so (a re-patch of the start
 // of a range, see reseam); the sites inside are left alone and no patch overlaps them.

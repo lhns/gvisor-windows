@@ -19,15 +19,15 @@ package winstub
 import (
 	"bytes"
 	"crypto/sha256"
-	"fmt"
 	"encoding/binary"
+	"fmt"
 	"math/rand"
 	"testing"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
-	"gvisor.dev/gvisor/pkg/cpuid"
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -51,19 +51,19 @@ func buildFSGuest(base uint64) *fsGuest {
 	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
 	g.start = a.pc()
 	report := func(src ...byte) {
-		a.emit(src...)                // mov rdi,<src>
-		a.emit(0xb8, 0xf4, 1, 0, 0)   // mov eax,500
-		a.emit(0x0f, 0x05)            // syscall
+		a.emit(src...)              // mov rdi,<src>
+		a.emit(0xb8, 0xf4, 1, 0, 0) // mov eax,500
+		a.emit(0x0f, 0x05)          // syscall
 	}
-	rax := []byte{0x48, 0x89, 0xc7} // mov rdi,rax
+	rax := []byte{0x48, 0x89, 0xc7}                     // mov rdi,rax
 	a.emit(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0) // mov %fs:0x28,%rax
 	report(rax...)
-	a.emit(0xb9, 8, 0, 0, 0)          // mov $8,%ecx
-	a.emit(0x64, 0x48, 0x8b, 0x01)    // mov %fs:(%rcx),%rax: 4 bytes, needs neighbours
+	a.emit(0xb9, 8, 0, 0, 0)       // mov $8,%ecx
+	a.emit(0x64, 0x48, 0x8b, 0x01) // mov %fs:(%rcx),%rax: 4 bytes, needs neighbours
 	report(rax...)
-	a.emit(0xbe, 0, 1, 0, 0)                      // mov $0x100,%esi
-	a.emit(0xbf, 0x20, 0, 0, 0)                   // mov $0x20,%edi
-	a.emit(0x64, 0x48, 0x8b, 0x44, 0x7e, 0x10)    // mov %fs:0x10(%rsi,%rdi,2),%rax
+	a.emit(0xbe, 0, 1, 0, 0)                   // mov $0x100,%esi
+	a.emit(0xbf, 0x20, 0, 0, 0)                // mov $0x20,%edi
+	a.emit(0x64, 0x48, 0x8b, 0x44, 0x7e, 0x10) // mov %fs:0x10(%rsi,%rdi,2),%rax
 	report(rax...)
 	a.emit(0x64, 0x48, 0x83, 0x04, 0x25, 0x40, 0, 0, 0, 5) // addq $5,%fs:0x40
 	a.emit(0x64, 0x48, 0x8b, 0x04, 0x25, 0x40, 0, 0, 0)    // mov %fs:0x40,%rax
@@ -73,9 +73,9 @@ func buildFSGuest(base uint64) *fsGuest {
 	report(rax...)
 	a.emit(0x48, 0xbb, 0xaa, 0x99, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa) // movabs $0xaabbccddeeff99aa,%rbx
 	a.emit(0x64, 0x8a, 0x3c, 0x25, 0x28, 0, 0, 0)                      // mov %fs:0x28,%bh
-	report(0x48, 0x89, 0xdf)                                            // mov rdi,rbx
-	a.emit(0xbb, 0xef, 0xbe, 0, 0)                                      // mov $0xbeef,%ebx
-	g.faultInsn = a.emit(0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 2)      // mov %fs:0x2000000,%rax
+	report(0x48, 0x89, 0xdf)                                           // mov rdi,rbx
+	a.emit(0xbb, 0xef, 0xbe, 0, 0)                                     // mov $0xbeef,%ebx
+	g.faultInsn = a.emit(0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 2)     // mov %fs:0x2000000,%rax
 	report(rax...)
 	a.emit(0xb9, 0x28, 0, 0, 0) // mov $0x28,%ecx
 	a.emit(0xeb, 0x00)          // jmp +0: no neighbour to take along
@@ -164,7 +164,7 @@ func TestFSInterrupt(t *testing.T) {
 	mm := h.newMM()
 	const base = 0xC00000
 	a := &asm{base: base}
-	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...)                   // (the sites in the first bytes of a text range are handled by the debugger)
 	loop := a.emit(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0) // mov %fs:0x28,%rax
 	a.emit(0x64, 0x48, 0x01, 0x0c, 0x25, 0x40, 0, 0, 0)         // add %rcx,%fs:0x40
 	win := a.emit(0x64, 0x48, 0x8b, 0x02)                       // mov %fs:(%rdx),%rax: first in a window, so
@@ -257,11 +257,11 @@ func TestFSReturnIntoWindow(t *testing.T) {
 	mm := h.newMM()
 	const base, stackAt = 0xC00000, 0x700000
 	a := &asm{base: base}
-	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...)                     // (the sites in the first bytes of a text range are handled by the debugger)
 	start := a.emit(append([]byte{0xba}, le32(fsFaultOff)...)...) // mov $fsFaultOff,%edx: the window's first instruction
 	addInsn := a.emit(0x64, 0x48, 0x01, 0x0a)                     // add %rcx,%fs:(%rdx)
 	report := a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)             // mov $500,%eax; syscall
-	a.emit(0xeb, byte(256-int(a.pc()+2-report)))                 // (never run: makes report a branch target, so
+	a.emit(0xeb, byte(256-int(a.pc()+2-report)))                  // (never run: makes report a branch target, so
 	// the window cannot take it along and begins at the mov: the add is an inner instruction start)
 	retInsn := a.emit(0xc3) // the "handler": ret
 	h.mapAt(mm, base, h.pages(a.b, 1), rx)
@@ -417,7 +417,7 @@ func TestFSSpeed(t *testing.T) {
 	const iters = 5_000_000
 	build := func(load ...byte) (code []byte) {
 		a := &asm{base: base}
-		a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+		a.emit(bytes.Repeat([]byte{0x90}, 64)...)       // (the sites in the first bytes of a text range are handled by the debugger)
 		a.emit(append([]byte{0xb9}, le32(iters)...)...) // mov $iters,%ecx
 		loop := a.emit(load...)
 		a.emit(0xff, 0xc9) // dec %ecx
@@ -439,8 +439,8 @@ func TestFSSpeed(t *testing.T) {
 		}
 		return time.Since(start)
 	}
-	plain := run("plain", base, build(0x48, 0x8b, 0x42, 0x28))                                         // mov 0x28(%rdx),%rax
-	fs := run("fs", base+0x10000, build(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0))                 // mov %fs:0x28,%rax
+	plain := run("plain", base, build(0x48, 0x8b, 0x42, 0x28))                        // mov 0x28(%rdx),%rax
+	fs := run("fs", base+0x10000, build(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0)) // mov %fs:0x28,%rax
 	t.Logf("FSSPEED rewrite=%v plain %.2f ns/iter, %%fs %.2f ns/iter", h.p.fsRewrite,
 		float64(plain.Nanoseconds())/iters, float64(fs.Nanoseconds())/iters)
 }
@@ -455,18 +455,18 @@ func TestAVX512State(t *testing.T) {
 	h := newHarness(t)
 	mm := h.newMM()
 	a := &asm{base: textBase}
-	start := a.emit(0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x07)                  // vmovdqu64 (%rdi),%zmm0
-	a.emit(0x62, 0xe1, 0xfe, 0x48, 0x6f, 0x47, 0x01)                     // vmovdqu64 64(%rdi),%zmm16
-	a.emit(0xc4, 0xe1, 0xf8, 0x90, 0x8f, 0x80, 0, 0, 0)                  // kmovq 128(%rdi),%k1
-	a.emit(0xb8, 39, 0, 0, 0, 0x0f, 0x05)                                // syscall
+	start := a.emit(0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x07) // vmovdqu64 (%rdi),%zmm0
+	a.emit(0x62, 0xe1, 0xfe, 0x48, 0x6f, 0x47, 0x01)    // vmovdqu64 64(%rdi),%zmm16
+	a.emit(0xc4, 0xe1, 0xf8, 0x90, 0x8f, 0x80, 0, 0, 0) // kmovq 128(%rdi),%k1
+	a.emit(0xb8, 39, 0, 0, 0, 0x0f, 0x05)               // syscall
 	store := func(off int) uint64 {
-		p := a.emit(0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x86)                  // vmovdqu64 %zmm0,off(%rsi)
+		p := a.emit(0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x86) // vmovdqu64 %zmm0,off(%rsi)
 		a.emit(le32(uint32(off))...)
-		a.emit(0x62, 0xe1, 0xfe, 0x48, 0x7f, 0x86)                       // vmovdqu64 %zmm16,off+64(%rsi)
+		a.emit(0x62, 0xe1, 0xfe, 0x48, 0x7f, 0x86) // vmovdqu64 %zmm16,off+64(%rsi)
 		a.emit(le32(uint32(off + 64))...)
-		a.emit(0xc4, 0xe1, 0xf8, 0x91, 0x8e)                             // kmovq %k1,off+128(%rsi)
+		a.emit(0xc4, 0xe1, 0xf8, 0x91, 0x8e) // kmovq %k1,off+128(%rsi)
 		a.emit(le32(uint32(off + 128))...)
-		a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)                          // syscall 500
+		a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // syscall 500
 		return p
 	}
 	store(0)
@@ -620,10 +620,10 @@ func TestFSBranchWindow(t *testing.T) {
 				mm := h.newMM()
 				a := &asm{base: base}
 				a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
-				start := a.emit(0x83, 0xf9, 0x01)          // cmp $1,%ecx
-				a.emit(0x90)                               // nop
-				fsInsn := a.emit(0x64, 0x4c, 0x8b, 0x02)   // mov %fs:(%rdx),%r8
-				a.emit(tc.br...)                           // jne/jmp rel32 to taken
+				start := a.emit(0x83, 0xf9, 0x01)         // cmp $1,%ecx
+				a.emit(0x90)                              // nop
+				fsInsn := a.emit(0x64, 0x4c, 0x8b, 0x02)  // mov %fs:(%rdx),%r8
+				a.emit(tc.br...)                          // jne/jmp rel32 to taken
 				rel := a.emit(0, 0, 0, 0)
 				a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05) // mov $501,%eax; syscall
 				a.emit(0xeb, 0xfe)

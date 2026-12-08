@@ -28,7 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 )
 
-// The portable tests of the code/data rule: looksLikeData (scan.go) and elfdata's
+// The portable tests of the code/data rule: looksLikeData (dataheur.go) and elfdata's
 // FSUnsure on ELF files built here.
 
 // randTable returns n random bytes of the table of seed, without the bytes that

@@ -10,26 +10,26 @@
 package winrunsc
 
 import (
-	"runtime/pprof"
 	"bytes"
 	"fmt"
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 	"io"
-	"strconv"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
+	"strconv"
 	"strings"
-	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 	"sync"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"gvisor.dev/gvisor/pkg/abi"
-	"gvisor.dev/gvisor/pkg/sentry/arch"
-	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/rootfs"
+	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/tcpip/nftables"
 	"gvisor.dev/gvisor/runsc/boot"
 	"gvisor.dev/gvisor/runsc/config"
@@ -225,7 +225,6 @@ func runCmd(args []string) int {
 	}
 	return int(ws.ExitStatus())
 }
-
 
 // instance is a configured sandbox that has not started its container.
 type instance struct {

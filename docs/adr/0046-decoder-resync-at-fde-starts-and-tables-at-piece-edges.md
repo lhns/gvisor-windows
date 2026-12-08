@@ -1,6 +1,6 @@
 # 0046. The decoder restarts at function starts, and tables at piece edges are judged with what is known beyond the edge
 
-- Status: Proposed (worker, 2026-12-04, on the evidence of results 3v; the number is provisional until the coordinator assigns it)
+- Status: Accepted (owner, 2026-12-08; proposed by a worker, 2026-12-04, on the evidence of results 3v)
 - Date: 2026-12-04
 - Extends: ADR 0042 (data between a file's FDEs is not patched). Its decision stands; this changes how its test is applied at the edges.
 

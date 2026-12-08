@@ -17,9 +17,8 @@
 package winstub
 
 import (
-	"syscall"
-	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -48,89 +47,52 @@ type winContext struct {
 	// ac's (every stop); PullFullState copies it.
 	needRestore bool
 	tgen        uint64 // the generation of t's stub (recycle_windows.go)
-	cpu         int32 // the task's CPU number at the last Switch, for the vDSO's getcpu
+	cpu         int32  // the task's CPU number at the last Switch, for the vDSO's getcpu
 	needPull    bool
 	nreq        int
 
-	// Spinning policy state (see decideSpin). spin: the Sentry side spins while
-	// it waits for the next request; ctlScore and stubScore: how often spinning
-	// on each side paid off recently (adaptive policy).
-	spin      bool
-	hasToken  bool
-	uses      int
-	cooldown  int
-	ctlScore  int
-	stubScore int
-	nwaits    int
+	// Spinning state (see decideSpin). spin: the Sentry side spins while it
+	// waits for the next request.
+	spin     bool
+	hasToken bool
+	uses     int
+	cooldown int
 }
-
-// Spin policies, WINSTUB_POLICY.
-const (
-	policyAdaptive = iota // per context, from whether spinning paid off recently
-	policyLimit           // while no more contexts run than there are CPUs
-	policyAlways
-	policyTokens // a few contexts at a time hold a spinning token
-)
-
-var spinPolicy = func() int {
-	switch os.Getenv("WINSTUB_POLICY") {
-	case "limit":
-		return policyLimit
-	case "always":
-		return policyAlways
-	case "tokens":
-		return policyTokens
-	}
-	return policyTokens
-}()
-
-const maxScore = 6
 
 // decideSpin chooses, before the context runs, whether the Sentry side and the
 // stub spin while they wait for each other, and sets the stub's spin budget.
 //
 // Spinning pays when the other side answers within a few microseconds, and costs
 // a CPU when it does not: with more runnable threads than CPUs the spinners keep
-// the thread that has the work from running. The adaptive policy keeps a score
-// per side and context: a wait that ended during the spin raises it, one that had
-// to sleep lowers it faster; at zero the side does not spin, except for one wait
-// in eight that probes whether spinning would work again.
+// the thread that has the work from running. So only a few contexts (maxTokens,
+// WINSTUB_TOKENS) spin at a time: a context that holds a token spins on both
+// sides, one without sleeps at once. A context gives its token back when a wait
+// ends in a sleep (the other side was slow), or after tokenUses round trips if
+// another context was refused one in the meantime.
 func (c *winContext) decideSpin(t *thread) {
 	p := t.as.p
-	n := p.active.Add(1)
-	spinSentry, spinStub := true, true
-	switch spinPolicy {
-	case policyLimit:
-		spinSentry = int(n) <= p.spinLimit
-		spinStub = spinSentry
-	case policyTokens:
-		if c.cooldown > 0 {
-			c.cooldown--
-		} else if !c.hasToken && p.tokens.Add(1) <= p.maxTokens {
-			c.hasToken, c.uses = true, 0
-		} else if !c.hasToken {
-			p.tokens.Add(-1)
-			p.denied.Add(1)
-		}
-		spinSentry, spinStub = c.hasToken, c.hasToken
-		if c.hasToken {
-			// Hand the token over after a while, but only if someone asked.
-			if c.uses++; c.uses > tokenUses {
-				c.uses = 0
-				if p.denied.Swap(0) > 0 {
-					c.releaseToken(p)
-					c.cooldown = 32
-				}
+	p.active.Add(1)
+	if c.cooldown > 0 {
+		c.cooldown--
+	} else if !c.hasToken && p.tokens.Add(1) <= p.maxTokens {
+		c.hasToken, c.uses = true, 0
+	} else if !c.hasToken {
+		p.tokens.Add(-1)
+		p.denied.Add(1)
+	}
+	spin := c.hasToken
+	if spin {
+		// Hand the token over after a while, but only if someone asked.
+		if c.uses++; c.uses > tokenUses {
+			c.uses = 0
+			if p.denied.Swap(0) > 0 {
+				c.releaseToken(p)
+				c.cooldown = 32
 			}
 		}
-	case policyAdaptive:
-		c.nwaits++
-		probe := c.nwaits&7 == 0
-		spinSentry = c.ctlScore > 0 || probe
-		spinStub = c.stubScore > 0 || probe
 	}
-	c.spin = spinSentry
-	if spinStub {
+	c.spin = spin
+	if spin {
 		*t.u64(stubasm.PgSpins) = uint64(stubSpin)
 	} else {
 		*t.u64(stubasm.PgSpins) = 1 // the stub counts down from this: 0 would spin 2^64 times
@@ -146,13 +108,6 @@ func (c *winContext) releaseToken(p *Platform) {
 		c.hasToken = false
 		p.tokens.Add(-1)
 	}
-}
-
-func scoreUpdate(score int, paidOff bool) int {
-	if paidOff {
-		return min(score+1, maxScore)
-	}
-	return max(score-3, 0)
 }
 
 const eflagsUser = 0x246 // what a Linux syscall leaves in r11
@@ -275,14 +230,11 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	if atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 {
 		t.nSet.Add(1)
 		// The stub's spin ended before we answered: it sleeps on the event.
-		c.stubScore = scoreUpdate(c.stubScore, false)
 		c.releaseToken(t.as.p)
 		if r, _, e := pSetEvent.Call(t.evReply); r == 0 {
 			t.nSetFail.Add(1)
 			t.lastSetErr.Store(uint32(e.(syscall.Errno)))
 		}
-	} else {
-		c.stubScore = scoreUpdate(c.stubScore, true)
 	}
 	return nil
 }
@@ -314,7 +266,6 @@ func (c *winContext) wait(t *thread) (request, error) {
 	sleep := t.u32(stubasm.PgCtlSlp)
 	slept := false
 	defer func() {
-		c.ctlScore = scoreUpdate(c.ctlScore, !slept)
 		if slept {
 			c.releaseToken(t.as.p)
 		}

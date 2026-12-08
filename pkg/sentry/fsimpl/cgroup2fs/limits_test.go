@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 package cgroup2fs
 
 import (
@@ -234,7 +233,7 @@ func TestCPUThrottleAncestorAndUnlimited(t *testing.T) {
 
 func TestIOWeightStored(t *testing.T) {
 	ctx := context.Background()
-	i := newIOCtrl(nil, nil)
+	i := newIOCtrl(nil)
 	w := &ioFile{i: i, kind: ioFileWeight}
 	read := func() string {
 		var buf bytes.Buffer

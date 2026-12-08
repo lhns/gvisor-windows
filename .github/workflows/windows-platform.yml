@@ -1,6 +1,7 @@
 # Phase 1c: the winstub platform (pkg/sentry/platform/winstub) on a hosted Windows
-# runner (FSGSBASE): syscalls, faults, interrupts, a second address space. Three
-# legs (ADR 0020: native %fs, forced rewrite mode, rewrite mode without XSAVE), run
+# runner (FSGSBASE): syscalls, faults, interrupts, a second address space. Four
+# legs (ADR 0020: native %fs, forced rewrite mode, rewrite mode without XSAVE; ADR 0054: native
+# with lockdown-token stubs, the fallback sandbox), run
 # in a loop in one job. Called by ci.yml on push; dispatch it alone with
 # `gh workflow run windows-platform --ref <branch> -f only=<test regex> -f legs=native`.
 name: windows-platform
@@ -11,19 +12,22 @@ on:
       only: {type: string, default: ''}
       legs: {type: string, default: ''}
       count: {type: string, default: '1'}
+      measure: {type: boolean, default: false}
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the test names to run (default all)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035; implies lockdown) and -lockdown (lockdown-token stubs, ADR 0054) or -appcontainer (explicit; the default sandbox) (default: the three plus native-lockdown)', default: ''}
       count: {description: 'runs of each test in a row (-test.count, for flakiness)', default: '1'}
+      measure: {description: 'also run the measurement steps (cost of a veneer, spin tuning, sandbox variants)', type: boolean, default: false}
 concurrency:
   group: windows-platform-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
   cancel-in-progress: true
 env:
-  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
+  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave,native-lockdown' }}
   ONLY: ${{ inputs.only }}
   COUNT: ${{ inputs.count || '1' }}
-  ALL_TESTS: TestSyscallsFaultsInterrupt,TestExecuteFault,TestUnmapAndRemap,TestLowGuestRange,TestUnmapAcrossStubViews,TestNewThreadsAndSpeed,TestForkedAddressSpace,TestWriteExecute,TestFPState,TestSyscallLatency,TestStubStart,TestStubStartExperiment,TestScanDifferential,TestSplitFSAt,TestFSVeneerBranch,TestPinAddr,TestFSBranchWindow,TestPlanPinnedAvail,TestFSPinnedExhausted,TestFSPinnedReplacesCached,TestFSInterruptPinnedAndBranch,TestSplitSyscall,TestInterruptStorm,TestMapNonSectionFile,TestMemoryRelease,TestSplitSyscallAfterUnmap,TestOversubscribed,TestShareReadOnlySection,TestManyThreads,TestVeneerSurvivesNewAddressSpace,TestFSVeneerEncoding,TestScanFS,TestFSBranchVeneer,TestFSVeneerVEX,TestFSInstructions,TestFSInterrupt,TestFSSpeed,TestAVX512State,TestFSInstructionAfterSplit,TestFSReturnIntoWindow,TestFSFaultUnderJump,TestTripwire,TestSeamRedecode,TestTextCache,TestTextCacheBytes,TestTextRelocate,TestTextRelocateBinaries,TestTextFixHeadDelta,TestTextHitFault,TestSharedVeneerReclaim,TestTextRelocateOntoAnother,TestRecycle,TestEntryAfterPadding,TestFSDifferential,TestFSDifferentialInterrupt,TestFSSeam,TestFSSeamBinary,TestDecodeBoundaries,TestFSRealWindows,TestTextData,TestTextDataSeams,TestStubEscape,TestStubToken,TestStubHandles,TestStubLayout,TestCPUJob,TestCPUJobUnrelated,TestCPUJobInSandbox,TestJobRate,TestFSUnsure,TestFSUnsureSites,TestFSUnsureCache,TestFSUnsureSeams,TestFSUnsureFault,TestFSUnsureResync,TestFSUnsurePieceEdge,TestScanCacheStops,TestDataAround,TestScanStops,TestScanStopsChunks,TestFSUnsureELF,FuzzFSUnsure,TestLooksLikeData,FuzzLooksLikeData,TestLazyAnonText,TestLazyAnonEntryBoundary,TestLazyAnonFSData,TestLazyFileText,TestLazyELF,TestWalkSynthetic,TestWalkIncremental,TestWalkUPXStub,TestWalkLazyFile,TestWalkLazyFSIndirect
+  # Not run by itself: the process the CPU job tests re-execute.
+  EXCLUDE_TESTS: TestCPUJobHelper
 jobs:
   elfs:
     # Real programs for TestTextRelocateBinaries (libc, the loader, libm, busybox, python3).
@@ -57,7 +61,7 @@ jobs:
           $env:WINSTUB_RELOC_BINARIES = (@($py.FullName) + (Get-ChildItem C:/elfs | Where-Object { $_.Name -ne $py.Name } | ForEach-Object { $_.FullName })) -join ' '
           "reloc binaries: $env:WINSTUB_RELOC_BINARIES"
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-          $all = $env:ALL_TESTS -split ','
+          $all = Get-TestList
           $sel = if ($env:ONLY) { $all | Where-Object { $_ -match $env:ONLY } } else { $all }
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
@@ -76,7 +80,7 @@ jobs:
           }
           exit $fail
       - name: Cost of a veneer, both modes on this machine
-        if: always() && env.ONLY == '' && contains(env.LEGS, 'native')
+        if: always() && inputs.measure && env.ONLY == '' && contains(env.LEGS, 'native')
         continue-on-error: true
         shell: pwsh
         working-directory: pkg/sentry/platform/winstub
@@ -87,30 +91,8 @@ jobs:
               & C:\ci\bin\winstub.test.exe "-test.run=^TestFSSpeed$" "-test.v=true" 2>&1 | Select-String "FSSPEED" | Tee-Object -Append -FilePath ../../../../tuning.txt
             }
           }
-      - name: Spin policy matrix
-        if: always() && env.ONLY == '' && contains(env.LEGS, 'native')
-        continue-on-error: true
-        shell: pwsh
-        working-directory: pkg/sentry/platform/winstub
-        env: {WINSTUB_MATRIX: "1", WINSTUB_FSMODE: native}
-        run: |
-          $a = @("-test.run=^TestPolicyMatrix$", "-test.v=true", "-test.timeout=10m")
-          & C:\ci\bin\winstub.test.exe @a 2>&1 | Select-String "MATRIX" | Tee-Object -Append -FilePath ../../../../tuning.txt
-      - name: Oversubscription, with and without the spin limit
-        if: always() && env.ONLY == '' && contains(env.LEGS, 'native')
-        continue-on-error: true
-        shell: pwsh
-        working-directory: pkg/sentry/platform/winstub
-        env: {WINSTUB_FSMODE: native}
-        run: |
-          foreach ($l in 4, 1000) {
-            $env:WINSTUB_SPINLIMIT = "$l"
-            "===== spin limit $l" | Tee-Object -Append -FilePath ../../../../tuning.txt
-            $a = @("-test.run=^TestOversubscribed$|^TestSyscallLatency$", "-test.v=true")
-            & C:\ci\bin\winstub.test.exe @a 2>&1 | Select-String "OVERSUB|LATENCY" | Tee-Object -Append -FilePath ../../../../tuning.txt
-          }
       - name: Spin tuning
-        if: always() && env.ONLY == '' && contains(env.LEGS, 'native')
+        if: always() && inputs.measure && env.ONLY == '' && contains(env.LEGS, 'native')
         continue-on-error: true
         shell: pwsh
         working-directory: pkg/sentry/platform/winstub
@@ -125,10 +107,10 @@ jobs:
             }
           }
       - name: Sandbox variants
-        # Which token, AppContainer, mitigation and job configurations the stub
-        # survives, and what a guest reaches under each (WINSTUB_SANDBOX, sandbox_windows.go).
-        # Also for `-f only=Stub` dispatches.
-        if: always() && contains(env.LEGS, 'native') && (env.ONLY == '' || contains(env.ONLY, 'Stub'))
+        # Which token and AppContainer configurations the stub survives, and what a
+        # guest reaches under each (WINSTUB_SANDBOX, sandbox_windows.go). Also for
+        # `-f only=Stub` dispatches; the full suite under lockdown is a leg of its own.
+        if: always() && contains(env.LEGS, 'native') && (inputs.measure || contains(env.ONLY, 'Stub'))
         continue-on-error: true
         timeout-minutes: 240
         shell: pwsh
@@ -136,25 +118,21 @@ jobs:
         run: |
           . $PWD/../../../../tools/windows/ci/leg.ps1
           $root = (Resolve-Path ../../../..).Path
-          # A row: variant, mitigations, job, escape expectation.
-          $runs = @(@('off', 0, 0, ''), @('off', 0, 0, 'open'), @('lockdown-noimp', 0, 0, ''))
-          foreach ($v in 'low', 'lockdown') { foreach ($m in 0, 1) { foreach ($j in 0, 1) { $runs += , @($v, $m, $j, '') } } }
-          # AppContainer stubs (appcontainer_windows.go).
-          $runs += , @('appcontainer', 0, 0, '')
-          $runs += , @('appcontainer', 1, 1, '')
+          # A row: variant, escape expectation.
+          $runs = @(@('off', ''), @('off', 'open'), @('lockdown', ''), @('appcontainer', ''))
           $test = '^(TestSyscallsFaultsInterrupt|TestNewThreadsAndSpeed|TestStubStart|TestStubEscape|TestStubToken|TestStubHandles)$'
           $keep = 'ESCAPE|TOKEN|HANDLE|STUBSTART|--- (PASS|FAIL)|exit status|0x[cC]0000142|winstub:'
           foreach ($r in $runs) {
-            $v, $m, $j, $expect = $r
+            $v, $expect = $r
             $tag = if ($expect) { "$v-expect-$expect" } else { $v }
             foreach ($as in 'admin', 'user') {
-              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_SANDBOX_MITIGATIONS = "$m"; WINSTUB_SANDBOX_JOB = "$j"; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = ''; WINSTUB_TRACE = '' }
-              $out = "$root/sandbox-$tag-m$m-j$j-$as.txt"
+              $vars = @{ WINSTUB_FSMODE = 'native'; WINSTUB_SANDBOX = $v; WINSTUB_ESCAPE_EXPECT = $expect; WINSTUB_RESERVE_CREATE = ''; WINSTUB_TRACE = '' }
+              $out = "$root/sandbox-$tag-$as.txt"
               # The same start, traced (WINSTUB_TRACE): where the time of a new stub goes.
               $tvars = $vars.Clone(); $tvars['WINSTUB_TRACE'] = '1'
               # (Admin only: each standard-user run makes a user and a profile.)
               $passes = @(, @($vars, @("-test.run=$test", '-test.v=true', '-test.timeout=3m'), $out))
-              if ($as -eq 'admin') { $passes += , @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-m$m-j$j-$as-trace.txt") }
+              if ($as -eq 'admin') { $passes += , @($tvars, @('-test.run=^TestStubStart$', '-test.v=true', '-test.timeout=3m'), "$root/sandbox-$tag-$as-trace.txt") }
               foreach ($pass in $passes) {
                 $pv, $a, $po = $pass
                 if ($as -eq 'admin') {
@@ -168,28 +146,9 @@ jobs:
                 if ($po -eq $out) { $mainrc = $rc }
               }
               foreach ($k in $vars.Keys) { Set-Item -Path "env:$k" -Value '' }
-              "SANDBOX variant=$tag m=$m j=$j as=$as exit=$mainrc" | Tee-Object -Append -FilePath $root/sandbox.txt
+              "SANDBOX variant=$tag as=$as exit=$mainrc" | Tee-Object -Append -FilePath $root/sandbox.txt
               Select-String -Path $out -Pattern $keep | ForEach-Object { $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt
-              if ($as -eq 'admin') { Select-String -Path "$root/sandbox-$tag-m$m-j$j-$as-trace.txt" -Pattern 'STUBSTART' | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt }
-            }
-          }
-          # Second pass, admin only: the whole suite under lockdown with mitigations and the job.
-          $all = $env:ALL_TESTS -split ','
-          $full = @{ WINSTUB_SANDBOX = 'lockdown'; WINSTUB_SANDBOX_MITIGATIONS = '1'; WINSTUB_SANDBOX_JOB = '1'; WINSTUB_ESCAPE_EXPECT = '' }
-          foreach ($k in $full.Keys) { Set-Item -Path "env:$k" -Value $full[$k] }
-          foreach ($leg in 'native', 'rewrite', 'rewrite-fxsave') {
-            Set-Leg $leg
-            $out = "$root/sandbox-lockdown-full-$leg.txt"
-            "SANDBOX full lockdown m=1 j=1 leg=$leg" | Tee-Object -Append -FilePath $root/sandbox.txt
-            foreach ($t in $all) {
-              "===== $t" | Out-File -Append -FilePath $out -Encoding utf8
-              $a = @(("-test.run=^" + $t + [char]36), '-test.v=true', '-test.timeout=3m')
-              & C:\ci\bin\winstub.test.exe @a 2>&1 | Tee-Object -Variable o | Out-File -Append -FilePath $out -Encoding utf8
-              $rc = $LASTEXITCODE
-              "exit: $rc" | Out-File -Append -FilePath $out -Encoding utf8
-              $lines = $o | ForEach-Object { "$_" } | Where-Object { $_ -match "^--- (PASS|FAIL): $t |instrumentation callback could not be registered|TRIPWIRE" }
-              "FULL leg=$leg $t exit=$rc" | Tee-Object -Append -FilePath $root/sandbox.txt
-              $lines | Tee-Object -Append -FilePath $root/sandbox.txt
+              if ($as -eq 'admin') { Select-String -Path "$root/sandbox-$tag-$as-trace.txt" -Pattern 'STUBSTART' | ForEach-Object { "traced: " + $_.Line } | Tee-Object -Append -FilePath $root/sandbox.txt }
             }
           }
           Get-Content $root/sandbox.txt

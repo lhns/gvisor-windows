@@ -63,10 +63,9 @@ type Platform struct {
 	texts         textCache
 	veneers       veneerRegistry
 	active        atomic.Int32 // contexts inside Switch
-	tokens        atomic.Int32 // spinning tokens held (policyTokens)
+	tokens        atomic.Int32 // spinning tokens held (decideSpin)
 	maxTokens     int32
 	denied        atomic.Int32 // contexts that found no token free since the last handover
-	spinLimit     int          // spin only while active <= spinLimit (WINSTUB_SPINLIMIT)
 	xmask         uint64
 	fsRewrite     bool // %fs instructions are rewritten (CPU without FSGSBASE or forced)
 	fpSize        int
@@ -76,18 +75,14 @@ type Platform struct {
 	ntTerm        uint64
 	ntSetInfo     uint64
 
-	// Spare stub processes, started in the background so that a fork or an exec does
-	// not wait for a process to be created (WINSTUB_SPARES, default 0: no gain measured).
-	spareMu  sync.Mutex
-	spares   []*addressSpace
-	sparing  bool // a goroutine is starting spares
-	closed   bool
-	nSpares  int
-	// Emptied stubs of released address spaces (recycle_windows.go).
-	recycled               []*addressSpace
+	// Emptied stubs of released address spaces (recycle_windows.go); recycleMu
+	// guards them and closed.
+	recycleMu               sync.Mutex
+	closed                  bool
+	recycled                []*addressSpace
 	nRecycled, nRecycleFail atomic.Uint64
-	sandbox  *sandbox // how stub processes are created (WINSTUB_SANDBOX)
-	tripwire bool // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
+	sandbox                 *sandbox // how stub processes are created (WINSTUB_SANDBOX)
+	tripwire                bool     // the stubs register an instrumentation callback that catches unpatched syscalls (on unless WINSTUB_TRIPWIRE=0)
 	// preRepair (native mode): at each debug event, the other threads in guest code
 	// continue through their %fs repair routine (results 3r; WINSTUB_FSPREREPAIR=0 turns it off).
 	preRepair bool
@@ -161,9 +156,8 @@ func New(opts platform.Options) (*Platform, error) {
 	// Translated processes (ADR 0049) need the native %fs mode: they run their
 	// application from a code cache that no rewrite of %fs instructions reaches.
 	mm.TranslatedSupported = !rewrite
-	return &Platform{
+	p := &Platform{
 		sandbox:   sb,
-		spinLimit: envInt("WINSTUB_SPINLIMIT", runtime.NumCPU()),
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
 		xmask:     xmask,
 		fsRewrite: rewrite,
@@ -174,71 +168,67 @@ func New(opts platform.Options) (*Platform, error) {
 		ntWait:    uint64(pNtWaitSingle.Addr()),
 		ntTerm:    uint64(pNtTerminateThread.Addr()),
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
-		nSpares:   envInt("WINSTUB_SPARES", 0),
-		tripwire:  os.Getenv("WINSTUB_TRIPWIRE") != "0", // on in releases too (owner, 2026-11-30)
-		preRepair: !rewrite && os.Getenv("WINSTUB_FSPREREPAIR") != "0",
-	}, nil
+		tripwire:  envOn("WINSTUB_TRIPWIRE", true), // on in releases too (owner, 2026-11-30)
+		preRepair: !rewrite && envOn("WINSTUB_FSPREREPAIR", true),
+	}
+	if sb.variant != sbOff {
+		if err := p.selfTest(); err != nil {
+			p.Close()
+			return nil, err
+		}
+	}
+	return p, nil
 }
 
-// Close ends the spare and recycled stubs. The stub file stays for the next
-// start (stubFile).
+// selfTestHook replaces the stub creation of selfTest (tests only).
+var selfTestHook func() error
+
+// selfTest starts one stub under the selected sandbox, so that a host where it
+// does not work fails at start, not in the guest. The stub is kept for the
+// first address space.
+func (p *Platform) selfTest() error {
+	var as *addressSpace
+	var err error
+	if selfTestHook != nil {
+		err = selfTestHook()
+	} else {
+		as, err = p.newASRetry()
+	}
+	if err != nil {
+		return errors.New(selfTestMessage(p.sandbox.variant, err))
+	}
+	if as != nil { // (nil: the hook passed)
+		p.recycleMu.Lock()
+		p.recycled = append(p.recycled, as)
+		p.recycleMu.Unlock()
+	}
+	return nil
+}
+
+// selfTestMessage is the error of a start whose self-test failed.
+func selfTestMessage(v sandboxVariant, err error) string {
+	msg := fmt.Sprintf("winstub: start-up check: cannot start a stub process under the %s sandbox: %v", v, err)
+	switch v {
+	case sbAppContainer:
+		msg += "; set WINSTUB_SANDBOX=lockdown to run stubs under the lockdown token instead (ADR 0054)"
+	case sbLockdown:
+		msg += "; WINSTUB_SANDBOX=off starts stubs with the user's token (for diagnosis only)"
+	}
+	return msg + antivirusHint(err)
+}
+
+// Close ends the recycled stubs. The stub file stays for the next start
+// (stubFile).
 func (p *Platform) Close() {
-	p.spareMu.Lock()
+	p.recycleMu.Lock()
 	p.closed = true
-	spares := append(p.spares, p.recycled...)
-	p.spares, p.recycled = nil, nil
-	p.spareMu.Unlock()
-	for _, as := range spares {
+	recycled := p.recycled
+	p.recycled = nil
+	p.recycleMu.Unlock()
+	for _, as := range recycled {
 		as.kill()
 	}
 	p.sandbox.close()
-}
-
-// takeSpare returns a started stub process if there is one, and makes sure the
-// next ones are being started.
-func (p *Platform) takeSpare() *addressSpace {
-	p.spareMu.Lock()
-	defer p.spareMu.Unlock()
-	if p.nSpares <= 0 || p.closed {
-		return nil
-	}
-	var as *addressSpace
-	for len(p.spares) > 0 && as == nil {
-		as, p.spares = p.spares[len(p.spares)-1], p.spares[:len(p.spares)-1]
-		if as.dead.Load() {
-			go as.Release()
-			as = nil
-		}
-	}
-	if !p.sparing && len(p.spares) < p.nSpares {
-		p.sparing = true
-		go p.startSpares()
-	}
-	return as
-}
-
-func (p *Platform) startSpares() {
-	for {
-		p.spareMu.Lock()
-		if p.closed || len(p.spares) >= p.nSpares {
-			p.sparing = false
-			p.spareMu.Unlock()
-			return
-		}
-		p.spareMu.Unlock()
-		as, err := p.newAS()
-		p.spareMu.Lock()
-		if err != nil || p.closed {
-			p.sparing = false
-			p.spareMu.Unlock()
-			if err == nil {
-				as.Release()
-			}
-			return
-		}
-		p.spares = append(p.spares, as)
-		p.spareMu.Unlock()
-	}
 }
 
 // SupportsAddressSpaceIO implements platform.Platform.
@@ -260,17 +250,24 @@ func (*Platform) MinUserAddress() hostarch.Addr { return hostarch.Addr(stubasm.G
 // MaxUserAddress implements platform.Platform.
 func (*Platform) MaxUserAddress() hostarch.Addr { return hostarch.Addr(stubasm.GuestMax) }
 
-// NewAddressSpace implements platform.Platform. A new stub process takes about
-// 20 ms to start. opts.DisableSyscallPatching is ignored: an unpatched syscall
+// NewAddressSpace implements platform.Platform. A new stub process takes 4 to 6 ms
+// to start with the reserved creation (results 3z). opts.DisableSyscallPatching is ignored: an unpatched syscall
 // would reach the Windows kernel.
 func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.AddressSpace, error) {
 	if as := p.takeRecycled(); as != nil {
 		return as, nil
 	}
-	if as := p.takeSpare(); as != nil {
-		return as, nil
+	as, err := p.newASRetry()
+	if err != nil {
+		reportStartFailure(err)
+		return nil, err
 	}
-	// A stub that does not come up (a rare loader stall) is tried again.
+	return as, nil
+}
+
+// newASRetry starts a stub; one that does not come up (a rare loader stall) is
+// tried again.
+func (p *Platform) newASRetry() (*addressSpace, error) {
 	var err error
 	for try := 0; try < 3; try++ {
 		var as *addressSpace
@@ -279,7 +276,6 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 		}
 		debugf("NewAddressSpace attempt %d: %v", try+1, err)
 	}
-	reportStartFailure(err)
 	return nil, err
 }
 
@@ -306,10 +302,15 @@ func reportStartFailure(err error) {
 
 func startFailureMessage(err error) string {
 	msg := fmt.Sprintf("winstub: cannot start a stub process (the guest sees out of memory): %v", err)
+	return msg + antivirusHint(err)
+}
+
+// antivirusHint is what to add to a start failure caused by a blocked stub executable.
+func antivirusHint(err error) string {
 	if errors.Is(err, windows.ERROR_VIRUS_INFECTED) || errors.Is(err, windows.ERROR_VIRUS_DELETED) {
-		msg += "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
+		return "; an antivirus program blocked the stub executable (Microsoft Defender: see Protection history)"
 	}
-	return msg
+	return ""
 }
 
 // NewContext implements platform.Platform.
@@ -339,11 +340,9 @@ func init() {
 	// stub's veneers; Linux's 2/3 of the address space is out of reach.
 	arch.PIELoadBase, arch.PIELoadRand = 0x1000_0000, 0x1000_0000
 	// A page fault is a debugger round trip (0.1 to 0.4 ms): fork and execve map
-	// memory up front (WINSTUB_EAGER=0 turns it off, to compare).
-	if os.Getenv("WINSTUB_EAGER") != "0" {
-		mm.EagerForkCopyLimit = 8 << 20
-		mm.EagerExecMap = true
-	}
+	// memory up front.
+	mm.EagerForkCopyLimit = 8 << 20
+	mm.EagerExecMap = true
 	// Data in an executable segment is not patched (ADR 0029).
-	mm.TextDataHints = os.Getenv("WINSTUB_TEXTDATA") != "0"
+	mm.TextDataHints = true
 }

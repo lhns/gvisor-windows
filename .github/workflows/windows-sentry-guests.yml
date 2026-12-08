@@ -12,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       only: {description: 'regexp of the guest case names to run, e.g. fork|sig_ (default all, and the stress/timing steps)', default: ''}
-      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035) or -appcontainer (AppContainer stubs, results 3z) (default the three without)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave, each optionally with -noreserve (WINSTUB_RESERVE_CREATE=0, ADR 0035; implies lockdown) and -lockdown (lockdown-token stubs, ADR 0054) or -appcontainer (explicit; the default sandbox) (default: the three plus native-lockdown)', default: ''}
       iterations: {description: 'runs of each selected case (more than 1: also the wait diagnosis step)', default: '1'}
 concurrency:
   group: windows-sentry-guests-${{ github.ref }}-${{ inputs.prebuilt && 'ci' || 'solo' }}
   cancel-in-progress: true
 env:
-  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave' }}
+  LEGS: ${{ inputs.legs || 'native,rewrite,rewrite-fxsave,native-lockdown' }}
   ONLY: ${{ inputs.only }}
   ITER: ${{ inputs.iterations || '1' }}
 jobs:
@@ -252,27 +252,12 @@ jobs:
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
-            foreach ($pol in 'tokens', 'limit', 'always') {
-              $env:WINSTUB_POLICY = $pol
-              "===== $leg gopodman, spin policy $pol" | Tee-Object -Append -FilePath podman.txt
-              $o = & ./sentryguest.exe "-tar=out/rootfs.tar" "-timeout=60s" /bin/gopodman 2>&1 | Out-String
-              $o | Tee-Object -Append -FilePath podman.txt
-              if ($o -notmatch 'gopodman ok' -or $LASTEXITCODE -ne 0) { "FAILED with policy $pol in leg $leg"; $fail = 1 }
-            }
+            "===== $leg gopodman" | Tee-Object -Append -FilePath podman.txt
+            $o = & ./sentryguest.exe "-tar=out/rootfs.tar" "-timeout=60s" /bin/gopodman 2>&1 | Out-String
+            $o | Tee-Object -Append -FilePath podman.txt
+            if ($o -notmatch 'gopodman ok' -or $LASTEXITCODE -ne 0) { "FAILED in leg $leg"; $fail = 1 }
           }
           exit $fail
-      - name: Hunt for hangs (limit policy)
-        timeout-minutes: 15
-        if: always() && env.ONLY == '' && contains(env.LEGS, 'native')
-        continue-on-error: true
-        shell: pwsh
-        env: {WINSTUB_FSMODE: native, WINSTUB_POLICY: limit}
-        run: |
-          for ($i = 0; $i -lt 40; $i++) {
-            $o = & ./sentryguest.exe "-tar=out/rootfs.tar" "-timeout=20s" /bin/gopodman 2>&1 | Out-String
-            if ($o -notmatch 'gopodman ok') { "===== limit run $i hung or failed" | Tee-Object -Append -FilePath hang.txt; $o | Tee-Object -Append -FilePath hang.txt }
-            else { "limit run $i ok" | Tee-Object -Append -FilePath hang.txt }
-          }
       - name: Low-based executables (debug log)
         if: always() && (env.ONLY == '' || contains(env.ONLY, 'lowbase'))
         continue-on-error: true
@@ -332,7 +317,7 @@ jobs:
         shell: pwsh
         run: |
           . tools/windows/ci/leg.ps1
-          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ -and $_ -ne 'native' }) {
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ -and $_ -notlike 'native*' }) {
             Set-Leg $leg
             "===== $leg" | Tee-Object -Append -FilePath diag.txt
             $o = & ./sentryguest.exe "-tar=out/rootfs.tar" "-timeout=60s" /bin/dlopen_glibc 2>&1 | Out-String
@@ -403,7 +388,6 @@ jobs:
             trace.txt
             timing.txt
             podman.txt
-            hang.txt
             diag.txt
             vdso.txt
             repeat.txt
