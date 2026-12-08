@@ -74,6 +74,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		// Another thread patched the page after this one's fetch faulted: run the
 		// fetch again. (Sent to the Sentry, the fault would map the range lazily
 		// again, under threads that run there.)
+		debugf("lazy page %#x: patched by another thread since the fetch of %#x faulted; fetch again", lo, addr)
 		return true
 	}
 	if v == nil || !v.lazy {

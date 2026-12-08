@@ -163,7 +163,7 @@ jobs:
             @{n='threads_static'; a=@('/bin/threads'); out="threads: counter=160000 idsum=28 main_tls=1${nl}"; code=0},
             @{n='threads_dyn'; a=@('/bin/threads_dyn'); out="threads: counter=160000 idsum=28 main_tls=1${nl}"; code=0},
             @{n='go_stress'; a=@('/bin/gostress'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0},
-            @{n='upx_go_stress'; a=@('/bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
+            @{n='upx_go_stress'; debug=$true; a=@('/bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
           )
           foreach ($t in $tcases) { $t.tar = $true }
           $cases += $tcases
