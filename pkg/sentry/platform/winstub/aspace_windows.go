@@ -1044,7 +1044,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	// end there) it is left as it is: it faults like any %fs instruction there and
 	// fsFault runs it, reading the whole instruction across the pieces.
 	stop := len(buf)
-	if as.p.fsRewrite && len(ti.starts) == 0 && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 { // DIAGNOSTIC: no split in lazy anonymous text
+	if as.p.fsRewrite && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
 		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true, u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
