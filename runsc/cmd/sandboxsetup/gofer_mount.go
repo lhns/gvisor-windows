@@ -25,6 +25,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
+
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/unet"
 	"gvisor.dev/gvisor/runsc/cmd/util"
@@ -105,10 +106,11 @@ func WriteMounts(mountsFD int, mounts []specutils.ResolvedMount) error {
 // spec.Root.Path with all the bind-mounts in place.
 //
 // To satisfy all of these requirements, this is the approach we take:
-//  1. We create a new tmpfs mount at /proc/fs and bind-mount host /proc at
+//  1. Create a staging tmpfs at /proc/fs and bind-mount host /proc at
 //     /proc/fs/proc.
-//  2. Bind-mount the rootfs at /proc/fs/root, or at spec.Root.Path if GPU
-//     setup or createContainer hooks need it there. Configure GPUs if requested.
+//  2. Bind the lisafs root at /proc/fs/root, or at spec.Root.Path if the
+//     NVIDIA toolkit or createContainer hooks need it there. Wait for runsc
+//     to configure the toolkit if requested and finish opening filestores.
 //  3. With createContainer hooks, install the OCI mounts at spec.Root.Path,
 //     run the hooks, then copy the tree to /proc/fs/root. Otherwise, copy any
 //     GPU-prepared root to /proc/fs/root before installing the OCI mounts there.
@@ -124,11 +126,12 @@ func WriteMounts(mountsFD int, mounts []specutils.ResolvedMount) error {
 // mountConfs must be indexed such that mountConfs[0] is the root filesystem
 // configuration and subsequent entries correspond to spec mounts with
 // mount configs.
-func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.GoferMountConf, devIoFD int, mountOpener MountOpener, configureGPU func() error, containerID string, bundleDir string) error {
+func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.GoferMountConf, devIoFD int, mountOpener MountOpener, syncChroot func(gpuHook bool) error, containerID string, bundleDir string) error {
 	rootfsConf := mountConfs[0]
 	hasCreateContainerHooks := spec.Hooks != nil && len(spec.Hooks.CreateContainer) > 0
 	runCreateHooks := rootfsConf.ShouldUseLisafs() && hasCreateContainerHooks
-	needsSpecRoot := rootfsConf.ShouldUseLisafs() && (hasCreateContainerHooks || configureGPU != nil)
+	gpuHook := rootfsConf.ShouldUseLisafs() && specutils.GPUFunctionalityRequestedViaHook(spec, conf)
+	needsSpecRoot := runCreateHooks || gpuHook
 	if needsSpecRoot {
 		root, err := filepath.EvalSymlinks(spec.Root.Path)
 		if err != nil {
@@ -190,6 +193,14 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		}
 		goferRootFs = "/proc/fs/root"
 		procPath = "/proc/fs/proc"
+	} else if rootfsConf.ShouldUseLisafs() && !gpuHook && syncChroot != nil {
+		// Without staging, the root is bound over itself. Let runsc open
+		// writable filestores on the original mount so the new bind can
+		// later be remounted read-only.
+		if err := syncChroot(false); err != nil {
+			return err
+		}
+		syncChroot = nil
 	}
 
 	// Prefer the named staging path. If spec.Root.Path is "/", a self-bind
@@ -207,10 +218,10 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		if err := setGoferTreeAttrs(unix.AT_FDCWD, root, conf.CharacterDevicePolicy, false); err != nil {
 			return fmt.Errorf("setting rootfs mount attributes: %w", err)
 		}
-		if configureGPU != nil {
-			if err := configureGPU(); err != nil {
-				return fmt.Errorf("configuring GPU mounts: %w", err)
-			}
+	}
+	if syncChroot != nil {
+		if err := syncChroot(gpuHook); err != nil {
+			return err
 		}
 	}
 
@@ -295,6 +306,38 @@ func SetupRootFS(spec *specs.Spec, conf *config.Config, mountConfs []specutils.G
 		}
 	}
 	return nil
+}
+
+// lockedMountFlags returns the `MS_*` flags to keep from an existing mount with
+// statfs `ST_*` flags `statfsFlags`, when the `MS_*` flags in `flags` are
+// applied to it with `MS_BIND|MS_REMOUNT` or `mount_setattr`.
+func lockedMountFlags(flags uint32, statfsFlags int64) uint32 {
+	var lockedFlags uint32
+	for _, f := range []struct {
+		st int64
+		ms uint32
+	}{
+		// MS_NOSUID are always set.
+		{unix.ST_RDONLY, unix.MS_RDONLY},
+		{unix.ST_NOEXEC, unix.MS_NOEXEC},
+		{unix.ST_NODEV, unix.MS_NODEV},
+		{unix.ST_NODIRATIME, unix.MS_NODIRATIME},
+	} {
+		if statfsFlags&f.st == f.st {
+			lockedFlags |= f.ms
+		}
+	}
+	if flags&(unix.MS_NOATIME|unix.MS_RELATIME|unix.MS_STRICTATIME) == 0 {
+		switch {
+		case statfsFlags&unix.ST_NOATIME == unix.ST_NOATIME:
+			lockedFlags |= unix.MS_NOATIME
+		case statfsFlags&unix.ST_RELATIME == unix.ST_RELATIME:
+			lockedFlags |= unix.MS_RELATIME
+		default:
+			lockedFlags |= unix.MS_STRICTATIME
+		}
+	}
+	return lockedFlags
 }
 
 func msFlagsToMountAttr(flags uint32) (attrSet uint64, attrClr uint64) {
@@ -464,25 +507,7 @@ func SetupMounts(conf *config.Config, mounts []specs.Mount, root, procPath strin
 			if err := unix.Fstatfs(dstFD, &statfs); err != nil {
 				return fmt.Errorf("stat dst %q: %w", dst, err)
 			}
-			lockedFlags := uint32(0)
-			for _, f := range []struct {
-				st, ms int
-			}{
-				// MS_NOSUID are always set.
-				{unix.ST_RDONLY, unix.MS_RDONLY},
-				{unix.ST_NOEXEC, unix.MS_NOEXEC},
-				{unix.ST_NODEV, unix.MS_NODEV},
-				{unix.ST_NOATIME, unix.MS_NOATIME},
-				{unix.ST_NODIRATIME, unix.MS_NODIRATIME},
-				{unix.ST_RELATIME, unix.MS_RELATIME},
-			} {
-				if int(statfs.Flags)&f.st == f.st {
-					lockedFlags |= uint32(f.ms)
-				}
-			}
-			if lockedFlags&(unix.MS_NOATIME|unix.MS_RELATIME) == 0 {
-				lockedFlags |= unix.MS_STRICTATIME
-			}
+			lockedFlags := lockedMountFlags(flags, statfs.Flags)
 
 			if isIDMapped {
 				attrSet, attrClr := msFlagsToMountAttr(flags | lockedFlags)
@@ -557,8 +582,15 @@ func ShouldExposeVFIODevice(path string) bool {
 //
 // Precondition: tpuproxy is enabled.
 func ShouldExposeTpuDevice(path string) bool {
+	if ShouldExposeVFIODevice(path) {
+		return true
+	}
+	// Only accelerator devices need the more expensive hardware check.
+	if !strings.HasPrefix(path, "/dev/accel") {
+		return false
+	}
 	valid, _ := util.IsTPUDeviceValid(path)
-	return valid || ShouldExposeVFIODevice(path)
+	return valid
 }
 
 // ShouldExposeRDMADevice returns true if path refers to an RDMA uverbs device.
@@ -566,6 +598,19 @@ func ShouldExposeTpuDevice(path string) bool {
 // Precondition: rdmaproxy is enabled.
 func ShouldExposeRDMADevice(path string) bool {
 	return strings.HasPrefix(path, "/dev/infiniband/uverbs")
+}
+
+// ShouldExposeDevice returns true if an enabled device proxy uses the device
+// at path. These devices are mounted in the gofer's /dev directory.
+// A path that is not clean is never exposed.
+func ShouldExposeDevice(path string, nvproxy, tpuproxy, rdmaproxy bool) bool {
+	if filepath.Clean(path) != path {
+		log.Warningf("Not exposing device %q: its path is not clean", path)
+		return false
+	}
+	return (nvproxy && ShouldExposeNvidiaDevice(path)) ||
+		(tpuproxy && ShouldExposeTpuDevice(path)) ||
+		(rdmaproxy && ShouldExposeRDMADevice(path))
 }
 
 // SetupDev mounts devices from the OCI spec into the gofer's /dev directory.
@@ -581,10 +626,7 @@ func SetupDev(spec *specs.Spec, conf *config.Config, root, procPath string) erro
 	tpuproxyEnabled := specutils.TPUProxyEnabled(spec, conf)
 	rdmaproxyEnabled := specutils.RDMAEnabled(spec, conf)
 	for _, dev := range spec.Linux.Devices {
-		shouldMount := (nvproxyEnabled && ShouldExposeNvidiaDevice(dev.Path)) ||
-			(tpuproxyEnabled && ShouldExposeTpuDevice(dev.Path)) ||
-			(rdmaproxyEnabled && ShouldExposeRDMADevice(dev.Path))
-		if !shouldMount {
+		if !ShouldExposeDevice(dev.Path, nvproxyEnabled, tpuproxyEnabled, rdmaproxyEnabled) {
 			continue
 		}
 		// The rootfs may contain symlinks at dev.Path; resolve them within

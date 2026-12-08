@@ -27,13 +27,16 @@ import (
 // allocStats returns the shared memory backing RTMemoryStats.
 func allocStats() (*os.File, uintptr, error) {
 	const name = "memory-usage"
-	fd, err := memutil.CreateMemFD(name, 0)
+	fd, err := memutil.CreateMemFD(name, unix.MFD_ALLOW_SEALING)
 	if err != nil {
 		return nil, 0, fmt.Errorf("error creating usage file: %v", err)
 	}
 	file := os.NewFile(uintptr(fd), name)
 	if err := file.Truncate(int64(RTMemoryStatsSize)); err != nil {
 		return nil, 0, fmt.Errorf("error truncating usage file: %v", err)
+	}
+	if _, err := unix.FcntlInt(file.Fd(), unix.F_ADD_SEALS, unix.F_SEAL_SHRINK|unix.F_SEAL_SEAL); err != nil {
+		return nil, 0, fmt.Errorf("cannot seal usage file: %w", err)
 	}
 	// Note: We rely on the returned page being initially zeroed. This will
 	// always be the case for a newly mapped page from /dev/shm. If we obtain

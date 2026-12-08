@@ -1,5 +1,6 @@
 # Weekly: merge google/gvisor `go` into a new branch from `windows`, build it, push the branch.
-# On a conflict or a build failure it opens (or updates) the issue "Upstream merge needs attention".
+# On a conflict or a build failure the run fails, with the report in the job summary (issues are
+# disabled on the repository, so a red run is the alert).
 # Never pushes to `windows` and never writes to google/gvisor. Schedule and dispatch only: a push
 # trigger is not allowed here (build.yml checks it).
 name: upstream-merge
@@ -12,7 +13,6 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: write
-  issues: write
 jobs:
   merge:
     runs-on: ubuntu-latest
@@ -26,6 +26,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Merge upstream, build, push the branch, report
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/upstream-merge.sh

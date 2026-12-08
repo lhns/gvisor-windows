@@ -241,6 +241,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
+| Upstream merge, December 2026 | ▶ in progress | Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07). |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -262,6 +263,10 @@ flowchart TB
 ## Running
 
 <!-- BEGIN GENERATED: running -->
+**linux-ci**
+
+- `ops-upstream-merge-2026-12`: Upstream merge, December 2026
+
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
@@ -585,5 +590,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 25 nodes (25 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 31 nodes (29 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 32 nodes (29 done, 1 in progress, 2 next)
 <!-- END GENERATED: tracks -->

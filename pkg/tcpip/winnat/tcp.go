@@ -19,7 +19,7 @@ import (
 
 // hostAddr is the host address a guest flow to (a, port) is re-originated to.
 func (n *NAT) hostAddr(a tcpip.Address, port uint16) string {
-	ip, _ := netip.AddrFromSlice(a.AsSlice())
+	ip := a
 	if n.opts.HostLoopback && ip == GatewayIP {
 		ip = netip.MustParseAddr("127.0.0.1")
 	}
@@ -31,11 +31,11 @@ func (n *NAT) hostAddr(a tcpip.Address, port uint16) string {
 // gives the guest an RST instead of a connection that then dies.
 func (n *NAT) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	if n.opts.GatewayHTTP != nil && id.LocalPort == 80 && id.LocalAddress == addr(GatewayIP) {
+	if n.opts.GatewayHTTP != nil && id.Local.Port() == 80 && id.Local.Addr() == addr(GatewayIP) {
 		go n.handleGatewayHTTP(r)
 		return
 	}
-	dst := n.hostAddr(id.LocalAddress, id.LocalPort)
+	dst := n.hostAddr(id.Local.Addr(), id.Local.Port())
 	go func() {
 		host, err := n.opts.Dialer.Dial("tcp", dst)
 		if err != nil {
