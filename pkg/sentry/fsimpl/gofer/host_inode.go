@@ -40,6 +40,10 @@ type HostFolderOptions struct {
 	// park-handles=off, ADR 0036).
 	NoParkHandles bool
 
+	// HostAtime keeps the host's own last-access time: a guest atime change
+	// is accepted and not written (mount option host-atime, ADR 0055).
+	HostAtime bool
+
 	// Exclusive says that nothing else changes the folder while it is
 	// mounted, so cached state is never revalidated. The default is to
 	// revalidate, as Windows programs edit the folder.

@@ -62,7 +62,7 @@ jobs:
       - name: Tests of the idle heap release (runsc/boot)
         if: always()
         shell: bash
-        run: go test -count=1 -v -run 'TestIdleHeapLoop' ./runsc/boot/
+        run: go test -count=1 -v -run 'TestIdleHeapLoop|TestHostFolderOptionsHostAtime' ./runsc/boot/
       - name: Init of each package alone
         if: always()
         shell: bash
