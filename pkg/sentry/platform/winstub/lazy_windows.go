@@ -70,6 +70,13 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	v := as.findView(lo)
+	if v != nil && !v.lazy && v.isText() {
+		// Another thread patched the page after this one's fetch faulted: run the
+		// fetch again. (Sent to the Sentry, the fault would map the range lazily
+		// again, under threads that run there.)
+		debugf("lazy page %#x: patched by another thread since the fetch of %#x faulted; fetch again", lo, addr)
+		return true
+	}
 	if v == nil || !v.lazy {
 		return false
 	}
