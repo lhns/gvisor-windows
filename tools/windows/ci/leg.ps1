@@ -14,5 +14,8 @@ function Set-Leg([string]$Mode) {
 # Get-TestList: every Test and Fuzz function of the test binary, minus $env:EXCLUDE_TESTS (comma list).
 function Get-TestList {
   $skip = @($env:EXCLUDE_TESTS -split ',' | Where-Object { $_ })
-  & C:\ci\bin\winstub.test.exe -test.list . | ForEach-Object { "$_" } | Where-Object { $_ -match '^(Test|Fuzz)' -and $skip -notcontains $_ }
+  # Quoted: PowerShell splits an unquoted -test.list into -test and .list for a native program.
+  $l = @(& C:\ci\bin\winstub.test.exe '-test.list' '.' | ForEach-Object { "$_" } | Where-Object { $_ -match '^(Test|Fuzz)' -and $skip -notcontains $_ })
+  if ($l.Count -eq 0) { throw 'winstub.test.exe -test.list listed no tests' }
+  $l
 }
