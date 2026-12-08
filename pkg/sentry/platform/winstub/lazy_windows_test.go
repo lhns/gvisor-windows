@@ -139,3 +139,27 @@ func TestLazyFileText(t *testing.T) {
 		t.Fatalf("after running page 0: patched = %v %v, want true false", patched(0), patched(1))
 	}
 }
+
+// TestLazyAnonEntryBoundary: the first fetch of a lazy anonymous page is an
+// instruction start, and the page's sweep resumes there. UPX's stage 2 writes its
+// hatch (syscall; pop %rdx; ret) right after the data at the end of the program's
+// text segment and jumps to it first. Decoded from the page start, `00 b8 26 20 00 0f`
+// is one instruction (add %bh,0xf002026(%rax)) that swallows the syscall's 0f, so
+// the syscall ran unpatched (upx 4.2.4 itself, podman-portable workload goupx).
+func TestLazyAnonEntryBoundary(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	const base = 0xB00000
+	const at = 0xae4 // the hatch, as in upx 4.2.4 at 0x5feae4
+	data := make([]byte, pageSz)
+	copy(data[at-5:], []byte{0x00, 0xb8, 0x26, 0x20, 0x00, 0x0f, 0x05, 0x5a, 0xc3})
+	fr := h.pages(data, 1)
+	h.mapAnon(mm, base, fr, rx)
+	c := h.p.NewContext(pkgcontext.Background())
+	defer c.Release()
+	ac := newAC(base+at, 0)
+	ac.StateData().Regs.Rax = 39
+	if nr := h.syscall(c, mm, ac); nr != 39 {
+		t.Fatalf("syscall %d, want 39", nr)
+	}
+}
