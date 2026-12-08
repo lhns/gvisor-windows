@@ -111,6 +111,7 @@ gantt
     Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-08
     Measure the patched-text cache bound :platform_textcache_bound, 2026-12-08, 2026-12-08
     Raise the text cache bound? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
+    Text cache bound 256 MB by default :active, platform_textcache_default_256, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -182,6 +183,7 @@ gantt
     Fewer flushes per database commit :fs_dir_fsync_cost, 2026-12-03, 2026-12-04
     Count flushes of one podman run :fs_podman_run_flush_count, 2026-12-08, 2026-12-08
     Cut Podman's database flushes? :fs_podman_sqlite_durability_decision, 2026-12-08, 2026-12-08
+    Prove SQLite WAL on host folders :active, fs_sqlite_wal_host_folder, 2026-12-08, 2026-12-08
     section net - network
     Netstack to Windows sockets :net_netstack_windows_link, 2026-11-26, 2026-11-26
     Publish guest ports on localhost :net_port_forwarding, 2026-11-26, 2026-11-26

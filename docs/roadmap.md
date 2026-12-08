@@ -211,7 +211,7 @@ flowchart TB
 | Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
-| Raise the text cache bound? | ⛔ blocked | The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode. |
+| Text cache bound 256 MB by default | ▶ in progress | The engine keeps up to 256 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -222,7 +222,7 @@ flowchart TB
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
-| Cut Podman's database flushes? | ⛔ blocked | The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash. |
+| Prove SQLite WAL on host folders | ▶ in progress | Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
 | Probe forwarder API from a container | ○ next | A test run from inside a container tries to open an arbitrary host port and to close another container's port through the gateway forwarder API. |
@@ -267,6 +267,8 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
+- `platform-textcache-default-256`: Text cache bound 256 MB by default
+- `fs-sqlite-wal-host-folder`: Prove SQLite WAL on host folders
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -282,8 +284,6 @@ _None._
 - `platform-appcontainer-stubs-default`: AppContainer stubs by default
 - `net-publish-lan-decision`: Publish ports beyond loopback?
 - `net-host-loopback-decision`: Let containers reach host localhost?
-- `fs-podman-sqlite-durability-decision`: Cut Podman's database flushes?
-- `platform-textcache-bound-decision`: Raise the text cache bound?
 <!-- END GENERATED: waiting-on-owner -->
 
 ## Timeline
@@ -297,7 +297,7 @@ Generated on 2026-12-08.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 60 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 62 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -361,8 +361,10 @@ Generated on 2026-12-08.
 - `ops-merge-speed-gate`: Merge speed gate against release (✔ done · unrated). Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
 - `platform-upx-anon-rx-segv`: UPX stub patches its stage 2 (✔ fixed). A program packed with UPX 4 died in every mode: its stub decompresses stage 2 from compressed bytes in its own page, and the platform had patched syscall and %fs look-alikes in those bytes when the page first ran. Such pages are now patched only where the running code reaches.
 - `fs-podman-run-flush-count`: Count flushes of one podman run (✔ done · successful). Each podman run makes 33 disk flushes on Windows, the same as Podman on Linux (its SQLite state database); the engine adds none, and a slow disk makes them cost seconds.
+- `fs-podman-sqlite-durability-decision`: Cut Podman's database flushes? (✔ done · n/a). The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash.
 - `ops-upstream-merge-2026-12`: Upstream merge, December 2026 (✔ done · unrated). Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
 - `platform-textcache-bound`: Measure the patched-text cache bound (✔ done · mixed). A bigger patched-code cache saves about 10% of a podman run in rewrite-fxsave mode but costs about 330 MB more memory; natively it saves nothing.
+- `platform-textcache-bound-decision`: Raise the text cache bound? (✔ done · n/a). The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode.
 - `workloads-podman-run-phases`: Split one podman run into phases (✔ done · successful). Of a 0.83 s podman run on CI, the container itself runs for about 20 ms; the rest is Podman creating, starting and removing it.
 
 </details>
@@ -587,9 +589,9 @@ Generated on 2026-12-08.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 92 nodes (72 done, 2 in progress, 3 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 93 nodes (73 done, 3 in progress, 3 next, 2 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
-- [fs - files](roadmap/tracks/fs.md): 40 nodes (37 done, 1 blocked, 1 parked, 1 abandoned)
+- [fs - files](roadmap/tracks/fs.md): 41 nodes (38 done, 1 in progress, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (6 done, 2 next, 5 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)

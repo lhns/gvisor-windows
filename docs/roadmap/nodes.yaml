@@ -5286,7 +5286,7 @@
   title: Cut Podman's database flushes?
   track: fs
   kind: owner-decision
-  state: blocked
+  state: done
   outcome: n/a
   evidence:
   - docs/results/3zf-run-hotspot.md
@@ -5297,16 +5297,16 @@
   replaced_by: []
   lane: owner
   start: '2026-12-08'
-  end: ''
+  end: '2026-12-08'
   folded: []
   overview: false
   plain: The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash.
-  notes: 'Podman 6.2.0 hard-codes _sync=FULL and the rollback journal (libpod/sqlite_state.go). Not proposed: the database on the runroot tmpfs (state lost at each engine restart).'
+  notes: 'Podman 6.2.0 hard-codes _sync=FULL and the rollback journal (libpod/sqlite_state.go). Not proposed: the database on the runroot tmpfs (state lost at each engine restart). Decided 2026-12-08: patch Podman to WAL + synchronous=NORMAL, built from source in podman-portable (branch sqlite-wal), after a CI proof that WAL works on the host folder (fs-sqlite-wal-host-folder).'
 - id: platform-textcache-bound-decision
   title: Raise the text cache bound?
   track: platform
   kind: owner-decision
-  state: blocked
+  state: done
   outcome: n/a
   evidence:
   - docs/results/3zf-run-hotspot.md
@@ -5317,11 +5317,11 @@
   replaced_by: []
   lane: owner
   start: '2026-12-08'
-  end: ''
+  end: '2026-12-08'
   folded: []
   overview: false
   plain: The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode.
-  notes: 'Waits on the 192/256/384 MB arms of run 47963578922: a bound a little over one run''s set may stop the wipes for much less memory. WINSTUB_TEXTCACHE_MB=512 works today as an opt-in.'
+  notes: 'Waits on the 192/256/384 MB arms of run 47963578922: a bound a little over one run''s set may stop the wipes for much less memory. WINSTUB_TEXTCACHE_MB=512 works today as an opt-in. Decided 2026-12-08: the smallest bound without a wipe in run 47963578922, 256 MB, is the default (platform-textcache-default-256).'
 - id: ops-upstream-merge-2026-12
   title: Upstream merge, December 2026
   track: ops
@@ -5343,3 +5343,46 @@
   overview: false
   plain: Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07).
   notes: 'Owner decision 2026-12-08. Branch upstream-merge merges upstream go c37b92619e (range 26a23e1b54..c37b92619e). Conflicts in gofer.go (POSIX ACL xattrs kept with upstream''s lock annotation), usage/memory.go (upstream''s memfd sealing moved to usage_host_linux.go), runsc/boot/vfs.go (upstream''s GoferMountConf host-FS checks plus the Windows host root and host-folder mounts, ADR 0005; owner_xattr, ADR 0041) and runsc/gofer/fs/lisafs.go (both Config fields). Upstream API changes adapted: gofer createAndOpenChildLocked/getOrCreateInode, netip address types in winnat. Done when: the gates pass on the branch and it is merged into windows. Merged into windows 2026-12-08. Gates: ci 47949724635, podman-windows 47949730849, podman-acceptance-linux 47949736697 green; merge speed gate 47949745250 failed one row (pgbench -S native 1.197x), rerun 47963343065 PASS 0 FAIL (that row 1.010x) - runner noise.'
+- id: platform-textcache-default-256
+  title: Text cache bound 256 MB by default
+  track: platform
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/47963578922
+  - https://github.com/lhns/gvisor-windows/actions/runs/48019000181
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-textcache-bound-decision
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine keeps up to 256 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode.
+  notes: 'Branch start-hotspot. 192 MB still wiped once, 256 MB not; about 330 MB more private memory. Gates on the branch: podman-windows 48018984133, windows-platform 48018994525, windows-profile hotspot+appspeed 48019000181 (pending). Entry composition counters (winstub text cache stored (MB)) decide whether shrinking entries is contained.'
+- id: fs-sqlite-wal-host-folder
+  title: Prove SQLite WAL on host folders
+  track: fs
+  kind: experiment
+  state: in-progress
+  outcome: unrated
+  evidence:
+  - docs/results/3zf-run-hotspot.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/48019000181
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - fs-podman-sqlite-durability-decision
+  replaced_by: []
+  lane: windows-ci
+  start: '2026-12-08'
+  end: ''
+  folded: []
+  overview: false
+  plain: Check in CI that SQLite in WAL mode works on the engine's Windows folder with several processes, killed writers and a hard-killed engine, before Podman is switched to it.
+  notes: tools/windows/bench/wal-check.sh, kind wal of the hotspot job, with a rollback-journal control. Gates the podman-portable branch sqlite-wal.
