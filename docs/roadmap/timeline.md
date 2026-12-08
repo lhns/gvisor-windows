@@ -110,7 +110,7 @@ gantt
     Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-08
     Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-08
     Measure the patched-text cache bound :platform_textcache_bound, 2026-12-08, 2026-12-08
-    Raise text cache bound to 512 MB? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
+    Raise the text cache bound? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

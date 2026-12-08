@@ -5240,7 +5240,7 @@
   folded: []
   overview: false
   plain: Each podman run makes 33 disk flushes on Windows, the same as Podman on Linux (its SQLite state database); the engine adds none, and a slow disk makes them cost seconds.
-  notes: 'Per run: db.sql 11 + db.sql-journal 22 fdatasync on the host folder, 12 more on tmpfs; native Podman 6.2.0 the same file for file. Flush 6.5 ms on CI, 100-590 ms on the dev VM. Unexplained: Linux runsc makes 3 + 6. Owner options: fs-podman-sqlite-durability-decision.'
+  notes: 'Per run: db.sql 11 + db.sql-journal 22 fdatasync on the host folder, 12 more on tmpfs; native Podman 6.2.0 the same file for file. Flush 6.5 ms on CI, 100-590 ms on the dev VM. The Linux runsc leg was void (netavark failed on the release runsc); rerun in 47963578922. Owner options: fs-podman-sqlite-durability-decision.'
 - id: workloads-podman-run-phases
   title: Split one podman run into phases
   track: workloads
@@ -5250,7 +5250,7 @@
   evidence:
   - docs/results/3zf-run-hotspot.md
   - https://github.com/lhns/gvisor-windows/actions/runs/47959014687
-  verdict_quote: 'The phases of a run: create about 0.18 s, the container itself about 0.05 s, teardown about 0.3 s.'
+  verdict_quote: 'The phases of a run: create about 0.18 s, create to init about 0.28 s, the container itself about 0.02 to 0.05 s, teardown about 0.3 s.'
   headline: ''
   depends_on: []
   replaced_by: []
@@ -5270,7 +5270,7 @@
   evidence:
   - docs/results/3zf-run-hotspot.md
   - https://github.com/lhns/gvisor-windows/actions/runs/47959014687
-  verdict_quote: The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave (0.83 against 0.75 s with no wipe) for about 330 MB more engine memory
+  verdict_quote: The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave on CI
   headline: ''
   depends_on:
   - platform-patch-cache
@@ -5303,7 +5303,7 @@
   plain: The owner decides whether to keep Podman's 33 database flushes per run (Linux durability), patch Podman to WAL with NORMAL sync, or let the engine skip flushes on the store at the risk of a corrupt database after a Windows crash.
   notes: 'Podman 6.2.0 hard-codes _sync=FULL and the rollback journal (libpod/sqlite_state.go). Not proposed: the database on the runroot tmpfs (state lost at each engine restart).'
 - id: platform-textcache-bound-decision
-  title: Raise text cache bound to 512 MB?
+  title: Raise the text cache bound?
   track: platform
   kind: owner-decision
   state: blocked
@@ -5320,5 +5320,5 @@
   end: ''
   folded: []
   overview: false
-  plain: The owner decides whether the engine should spend about 330 MB more memory by default to make each podman run about 10% faster in rewrite-fxsave mode.
-  notes: WINSTUB_TEXTCACHE_MB=512 works today as an opt-in. Memory measured as runsc.exe private bytes; section-backed text not counted.
+  plain: The owner decides whether the engine should spend more memory by default (at most about 330 MB) to make each podman run about 10% faster in rewrite-fxsave mode.
+  notes: 'Waits on the 192/256/384 MB arms of run 47963578922: a bound a little over one run''s set may stop the wipes for much less memory. WINSTUB_TEXTCACHE_MB=512 works today as an opt-in.'

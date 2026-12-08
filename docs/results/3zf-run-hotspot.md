@@ -1,6 +1,6 @@
 # 3zf: Where one `podman run --rm alpine true` spends its time
 
-Verdict: the 33 host flushes of each `podman run` are Podman's own: our engine's guest makes the same sync calls on the same files as Podman 6.2.0 natively (its SQLite state database in rollback-journal mode with `_sync=FULL`: 11 transactions, 3 syncs each), and the engine adds none. A flush costs 6.5 ms on a CI runner (0.2 s of a 0.83 s run) and 100 to 590 ms on the dev VM's disk, where it makes a run take seconds; cutting the count is a durability decision for the owner. The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave (0.83 against 0.75 s with no wipe) for about 330 MB more engine memory; replacing the wipe by eviction was evaluated and not built (below). The phases of a run: create about 0.18 s, the container itself about 0.05 s, teardown about 0.3 s.
+Verdict: the 33 host flushes of each `podman run` are Podman's own: our engine's guest makes the same sync calls on the same files as Podman 6.2.0 natively (its SQLite state database in rollback-journal mode with `_sync=FULL`: 11 transactions, 3 syncs each), and the engine adds none. A flush costs 6.5 ms on a CI runner (0.2 s of a 0.83 s run) and 100 to 590 ms on the dev VM's disk, where it makes a run take seconds; cutting the count is a durability decision for the owner. The text cache's full wipe at its 128 MB bound costs 0.08 s per run in rewrite-fxsave on CI (0.83 against 0.75 s with no wipe; inferred 0.6 to 1 s on the dev VM) for at most about 330 MB more engine memory; whether a bound between 128 and 512 MB already stops the wipes is measured in run 47963578922, pending. Replacing the wipe by eviction was evaluated and not built (below). The phases of a run: create about 0.18 s, create to init about 0.28 s, the container itself about 0.02 to 0.05 s, teardown about 0.3 s.
 
 Branch `start-hotspot`. Nodes `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-podman-sqlite-durability-decision`, `platform-textcache-bound-decision`. Job `hotspot` of `windows-profile` (`tools/windows/podman/hotspot-run.ps1`, `tools/windows/bench/hotspot-linux.sh`, `tools/windows/bench/hotspot-table.py`).
 
@@ -9,37 +9,37 @@ Branch `start-hotspot`. Nodes `fs-podman-run-flush-count`, `workloads-podman-run
 | run | head | what |
 |---|---|---|
 | [47959014687](https://github.com/lhns/gvisor-windows/actions/runs/47959014687) | `bf5c63a4de` | all sessions; its table's Windows strace columns are empty (see below), tallied by hand from its logs |
-| [47962362872](https://github.com/lhns/gvisor-windows/actions/runs/47962362872) | `30989bf99a` | the table script splitting the Windows strace logs by time (strace and phase sessions only; pending when this was written) |
+| [47963578922](https://github.com/lhns/gvisor-windows/actions/runs/47963578922) | `a90bac3dd5` | pending when this was written: the table script splitting the Windows strace logs by time, the Linux runsc leg on this branch's runsc, and the cache bound at 128, 192, 256, 384 and 512 MB with the system's committed bytes |
 
-The dev VM numbers are from the owner's machine (podman-portable, rewrite-fxsave, 21 runs and a 200-process loop per engine start, `GVISOR_PROFSTATS`).
+The CI engine is the gvisor-windows harness image (Podman 6.2.0, `cgroups = "disabled"`); podman-portable's engine differs in cgroups and `keyring = false`, which do not sync. The dev VM numbers are from the owner's machine (podman-portable, rewrite-fxsave, 21 runs and a 200-process loop per engine start, `GVISOR_PROFSTATS`); their totals agree at about 33 host flushes per run.
 
 ## Flushes by file
 
-Sync syscalls of one `podman run --rm alpine true` after a warm-up run. Ours: runsc `--strace --strace-syscalls=fsync,fdatasync,sync_file_range,syncfs,sync,msync` on the Windows engine, three measured runs, identical in native and rewrite-fxsave. Controls on an ubuntu runner: Podman 6.2.0 (the engine's image) rootful in a privileged runc container with `strace -f -y -p` on the service; the runner's stock rootless Podman 5.7.0 (sqlite) under `strace -f -y`; the same 6.2.0 image in upstream runsc (systrap) with `--strace`.
+Sync syscalls of one `podman run --rm alpine true` after a warm-up run. Ours: runsc `--strace --strace-syscalls=fsync,fdatasync,sync_file_range,syncfs,sync,msync` on the Windows engine, three measured runs, identical in native and rewrite-fxsave. Controls on an ubuntu runner: Podman 6.2.0 (the engine's image) rootful in a privileged runc container with `strace -f -y -p` on the service; the runner's stock rootless Podman 5.7.0 (sqlite) under `strace -f -y`; the same 6.2.0 image in upstream runsc (systrap) with `--strace`, void (below).
 
 | file | mount in the engine | ours (Windows), per run | Podman 6.2.0 native | stock 5.7.0 rootless | 6.2.0 in Linux runsc |
 |---|---|---|---|---|---|
-| `<graph>/db.sql` (fdatasync) | host folder | 11/11/11 | 11 | 11 | 3/3/3 |
-| `<graph>/db.sql-journal` (fdatasync) | host folder | 22/22/22 | 22 | 22 | 6/6/6 |
+| `<graph>/db.sql` (fdatasync) | host folder | 11/11/11 | 11 | 11 | (3/3/3) |
+| `<graph>/db.sql-journal` (fdatasync) | host folder | 22/22/22 | 22 | 22 | (6/6/6) |
 | `<graph>` directory (fdatasync) | host folder | 0 | 0 | 11 | 0 |
 | `<run>/networks/ipam.db` (fdatasync) | tmpfs | 4/4/4 | 4 | 0 | 4/4/4 |
 | `<run>/overlay-layers/.tmp-mountpoints.json*` (fdatasync) | tmpfs | 7/7/7 | 7 | 7 | 7/7/7 |
 | `<run>/overlay-containers/<id>/.tmp-healthcheck.log*` (fdatasync) | tmpfs | 1/1/1 | 1 | 0 | 0 |
 | `/var/tmp/.tmp-auth.json.*` (fdatasync) | tmpfs | 0 | 1 | 0 | 1 |
-| all | | 45 | 46 | 51 | 21 |
+| all | | 45 | 46 | 51 | (21, void) |
 | on the host folder | | 33 | | | |
 
 - Every sync our guest makes on the host folder is one Podman makes natively, file for file. Host side, the session counters agree: (733 − 172) data-sync flushes over 20 − 3 runs = 33 per run, and (988 − 223) guest `fdatasync` = 45 per run. Over a whole session the host flushes stay below the guest's calls (733 of 988; on the dev VM 709 to 730 of 984 to 1005, `fsync` 21 to 22 of 23 to 24): the rest go to tmpfs. The Sentry adds no flush.
-- The 33 are libpod's state database: `db.sql-journal` is a rollback journal, and Podman 6.2.0 opens it with `_sync=FULL` and no journal mode (`libpod/sqlite_state.go`, compile-time constants, not configurable): 3 syncs per transaction, 11 transactions per run (create, init, start, died, cleanup, remove and their state saves).
+- The 33 are libpod's state database: `db.sql-journal` is a rollback journal, and Podman 6.2.0 opens it with `_sync=FULL` and no journal mode (`libpod/sqlite_state.go`, compile-time constants, not configurable): 3 syncs per transaction, so 11 transactions per run (which state saves they are is inferred, not traced).
 - The pull adds blob-info-cache and image-store syncs (not per run).
-- Unexplained, and not ours: in Linux runsc the same image makes 3 + 6 database syncs per run instead of 11 + 22. Our Windows engine matches native Podman, so this does not change the verdict.
-- The Windows strace columns of run 47959014687's table are empty because Windows reported stale sizes for the log files runsc holds open, which the script used to frame each run; `hotspot-table.py` now splits the records by time (3 s gaps); run 47962362872 checks it (pending when this was written; the per-run counts above are that split done by hand on run 47959014687's logs).
+- The Linux runsc column is void: every run there failed (`netavark: host netlink socket: IO error: Protocol not available`, the upstream release runsc), hence 3 + 6. Run 47963578922 repeats it on this branch's runsc and records the exit codes. The verdict rests on the native 6.2.0 control.
+- The Windows strace columns of run 47959014687's table are empty because Windows reported stale sizes for the log files runsc holds open, which the script used to frame each run; `hotspot-table.py` now splits the records by time (3 s gaps); run 47963578922 checks it (pending when this was written; the per-run counts above are that split done by hand on run 47959014687's logs).
 
 What a flush costs: 6.5 ms on the CI runner (4748 ms for 733), so 0.2 s of a 0.83 s run; on the dev VM 100 to 590 ms each (71 to 430 s for 709 to 730 per engine start), 3 to 19 s per run. A plain 8 KiB flush on that disk was 18 to 165 ms the same night: the disk sets the price, Podman the count.
 
 Options for the owner (none built):
 - Keep them. Same durability as Podman on Linux; slow only on a slow disk.
-- Podman built with `_journal_mode=WAL` and `_sync=NORMAL` (a patch to libpod's constants in the engine's Podman): consistent after a crash, the last transactions can be lost; about 33 to about 0 syncs per run (WAL syncs at checkpoints). Cost: carrying a Podman patch.
+- Podman built with `_journal_mode=WAL` and `_sync=NORMAL` (a patch to libpod's constants in the engine's Podman): consistent after a crash, the last transactions can be lost; about 33 to about 0 syncs per run (WAL syncs at checkpoints). Cost: carrying a Podman patch. Unverified prerequisite: WAL needs a shared mapping of `db.sql-shm` on the host-folder mount, untested in this engine.
 - An engine option that skips the host flush for guest syncs on the store (writes still reach Windows' cache, so an engine crash loses nothing; a Windows crash or power cut can). With a rollback journal that can corrupt `db.sql`, after which Podman loses its container list (the images in storage stay). Saves all 33.
 - Not proposed: the database on the runroot tmpfs (`static_dir`), which loses Podman's state at every engine restart while storage keeps the containers.
 
@@ -78,11 +78,12 @@ Sessions `cache`, one runner, in this order: engine start, pull, a warm-up and 2
 | native, 2048 MB | 0.63 s | 0 | 94 / 2852 / 17 | 2.4 s | 693 / 557 MB |
 
 - In rewrite-fxsave the wipe costs 0.08 s per run (about 10%): a first-time patch of a large text is 4.6 ms here and a relocation 0.8 to 1.0 ms. Results 3g (postgres) found the two equal (2.2 ms); in this workload they are not. Natively there is nothing to gain.
-- 512 MB already holds the whole working set (no reset, the same counts as 2048 MB). It costs about 330 MB more private memory of runsc.exe (400 to about 730 MB); section-backed text may add more than the private bytes show (not measured).
+- 512 MB already holds everything patched since the engine start (no reset, the same counts as 2048 MB). It costs about 330 MB more private memory of runsc.exe (400 to about 730 MB); section-backed text may add more than the private bytes show (run 47963578922 adds the system's committed bytes).
+- The wipe settles by itself when a run's own set fits: natively 128 MB wipes twice in the whole session, then relocates as much as with no bound (2804 against 2852). In rewrite-fxsave it never settles (23 wipes in about 22 runs) and only just misses: about 49 large entries fill 128 MB (1170 first-time patches over 24 fills) against about 54 first-time patches per run. After a wipe only one run's set is stored again, so a bound a little over 128 MB may stop the wipes at a fraction of the 330 MB; the arms of run 47963578922 (192, 256, 384 MB) answer that.
 - On the dev VM a first-time large patch costs about 20 ms (33.5 s for 1637) and a relocation 3.6 to 6.5 ms, with 870 to 1640 first-time patches per engine start: inferred, not measured, the bound costs about 0.6 to 1 s of summed patch time per run there.
-- Not changed: +330 MB for 10% in one mode is the owner's call (`platform-textcache-bound-decision`). A user can set `WINSTUB_TEXTCACHE_MB=512` today.
+- Not changed yet: the default waits on the intermediate arms, and any memory it costs is the owner's call (`platform-textcache-bound-decision`). A user can set `WINSTUB_TEXTCACHE_MB=512` today.
 
 Eviction instead of the wipe, evaluated, not built:
 - An entry is keyed by the history of the address space before it, and a re-patch mixes in a fresh serial, so evicting an entry orphans every entry after it in its chain: oldest-first and least-recently-used both pick the roots first. Only evicting whole subtrees (an entry and everything under its history) keeps the rest usable.
-- The workload reuses its whole set every run (about 136 large texts relocated per run at 512 MB and up), so at 128 MB a bound holds about a third of it; the wipe already reaches about 60% hits on large texts (1793 of 2963). Under cyclic reuse of a set bigger than the bound, eviction by recency gains little over a wipe, and the whole prize is 0.08 s per run.
-- The cost: correctness-critical bookkeeping in the patch cache (subtree links, entries in use). Not worth building for a ceiling of 0.08 s; shrinking each entry (results 3g: a rewrite-fxsave state is about 2.8 MB, mostly a copy of the stub area) would let 128 MB hold the set and is the lever, a new node if wanted.
+- The workload reuses its whole set every run (about 136 large texts relocated per run at 512 MB and up). If one run's set fits the bound, the wipe already settles (natively above); if it does not, no eviction policy holds it, as each run cycles through the whole set. Eviction only changes the case in between, which a slightly larger bound covers more simply. The wipe already reaches about 60% hits on large texts (1793 of 2963).
+- The prize is 0.08 s per run on CI, inferred 0.6 to 1 s on the dev VM; the cost is correctness-critical bookkeeping in the patch cache (subtree links, entries in use). Not built: a bound that fits one run's set gets the same for one constant. Shrinking each entry (results 3g: a rewrite-fxsave state is about 2.8 MB, mostly a copy of the stub area) would make any bound hold more, a new node if wanted.
