@@ -19,3 +19,4 @@ The format is chosen by the host alone: xsave with the XCR0 mask (without AMX) w
 - The CI legs named rewrite-fxsave now run the xsave path on every runner (all have XSAVE), the same as rewrite. The 512-byte fxsave path (the stub's fxsave64/fxrstor64, frames without xstate) has no CI coverage until a runner without OSXSAVE exists; it is unchanged code.
 - `/proc/cpuinfo` in the forced mode now shows AVX like the other modes.
 - The legs keep their name until the workflows are tidied; the doc of each leg should say it equals rewrite on XSAVE hosts.
+- The merge speed gate (ADR 0052) compares native and rewrite only: its rewrite-fxsave pair would set this engine's xsave path against the baseline's forced fxsave, which loses upper vector state and hung that session in run 48182327069.

@@ -27,6 +27,9 @@ sys.dont_write_bytecode = True  # importing apps-table.py would leave a __pycach
 # extra time is Windows still writing the pulled image to disk (results 3b), bimodal at about 5-6 s or 9-12 s with or
 # without the engine's changes.
 MODES = ("native", "rewrite", "rewrite-fxsave")
+# The merge gate compares native and rewrite only: since ADR 0056 rewrite-fxsave runs the xsave path on XSAVE hosts (all
+# runners), and the baseline engine's forced fxsave loses upper vector state (it hung in run 48182327069).
+MERGE_MODES = ("native", "rewrite")
 THRESHOLDS = [
     # (key, measure, kind, limit per mode): kind "pct" is a rate as % of
     # runsc (at least), "x" a time as a factor over runsc (at most), "flush" a container sync over the Windows flush
@@ -179,7 +182,7 @@ def merge():
     print("| measure | mode | baseline | candidate | slowdown | bound | result |")
     print("|---|---|---|---|---|---|---|")
     for key, title, kind, bound in MERGE_ROWS:
-        for mo in MODES:
+        for mo in MERGE_MODES:
             base, cand = "base-" + mo, mo
             b = c = r = None
             if base in t.rows and cand in t.rows:

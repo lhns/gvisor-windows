@@ -620,7 +620,9 @@ jobs:
           elseif (-not $runs) {
             $b = Get-Content tools/windows/bench/baseline-ref | Where-Object { $_ -match '^[0-9a-f]{40}$' } | Select-Object -First 1
             if (-not $b) { throw 'tools/windows/bench/baseline-ref holds no full commit SHA' }
-            $runs = "native:base-native@$b,native,rewrite,rewrite:base-rewrite@$b,rewrite-fxsave:base-rewrite-fxsave@$b,rewrite-fxsave"
+            # No rewrite-fxsave pair: since ADR 0056 that mode is rewrite on every runner (all have XSAVE), and the baseline's
+            # forced fxsave loses upper vector state, which hung its postgres/java session (run 48182327069).
+            $runs = "native:base-native@$b,native,rewrite,rewrite:base-rewrite@$b"
           }
           "APPSPEED_RUNS=$runs" | Add-Content $env:GITHUB_ENV
           Write-Host "columns: $runs"
