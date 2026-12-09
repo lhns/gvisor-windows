@@ -112,13 +112,17 @@ func TestVFSOverlayCopyUpOfMappedFile(t *testing.T) {
 // kept it, so removing the directory failed with "directory not empty" (the
 // wedged store of podman-portable node engine-win-store-stale-tempdir).
 func TestVFSRenameBetweenHardLinks(t *testing.T) {
-	e := newEnv(t, HostFolderOptions{})
+	// Watched, as the engine's store: the guest trusts its cached names.
+	e := newEnv(t, HostFolderOptions{Watched: true})
 	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/d"), &vfs.MkdirOptions{Mode: 0o755}))
 	e.write("/d/f", "data", 0o644)
 	e.must("link", e.v.LinkAt(e.ctx, e.creds, e.pop("/d/f"), e.pop("/d/f.dpkg-tmp")))
 	e.must("rename", e.v.RenameAt(e.ctx, e.creds, e.pop("/d/f.dpkg-tmp"), e.pop("/d/f"), &vfs.RenameOptions{}))
 	if got := e.list("/d"); len(got) != 2 {
 		t.Errorf("names after the rename: %v, want f and f.dpkg-tmp", got)
+	}
+	if _, err := e.stat("/d/f.dpkg-tmp"); err != nil {
+		t.Errorf("stat of the backup link after the rename: %v", err)
 	}
 	for _, n := range e.list("/d") {
 		e.must("unlink "+n, e.v.UnlinkAt(e.ctx, e.creds, e.pop("/d/"+n)))
