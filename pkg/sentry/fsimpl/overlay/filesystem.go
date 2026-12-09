@@ -1340,6 +1340,11 @@ func (fs *filesystem) RenameAt(ctx context.Context, rp *vfs.ResolvingPath, oldPa
 		return nil
 	}
 	vfsObj := rp.VirtualFilesystem()
+	if replaced != nil && !exchange && !replaced.isDir() && renamed.isCopiedUp() && replaced.isCopiedUp() && sameUpperFile(ctx, vfsObj, fs.creds, renamed, replaced) {
+		// gvisor-windows: two hard links of one upper file: rename(2) does
+		// nothing and both names stay (as in the gofer's RenameAt).
+		return nil
+	}
 	mntns := vfs.MountNamespaceFromContext(ctx)
 	defer mntns.DecRef(ctx)
 
@@ -2478,4 +2483,18 @@ func (fs *filesystem) MountOptions() string {
 		vd = fs.opts.LowerRoots[0]
 	}
 	return vd.Mount().Filesystem().Impl().MountOptions()
+}
+
+// sameUpperFile reports whether the upper files of a and b are one file
+// (gvisor-windows).
+func sameUpperFile(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Credentials, a, b *dentry) bool {
+	stat := func(d *dentry) (linux.Statx, error) {
+		return vfsObj.StatAt(ctx, creds, &vfs.PathOperation{Root: d.upperVD, Start: d.upperVD}, &vfs.StatOptions{Mask: linux.STATX_INO})
+	}
+	sa, err := stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := stat(b)
+	return err == nil && sa.Ino == sb.Ino && sa.DevMajor == sb.DevMajor && sa.DevMinor == sb.DevMinor
 }
