@@ -105,3 +105,23 @@ func TestVFSOverlayCopyUpOfMappedFile(t *testing.T) {
 	page("after the backup's unlink", 3)
 	page("after the backup's unlink", 0)
 }
+
+// dpkg restores a backup link by renaming it over the name it was linked
+// from: rename(2) between two links of one file does nothing and both names
+// stay. Before the fix the guest's cache dropped the old name while the host
+// kept it, so removing the directory failed with "directory not empty" (the
+// wedged store of podman-portable node engine-win-store-stale-tempdir).
+func TestVFSRenameBetweenHardLinks(t *testing.T) {
+	e := newEnv(t, HostFolderOptions{})
+	e.must("mkdir", e.v.MkdirAt(e.ctx, e.creds, e.pop("/d"), &vfs.MkdirOptions{Mode: 0o755}))
+	e.write("/d/f", "data", 0o644)
+	e.must("link", e.v.LinkAt(e.ctx, e.creds, e.pop("/d/f"), e.pop("/d/f.dpkg-tmp")))
+	e.must("rename", e.v.RenameAt(e.ctx, e.creds, e.pop("/d/f.dpkg-tmp"), e.pop("/d/f"), &vfs.RenameOptions{}))
+	if got := e.list("/d"); len(got) != 2 {
+		t.Errorf("names after the rename: %v, want f and f.dpkg-tmp", got)
+	}
+	for _, n := range e.list("/d") {
+		e.must("unlink "+n, e.v.UnlinkAt(e.ctx, e.creds, e.pop("/d/"+n)))
+	}
+	e.must("rmdir", e.v.RmdirAt(e.ctx, e.creds, e.pop("/d")))
+}

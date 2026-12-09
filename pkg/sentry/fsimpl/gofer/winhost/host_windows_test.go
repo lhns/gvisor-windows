@@ -207,6 +207,11 @@ func testSymlinks(t *testing.T, emulate bool) {
 		if err != nil || l.ID != a.ID || l.Mode&SIFMT != SIFLNK {
 			t.Errorf("lookup of link to %q: %+v, %v", target, l, err)
 		}
+		// lstat's size is the target's length, as on Linux (dpkg checks it
+		// against readlink).
+		if l.Size != uint64(len(got)) {
+			t.Errorf("size of link to %q: %d, want %d", target, l.Size, len(got))
+		}
 		if err := fs.Unlink(root, name, false); err != nil {
 			t.Errorf("unlink link to %q: %v", target, err)
 		}
