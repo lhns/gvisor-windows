@@ -4996,7 +4996,7 @@
   evidence:
   - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
   - podman-portable isolation-probes 48324212038 (branch forwarder-auth, fwd group)
-  verdict_quote: 'Measured by the podman-portable isolation probes (fwd group, run 48324212038) on the Linux engine and all three Windows modes: a bridge container got HTTP 200 for both calls, a host listener opened, another container''s published port closed, and a later podman run -p of the squatted port failed.'
+  verdict_quote: 'Measured by the podman-portable isolation probes (`fwd` group, run 48324212038) on the Linux engine and all three Windows modes: a bridge container got HTTP 200 for both calls, a host listener opened, another container''s published port closed, and a later `podman run -p` of the squatted port failed.'
   headline: ''
   depends_on: []
   replaced_by: []
