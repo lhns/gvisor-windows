@@ -168,6 +168,12 @@ func (rw *handleReadWriter) Read(dst []byte) (int, error) {
 		}
 		return n, err
 	}
+	if !rw.h.fdLisa.Ok() {
+		// gvisor-windows: no handle (a page fault of a mapping whose file was
+		// opened without read access): an I/O error for the faulting task
+		// instead of a nil dereference that panics the Sentry.
+		return 0, unix.EIO
+	}
 	n, err := rw.h.fdLisa.Read(rw.ctx, dst, rw.off)
 	rw.off += n
 	return int(n), err
@@ -181,6 +187,9 @@ func (rw *handleReadWriter) Write(src []byte) (int, error) {
 		rw.ctx.UninterruptibleSleepFinish()
 		rw.off += uint64(n)
 		return n, err
+	}
+	if !rw.h.fdLisa.Ok() {
+		return 0, unix.EIO // gvisor-windows: as in Read
 	}
 	n, err := rw.h.fdLisa.Write(rw.ctx, src, rw.off)
 	rw.off += n
