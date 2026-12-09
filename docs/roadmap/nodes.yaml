@@ -5011,22 +5011,25 @@
   title: Authenticate the forwarder API
   track: net
   kind: feature
-  state: in-progress
-  outcome: unrated
+  state: done
+  outcome: successful
   evidence:
   - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
-  verdict_quote: ''
+  - ADR 0057
+  - gvisor-windows ci 48327357538, windows-net 48329499276
+  - podman-portable isolation-probes 48329375985, ci 48328093719, workloads 48328198279
+  verdict_quote: '**Measured with the fix** (podman-portable isolation-probes 48329375985, Linux engine and three Windows modes): no gaps against Linux Podman.'
   headline: ''
   depends_on:
   - net-forwarder-api-probe
   replaced_by: []
   lane: windows-ci
   start: '2026-12-08'
-  end: ''
+  end: 2026-12-09
   folded: []
   overview: false
   plain: Only the engine itself can open and close published ports; a container that calls the forwarder API is refused.
-  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 2 (med, security). Decided approach: a per-engine-start secret that only the engine''s Podman can read, or move the control API off the container-reachable network. Not source-IP filtering unless verified distinguishable: netavark masquerades container traffic to 10.0.2.15. Threat: port squatting on 127.0.0.1, catching localhost clients of a service not yet running, closing other containers'' ports. 2026-12-09: Design (advisor-checked, ADR 0057, branch forwarder-auth): the gateway serves 10.0.2.2:80 only for a flow that a socket of the root netns stack opened (exact 4-tuple endpoint in the guest stack); forwarded and masqueraded container flows have no endpoint there and get a reset at SYN. No Podman or image change. Host-network containers share the engine netns and keep the API (open owner decision: only a Podman patch with a secret could exclude them).'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 2 (med, security). Decided approach: a per-engine-start secret that only the engine''s Podman can read, or move the control API off the container-reachable network. Not source-IP filtering unless verified distinguishable: netavark masquerades container traffic to 10.0.2.15. Threat: port squatting on 127.0.0.1, catching localhost clients of a service not yet running, closing other containers'' ports. 2026-12-09: Design (advisor-checked, ADR 0057, branch forwarder-auth): the gateway serves 10.0.2.2:80 only for a flow that a socket of the root netns stack opened (exact 4-tuple endpoint in the guest stack); forwarded and masqueraded container flows have no endpoint there and get a reset at SYN. No Podman or image change. Host-network containers share the engine netns and keep the API (open owner decision: only a Podman patch with a secret could exclude them). 2026-12-09: Merged into windows. Owner 2026-12-09: ADR 0057 accepted; host-network containers keep the API, as on Linux; no v0.7.1 (ships with the next release).'
 - id: net-publish-lan-decision
   title: Publish ports beyond loopback?
   track: net

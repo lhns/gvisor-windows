@@ -1,6 +1,6 @@
 # 0057. The gateway's services API answers only the sandbox's own sockets
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-09)
 - Date: 2026-12-09
 
 ## Context
@@ -20,7 +20,8 @@
 - **Nothing changes for Podman or the engine image.** The check sits in winnat (`fromGuest`), next to the dispatch to `GatewayHTTP`.
 
 ## Consequences
-- **Host-network containers (`--network host`) keep the API.** They share the engine's namespace, so no in-sandbox check can tell them from the engine; only a secret could. This matches their trust on Linux, where a host-network container binds host ports directly. The probes record it as an info row. Excluding them would need a Podman patch (owner decision).
+- **Host-network containers (`--network host`) keep the API.** They share the engine's namespace, so no in-sandbox check can tell them from the engine; only a secret could. This matches their trust on Linux, where a host-network container binds host ports directly; the owner accepted it (2026-12-09). The probes record it as an info row. Excluding them would need a Podman patch.
 - **The check depends on netstack internals:** the demuxer lookup and `tcp.Endpoint.Info`. `TestGatewayHTTPGuestOnly` covers the engine's own socket, a masqueraded container, and a container that uses a guest listener's port. The isolation probes cover the real engine.
 - **A rare clash fails closed.** If NAT ever remapped the engine's own source port, its request would be reset (a failed publish), never let through.
+- **Measured with the fix** (podman-portable isolation-probes 48329375985, Linux engine and three Windows modes): no gaps against Linux Podman. Containers on the default and user networks, with a guest listener's source port, and a `podman build` RUN step get no listener; published ports stay. `--network pasta` and `slirp4netns` are refused by the engine's rootful Podman, so they are no path. gvisor-windows ci 48327357538 and windows-net 48329499276 pass `TestGatewayHTTPGuestOnly` and `TestFromGuestExactMatch`.
 - **UDP and other gateway ports are unaffected.** Only GatewayIP:80 is the API; everything else is plain NAT.

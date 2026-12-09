@@ -196,7 +196,7 @@ gantt
     User-space NAT on rootless Linux :net_linux_nat_seccomp, 2026-11-28, 2026-11-28
     Published port dies after restart :net_stale_dnat_after_restart, 2026-11-29, 2026-11-29
     Probe forwarder API from a container :net_forwarder_api_probe, 2026-12-08, 2026-12-09
-    Authenticate the forwarder API :active, net_forwarder_api_auth, 2026-12-08, 2026-12-09
+    Authenticate the forwarder API :net_forwarder_api_auth, 2026-12-08, 2026-12-09
     Publish ports beyond loopback? :net_publish_lan_decision, 2026-12-08, 2026-12-09
     Publish UDP ports :net_udp_publish, 2026-12-08, 2026-12-09
     Honour the host address of -p :net_publish_host_ip, 2026-12-08, 2026-12-09
