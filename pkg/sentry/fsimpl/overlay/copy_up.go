@@ -172,8 +172,17 @@ func (d *dentry) copyUpMaybeSyntheticMountpointLocked(ctx context.Context, forSy
 			return err
 		}
 		defer oldFD.DecRef(ctx)
+		// gvisor-windows: a file with mappings has them moved to the upper file
+		// below, whose page faults read through this FD's handle. Write-only,
+		// a gofer upper has no host FD to map (ENODEV on Linux: dpkg's backup
+		// link of a library apt has mapped) and no read handle (a nil lisafs FD
+		// in the fault on Windows), so open it for reading too.
+		newFlags := uint32(linux.O_WRONLY)
+		if d.wrappedMappable != nil {
+			newFlags = linux.O_RDWR
+		}
 		newFD, err := vfsObj.OpenAt(ctx, d.fs.creds, &newpop, &vfs.OpenOptions{
-			Flags: linux.O_WRONLY | linux.O_CREAT | linux.O_EXCL,
+			Flags: newFlags | linux.O_CREAT | linux.O_EXCL,
 			// d.mode can be read because d.copyMu is locked.
 			Mode: linux.FileMode(d.mode.RacyLoad() &^ linux.S_IFMT),
 		})

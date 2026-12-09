@@ -379,7 +379,13 @@ func (fs *FS) attrWith(h windows.Handle, meta func(windows.Handle) *Metadata) (A
 			// (lchown) in the link's own stream if it has one.
 			a.Mode = SIFLNK | 0o777
 			a.UID, a.GID = fs.opts.UID, fs.opts.GID
+			// As on Linux, a symlink's size is its target's length: dpkg
+			// refuses a link whose lstat size and readlink length differ
+			// ("symbolic link size has changed from 0 to ...").
 			a.Size = 0
+			if t, ok := fs.readNativeLink(h); ok {
+				a.Size = uint64(len(t))
+			}
 			m := meta(h)
 			if m != nil && m.Mode&SIFMT == SIFLNK {
 				a.UID, a.GID = m.UID, m.GID

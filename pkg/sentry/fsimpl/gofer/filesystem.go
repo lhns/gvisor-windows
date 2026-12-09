@@ -1697,6 +1697,14 @@ func (fs *filesystem) RenameAt(ctx context.Context, rp *vfs.ResolvingPath, oldPa
 	if oldParent == newParent && oldName == newName {
 		return nil
 	}
+	if replaced != nil && !exchange && replaced.inode == renamed.inode {
+		// gvisor-windows: two hard links of one file. rename(2) does nothing
+		// and both names stay; moving the dentry would drop the old name
+		// from the cache while the host keeps it (dpkg restoring a backup
+		// link: the name was missing from listings, so removing the layer
+		// left it behind and the store's stale temp dir could not be removed).
+		return nil
+	}
 	mntns := vfs.MountNamespaceFromContext(ctx)
 	defer mntns.DecRef(ctx)
 	handle, err := vfsObj.PrepareRenameDentry(mntns, &renamed.vfsd, replacedVFSD)
