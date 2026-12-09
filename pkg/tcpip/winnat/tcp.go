@@ -13,6 +13,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
@@ -32,7 +33,13 @@ func (n *NAT) hostAddr(a tcpip.Address, port uint16) string {
 func (n *NAT) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	if n.opts.GatewayHTTP != nil && id.Local.Port() == 80 && id.Local.Addr() == addr(GatewayIP) {
-		go n.handleGatewayHTTP(r)
+		go func() {
+			if !n.fromGuest(id) {
+				r.Complete(true)
+				return
+			}
+			n.handleGatewayHTTP(r)
+		}()
 		return
 	}
 	dst := n.hostAddr(id.Local.Addr(), id.Local.Port())
@@ -146,6 +153,27 @@ func (n *NAT) Unpublish(hostPort uint16) error {
 		return fmt.Errorf("host port %d is not published", hostPort)
 	}
 	return l.Close()
+}
+
+// fromGuest reports whether the gateway flow id was opened by a socket of the
+// guest stack itself (the sandbox's root network namespace), not forwarded into
+// eth0 from a nested namespace such as a container's. A forwarded or
+// masqueraded flow (netavark gives container traffic the source 10.0.2.15) has
+// no endpoint in the guest stack, only a conntrack entry, and every nested
+// namespace has a stack of its own. The match must be exact: the demuxer falls
+// back to listening and wildcard endpoints, so a container could otherwise pick
+// the source port of a guest listener (ADR 0057).
+func (n *NAT) fromGuest(id stack.TransportEndpointID) bool {
+	if n.guest == nil {
+		return false
+	}
+	gid := stack.TransportEndpointID{Local: id.Remote, Remote: id.Local}
+	ep, ok := n.guest.FindTransportEndpoint(ipv4.ProtocolNumber, tcp.ProtocolNumber, gid, n.guestNIC).(interface{ Info() tcpip.EndpointInfo })
+	if !ok {
+		return false
+	}
+	info, ok := ep.Info().(*stack.TransportEndpointInfo)
+	return ok && info.ID == gid
 }
 
 // handleGatewayHTTP serves a guest connection to GatewayIP:80 with

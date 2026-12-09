@@ -85,7 +85,8 @@ func setupWindowsNAT(conf *config.Config, s *stack.Stack) error {
 // "remote":":8080","protocol":"tcp"}. The engine in the sandbox makes the
 // request when a container publishes a port; the NAT then opens (or closes)
 // the Windows loopback listener that relays to the same port of the guest,
-// where the engine's own port mapping serves it.
+// where the engine's own port mapping serves it. The NAT serves only the
+// sandbox's own sockets: a container's request is reset (ADR 0057).
 func forwarderAPI(nat func() *winnat.NAT) http.Handler {
 	type req struct {
 		Local    string `json:"local"`

@@ -79,7 +79,9 @@ type Options struct {
 	HostLoopback bool
 	// GatewayHTTP, if set, serves HTTP at GatewayIP:80 instead of dialing the
 	// host: the guest's services API of the gateway (Podman's port
-	// forwarding request, see runsc/boot/network_winnat.go).
+	// forwarding request, see runsc/boot/network_winnat.go). Only connections
+	// that a socket of the guest stack itself opened are served (fromGuest);
+	// flows the guest forwards from nested network namespaces get a reset.
 	GatewayHTTP http.Handler
 }
 
@@ -88,6 +90,10 @@ type NAT struct {
 	opts    Options
 	gw      *stack.Stack
 	guestEP stack.LinkEndpoint
+
+	// guest and guestNIC (its eth0) are set by AttachGuest.
+	guest    *stack.Stack
+	guestNIC tcpip.NICID
 
 	mu        sync.Mutex
 	listeners []net.Listener
@@ -187,6 +193,7 @@ func (n *NAT) AttachGuest(s *stack.Stack) error {
 	if err := s.AddProtocolAddress(ethID, pa, stack.AddressProperties{}); err != nil {
 		return fmt.Errorf("eth0 address: %v", err)
 	}
+	n.guest, n.guestNIC = s, ethID
 	s.SetRouteTable([]tcpip.Route{
 		{Destination: subnet("127.0.0.0/8"), NIC: loID},
 		{Destination: subnet("::1/128"), NIC: loID},
