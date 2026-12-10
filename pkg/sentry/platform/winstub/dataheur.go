@@ -20,7 +20,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 )
 
-// dataWindow is how far around a site looksLikeData looks.
+// dataWindow is how far around a site dataAround looks.
 const dataWindow = 128
 
 // badInsn reports whether a decoded instruction (or a byte that decodes as none)
@@ -62,24 +62,10 @@ func badBefore(code []byte, from, to int) (bad int) {
 	return bad
 }
 
-// looksLikeData reports whether the bytes around the site [siteOff,siteEnd) look
-// like a data table (OpenSSL's P-256 table in .text) rather than code: at least 2
-// bad instructions (badInsn) in the decoded 128 bytes before it and 2 in those
-// after it. The neighbourhood is clipped to [lo,hi), the range of code no FDE
-// covers that holds the site, and to the buffer. Real code has none on at least one
-// side (measured over every uncovered syscall of musl's and Debian's libc: 506 sites),
-// random bytes have 2 on both sides at 99.7% of the offsets. A side with fewer
-// instructions has fewer bad ones and the site counts as code: wrongly patching a
-// table byte is the risk the test is there to avoid, but unpatched real code dies on
-// the tripwire. (dataAround judges a side that is short only because the range goes
-// on in another piece.)
-func looksLikeData(code []byte, lo, hi, siteOff, siteEnd int) bool {
-	return dataAround(code, lo, hi, siteOff, siteEnd, false, false, false)
-}
-
-// dataAround is looksLikeData for a range [lo,hi) that may go on in the piece of
-// text below (cutLo) or above (cutHi): the bytes there are not in code, or only
-// some. A cut side with at least dataWindow bytes is a full side. A cut side with
+// dataAround reports whether the bytes around the site [siteOff,siteEnd) look like a
+// data table (OpenSSL's P-256 table in .text) rather than code, for a range [lo,hi) that
+// may go on in the piece of text below (cutLo) or above (cutHi): the bytes there are
+// not in code, or only some. A cut side with at least dataWindow bytes is a full side. A cut side with
 // fewer cannot hold the 2 bad instructions the full rule asks for, so it needs 1
 // for a syscall: ADR 0042 measured real code with no bad instruction on at least
 // one side, so one on the cut side keeps that property and the other side still

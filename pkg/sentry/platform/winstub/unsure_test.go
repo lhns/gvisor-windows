@@ -31,6 +31,21 @@ import (
 // The portable tests of the code/data rule: looksLikeData (dataheur.go) and elfdata's
 // FSUnsure on ELF files built here.
 
+// looksLikeData reports whether the bytes around the site [siteOff,siteEnd) look
+// like a data table (OpenSSL's P-256 table in .text) rather than code: at least 2
+// bad instructions (badInsn) in the decoded 128 bytes before it and 2 in those
+// after it. The neighbourhood is clipped to [lo,hi), the range of code no FDE
+// covers that holds the site, and to the buffer. Real code has none on at least one
+// side (measured over every uncovered syscall of musl's and Debian's libc: 506 sites),
+// random bytes have 2 on both sides at 99.7% of the offsets. A side with fewer
+// instructions has fewer bad ones and the site counts as code: wrongly patching a
+// table byte is the risk the test is there to avoid, but unpatched real code dies on
+// the tripwire. (dataAround judges a side that is short only because the range goes
+// on in another piece.)
+func looksLikeData(code []byte, lo, hi, siteOff, siteEnd int) bool {
+	return dataAround(code, lo, hi, siteOff, siteEnd, false, false, false)
+}
+
 // randTable returns n random bytes of the table of seed, without the bytes that
 // could make a syscall or an %fs prefix by accident (0x0f, 0x64), so that a test
 // knows every site in it.
