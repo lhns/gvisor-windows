@@ -1129,13 +1129,18 @@ func memState() (commitMB, wsMB uint64) {
 }
 
 // TestMemoryRelease allocates and touches 1 GB of guest memory, maps it into a
-// stub, unmaps and frees it, and checks that the working set and the system
-// commit charge go back down.
+// stub, unmaps and frees it, and checks that the memory file's commit and this
+// process's working set go back down. The commit is the memory file's own (its
+// live 2 MiB sections, which are pagefile-backed and so not in the process's
+// private bytes), not the system's: other processes on a CI runner move that one.
 func TestMemoryRelease(t *testing.T) {
 	h := newHarness(t)
 	mm := h.newMM()
 	const size = 1 << 30
-	c0, w0 := memState()
+	const extentSize = 2 << 20 // pgalloc's extent (its constant is unexported)
+	commit := func() uint64 { return h.mf.HostMemoryStats().LiveExtents * extentSize >> 20 }
+	c0 := commit()
+	_, w0 := memState()
 	t0 := time.Now()
 	fr, err := h.mf.Allocate(size, pgalloc.AllocOpts{Kind: usage.Anonymous})
 	if err != nil {
@@ -1143,25 +1148,27 @@ func TestMemoryRelease(t *testing.T) {
 	}
 	fillRange(t, h.mf, fr, 0x5a)
 	h.mapAt(mm, 0x1_0000_0000, fr, rw)
-	c1, w1 := memState()
-	t.Logf("RELEASE allocated, touched and mapped 1 GB in %v: commit %d -> %d MB, working set %d -> %d MB", time.Since(t0).Round(time.Millisecond), c0, c1, w0, w1)
+	c1 := commit()
+	_, w1 := memState()
+	t.Logf("RELEASE allocated, touched and mapped 1 GB in %v: memory file commit %d -> %d MB, working set %d -> %d MB", time.Since(t0).Round(time.Millisecond), c0, c1, w0, w1)
 	if c1 < c0+900 || w1 < w0+900 {
-		t.Fatalf("the allocation did not show up: commit %d -> %d, working set %d -> %d", c0, c1, w0, w1)
+		t.Fatalf("the allocation did not show up: memory file commit %d -> %d, working set %d -> %d", c0, c1, w0, w1)
 	}
 	mm.as.Unmap(0x1_0000_0000, size)
 	h.mf.DecRef(fr)
 	t1 := time.Now()
 	var c2, w2 uint64
 	for time.Since(t1) < 30*time.Second {
-		c2, w2 = memState()
+		c2 = commit()
+		_, w2 = memState()
 		if c2 < c0+100 && w2 < w0+100 {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Logf("RELEASE freed after %v: commit %d MB (baseline %d), working set %d MB (baseline %d); extents released %d", time.Since(t1).Round(time.Millisecond), c2, c0, w2, w0, pgalloc.ExtentsReleased())
+	t.Logf("RELEASE freed after %v: memory file commit %d MB (baseline %d), working set %d MB (baseline %d); extents released %d", time.Since(t1).Round(time.Millisecond), c2, c0, w2, w0, pgalloc.ExtentsReleased())
 	if c2 > c0+100 {
-		t.Errorf("commit charge did not come back: %d MB, baseline %d MB", c2, c0)
+		t.Errorf("memory file commit did not come back: %d MB, baseline %d MB", c2, c0)
 	}
 	if w2 > w0+100 {
 		t.Errorf("working set did not come back: %d MB, baseline %d MB", w2, w0)
