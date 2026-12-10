@@ -17,7 +17,8 @@ package cgroup2fs
 import (
 	"bytes"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -123,30 +124,16 @@ func (f *ioFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	f.i.mu.Lock()
 	defer f.i.mu.Unlock()
 	if f.kind == ioFileMax {
-		for _, dev := range sortedKeys(f.i.max) {
+		for _, dev := range slices.Sorted(maps.Keys(f.i.max)) {
 			fmt.Fprintf(buf, "%s %s\n", dev, f.i.max[dev])
 		}
 		return nil
 	}
 	fmt.Fprintf(buf, "default %d\n", f.i.weight)
-	devs := make([]string, 0, len(f.i.devWeights))
-	for dev := range f.i.devWeights {
-		devs = append(devs, dev)
-	}
-	sort.Strings(devs)
-	for _, dev := range devs {
+	for _, dev := range slices.Sorted(maps.Keys(f.i.devWeights)) {
 		fmt.Fprintf(buf, "%s %d\n", dev, f.i.devWeights[dev])
 	}
 	return nil
-}
-
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
