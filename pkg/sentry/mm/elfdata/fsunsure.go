@@ -30,7 +30,7 @@ const (
 	maxCIE    = 4096
 	chunkSize = 64 << 10
 
-	// maxReadBytes bounds what FSUnsure reads of one file (in whole chunks).
+	// maxReadBytes bounds what fsUnsureOf reads of one file (in whole chunks).
 	maxReadBytes = 4 << 20
 
 	// minGap is the length under which an unsure range is dropped: the gaps
@@ -42,11 +42,11 @@ const (
 	peDatarelSdata4 = 0x3b
 )
 
-// refusals counts, by reason, the files for which FSUnsure found nothing because
+// refusals counts, by reason, the files for which fsUnsureOf found nothing because
 // it did not understand them (every byte is then code, as before the rule).
 var refusals sync.Map // string -> *atomic.Int64
 
-// RefusalCount returns how many times FSUnsure refused a file for why.
+// RefusalCount returns how many times fsUnsureOf refused a file for why.
 func RefusalCount(why string) int64 {
 	if c, ok := refusals.Load(why); ok {
 		return c.(*atomic.Int64).Load()
@@ -69,7 +69,7 @@ func count(why string) {
 	c.(*atomic.Int64).Add(1)
 }
 
-// FSUnsure returns the sorted, disjoint file ranges of the executable code of the
+// fsUnsureOf returns the sorted, disjoint file ranges of the executable code of the
 // ELF file r (of size bytes) that no FDE of its .eh_frame covers, or nil. A
 // compiler puts constant tables (OpenSSL's P-256 and ChaCha20 ones) in .text
 // where no function's unwind information reaches; the platform patches the
@@ -82,7 +82,7 @@ func count(why string) {
 // byte as code, as before) and is counted (RefusalCount): no PT_GNU_EH_FRAME, an
 // unusual encoding, a Go binary (no FDEs, its %fs sites must all be patched),
 // FDEs over less than half the code, more than 4 MiB to read.
-func FSUnsure(r io.ReaderAt, size int64) []Range {
+func fsUnsureOf(r io.ReaderAt, size int64) []Range {
 	f := &file{r: r, size: uint64(size)}
 	if !f.readHeaders() {
 		return nil

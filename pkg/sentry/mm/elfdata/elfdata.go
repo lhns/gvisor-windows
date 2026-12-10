@@ -74,7 +74,7 @@ type file struct {
 	shState int
 }
 
-// Analyze returns what Ranges and FSUnsure return for r, reading the headers once,
+// Analyze returns what ranges and fsUnsureOf return for r, reading the headers once,
 // and whether the file is lazy: it has neither usable section headers nor
 // PT_GNU_EH_FRAME, so nothing tells its code from its data (a UPX-packed program
 // puts its compressed payload in the segment with its stub) and the platform
@@ -138,12 +138,12 @@ func (f *file) shdrs() ([]byte, int) {
 	return f.sh, f.shState
 }
 
-// Ranges returns the sorted, disjoint file ranges of the executable PT_LOAD
+// ranges returns the sorted, disjoint file ranges of the executable PT_LOAD
 // segments of the ELF file r (of size bytes) that hold data, or nil if there are
 // none, r is not an x86-64 ELF file or its headers are inconsistent. With section
 // headers, the data are the allocated sections without SHF_EXECINSTR; without,
 // the headers and what the program headers and the dynamic table locate.
-func Ranges(r io.ReaderAt, size int64) []Range {
+func ranges(r io.ReaderAt, size int64) []Range {
 	f := &file{r: r, size: uint64(size)}
 	if !f.readHeaders() {
 		return nil
