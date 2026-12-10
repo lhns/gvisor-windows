@@ -39,12 +39,11 @@ type fileKey = textDataKey
 // translatorKeyOf returns the identity of fd's file. ok is false if the file
 // system does not report the inode.
 func translatorKeyOf(ctx context.Context, fd *vfs.FileDescription) (k fileKey, ok bool) {
-	const need = linux.STATX_SIZE | linux.STATX_INO | linux.STATX_MTIME
-	st, err := fd.Stat(ctx, vfs.StatOptions{Mask: need})
-	if err != nil || st.Mask&need != need {
+	k, _, complete, ok := fileIdentity(ctx, fd)
+	if !ok || !complete {
 		return fileKey{}, false
 	}
-	return fileKey{st.DevMajor, st.DevMinor, st.Ino, st.Size, st.Mtime.Sec, st.Mtime.Nsec}, true
+	return k, true
 }
 
 // HasTranslatorNote reports whether the ELF file fd carries the translator note.
