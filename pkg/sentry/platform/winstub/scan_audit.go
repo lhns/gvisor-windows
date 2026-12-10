@@ -37,47 +37,81 @@ type FSReport struct {
 	Near, Far FSClassCount // jump rel32 (5 bytes), jump through a low slot (7 bytes)
 }
 
-// ScanFS counts the %fs instructions of code by class (see FSClassCount): Near
-// when the veneer is within rel32 reach of the code, Far otherwise.
-func ScanFS(code []byte) FSReport {
-	var rep FSReport
+// fsSite is one %fs instruction of the scan of a piece of code with its decoded
+// neighbourhood, for the audits below.
+type fsSite struct {
+	x   ins    // the %fs instruction
+	s   int    // its index in win
+	win []ins  // the instructions around it
+	tgt []bool // which of them are branch targets
+	bad bool   // an encoding the rewrite does not handle
+}
+
+// fsSites returns the %fs sites of code, in order.
+func fsSites(code []byte) []fsSite {
+	var out []fsSite
 	scan := scanText(code, 0, true, nil)
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if !site.fs {
 			continue
 		}
-		rep.Total++
 		x := site.win[site.s]
-		if x.cls == clsFSBad {
+		out = append(out, fsSite{x: x, s: site.s, win: site.win[:site.n], tgt: site.tgt[:site.n], bad: x.cls == clsFSBad})
+	}
+	return out
+}
+
+// fsPlan is what the patcher can do for an %fs site with a jump of minLen bytes.
+type fsPlan struct {
+	direct   bool // the instruction itself is long enough
+	windowed bool // a window of neighbouring instructions fits: win[a..b]
+	a, b     int
+	pinned   bool // no window, but a 7-byte one through a pinned slot (ADR 0026)
+}
+
+func (f *fsSite) plan(minLen int) (p fsPlan) {
+	if f.x.n >= minLen {
+		p.direct = true
+		return
+	}
+	free := func(int, int) bool { return true }
+	if p.a, p.b, p.windowed = planFSWindow(f.win, f.tgt, f.s, minLen, free); !p.windowed {
+		_, _, _, p.pinned = planFSPinned(f.win, f.tgt, f.s, nil, free)
+	}
+	return
+}
+
+// ScanFS counts the %fs instructions of code by class (see FSClassCount): Near
+// when the veneer is within rel32 reach of the code, Far otherwise.
+func ScanFS(code []byte) FSReport {
+	var rep FSReport
+	for _, f := range fsSites(code) {
+		rep.Total++
+		if f.bad {
 			rep.Unsupp++
 			continue
 		}
-		win, tgt := site.win[:site.n], site.tgt[:site.n]
 		for j, minLen := range []int{5, 7} {
 			cc := &rep.Near
 			if j == 1 {
 				cc = &rep.Far
 			}
-			if x.n >= minLen {
+			switch p := f.plan(minLen); {
+			case p.direct:
 				cc.Direct++
-				continue
-			}
-			a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true })
-			if !ok {
-				if _, _, _, pinned := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); pinned {
-					cc.Pin++
-				} else {
-					cc.None++
-				}
-				continue
-			}
-			cc.Window++
-			if j == 1 {
-				for k := a; k <= b; k++ {
-					if win[k].cls == clsRip {
-						rep.Rip++
-						break
+			case p.pinned:
+				cc.Pin++
+			case !p.windowed:
+				cc.None++
+			default:
+				cc.Window++
+				if j == 1 {
+					for k := p.a; k <= p.b; k++ {
+						if f.win[k].cls == clsRip {
+							rep.Rip++
+							break
+						}
 					}
 				}
 			}
@@ -98,23 +132,17 @@ type FSWindow struct {
 // code that are shorter than minLen (the others are patched in place), and the
 // offsets of all decoded instructions.
 func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
-	scan := scanText(code, 0, true, nil)
-	for i := range scan.sites {
-		site := &scan.sites[i]
-		if !site.fs {
+	for _, f := range fsSites(code) {
+		if f.bad {
 			continue
 		}
-		x := site.win[site.s]
-		if x.cls == clsFSBad || x.n >= minLen {
+		p := f.plan(minLen)
+		if !p.windowed {
 			continue
 		}
-		win, tgt := site.win[:site.n], site.tgt[:site.n]
-		a, b, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true })
-		if !ok {
-			continue
-		}
-		w := FSWindow{Lo: win[a].off, Hi: win[b].off + win[b].n}
-		for k := a; k <= b; k++ {
+		win := f.win
+		w := FSWindow{Lo: win[p.a].off, Hi: win[p.b].off + win[p.b].n}
+		for k := p.a; k <= p.b; k++ {
 			w.Insn = append(w.Insn, win[k].off)
 			if win[k].cls == clsRip {
 				w.Rip = append(w.Rip, win[k].off+win[k].n-4)
@@ -147,47 +175,38 @@ func Decoded(code []byte) (starts, fs []int) {
 // flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
 // to the instruction before the site as window start).
 func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
-	scan := scanText(code, 0, true, nil)
-	for i := range scan.sites {
-		site := &scan.sites[i]
-		if !site.fs {
+	for _, f := range fsSites(code) {
+		if f.bad {
 			continue
 		}
-		x := site.win[site.s]
-		if x.cls == clsFSBad || x.n >= minLen {
+		if p := f.plan(minLen); p.direct || p.windowed || p.pinned {
 			continue
 		}
-		win, tgt := site.win[:site.n], site.tgt[:site.n]
-		if _, _, ok := planFSWindow(win, tgt, site.s, minLen, func(int, int) bool { return true }); ok {
-			continue
-		}
-		if _, _, _, ok := planFSPinned(win, tgt, site.s, nil, func(int, int) bool { return true }); ok {
-			continue
-		}
+		win, tgt, x := f.win, f.tgt, f.x
 		var sb strings.Builder
 		for k := range win {
 			w := win[k]
 			mark := " "
-			if k == site.s {
+			if k == f.s {
 				mark = "*"
 			}
-			f := ""
+			fl := ""
 			if tgt[k] {
-				f += "T"
+				fl += "T"
 			}
 			if w.noFault {
-				f += "F"
+				fl += "F"
 			}
 			if w.reexec {
-				f += "R"
+				fl += "R"
 			}
 			if w.precise {
-				f += "P"
+				fl += "P"
 			}
-			if k > site.s && rollsBack(win, site.s, k) {
-				f += "B"
+			if k > f.s && rollsBack(win, f.s, k) {
+				fl += "B"
 			}
-			sb.WriteString(fmt.Sprintf(" |%s%+d/%d %v c%d %s", mark, w.off-x.off, w.n, w.op, w.cls, f))
+			sb.WriteString(fmt.Sprintf(" |%s%+d/%d %v c%d %s", mark, w.off-x.off, w.n, w.op, w.cls, fl))
 		}
 		offs = append(offs, x.off)
 		desc = append(desc, sb.String())
