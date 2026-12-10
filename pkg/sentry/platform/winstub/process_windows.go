@@ -659,7 +659,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 						as.setClass("av: %%fs base repaired (native), after other events")
 					}
 				}
-				t.evMark.Store(as.nEvents.Load())
+				if profkeys.On {
+					t.evMark.Store(as.nEvents.Load())
+				}
 				return dbgContinue
 			}
 		}
@@ -872,7 +874,7 @@ func (as *addressSpace) preRepairOthers(skip uint32) {
 		}
 		t.stopMu.Unlock()
 	}
-	ts = ts[:0]
+	clear(ts) // preBuf shares the array; drop the thread pointers
 }
 
 // fsBaseLost tells whether the access violation at addr, in the instruction at rip,

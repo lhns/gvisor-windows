@@ -30,6 +30,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/interrupt"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // winContext implements platform.Context: it owns one stub thread, in the address
@@ -213,7 +214,9 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	}
 	*t.u64(stubasm.PgRIP) = rip
 	*t.u64(stubasm.PgFS) = r.Fs_base
-	t.evMark.Store(as.nEvents.Load())
+	if profkeys.On {
+		t.evMark.Store(as.nEvents.Load())
+	}
 	*t.u32(stubasm.PgCPU) = uint32(c.cpu)
 	*t.u64(stubasm.PgReply) = r.Rax
 	*t.u64(stubasm.PgFlags) = (r.Eflags & 0xCD5) | 0x202
