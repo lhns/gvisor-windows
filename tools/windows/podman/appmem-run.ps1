@@ -5,23 +5,24 @@
 # -Out\memleg.txt and writes a Sentry memdump (runsc/winrunsc/memdump_windows.go) at the points marked dump:
 #   start (fresh engine, images pulled), before-stop-N / after-start-N (the app check's engine restarts, through -EngineCtl),
 #   after-check (dump), idle60 (host only), idle180 (dump, then FreeOSMemory and the counters again).
-# No client call during the idle window. -Extra K=V+K=V: environment of the leg; MODE=native|rewrite|rewrite-fxsave|default
+# No client call during the idle window. -Extra K=V+K=V: environment of the leg; MODE=native|rewrite|rewrite-fxsave|default (ci/leg.ps1 Set-Leg modes)
 # picks the platform mode as podman-portable's acceptance.ps1 does (default here: rewrite-fxsave, the dev VM's mode).
 param([Parameter(Mandatory)][string]$Bundle, [Parameter(Mandatory)][string]$Label, [Parameter(Mandatory)][string]$Out,
   [Parameter(Mandatory)][string]$AppCheck, [Parameter(Mandatory)][string]$DataHome, [string]$Extra = '')
 $ErrorActionPreference = 'Continue'
 $mode = 'rewrite-fxsave'
+$pairs = @()
 foreach ($kv in ($Extra.TrimStart('+') -split '\+' | Where-Object { $_ })) {
   $k, $v = $kv -split '=', 2
-  if ($k -eq 'MODE') { $mode = $v } else { Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
+  if ($k -eq 'MODE') { $mode = $v } else { $pairs += , @($k, $v) }
 }
-switch ($mode) {
-  'native' { $env:WINSTUB_FSMODE = 'native' }
-  'rewrite' { $env:WINSTUB_FSMODE = 'rewrite' }
-  'rewrite-fxsave' { $env:WINSTUB_FSMODE = 'rewrite'; $env:WINSTUB_FPMODE = 'fxsave' }
-  'default' { }
-  default { throw "unknown mode $mode" }
+# The mode first, so an explicit -Extra variable (WINSTUB_FPMODE=...) still wins.
+if ($mode -ne 'default') {
+  if ($mode -notmatch '^(native|rewrite|rewrite-fxsave)(-noreserve)?(-lockdown|-appcontainer)?$') { throw "unknown mode $mode" }
+  . "$PSScriptRoot\..\ci\leg.ps1"
+  Set-Leg $mode
 }
+foreach ($p in $pairs) { Set-Item "Env:$($p[0])" $p[1]; Write-Host "env $($p[0])=$($p[1])" }
 # Set here, not through run-as-standard-user -Environment (that hands the runner's environment to the user, run 46493300241).
 New-Item -ItemType Directory -Force $DataHome, $Out | Out-Null
 $env:LOCALAPPDATA = $DataHome
