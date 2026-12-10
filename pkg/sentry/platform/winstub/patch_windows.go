@@ -339,10 +339,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		}
 		st.syscalls++
 		if unsure {
-			code[site.off], code[site.off+1] = 0x0F, 0x0B
-			as.ud2Sites[base+uint64(site.off)] = true
-			as.jot(mUD2, base+uint64(site.off))
-			st.ud2++
+			as.ud2At(code, base, site.off, &st)
 			continue
 		}
 		if as.patchImm(code, base, win, site.s, tgt, &cl, &st) {
@@ -351,13 +348,19 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if as.patchReloc(code, base, win, site.s, tgt, &cl, &st) {
 			continue
 		}
-		code[site.off], code[site.off+1] = 0x0F, 0x0B
-		as.ud2Sites[base+uint64(site.off)] = true
-		as.jot(mUD2, base+uint64(site.off))
-		st.ud2++
+		as.ud2At(code, base, site.off, &st)
 		debugf("ud2 site %#x", base+uint64(site.off))
 	}
 	return st, scan
+}
+
+// ud2At is the safe patch of the syscall at code[off]: ud2, which the debugger turns
+// into the system call (ud2Sites).
+func (as *addressSpace) ud2At(code []byte, base uint64, off int, st *siteStats) {
+	code[off], code[off+1] = 0x0F, 0x0B
+	as.ud2Sites[base+uint64(off)] = true
+	as.jot(mUD2, base+uint64(off))
+	st.ud2++
 }
 
 func (as *addressSpace) newSlot() (idx uint64, ok bool) {
