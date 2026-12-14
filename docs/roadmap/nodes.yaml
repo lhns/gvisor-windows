@@ -3244,20 +3244,22 @@
   depends_on: []
   replaced_by: []
   start: '2026-11-29'
-  end: ''
+  end: 2026-12-14
   folded: []
   overview: false
   id: platform-stub-blocked-by-defender
   title: Defender blocks the stub process
   track: platform
   kind: defect
-  state: next
+  state: done
   lane: owner
   evidence:
   - docs/results/2u-host-opens.md
   - docs/adr/0028-stub-executable-at-a-stable-path.md
+  - docs/results/3zb-v070-release-verdict.md
+  - https://github.com/lhns/podman-portable/blob/pin-post070/docs/appcontainer-evidence.md
   plain: 'Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".'
-  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. 2026-12-08 reconcile: results 3zb (v0.7.0 release verdict, dev VM, 2026-12-05) records "Defender detections: none" for both columns, while this node says the VM blocked the stub since 2026-11-29. The two disagree and it is not recorded whether an exclusion was added or the detection was withdrawn. To settle: check the VM''s Defender exclusions and protection history, then either record the exclusion as the supported setup or close the node as withdrawn. CI cannot see this (runners have real-time protection off); a managed work machine with EDR is still untested (ops-run-on-a-work-machine). Parity audit row 8. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan: reconcile with the v0.7.0 verdict (results 3zb) that records no Defender detections.'
+  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. 2026-12-08 reconcile: results 3zb (v0.7.0 release verdict, dev VM, 2026-12-05) records "Defender detections: none" for both columns, while this node says the VM blocked the stub since 2026-11-29. The two disagree and it is not recorded whether an exclusion was added or the detection was withdrawn. To settle: check the VM''s Defender exclusions and protection history, then either record the exclusion as the supported setup or close the node as withdrawn. CI cannot see this (runners have real-time protection off); a managed work machine with EDR is still untested (ops-run-on-a-work-machine). Parity audit row 8. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan: reconcile with the v0.7.0 verdict (results 3zb) that records no Defender detections. 2026-12-14: Closed as withdrawn (checked on the dev VM, 2026-12-10 and 2026-12-14). Defender''s last detection of the stub was 2026-11-29 09:47 (Behavior:Win32/DefenseEvasion.A!ml, ThreatID 2147738096). At 2026-11-29 09:58 a local allow was set for that threat (ThreatIDDefaultAction 2147738096 = 6), so 3o and 3zb (Defender detections: none) ran under it and prove nothing alone. The allow was removed 2026-12-06 14:23; the dev VM engine runs of 2026-12-08 00:36-01:17 (appcontainer-evidence: app check and fsync, AppContainer and lockdown stubs) had no detection, and none through 2026-12-14, with real-time protection and behaviour monitoring on. No exclusion path or process was added since 2026-11-29 (inferred from Defender''s 5007 configuration events; Get-MpPreference does not list exclusions without admin), so the cloud detection was most likely withdrawn. Caveats: those runs used the sandboxed stubs (AppContainer default, ADR 0054); a managed machine with EDR stays untested (ops-run-on-a-work-machine).'
 - id: net-stale-dnat-after-restart
   title: Published port dies after restart
   track: net
@@ -4488,21 +4490,22 @@
   title: Delete merged branches
   track: ops
   kind: tooling
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3o-release-verdict.md
+  - docs/branch-cleanup-2026-12-10.md
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-03'
-  end: ''
+  end: 2026-12-14
   folded: []
   overview: false
   plain: Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work.
-  notes: 'Housekeeping after the merge train. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan.'
+  notes: 'Housekeeping after the merge train. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan. 2026-12-14: 2026-12-10: deleted 42 merged branches here and 23 in podman-portable (names and heads in docs/branch-cleanup-2026-12-10.md); the unmerged ones are listed there with a reason and kept; stale scratchpad worktrees and clones of merged branches removed.'
 - id: sentry-keyctl-linux-errors
   title: keyctl returns Linux's results
   track: sentry
@@ -4857,21 +4860,22 @@
   title: Memory release test reads host commit
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - docs/results/3zb-v070-release-verdict.md
+  - https://github.com/lhns/gvisor-windows/commit/29bd2e0f56
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-05'
-  end: ''
+  end: 2026-12-14
   folded: []
   overview: false
   plain: TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
-  notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test).'
+  notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test). 2026-12-14: TestMemoryRelease now measures the memory file''s own commit (live 2 MiB sections x 2 MiB, pagefile-backed, so not in private bytes) and this process''s working set, instead of the system-wide commit charge other runner processes move.'
 - id: platform-upx-anon-rx-segv
   title: UPX stub patches its stage 2
   track: platform
@@ -4971,21 +4975,23 @@
   title: Rare fault-window test failure
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/48094098184
+  - https://github.com/lhns/gvisor-windows/actions/runs/48458053469
+  - https://github.com/lhns/gvisor-windows/commit/8e8c406e4f
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2026-12-07'
-  end: ''
+  end: 2026-12-14
   folded: []
   overview: false
   plain: TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
-  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. Recurred 2026-12-08: windows-platform 48094098184 (branch start-hotspot, ea804162cb), one leg, TestFSReturnIntoWindow only. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test).'
+  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. Recurred 2026-12-08: windows-platform 48094098184 (branch start-hotspot, ea804162cb), one leg, TestFSReturnIntoWindow only. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test). 2026-12-14: Cause found: not a test race. In native mode a stub thread can lose its %fs base; the platform repaired a lost base only when the fault address was below 64 KiB or in the kernel half. The test''s operand is 0x2000000, so a lost base faulted there and was reported to the guest as SIGSEGV at the bare operand (WINSTUB_DEBUG: guest fault addr 0x2000000, rip of the add). windows-platform 48458053469 (count=100, four legs): 3 of 200 native runs failed this way (native, native-lockdown), 0 of 200 rewrite. Fix 8e8c406e4f: outside those ranges a fault is repaired when the decoded %fs operand proves the base was lost (one 16-byte read per native guest fault that reaches the Sentry, as rewrite mode already pays); undecidable faults there stay the guest''s own. Not fixed: a lost base whose bare operand is mapped reads or writes the wrong memory without a fault (pre-repair, results 3r, only narrows it). Verified with count=500 on the native legs before the merge.'
 - id: net-forwarder-api-probe
   title: Probe forwarder API from a container
   track: net

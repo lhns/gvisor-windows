@@ -197,7 +197,6 @@ flowchart TB
 | Binary translation as a fallback | ⏸ parked | Translate guest code (as the owner's v3compat does with DynamoRIO on Linux) only if debugger faults or unpatchable syscalls prove too slow, or to support CPUs without FSGSBASE. |
 | Start guest processes fast | ✔ done · very-successful | A guest process takes 280-560 ms to start through the Sentry, against 18 ms for a bare stub; profile the gap and keep a pool of ready stubs. |
 | Reuse stub processes across exec | ✔ done · very-successful | Each fork+exec starts two stub processes at about 10 ms each; recycling a stub on release and execve and mapping memory up front would cut process start further. |
-| Defender blocks the stub process | ⚠ open | Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory". |
 | Engine start patch state on disk | ⏸ parked | The engine's own large Go programs could keep their patch results on disk between starts, saving about 1.2 to 1.5 s of an engine start of about 4 s in rewrite-fxsave. |
 | A real security boundary on Windows | ▶ in progress | Make the Windows port contain a malicious container as far as Windows allows: restricted tokens or AppContainer and a job object for the stub processes, process mitigations, and an engine limited to the store and the shared folder. |
 | Confine the engine process | ○ next | The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files. |
@@ -206,8 +205,6 @@ flowchart TB
 | Optional kernel driver mode | ⏸ parked | An optional mode with a signed Windows kernel driver that intercepts the stubs' system calls before they reach the NT kernel, so nothing needs patching; for machines where an administrator installs it. |
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Java step hung once under lockdown | ⏸ parked | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. |
-| Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
-| Rare fault-window test failure | ⚠ open | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
 | Measure stub recycling cost | ○ next | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
 | UPX's block headers mark its compressed bytes as data | ⏸ parked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
@@ -238,7 +235,6 @@ flowchart TB
 | Go or no-go after Phase 0 | ✔ done · n/a | Go: the owner asked for the full project; ADR 0004 lists the conditions. |
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
-| Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
 <!-- END GENERATED: plain-words -->
 
@@ -249,19 +245,12 @@ flowchart TB
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
 - `platform-sentry-confinement`: Confine the engine process
-- `ops-stale-branches`: Delete merged branches
-- `platform-memory-release-test-flaky`: Memory release test reads host commit
-- `platform-fs-return-window-flaky`: Rare fault-window test failure
 - `net-publish-host-ip-warning`: Warn about an ignored -p address
 - `platform-stub-recycle-cost`: Measure stub recycling cost
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB
 - `sentry-keyring-release`: Free keyrings in the Sentry
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
-
-**owner**
-
-- `platform-stub-blocked-by-defender`: Defender blocks the stub process
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -291,13 +280,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-10.
+Generated on 2026-12-14.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 71 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 75 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -375,6 +364,10 @@ Generated on 2026-12-10.
 - `ops-cleanup-2026-12`: Clean up the platform after v0.7.0 (✔ done · unrated). A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files.
 - `platform-appcontainer-stubs-default`: AppContainer stubs by default (✔ done · n/a). The owner decides whether stubs run as AppContainers by default (WINSTUB_SANDBOX=appcontainer), which also keeps container code off the network and the machine's registry.
 - `platform-upx-tool-missed-syscall`: UPX itself dies on an unpatched syscall (✔ fixed). The upx program itself (UPX 4.2.4, packed by UPX) runs in all three modes, so a podman build can pack programs with it.
+- `ops-stale-branches`: Delete merged branches (✔ done · unrated). Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work.
+- `platform-fs-return-window-flaky`: Rare fault-window test failure (✔ fixed). TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
+- `platform-memory-release-test-flaky`: Memory release test reads host commit (✔ fixed). TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
+- `platform-stub-blocked-by-defender`: Defender blocks the stub process (✔ fixed). Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".
 
 </details>
 
@@ -598,11 +591,11 @@ Generated on 2026-12-10.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 96 nodes (77 done, 1 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 96 nodes (80 done, 1 in progress, 2 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 34 nodes (31 done, 3 next)
+- [ops - operations](roadmap/tracks/ops.md): 34 nodes (32 done, 2 next)
 <!-- END GENERATED: tracks -->
