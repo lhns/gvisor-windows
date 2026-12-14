@@ -15,10 +15,17 @@
  *   jitdata rxpage  the same on two pages: the function on page 0, the blob on page 1,
  *                both made read-execute. Anonymous memory is patched one page at a time,
  *                when the page is first run (ADR 0047): page 1 never runs and keeps its bytes.
+ *   jitdata dual one memfd mapped twice, read-execute and read-write (the W^X double
+ *                mapping of .NET and Erlang's BEAM, ADR 0059): code written through the
+ *                writable view runs from the executable one, also code written into a
+ *                page after it ran and through a writable view mapped later; an %fs
+ *                load from the executable view gives the thread pointer.
  */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #define NOP16 "\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90"
 #define SYS "\xb8\x27\x00\x00\x00\x0f\x05" /* mov $39,%eax; syscall */
@@ -111,7 +118,61 @@ static int run_rxpage(void) {
 	return 0;
 }
 
+/* Writes mov $v,%eax; ret at w+off and calls it at x+off. */
+static int dual_call(unsigned char *w, unsigned char *x, int off, int v, const char *what) {
+	unsigned char c[] = {0xb8, 0, 0, 0, 0, 0xc3};
+	memcpy(c + 1, &v, 4);
+	memcpy(w + off, c, sizeof c);
+	long got = ((fn)(x + off))();
+	if (got != v) {
+		printf("dual: %s returned %ld, not %d\n", what, got, v);
+		return 1;
+	}
+	return 0;
+}
+
+/* One memfd, an executable view and writable views of it (.NET's doublemapping.cpp). */
+static int run_dual(void) {
+	int fd = memfd_create("doublemapper", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, 8192) != 0) {
+		printf("dual: memfd failed\n");
+		return 1;
+	}
+	unsigned char *x = mmap(0, 8192, PROT_NONE, MAP_SHARED, fd, 0);
+	unsigned char *w = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (x == MAP_FAILED || w == MAP_FAILED || mprotect(x, 8192, PROT_READ | PROT_EXEC) != 0) {
+		printf("dual: mmap failed\n");
+		return 1;
+	}
+	int bad = dual_call(w, x, 0, 1, "the first function");
+	bad |= dual_call(w, x, 32, 2, "a function written after its page ran");
+	bad |= dual_call(w, x, 0, 3, "a function written over one that ran");
+	long tp;
+	__asm__ volatile("mov %%fs:0, %0" : "=r"(tp));
+	/* mov %fs:0,%rax; ret */
+	static const unsigned char c0[] = {0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0xc3};
+	memcpy(w + 64, c0, sizeof c0);
+	if (((fn)(x + 64))() != tp) {
+		printf("dual: %%fs:0 from the executable view differs\n");
+		bad = 1;
+	}
+	/* The writable view is mapped for each write and unmapped after it, as .NET does. */
+	munmap(w, 8192);
+	w = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 4096);
+	if (w == MAP_FAILED) {
+		printf("dual: second mmap failed\n");
+		return 1;
+	}
+	bad |= dual_call(w, x + 4096, 0, 4, "a function written through a later view");
+	munmap(w, 4096);
+	if (!bad)
+		printf("jitdata dual ok\n");
+	return bad;
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "dual") == 0)
+		return run_dual();
 	if (argc > 1 && strcmp(argv[1], "rxpage") == 0)
 		return run_rxpage();
 	if (argc > 1 && strcmp(argv[1], "rx") == 0) {
