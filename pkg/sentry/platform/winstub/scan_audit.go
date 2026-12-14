@@ -37,6 +37,7 @@ type FSReport struct {
 	Near, Far FSClassCount // jump rel32 (5 bytes), jump through a low slot (7 bytes)
 	Native    int          // left native in native mode: a lost base faults (fsFaultsWithoutBase, ADR 0058)
 	IE        int          // rewritten in native mode, but %fs:(%reg) right after a rip-relative load of reg (initial-exec TLS)
+	Relaxed   int          // left native in native mode: relaxed initial-exec TLS (fsRelaxedFaults)
 }
 
 // fsSite is one %fs instruction of the scan of a piece of code with its decoded
@@ -92,6 +93,8 @@ func ScanFS(code []byte) FSReport {
 		rep.Total++
 		if b := code[f.x.off : f.x.off+f.x.n]; fsFaultsWithoutBase(b) {
 			rep.Native++
+		} else if p := f.win[max(f.s-1, 0)]; f.s > 0 && !f.tgt[f.s] && p.off+p.n == f.x.off && fsRelaxedFaults(code[p.off:f.x.off], b) {
+			rep.Relaxed++
 		} else if r, ok := parseFS(b); ok && r.index < 0 && r.disp == 0 && f.s > 0 {
 			if p := f.win[f.s-1]; p.cls == clsRip && p.rkind == ripLoad64 && int(p.rdst) == r.base && p.off+p.n == f.x.off {
 				rep.IE++

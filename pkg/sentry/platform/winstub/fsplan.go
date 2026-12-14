@@ -180,6 +180,21 @@ func fsFaultsWithoutBase(b []byte) bool {
 	return ok && r.base < 0 && r.index < 0 && r.disp < 0x10000
 }
 
+// fsRelaxedFaults reports whether the %fs access b, right after prev and not a branch
+// target, faults when the %fs base is zero because prev is `mov $imm32,%reg`
+// (REX.W C7 /0, sign-extended) into its only address register: the linker's relaxed
+// initial-exec TLS access. The bare address imm32+disp is then known.
+func fsRelaxedFaults(prev, b []byte) bool {
+	r, ok := parseFS(b)
+	if !ok || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
+		return false
+	}
+	if int(prev[2]&7)|int(prev[0]&1)<<3 != r.base {
+		return false
+	}
+	return int64(int32(binary.LittleEndian.Uint32(prev[3:])))+int64(r.disp) < 0x10000
+}
+
 // regIsDigit reports whether the modrm.reg field of the instruction is an opcode
 // extension (/digit) rather than a register. Opcodes not listed count as register.
 func (r *fsRaw) regIsDigit() bool {

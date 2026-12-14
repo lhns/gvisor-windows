@@ -335,7 +335,9 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		// boundaries, so the sites there only get the safe patch (ud2).
 		unsure := site.off < skip+zone
 		if site.fs {
-			if x := site.win[site.s]; !as.p.fsRewrite && fsFaultsWithoutBase(code[x.off:x.off+x.n]) {
+			if x := site.win[site.s]; !as.p.fsRewrite && (fsFaultsWithoutBase(code[x.off:x.off+x.n]) ||
+				site.s > 0 && !site.tgt[site.s] && site.win[site.s-1].off+site.win[site.s-1].n == x.off &&
+					fsRelaxedFaults(code[site.win[site.s-1].off:x.off], code[x.off:x.off+x.n])) {
 				st.fsNative++ // (stays native; a window may copy it as it is)
 				continue
 			}
