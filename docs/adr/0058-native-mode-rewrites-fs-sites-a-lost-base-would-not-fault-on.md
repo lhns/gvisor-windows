@@ -12,6 +12,8 @@
 ## Decision
 - Native mode keeps the CPU base and also keeps the base in TebFS (the stub writes both on every return).
 - An %fs site stays native only if a zero base provably faults: no base or index register, not rip-relative, and a displacement below 64 KiB or negative (kernel half). Nothing is ever mapped there, so a lost base faults and repairFS reloads it. This is the common case (the stack protector's `%fs:0x28`, glibc's `%fs:0x10`, Go's `%fs:-8`).
+- Also kept native: the linker's relaxed initial-exec form, `mov $imm32,%reg` directly followed by `%fs:disp(%reg)` (reg its only address register) with imm32+disp below 64 KiB or negative: the decoder knows the bare address.
+- Assumption: control reaches such a pair only through its first instruction. The scan sees direct branches; the %fs instruction of a kept pair must not be one's target. An indirect jump straight to it (none in compiled code) would reach it with an unknown register.
 - Every other site (register operands, such as initial-exec TLS `%fs:(%reg)`, and large displacements) is rewritten into the rewrite-mode veneer, which adds TebFS and never reads the CPU base.
 - `WINSTUB_FSVENEERS=0` restores the old native behaviour (diagnostics only).
 

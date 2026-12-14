@@ -37,8 +37,8 @@ func fsSiteRewritten(p *Platform, b []byte) bool {
 }
 
 // TestFSBaseLostSilent counts %fs accesses that went to the wrong address without
-// a fault. Guest threads read %fs:(%rdx), %fs:0x3000000 or %fs:0x28 in a loop (three
-// variants); the bare operand (without the base) is a mapped canary page, except
+// a fault. Guest threads read %fs:(%rdx), %fs:0x3000000 %fs:0x28 or the relaxed initial-exec
+// form in a loop (four variants); the bare operand (without the base) is a mapped canary page, except
 // at 0x28, and each thread's own base leads to a value of its own, so a thread whose base Windows dropped reads the canary, one that runs
 // with another thread's base reads that thread's value, and either is reported.
 // Phases: threads alone, more threads than CPUs (descheduling), with a thread
@@ -57,15 +57,18 @@ func TestFSBaseLostSilent(t *testing.T) {
 	a := &asm{base: textBase}
 	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
 	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
-	// Three loops, thread i runs variant i%3: the same read with a register-based
+	// Four loops, thread i runs variant i%4: the same read with a register-based
 	// operand (the bare operand is the canary), with a large displacement (rewritten
-	// since ADR 0058; the bare operand is the canary too) and with a small one (stays
-	// native: a lost base faults at 0x28 and is repaired).
+	// since ADR 0058; the bare operand is the canary too), with a small one and in the
+	// relaxed initial-exec form (both stay native: a lost base faults and is repaired).
 	var tops []uint64
 	for _, rd := range [][]byte{
 		{0x64, 0x48, 0x8b, 0x02},                      // mov %fs:(%rdx),%rax
 		{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0x03}, // mov %fs:0x3000000,%rax
 		{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, // mov %fs:0x28,%rax
+		// mov $0x30,%rax; mov %fs:(%rax),%rax: relaxed initial-exec TLS, stays native
+		// (fsRelaxedFaults: a lost base faults at 0x30 and is repaired)
+		{0x48, 0xc7, 0xc0, 0x30, 0, 0, 0, 0x64, 0x48, 0x8b, 0x00},
 	} {
 		top := a.emit(0xb9)
 		tops = append(tops, top)
