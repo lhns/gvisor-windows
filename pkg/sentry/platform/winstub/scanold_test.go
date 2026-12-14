@@ -26,7 +26,8 @@ import (
 
 // The text sweep as it was before the one-pass sweep (ADR 0027): the whole
 // instruction list, decoded in chunks and joined. TestScanDifferential compares
-// the two.
+// the two. It takes no stops, so the decoder resync of ADR 0046 is not
+// compared here; TestScanStops and TestScanStopsChunks cover it.
 
 // decodeRange decodes code linearly from from to end (instructions that start
 // before end), skipping bytes that do not decode.

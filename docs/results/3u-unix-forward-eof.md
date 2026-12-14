@@ -57,9 +57,9 @@ Green, windows-net run 47190983338.
 
 ## Green
 
-- Loop: run 47199637035 (pending).
-- Gates: windows-runsc 47199728859, windows-sentry-guests 47199735139, podman-windows (3 modes) 47199741923 (pending).
-- podman-portable ci with the pin, 3 modes × 3 runs: 47199959567 (pending).
+- Loop: run 47199637035 (success).
+- Gates: windows-runsc 47199728859, windows-sentry-guests 47199735139, podman-windows (3 modes) 47199741923 (all success).
+- podman-portable ci with the pin, 3 modes × 3 runs: 47199959567 (success).
 
 ## The clean-machine hang
 

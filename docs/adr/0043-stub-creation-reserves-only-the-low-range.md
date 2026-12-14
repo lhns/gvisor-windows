@@ -1,6 +1,6 @@
 # 0043. Stub creation reserves only the low guest range
 
-- Status: Accepted (owner, 2026-12-03; amends the reservations of ADR 0035)
+- Status: Accepted (owner, 2026-12-03; amends the reservations of ADR 0035; amended by ADR 0050: the creation reserve starts at the stub area and the guest-range hole grows)
 - Date: 2026-12-03
 
 ## Context
