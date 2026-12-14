@@ -99,15 +99,16 @@ func TestFSBaseLostSilent(t *testing.T) {
 					switch {
 					case err == nil && r.Orig_rax == 500:
 						atomic.AddInt64(&c.rounds, 1)
+						r.Rax = 0
 					case err == nil && r.Orig_rax == 501 && r.Rdi == bad:
 						atomic.AddInt64(&c.misses, 1)
+						r.Rax = 0
 					case err == platform.ErrContextInterrupt:
 						atomic.AddInt64(&c.intrs, 1)
 					default:
 						errs <- fmt.Errorf("thread %d: %v, syscall %d rdi %#x rip %#x", i, err, r.Orig_rax, r.Rdi, r.Rip)
 						return
 					}
-					r.Rax = 0
 				}
 			}(i)
 		}
