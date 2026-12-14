@@ -52,8 +52,10 @@ func (fs *filesystem) lookupMemory(id uint32) *memory {
 // TryCharge implements pgalloc.MemCgCharger.TryCharge. It adds n bytes to the
 // usage of memory cgroup id and its ancestors. If that takes one of them past
 // its memory.max, nothing is charged, an OOM round is scheduled for that
-// cgroup and pgalloc.ErrMemCgLimit is returned. It takes no locks: it runs
-// under the memory manager's and the memory file's locks.
+// cgroup and pgalloc.ErrMemCgLimit is returned. It runs under the
+// memory manager's and the memory file's locks, so its only lock is memMu (read,
+// via lookupMemory), a leaf that must stay one; the OOM round itself runs on
+// its own goroutine.
 func (fs *filesystem) TryCharge(id uint32, n uint64) error {
 	m := fs.lookupMemory(id)
 	if m == nil {

@@ -93,6 +93,19 @@ func storeTextData(k textDataKey, td *memmap.TextData) {
 	}
 }
 
+// fileIdentity stats fd: its identity (device, inode, size, modification time), its
+// size, and whether the identity is complete (the file system reports the inode and
+// the time). ok is false if the size is not known.
+func fileIdentity(ctx context.Context, fd *vfs.FileDescription) (k fileKey, size uint64, complete, ok bool) {
+	const need = linux.STATX_SIZE | linux.STATX_INO | linux.STATX_MTIME
+	st, err := fd.Stat(ctx, vfs.StatOptions{Mask: need})
+	if err != nil || st.Mask&linux.STATX_SIZE == 0 {
+		return fileKey{}, 0, false, false
+	}
+	k = fileKey{st.DevMajor, st.DevMinor, st.Ino, st.Size, st.Mtime.Sec, st.Mtime.Nsec}
+	return k, st.Size, st.Mask&need == need, true
+}
+
 // textDataOf returns the data ranges of the ELF file behind id, or nil. The result
 // is remembered by the file's identity (device, inode, size, modification time):
 // finding it reads parts of the file.
@@ -101,20 +114,16 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 	if !ok {
 		return nil
 	}
-	const need = linux.STATX_SIZE | linux.STATX_INO | linux.STATX_MTIME
-	st, err := fd.Stat(ctx, vfs.StatOptions{Mask: need})
-	if err != nil || st.Mask&linux.STATX_SIZE == 0 {
+	key, size, cacheable, ok := fileIdentity(ctx, fd)
+	if !ok {
 		return nil
 	}
-	var key textDataKey
-	cacheable := st.Mask&need == need
 	if cacheable {
-		key = textDataKey{st.DevMajor, st.DevMinor, st.Ino, st.Size, st.Mtime.Sec, st.Mtime.Nsec}
 		if td, ok := cachedTextData(key); ok {
 			return td
 		}
 	}
-	data, unsure, lazy := elfdata.Analyze(fdReader{ctx, fd}, int64(st.Size))
+	data, unsure, lazy := elfdata.Analyze(fdReader{ctx, fd}, int64(size))
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if td.Ranges == nil && td.FSUnsure == nil && !lazy {
 		td = nil

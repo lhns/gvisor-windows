@@ -29,6 +29,11 @@ func (fs *filesystem) ownerXattrFor(mode uint32) bool {
 	return t == unix.S_IFREG || t == unix.S_IFDIR
 }
 
+// ownerXattrValue is the xattr value for owner uid:gid (the inverse of readOwnerXattr).
+func ownerXattrValue(uid, gid uint32) []byte {
+	return []byte(strconv.FormatUint(uint64(uid), 10) + ":" + strconv.FormatUint(uint64(gid), 10))
+}
+
 // readOwnerXattr reads the stored owner of fd. An O_PATH fd (EBADF) or any
 // other failure reads as "none", which leaves the default owner.
 func readOwnerXattr(fd int) (uid, gid uint32, ok bool) {
@@ -96,7 +101,7 @@ func (i *directfsInode) chown(uid auth.KUID, gid auth.KGID) error {
 	case want == cur:
 		return nil
 	}
-	return unix.Fsetxattr(i.controlFD, ownerXattrName, []byte(strconv.FormatUint(uint64(want[0]), 10)+":"+strconv.FormatUint(uint64(want[1]), 10)), 0)
+	return unix.Fsetxattr(i.controlFD, ownerXattrName, ownerXattrValue(want[0], want[1]), 0)
 }
 
 // chownCreated gives the new file fd its creator as owner. If the host
@@ -123,5 +128,5 @@ func (fs *filesystem) chownCreated(fd int, uid auth.KUID, gid auth.KGID) error {
 	if gid.Ok() {
 		g = uint32(gid)
 	}
-	return unix.Fsetxattr(fd, ownerXattrName, []byte(strconv.FormatUint(uint64(u), 10)+":"+strconv.FormatUint(uint64(g), 10)), 0)
+	return unix.Fsetxattr(fd, ownerXattrName, ownerXattrValue(u, g), 0)
 }

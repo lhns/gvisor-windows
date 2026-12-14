@@ -650,8 +650,12 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.drApply(t)
 			return dbgContinue
 		}
-		if !as.p.fsRewrite && (addr < 0x10000 || addr >= 0xFFFF800000000000) && *t.u64(stubasm.PgFS) != 0 {
-			if as.repairFS(t, ctx, rip, addr) {
+		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 {
+			// Below 64 KiB and in the kernel half nothing is mapped, so a lost base is
+			// likely there; elsewhere only a decoded %fs operand proves it (a bare
+			// operand of 0x2000000 faulted as the guest's own, run 48458053469).
+			likely := addr < 0x10000 || addr >= 0xFFFF800000000000
+			if as.repairFS(t, ctx, rip, addr, likely) {
 				if profkeys.On {
 					if as.nEvents.Load()-1 == t.evMark.Load() {
 						as.setClass("av: %%fs base repaired (native), no other event since the thread's last return")
@@ -659,7 +663,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 						as.setClass("av: %%fs base repaired (native), after other events")
 					}
 				}
-				t.evMark.Store(as.nEvents.Load())
+				if profkeys.On {
+					t.evMark.Store(as.nEvents.Load())
+				}
 				return dbgContinue
 			}
 		}
@@ -795,11 +801,18 @@ func (as *addressSpace) readStub(a uint64, n int) ([]byte, bool) {
 // address the right base would give, is the guest's own and is reported. A tight loop
 // can lose its base at the same instruction any number of times, so repairs are never
 // counted against a thread unless the instruction cannot be decoded (then 100000 in a
-// row end it).
-func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64) bool {
+// row end it). Unless likely (the fault is where a lost base usually lands), an
+// undecided fault is reported as the guest's own: retrying it would stall every
+// genuine fault of an instruction the decoder cannot read.
+func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64, likely bool) bool {
 	lost, decided := as.fsBaseLost(ctx, rip, addr, *t.u64(stubasm.PgFS))
 	if decided && !lost {
-		as.nFSGenuine.Add(1)
+		if likely { // (counted as before: every other guest fault would land here)
+			as.nFSGenuine.Add(1)
+		}
+		return false
+	}
+	if !decided && !likely {
 		return false
 	}
 	if !decided {
@@ -872,7 +885,7 @@ func (as *addressSpace) preRepairOthers(skip uint32) {
 		}
 		t.stopMu.Unlock()
 	}
-	ts = ts[:0]
+	clear(ts) // preBuf shares the array; drop the thread pointers
 }
 
 // fsBaseLost tells whether the access violation at addr, in the instruction at rip,

@@ -150,7 +150,7 @@ type Cgroup2 interface {
 	NoteCPUGroupStuck()
 
 	// NoteCPUGroupError records why the platform refused to join or limit the
-	// cgroup's CPU group (cpu.stat job_error).
+	// cgroup's CPU group (cpu.stat job_error, shown only when set).
 	NoteCPUGroupError(msg string)
 
 	// IfBPF runs f if the cgroup has eBPF filters present.
