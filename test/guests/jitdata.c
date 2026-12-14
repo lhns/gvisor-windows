@@ -20,6 +20,9 @@
  *                writable view runs from the executable one, also code written into a
  *                page after it ran and through a writable view mapped later; an %fs
  *                load from the executable view gives the thread pointer.
+ *   jitdata file a file that is not ELF (a .NET assembly is a PE file whose text holds
+ *                metadata) mapped read-execute and private, a function at its start
+ *                and the blob after it: the blob keeps its bytes (ADR 0059).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -170,7 +173,35 @@ static int run_dual(void) {
 	return bad;
 }
 
+/* A file that is not ELF, mapped read-execute: a ret, then the blob. */
+static int run_file(void) {
+	unsigned char b[4096] = {0xc3}; /* ret */
+	memcpy(b + 64, blob, sizeof blob);
+	int fd = memfd_create("notelf", MFD_CLOEXEC);
+	if (fd < 0 || write(fd, b, sizeof b) != sizeof b) {
+		printf("file: write failed\n");
+		return 1;
+	}
+	unsigned char *p = mmap(0, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);
+	if (p == MAP_FAILED) {
+		printf("file: mmap failed\n");
+		return 1;
+	}
+	((fn)p)();
+	const unsigned char *volatile q = p + 64;
+	for (size_t i = 0; i < sizeof blob; i++) {
+		if (q[i] != (unsigned char)blob[i]) {
+			printf("file: byte %zu of the blob is %02x, not %02x\n", i, q[i], blob[i] & 0xff);
+			return 1;
+		}
+	}
+	printf("jitdata file ok\n");
+	return 0;
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "file") == 0)
+		return run_file();
 	if (argc > 1 && strcmp(argv[1], "dual") == 0)
 		return run_dual();
 	if (argc > 1 && strcmp(argv[1], "rxpage") == 0)
