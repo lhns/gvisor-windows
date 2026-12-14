@@ -5549,3 +5549,24 @@
   overview: false
   plain: The review points of the 2026-12-08 cleanup that were not fixed yet.
   notes: 'Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan. G1 (upstream-merge reporting) is done. Open, from podman-portable docs/reviews/2026-12-08-cleanup-review.md: G6 (preRepairOthers keeps thread pointers alive, its last line does nothing), G7 (cpu.stat ends with job_error "", not a number), G10 (appmem-run.ps1 builds its own leg environment), D5 (production exports that only tests use), D6 (a diagnostic that is always paid for), C2 (audit exports repeat the per-site planning loop), C3 (two spare pools, see D2), C4 (ud2 fallback written twice in patchCode), C5 (file-identity stat written twice), C6 (two ELF builders test the same function and live in the wrong package). Done when each is fixed or dropped with a reason.'
+
+- id: platform-native-fs-base-lost-silent
+  title: Lost %fs base can corrupt silently
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/48458053469
+  - docs/results/3r-java-native-speed.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-14
+  end: ''
+  folded: []
+  overview: false
+  plain: 'High priority: in native mode a guest %fs access whose base Windows dropped goes to the bare operand address, and when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently.'
+  notes: 'Mechanism: in native mode (FSGSBASE) the stub thread''s %fs base lives only in the CPU; Windows can drop it when the thread is stopped and resumed, which happens whenever another thread of the address space has a debug event (results 3r: 99 % of the repairs of a JVM run followed another thread''s event). The platform only notices a lost base when the access faults: repairFS (process_windows.go) then reloads it; since 8e8c406e4f any fault whose decoded %fs operand proves the loss is repaired, not only faults below 64 KiB or in the kernel half (TestFSReturnIntoWindow, windows-platform 48458053469: 3 of 200 native runs faulted at the bare operand 0x2000000). preRepairOthers reloads the bases of the other threads ahead of their next %fs access after each debug event, which narrows the window but does not close it (a thread past its check, or one that cannot be stopped, keeps running without its base). When the bare operand (displacement plus registers, without the base) is mapped guest memory, nothing faults and the access silently hits the wrong address. Rewrite mode is not affected (every %fs access is rewritten, base always zero). Next: measure how often a lost base is observed without a fault (e.g. a test with the bare operand mapped to a canary page), then decide between restoring the base on every resume of every thread, forcing rewrite of %fs sites in native mode, or another guarantee.'

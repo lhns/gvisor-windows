@@ -101,6 +101,7 @@ flowchart TB
     platform_upx_tool_missed_syscall>"✔ UPX itself dies on<br/>an unpatched syscall"]
     platform_textcache_default_256["✔ Text cache bound 384<br/>MB by default"]
     platform_fxsave_avx_state_lost>"✔ FP state follows<br/>XCR0 in fxsave mode"]
+    platform_native_fs_base_lost_silent>"⚠ Lost %fs base can<br/>corrupt silently"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -206,10 +207,13 @@ flowchart TB
     platform_textcache_bound ~~~ platform_upx_tool_missed_syscall
     platform_textcache_bound_decision ~~~ platform_textcache_default_256
     platform_upx_tool_missed_syscall ~~~ platform_fxsave_avx_state_lost
-    platform_upx_tool_missed_syscall ~~~ platform_64k_mapping_conflicts
-    platform_textcache_default_256 ~~~ platform_hardware_acceleration
-    platform_fxsave_avx_state_lost ~~~ platform_binary_translation_fallback
+    platform_upx_tool_missed_syscall ~~~ platform_native_fs_base_lost_silent
+    platform_textcache_default_256 ~~~ platform_64k_mapping_conflicts
+    platform_fxsave_avx_state_lost ~~~ platform_hardware_acceleration
+    platform_native_fs_base_lost_silent ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
+    platform_hardware_acceleration ~~~ platform_upx_stub_block_headers
+    platform_binary_translation_fallback ~~~ platform_upx_stub_block_headers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -259,7 +263,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
-    linkStyle 105,106 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 108,109 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -284,6 +288,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
+    class platform_native_fs_base_lost_silent finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -388,6 +393,7 @@ flowchart TB
 | `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data | feature | windows-ci | parked | unrated |  |  | platform-upx-anon-rx-segv |  |  |  | docs/results/3zg-upx-tool-hatch.md; docs/adr/0051-lazy-file-text-patched-by-the-flow-of-the-code.md |
 | `platform-textcache-default-256` | Text cache bound 384 MB by default | feature | windows-ci | done | unrated | 2026-12-08 | 2026-12-08 | platform-textcache-bound-decision |  |  |  | docs/results/3zf-run-hotspot.md; https://github.com/lhns/gvisor-windows/actions/runs/47963578922; https://github.com/lhns/gvisor-windows/actions/runs/48019000181; https://github.com/lhns/podman-portable/actions/runs/48049178960; https://github.com/lhns/podman-portable/actions/runs/48068040083; https://github.com/lhns/gvisor-windows/actions/runs/48138586628 |
 | `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode | defect | windows-ci | done | unrated | 2026-12-08 | 2026-12-08 |  |  |  |  | docs/adr/0056-fp-state-format-follows-xcr0.md; https://github.com/lhns/podman-portable/actions/runs/48138974506; https://github.com/lhns/podman-portable/actions/runs/48143389472; https://github.com/lhns/podman-portable/actions/runs/48143370848; https://github.com/lhns/gvisor-windows/actions/runs/48143332726; https://github.com/lhns/gvisor-windows/actions/runs/48143363168 |
+| `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently | defect | windows-ci | next | unrated | 2026-12-14 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/48458053469; docs/results/3r-java-native-speed.md |
 
 ### Details per node
 
@@ -489,6 +495,7 @@ flowchart TB
 | `platform-upx-stub-block-headers` | UPX's block headers mark its compressed bytes as data |  |  | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. | Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4's own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates. 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: rare case (one stub page with a fifth unreached look-alike) and no exact guard exists on x86. |  |  |  |  |
 | `platform-textcache-default-256` | Text cache bound 384 MB by default |  |  | The engine keeps up to 384 MB of patched program code instead of 128 MB, so a podman run no longer patches the same programs again in rewrite-fxsave mode. | Branch start-hotspot. 192 MB still wiped once, 256 MB not; about 330 MB more private memory. Gates on the branch: podman-windows 48018984133, windows-platform 48018994525, windows-profile hotspot+appspeed 48019000181 (pending). Entry composition counters (winstub text cache stored (MB)) decide whether shrinking entries is contained. Raised to 384 MB for headroom (the set counts 262 MB). Memory check at 256 MB: podman-portable workloads oom,soak 48049178960 pass (soak rewrite-fxsave private 495 to 705 MB). Repeated on 384 MB. 384 MB memory check 48068040083: all pass; soak rewrite-fxsave private 595 to 784 MB, oom peak private 788 MB. Gates on the merged head ea804162cb pending. 2026-12-08: Merged into windows 2026-12-08 (384 MB). Gates on start-hotspot: windows-platform 48118515715, sentry-guests 48094138999, podman-windows 48094589483 green; merge gate 48138586628 PASS 0 FAIL (the earlier 1.19x pgbench -S rows were noise); oom and soak at 384 MB pass (48068040083). |  |  |  |  |
 | `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode |  |  | In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled. | podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path. 2026-12-08: Fail-first on the same base: vecstate with gvisor_ref 3455695920 lost ymm-high/zmm/opmask on signal return 500/500, fork child 50/50, async signal 2/20 in rewrite-fxsave (48143370848); with the fix every row kept (48143389472). Gates on fxsave-state green: platform 48143332726, sentry-guests 48143340954, runsc 48143351226, podman-windows 48143357263, merge gate 48143363168 PASS. Merged into windows 2026-12-08; ADR 0056 Accepted. 2026-12-08: First seen as binary-v512/vector-state failures on AVX-512 runners in rewrite-fxsave: podman-portable 48074286824 (EPYC 9V74), while EPYC 7763 runners passed by SIGILL (47810680525, 47948822645). |  |  |  |  |
+| `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently |  |  | High priority: in native mode a guest %fs access whose base Windows dropped goes to the bare operand address, and when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently. | Mechanism: in native mode (FSGSBASE) the stub thread's %fs base lives only in the CPU; Windows can drop it when the thread is stopped and resumed, which happens whenever another thread of the address space has a debug event (results 3r: 99 % of the repairs of a JVM run followed another thread's event). The platform only notices a lost base when the access faults: repairFS (process_windows.go) then reloads it; since 8e8c406e4f any fault whose decoded %fs operand proves the loss is repaired, not only faults below 64 KiB or in the kernel half (TestFSReturnIntoWindow, windows-platform 48458053469: 3 of 200 native runs faulted at the bare operand 0x2000000). preRepairOthers reloads the bases of the other threads ahead of their next %fs access after each debug event, which narrows the window but does not close it (a thread past its check, or one that cannot be stopped, keeps running without its base). When the bare operand (displacement plus registers, without the base) is mapped guest memory, nothing faults and the access silently hits the wrong address. Rewrite mode is not affected (every %fs access is rewritten, base always zero). Next: measure how often a lost base is observed without a fault (e.g. a test with the bare operand mapped to a canary page), then decide between restoring the base on every resume of every thread, forcing rewrite of %fs sites in native mode, or another guarantee. |  |  |  |  |
 
 ### Folded items per node
 
