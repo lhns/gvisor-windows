@@ -43,7 +43,7 @@ type siteStats struct {
 	fs       int // %fs instructions rewritten into veneers
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
-	fsNative int // %fs instructions kept native: a lost base faults there (fsFaultsWithoutBase)
+	fsNative int // %fs instructions kept native: a lost base faults there (fsFaultsWithoutBase, fsRelaxedFaults, fsGotFaults)
 	fsLeft   int // %fs instructions left as they are: data-like bytes in code no FDE covers (looksLikeData)
 	sysLeft  int // syscall instructions left as they are, likewise
 }
@@ -337,7 +337,8 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if site.fs {
 			if x := site.win[site.s]; !as.p.fsRewrite && (fsFaultsWithoutBase(code[x.off:x.off+x.n]) ||
 				site.s > 0 && !site.tgt[site.s] && site.win[site.s-1].off+site.win[site.s-1].n == x.off &&
-					fsRelaxedFaults(code[site.win[site.s-1].off:x.off], code[x.off:x.off+x.n])) {
+					fsRelaxedFaults(code[site.win[site.s-1].off:x.off], code[x.off:x.off+x.n]) ||
+				!unsure && len(u.tls) > 0 && fsGotFaults(win, tgt, site.s, code[x.off:x.off+x.n], u.isTLSSlot)) {
 				st.fsNative++ // (stays native; a window may copy it as it is)
 				continue
 			}

@@ -195,6 +195,29 @@ func fsRelaxedFaults(prev, b []byte) bool {
 	return int64(int32(binary.LittleEndian.Uint32(prev[3:])))+int64(r.disp) < 0x10000
 }
 
+// fsGotFaults reports whether the %fs access b, the instruction win[s] and not a
+// branch target, faults when the %fs base is zero because win[s-1] directly before it
+// is `mov x(%rip),%reg` (64 bits) into its only address register and the slot it
+// loads holds a static TLS offset: glibc's initial-exec access, `mov
+// x@gottpoff(%rip),%reg; mov %fs:(%reg),...`. Static TLS offsets are negative (x86-64
+// TLS variant II), so reg+disp is in the kernel half. isSlot says whether an offset
+// (from code[0], the frame of win) is such a slot (the file's R_X86_64_TPOFF64
+// relocations, elfdata.TLSSlots).
+func fsGotFaults(win []ins, tgt []bool, s int, b []byte, isSlot func(off int64) bool) bool {
+	if s <= 0 || tgt[s] {
+		return false
+	}
+	x, prev := win[s], win[s-1]
+	if prev.off+prev.n != x.off || prev.cls != clsRip || prev.rkind != ripLoad64 {
+		return false
+	}
+	r, ok := parseFS(b)
+	if !ok || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
+		return false
+	}
+	return isSlot(int64(x.off) + int64(prev.ripDisp))
+}
+
 // regIsDigit reports whether the modrm.reg field of the instruction is an opcode
 // extension (/digit) rather than a register. Opcodes not listed count as register.
 func (r *fsRaw) regIsDigit() bool {

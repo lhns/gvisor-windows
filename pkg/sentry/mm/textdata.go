@@ -125,7 +125,10 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 	}
 	data, unsure, lazy := elfdata.Analyze(fdReader{ctx, fd}, int64(size))
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
-	if td.Ranges == nil && td.FSUnsure == nil && !lazy {
+	if !lazy {
+		td.TLSSlots = elfdata.TLSSlots(fdReader{ctx, fd}, int64(size))
+	}
+	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && !lazy {
 		td = nil
 	}
 	if cacheable {
@@ -228,8 +231,15 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 				return out
 			}
 			data, unsure := in(td.Ranges), in(td.FSUnsure)
-			if data != nil || unsure != nil {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure)
+			// The slots are in the GOT, outside the text: not clipped to ar.
+			var tls []hostarch.Addr
+			for _, s := range td.TLSSlots {
+				if d := int64(s) - int64(lo); d >= 0 || uint64(-d) <= uint64(ar.Start) {
+					tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
+				}
+			}
+			if data != nil || unsure != nil || tls != nil {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls)
 			}
 		}
 	}

@@ -32,11 +32,11 @@ import (
 // text: the runs of reached instructions, relative to lo (walk.go). starts (not nil)
 // makes it a piece of lazy anonymous text: the known instruction starts, relative
 // to lo (where it was first fetched).
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span, starts []uint64) error {
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
-	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), anon: starts != nil, starts: starts}
+	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), tls: relSlots(lo, tls), anon: starts != nil, starts: starts}
 	if reach != nil {
 		rel.walked = true
 		for _, r := range reach {

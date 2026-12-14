@@ -19,6 +19,7 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -507,6 +508,50 @@ func TestFSRelaxedFaults(t *testing.T) {
 	} {
 		if got := fsRelaxedFaults(c.prev, c.b); got != c.want {
 			t.Errorf("fsRelaxedFaults(% x, % x) = %v, want %v", c.prev, c.b, got, c.want)
+		}
+	}
+}
+
+// TestFSGotFaults: `mov x(%rip),%reg; mov %fs:disp(%reg),...` is kept native only when
+// the slot is a TPOFF64 slot and the access is reg + disp, disp small.
+func TestFSGotFaults(t *testing.T) {
+	ld := []byte{0x48, 0x8b, 0x05, 0x10, 0, 0, 0}  // mov 0x10(%rip),%rax: slot at 7+0x10
+	ld8 := []byte{0x4c, 0x8b, 0x05, 0x10, 0, 0, 0} // mov 0x10(%rip),%r8
+	ld32 := []byte{0x8b, 0x05, 0x10, 0, 0, 0}      // mov 0x10(%rip),%eax
+	lea := []byte{0x48, 0x8d, 0x05, 0x10, 0, 0, 0} // lea 0x10(%rip),%rax
+	const slot = 7 + 0x10
+	for _, c := range []struct {
+		name  string
+		prev  []byte
+		fs    []byte
+		slots []int64
+		tgt   bool
+		want  bool
+	}{
+		{"mov %fs:(%rax),%rax", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, false, true},
+		{"%r8", ld8, []byte{0x64, 0x49, 0x8b, 0x00}, []int64{slot}, false, true},
+		{"disp8", ld, []byte{0x64, 0x48, 0x8b, 0x40, 0x08}, []int64{slot}, false, true},
+		{"disp32 negative", ld, []byte{0x64, 0x48, 0x8b, 0x80, 0xf0, 0xff, 0xff, 0xff}, []int64{slot}, false, true},
+		{"disp32 large", ld, []byte{0x64, 0x48, 0x8b, 0x80, 0, 0, 1, 0}, []int64{slot}, false, false},
+		{"not a slot", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot + 8}, false, false},
+		{"no slots", ld, []byte{0x64, 0x48, 0x8b, 0x00}, nil, false, false},
+		{"branch target", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, true, false},
+		{"another register", ld, []byte{0x64, 0x48, 0x8b, 0x01}, []int64{slot}, false, false},
+		{"index register", ld, []byte{0x64, 0x48, 0x8b, 0x04, 0x08}, []int64{slot}, false, false},
+		{"32-bit load", ld32, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot - 1}, false, false},
+		{"lea", lea, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, false, false},
+	} {
+		code := append(slices.Clone(c.prev), c.fs...)
+		l := decodeRange(code, 0, len(code), nil, nil)
+		if len(l) < 2 {
+			t.Errorf("%s: decoded %d instructions", c.name, len(l))
+			continue
+		}
+		tgt := make([]bool, len(l))
+		tgt[1] = c.tgt
+		isSlot := func(off int64) bool { return slices.Contains(c.slots, off) }
+		if got := fsGotFaults(l, tgt, 1, c.fs, isSlot); got != c.want {
+			t.Errorf("%s: fsGotFaults = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

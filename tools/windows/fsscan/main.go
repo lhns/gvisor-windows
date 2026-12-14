@@ -46,6 +46,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 )
 
@@ -85,7 +86,7 @@ func main() {
 	}
 	var tot winstub.FSReport
 	var textBytes int
-	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s | %6s %5s %7s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P", "native", "ie", "relaxed")
+	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s | %6s %5s %7s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P", "native", "ie", "relaxed", "got")
 	for _, f := range os.Args[1:] {
 		r, n, err := scanFile(f)
 		if err != nil {
@@ -107,6 +108,7 @@ func main() {
 		tot.Native += r.Native
 		tot.IE += r.IE
 		tot.Relaxed += r.Relaxed
+		tot.GOT += r.GOT
 		textBytes += n
 	}
 	line("TOTAL", tot, textBytes)
@@ -116,8 +118,8 @@ func line(name string, r winstub.FSReport, text int) {
 	if len(name) > 44 {
 		name = "..." + name[len(name)-41:]
 	}
-	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d | %6d %5d %7d\n", name, text, r.Total,
-		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin, r.Native, r.IE, r.Relaxed)
+	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d | %6d %5d %7d %6d\n", name, text, r.Total,
+		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin, r.Native, r.IE, r.Relaxed, r.GOT)
 }
 
 // scanFile scans the executable segments of an ELF file.
@@ -128,6 +130,14 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		return rep, 0, err
 	}
 	defer f.Close()
+	// The GOT slots with a static TLS offset, in the frame of file offsets.
+	var slots []uint64
+	if of, err := os.Open(path); err == nil {
+		if st, err := of.Stat(); err == nil {
+			slots = elfdata.TLSSlots(of, st.Size())
+		}
+		of.Close()
+	}
 	n := 0
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
@@ -137,7 +147,7 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		if _, err := p.ReadAt(b, 0); err != nil {
 			return rep, n, err
 		}
-		r := winstub.ScanFS(b)
+		r := winstub.ScanFSTLS(b, p.Off, slots)
 		rep.Total += r.Total
 		rep.Unsupp += r.Unsupp
 		rep.Rip += r.Rip
@@ -152,6 +162,7 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		rep.Native += r.Native
 		rep.IE += r.IE
 		rep.Relaxed += r.Relaxed
+		rep.GOT += r.GOT
 		n += len(b)
 	}
 	return rep, n, nil

@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -38,6 +39,7 @@ type FSReport struct {
 	Native    int          // left native in native mode: a lost base faults (fsFaultsWithoutBase, ADR 0058)
 	IE        int          // rewritten in native mode, but %fs:(%reg) right after a rip-relative load of reg (initial-exec TLS)
 	Relaxed   int          // left native in native mode: relaxed initial-exec TLS (fsRelaxedFaults)
+	GOT       int          // left native in native mode: initial-exec TLS through a GOT slot with an R_X86_64_TPOFF64 relocation (fsGotFaults)
 }
 
 // fsSite is one %fs instruction of the scan of a piece of code with its decoded
@@ -87,14 +89,24 @@ func (f *fsSite) plan(minLen int) (p fsPlan) {
 
 // ScanFS counts the %fs instructions of code by class (see FSClassCount): Near
 // when the veneer is within rel32 reach of the code, Far otherwise.
-func ScanFS(code []byte) FSReport {
+func ScanFS(code []byte) FSReport { return ScanFSTLS(code, 0, nil) }
+
+// ScanFSTLS is ScanFS for a file with TLS slots (elfdata.TLSSlots): slots are in a
+// frame where code[0] is at position base.
+func ScanFSTLS(code []byte, base uint64, slots []uint64) FSReport {
 	var rep FSReport
+	isSlot := func(off int64) bool {
+		_, ok := slices.BinarySearch(slots, base+uint64(off))
+		return ok
+	}
 	for _, f := range fsSites(code) {
 		rep.Total++
 		if b := code[f.x.off : f.x.off+f.x.n]; fsFaultsWithoutBase(b) {
 			rep.Native++
 		} else if p := f.win[max(f.s-1, 0)]; f.s > 0 && !f.tgt[f.s] && p.off+p.n == f.x.off && fsRelaxedFaults(code[p.off:f.x.off], b) {
 			rep.Relaxed++
+		} else if len(slots) > 0 && fsGotFaults(f.win, f.tgt, f.s, b, isSlot) {
+			rep.GOT++
 		} else if r, ok := parseFS(b); ok && r.index < 0 && r.disp == 0 && f.s > 0 {
 			if p := f.win[f.s-1]; p.cls == clsRip && p.rkind == ripLoad64 && int(p.rdst) == r.base && p.off+p.n == f.x.off {
 				rep.IE++

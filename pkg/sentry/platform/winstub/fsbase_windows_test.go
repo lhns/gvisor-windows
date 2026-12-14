@@ -26,6 +26,7 @@ import (
 	"time"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
@@ -54,13 +55,15 @@ func TestFSBaseLostSilent(t *testing.T) {
 		iters    = 1 << 18 // %fs reads between two progress syscalls
 		dur      = 5 * time.Second
 	)
+	const gotSlot = textBase + 0xff8 // the last qword of the text page
 	a := &asm{base: textBase}
 	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
 	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
-	// Four loops, thread i runs variant i%4: the same read with a register-based
+	// Five loops, thread i runs variant i%5: the same read with a register-based
 	// operand (the bare operand is the canary), with a large displacement (rewritten
 	// since ADR 0058; the bare operand is the canary too), with a small one and in the
-	// relaxed initial-exec form (both stay native: a lost base faults and is repaired).
+	// relaxed initial-exec form and through a TLS GOT slot (these stay native: a lost
+	// base faults and is repaired).
 	var tops []uint64
 	for _, rd := range [][]byte{
 		{0x64, 0x48, 0x8b, 0x02},                      // mov %fs:(%rdx),%rax
@@ -69,7 +72,15 @@ func TestFSBaseLostSilent(t *testing.T) {
 		// mov $0x30,%rax; mov %fs:(%rax),%rax: relaxed initial-exec TLS, stays native
 		// (fsRelaxedFaults: a lost base faults at 0x30 and is repaired)
 		{0x48, 0xc7, 0xc0, 0x30, 0, 0, 0, 0x64, 0x48, 0x8b, 0x00},
+		// mov slot(%rip),%rax; mov %fs:(%rax),%rax: initial-exec TLS through a GOT slot
+		// the text mapping names as a TLS slot (fsGotFaults; the slot holds 0x38 here, so
+		// a lost base faults at 0x38 and is repaired)
+		nil,
 	} {
+		if rd == nil {
+			rd = append([]byte{0x48, 0x8b, 0x05}, le32(uint32(gotSlot-(a.pc()+7)))...)
+			rd = append(rd, 0x64, 0x48, 0x8b, 0x00)
+		}
 		top := a.emit(0xb9)
 		tops = append(tops, top)
 		a.emit(le32(iters)...) // mov $iters,%ecx
@@ -91,7 +102,11 @@ func TestFSBaseLostSilent(t *testing.T) {
 	type counts struct{ rounds, misses, foreign, intrs, events int64 }
 	run := func(t *testing.T, threads int, events, intr, preRepair bool) counts {
 		mm := h.newMM()
-		h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+		text := append(bytes.Repeat([]byte{0xcc}, pageSz-8), le64(0x38)...)
+		copy(text, a.b)
+		if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(text, 1), rx, false, nil, nil, []hostarch.Addr{gotSlot}); err != nil {
+			t.Fatalf("MapFileText: %v", err)
+		}
 		h.mapAt(mm, canaryAt, h.pages(bytes.Repeat(le64(bad), pageSz/8), 1), rw)
 		var own []byte
 		for i := 0; i < threads; i++ {
