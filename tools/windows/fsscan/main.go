@@ -148,6 +148,8 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		rep.Far.None += r.Far.None
 		rep.Near.Pin += r.Near.Pin
 		rep.Far.Pin += r.Far.Pin
+		rep.Native += r.Native
+		rep.IE += r.IE
 		n += len(b)
 	}
 	return rep, n, nil
