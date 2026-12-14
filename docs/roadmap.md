@@ -207,10 +207,10 @@ flowchart TB
 | Syscalls through a pico provider | ⏸ parked | Running stubs as pico processes (as WSL1 does) would hand every system call to a provider driver instead of the NT kernel. |
 | Java step hung once under lockdown | ⏸ parked | In one speed run a java step hung for 142 minutes under the stub lockdown; twelve later legs with hang dumps did not hang, so it is recorded to be caught with a dump if it recurs. |
 | Memory release test reads host commit | ⚠ open | TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory. |
-| Rare fault-window test failure | ⏸ parked | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
-| Measure stub recycling cost | ⛔ blocked | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
+| Rare fault-window test failure | ⚠ open | TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs. |
+| Measure stub recycling cost | ○ next | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
-| UPX's block headers mark its compressed bytes as data | ⛔ blocked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
+| UPX's block headers mark its compressed bytes as data | ⏸ parked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -223,11 +223,11 @@ flowchart TB
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
 | Netstack to Windows sockets | ✔ done · successful | gVisor's own TCP/IP stack sends guest traffic out through ordinary Windows sockets, like a user-space NAT. |
 | Bridge networking inside gVisor | ✔ done · successful | Podman's default network creates a bridge and veth pairs over netlink; gVisor lacks part of that, so it fails today. Fix it in gVisor itself, first on Linux, then it carries over to Windows. |
-| Publish ports beyond loopback? | ⛔ blocked | The owner decides whether published ports may use UDP and listen on a host address other than 127.0.0.1, which exposes them to the LAN and can trigger Windows Firewall prompts. |
+| Publish ports beyond loopback? | ○ next | The owner decides whether published ports may use UDP and listen on a host address other than 127.0.0.1, which exposes them to the LAN and can trigger Windows Firewall prompts. |
 | Publish UDP ports | ⛔ blocked | podman run -p 53:53/udp works: the port is forwarded to the container. |
 | Honour the host address of -p | ⛔ blocked | podman run -p 192.168.1.5:8080:80 listens on that address when the owner allowed it, and a ::1 listener exists. |
 | Warn about an ignored -p address | ○ next | When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only. |
-| Let containers reach host localhost? | ⛔ blocked | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. |
+| Let containers reach host localhost? | ○ next | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
@@ -239,6 +239,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Delete merged branches | ○ next | Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work. |
+| Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -250,10 +251,17 @@ flowchart TB
 - `platform-sentry-confinement`: Confine the engine process
 - `ops-stale-branches`: Delete merged branches
 - `platform-memory-release-test-flaky`: Memory release test reads host commit
+- `platform-fs-return-window-flaky`: Rare fault-window test failure
 - `net-publish-host-ip-warning`: Warn about an ignored -p address
+- `platform-stub-recycle-cost`: Measure stub recycling cost
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB
 - `sentry-keyring-release`: Free keyrings in the Sentry
+- `ops-cleanup-2026-12-followup`: Finish the December cleanup
+
+**owner**
+
+- `platform-stub-blocked-by-defender`: Defender blocks the stub process
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -283,7 +291,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-09.
+Generated on 2026-12-10.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -590,11 +598,11 @@ Generated on 2026-12-09.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 96 nodes (77 done, 2 in progress, 2 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 96 nodes (77 done, 1 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 1 next, 4 blocked)
+- [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 33 nodes (31 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 34 nodes (31 done, 3 next)
 <!-- END GENERATED: tracks -->

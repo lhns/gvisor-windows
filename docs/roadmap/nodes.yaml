@@ -3211,7 +3211,7 @@
   - pkg/sentry/syscalls/linux/sys_thread.go
   - https://github.com/lhns/podman-portable/actions/runs/47810667627
   plain: podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu.
-  notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x. 2026-12-08: now measured. The ARM64 info line in podman-portable run 47810667627 (clean-machine and linux jobs) shows Exec format error on the Windows and the Linux engine, so the first step (a CI check) is done and the earlier "not yet confirmed in CI" no longer applies. Multi-arch builds through qemu fail too. Next: binfmt_misc in the Sentry, ADR draft first. Parity audit row 14.'
+  notes: 'First a CI check on the current engine image (uname -m, a small build). If it fails: binfmt_misc in the Sentry (register a format, match magic, start the interpreter) as a new mechanism with an ADR draft first. The slim engine image keeps qemu for arm64, arm, riscv64, ppc64le and s390x. 2026-12-08: now measured. The ARM64 info line in podman-portable run 47810667627 (clean-machine and linux jobs) shows Exec format error on the Windows and the Linux engine, so the first step (a CI check) is done and the earlier "not yet confirmed in CI" no longer applies. Multi-arch builds through qemu fail too. Next: binfmt_misc in the Sentry, ADR draft first. Parity audit row 14. 2026-12-10: Order (owner, 2026-12-10): design first in the post-v0.8.0 plan.'
 - outcome: unrated
   verdict_quote: ''
   headline: ''
@@ -3251,14 +3251,13 @@
   title: Defender blocks the stub process
   track: platform
   kind: defect
-  state: in-progress
-  waiting_on: the owner (a Defender exclusion, or a false-positive report to Microsoft)
+  state: next
   lane: owner
   evidence:
   - docs/results/2u-host-opens.md
   - docs/adr/0028-stub-executable-at-a-stable-path.md
   plain: 'Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".'
-  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. 2026-12-08 reconcile: results 3zb (v0.7.0 release verdict, dev VM, 2026-12-05) records "Defender detections: none" for both columns, while this node says the VM blocked the stub since 2026-11-29. The two disagree and it is not recorded whether an exclusion was added or the detection was withdrawn. To settle: check the VM''s Defender exclusions and protection history, then either record the exclusion as the supported setup or close the node as withdrawn. CI cannot see this (runners have real-time protection off); a managed work machine with EDR is still untested (ops-run-on-a-work-machine). Parity audit row 8.'
+  notes: 'runsc now prints the Windows error and an antivirus hint to stderr (the engine .err file); the stub is one file per build at a stable path (ADR 0028), still blocked on the VM. GitHub runners have real-time protection and behaviour monitoring off, so CI cannot see this. What changed at 01:00 is open: the stub bytes are the same as in v0.4.0 (by source), so most likely the cloud model. Fixed when: an engine starts on the VM with Defender on, or the owner records an exclusion as the supported setup. 2026-12-08 reconcile: results 3zb (v0.7.0 release verdict, dev VM, 2026-12-05) records "Defender detections: none" for both columns, while this node says the VM blocked the stub since 2026-11-29. The two disagree and it is not recorded whether an exclusion was added or the detection was withdrawn. To settle: check the VM''s Defender exclusions and protection history, then either record the exclusion as the supported setup or close the node as withdrawn. CI cannot see this (runners have real-time protection off); a managed work machine with EDR is still untested (ops-run-on-a-work-machine). Parity audit row 8. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan: reconcile with the v0.7.0 verdict (results 3zb) that records no Defender detections.'
 - id: net-stale-dnat-after-restart
   title: Published port dies after restart
   track: net
@@ -4298,7 +4297,7 @@
   folded: []
   overview: false
   plain: The engine process (the Sentry) itself runs with fewer rights than the user, limited to the store and the shared folder, so a guest that escapes into it cannot reach the rest of the user's files.
-  notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. Decided approach 2026-12-08 (owner and advisor): a design/ADR comparing two options, with a spike of the cheaper one before choosing. Option A: a restricted, write-limited token for runsc.exe (cheap, keeps direct host opens). Option B: a full file broker for every host open (about 20-40 us per open, estimated in 3m). Audit row 1 (high): runsc.exe runs with the user''s full rights, so a Sentry bug reaches all of the user''s files, registry, pipes, processes and network (results 3m, ADR 0040 Consequences). Order: step 4 of the parity audit, after the probes and quick wins.'
+  notes: 'Options estimated in results 3m (none built): an AppContainer Sentry with folder grants plus a broker for pipes and ports, or a file broker for every host open (about 20-40 µs per open, estimated). Needs a design decision with numbers. Decided approach 2026-12-08 (owner and advisor): a design/ADR comparing two options, with a spike of the cheaper one before choosing. Option A: a restricted, write-limited token for runsc.exe (cheap, keeps direct host opens). Option B: a full file broker for every host open (about 20-40 us per open, estimated in 3m). Audit row 1 (high): runsc.exe runs with the user''s full rights, so a Sentry bug reaches all of the user''s files, registry, pipes, processes and network (results 3m, ADR 0040 Consequences). Order: step 4 of the parity audit, after the probes and quick wins. 2026-12-10: Order (owner, 2026-12-10): 7 of the post-v0.8.0 plan; ADR and spike first.'
 - id: platform-hypervisor-backend
   title: Optional hypervisor mode
   track: platform
@@ -4319,7 +4318,7 @@
   folded: []
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
-  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). 2026-12-08: stays parked (parity audit row 2: every NT system call stays reachable from a stub; a hypervisor platform is the only real boundary but is months of work and needs virtualization).'
+  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). 2026-12-08: stays parked (parity audit row 2: every NT system call stays reachable from a stub; a hypervisor platform is the only real boundary but is months of work and needs virtualization). 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: months of work and needs virtualization, which the project avoids by design.'
 - id: ops-pg-after-pull-reported
   title: First postgres start after a pull reported
   track: ops
@@ -4503,7 +4502,7 @@
   folded: []
   overview: false
   plain: Remove the merged and abandoned branches (about 135 in gvisor-windows, 16 in podman-portable) and the scratchpad worktrees, keeping the main branches and open work.
-  notes: Housekeeping after the merge train.
+  notes: 'Housekeeping after the merge train. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan.'
 - id: sentry-keyctl-linux-errors
   title: keyctl returns Linux's results
   track: sentry
@@ -4751,7 +4750,7 @@
   folded: []
   overview: false
   plain: 'An opt-in mode where selected programs run under DynamoRIO inside the sandbox, so their own memory stays byte-exact. The spike found that DynamoRIO cannot start in the engine: it keeps its thread data in the %gs register, which on Windows belongs to the system. A DynamoRIO build that keeps everything in %fs would be needed, and as measured it would work only on CPUs with FSGSBASE.'
-  notes: 'Spike on branch dr-spike, not merged (results 3w, ADR 0048 draft). In all three legs drrun 11.92 and v3compat-run 0.1.0 die before the program runs: arch_prctl(ARCH_SET_GS) EPERM (winstub UserModifiedGS), set_thread_area ENOSYS, modify_ldt EPERM, then SIGSEGV in DynamoRIO''s init (run 47314277215). A guest %gs is not feasible (the stub needs the TEB there; a lost base would not fault). Route: a fork build with DynamoRIO, its private libraries and the program on %fs alone (DynamoRIO uses both segments on x86-64 today), native leg only (rewrite legs: a debug event per code-cache TLS access); the program''s syscalls through libdynamorio.so''s text; a Sentry rule that patches nothing of a translated program. Under runsc on Linux both launchers run python, java, javac and jitdata rx (a control); cost there: loop 3.4-4.5x, javac 57-111x, java -version 1.3-7 s (47314277215, 47331994003). Signals (GVISOR_DRSIGNALS): anonymous exec memory fires for every JIT (java, node, npm, chromium); R-X anonymous memory with syscalls fired for jitdata rx (decoded) and UPX (an undecoded 0f 05 pair); tripwire never; postgres and python nothing. Found: platform-upx-anon-rx-segv. User-facing mode (selection, packaging, launcher; ADR 0048) paused (owner, 2026-12-04); the engine mechanism and DynamoRIO''s single-segment build continue as platform-dynamorio-single-segment (results 3y, ADR 0049).'
+  notes: 'Spike on branch dr-spike, not merged (results 3w, ADR 0048 draft). In all three legs drrun 11.92 and v3compat-run 0.1.0 die before the program runs: arch_prctl(ARCH_SET_GS) EPERM (winstub UserModifiedGS), set_thread_area ENOSYS, modify_ldt EPERM, then SIGSEGV in DynamoRIO''s init (run 47314277215). A guest %gs is not feasible (the stub needs the TEB there; a lost base would not fault). Route: a fork build with DynamoRIO, its private libraries and the program on %fs alone (DynamoRIO uses both segments on x86-64 today), native leg only (rewrite legs: a debug event per code-cache TLS access); the program''s syscalls through libdynamorio.so''s text; a Sentry rule that patches nothing of a translated program. Under runsc on Linux both launchers run python, java, javac and jitdata rx (a control); cost there: loop 3.4-4.5x, javac 57-111x, java -version 1.3-7 s (47314277215, 47331994003). Signals (GVISOR_DRSIGNALS): anonymous exec memory fires for every JIT (java, node, npm, chromium); R-X anonymous memory with syscalls fired for jitdata rx (decoded) and UPX (an undecoded 0f 05 pair); tripwire never; postgres and python nothing. Found: platform-upx-anon-rx-segv. User-facing mode (selection, packaging, launcher; ADR 0048) paused (owner, 2026-12-04); the engine mechanism and DynamoRIO''s single-segment build continue as platform-dynamorio-single-segment (results 3y, ADR 0049). 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: translated mode paused by owner.'
 - id: platform-kernel-driver-mode
   title: Optional kernel driver mode
   track: platform
@@ -4872,7 +4871,7 @@
   folded: []
   overview: false
   plain: TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
-  notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed.'
+  notes: 'windows-platform 47458628035 attempt 1: commit grew 769 MB where 900 MB was needed; attempt 2 passed. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test).'
 - id: platform-upx-anon-rx-segv
   title: UPX stub patches its stage 2
   track: platform
@@ -4972,7 +4971,7 @@
   title: Rare fault-window test failure
   track: platform
   kind: defect
-  state: parked
+  state: next
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/48094098184
@@ -4986,7 +4985,7 @@
   folded: []
   overview: false
   plain: TestFSReturnIntoWindow failed once in a native ci leg (got signal 11 instead of the add's fault) and passed 50 repeats in every mode afterwards; parked until it recurs.
-  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. Recurred 2026-12-08: windows-platform 48094098184 (branch start-hotspot, ea804162cb), one leg, TestFSReturnIntoWindow only.'
+  notes: 'ci 47803438476 attempt 1 (fsrewrite_windows_test.go:278); windows-platform 47833161725 only=TestFSReturnIntoWindow count=50: all pass. Recurred 2026-12-08: windows-platform 48094098184 (branch start-hotspot, ea804162cb), one leg, TestFSReturnIntoWindow only. 2026-12-10: Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan (rare flaky test).'
 - id: net-forwarder-api-probe
   title: Probe forwarder API from a container
   track: net
@@ -5034,7 +5033,7 @@
   title: Publish ports beyond loopback?
   track: net
   kind: owner-decision
-  state: blocked
+  state: next
   outcome: n/a
   evidence:
   - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
@@ -5049,7 +5048,7 @@
   folded: []
   overview: false
   plain: The owner decides whether published ports may use UDP and listen on a host address other than 127.0.0.1, which exposes them to the LAN and can trigger Windows Firewall prompts.
-  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, only after the forwarder API auth. Today ports are TCP-only, 127.0.0.1-only, IPv4-only; -p x/udp gets HTTP 400 "only tcp is forwarded" and a host IP in -p is ignored (audit row 9, ADR 0014; code only: forwarderAPI protocol check, winnat.Publish tcp4). Loopback-only is safer than Podman on Linux (0.0.0.0) and Docker Desktop (all interfaces). Decide: UDP on loopback only, or also LAN addresses, opt-in or default.'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, only after the forwarder API auth. Today ports are TCP-only, 127.0.0.1-only, IPv4-only; -p x/udp gets HTTP 400 "only tcp is forwarded" and a host IP in -p is ignored (audit row 9, ADR 0014; code only: forwarderAPI protocol check, winnat.Publish tcp4). Loopback-only is safer than Podman on Linux (0.0.0.0) and Docker Desktop (all interfaces). Decide: UDP on loopback only, or also LAN addresses, opt-in or default. 2026-12-10: Order (owner, 2026-12-10): owner decision in the post-v0.8.0 plan (UDP and host-IP publishing).'
 - id: net-udp-publish
   title: Publish UDP ports
   track: net
@@ -5113,7 +5112,7 @@
   title: Let containers reach host localhost?
   track: net
   kind: owner-decision
-  state: blocked
+  state: next
   outcome: n/a
   evidence:
   - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
@@ -5128,12 +5127,12 @@
   folded: []
   overview: false
   plain: The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports.
-  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3. Opt-in with a port allowlist, never the default; it re-opens what the AppContainer default closes (stubs reaching host loopback, audit row 3), so it follows platform-appcontainer-stubs-default. HostLoopback is off today and the launcher has no option (ADR 0014, ADR 0018, isolation.md). The workaround is to listen on the host LAN address. Implementation: pp:launcher-host-loopback-option. Audit row 10.'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3. Opt-in with a port allowlist, never the default; it re-opens what the AppContainer default closes (stubs reaching host loopback, audit row 3), so it follows platform-appcontainer-stubs-default. HostLoopback is off today and the launcher has no option (ADR 0014, ADR 0018, isolation.md). The workaround is to listen on the host LAN address. Implementation: pp:launcher-host-loopback-option. Audit row 10. 2026-12-10: Order (owner, 2026-12-10): owner decision in the post-v0.8.0 plan (host localhost access).'
 - id: platform-stub-recycle-cost
   title: Measure stub recycling cost
   track: platform
   kind: experiment
-  state: blocked
+  state: next
   outcome: unrated
   evidence:
   - parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman)
@@ -5148,7 +5147,7 @@
   folded: []
   overview: false
   plain: We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec).
-  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4, after the AppContainer flip (the flip changes stub start cost). Measure the fork cost (dyn-forkexec) before deciding about platform-stub-recycle-per-container.'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4, after the AppContainer flip (the flip changes stub start cost). Measure the fork cost (dyn-forkexec) before deciding about platform-stub-recycle-per-container. 2026-12-10: Order (owner, 2026-12-10): 8 of the post-v0.8.0 plan (NT isolation between containers).'
 - id: platform-stub-recycle-per-container
   title: Recycle stubs only within a container
   track: platform
@@ -5168,7 +5167,7 @@
   folded: []
   overview: false
   plain: A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets.
-  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user''s containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement.'
+  notes: 'Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 4. Audit row 5 (med; ADR 0022, results 3m "Recycled stubs", ADR 0040 "one trust domain"): all of a user''s containers share one Sentry and recycled stubs; a container with NT code execution (row 3) can leave state behind. Stubs that ever joined a CPU job are not recycled already. Recycle only within a cgroup/container; decide after the cost measurement. 2026-12-10: Order (owner, 2026-12-10): 8 of the post-v0.8.0 plan; follows platform-stub-recycle-cost.'
 - id: sentry-shared-pages-hostile-audit
   title: Audit shared pages as hostile input
   track: sentry
@@ -5187,7 +5186,7 @@
   folded: []
   overview: false
   plain: We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted.
-  notes: 'Audit row 6 (med): a guest can write its own thread pages and control area at any time while the Sentry reads registers and requests from them (results 3m "The shared pages", ADR 0040). Done when a review lists each read with its validation and the gaps get defects.'
+  notes: 'Audit row 6 (med): a guest can write its own thread pages and control area at any time while the Sentry reads registers and requests from them (results 3m "The shared pages", ADR 0040). Done when a review lists each read with its validation and the gaps get defects. 2026-12-10: Order (owner, 2026-12-10): design first in the post-v0.8.0 plan.'
 - id: sentry-meminfo-windows
   title: Guests see a fixed 2 GB
   track: sentry
@@ -5206,7 +5205,7 @@
   folded: []
   overview: false
   plain: /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
-  notes: 'Audit row 15, measured on the candidate: podman-portable workloads run 47810680525, oom guest-meminfo "MemTotal: 2097152 kB"; code: usage.MinimumTotalMemoryBytes. Inferred (not measured): JVM default heap is a quarter of it. Fix: MemTotal from host physical memory or the commit limit. podman stats showed 12.88 GB in ADR 0038''s probe, so sysinfo may differ from /proc/meminfo (unverified).'
+  notes: 'Audit row 15, measured on the candidate: podman-portable workloads run 47810680525, oom guest-meminfo "MemTotal: 2097152 kB"; code: usage.MinimumTotalMemoryBytes. Inferred (not measured): JVM default heap is a quarter of it. Fix: MemTotal from host physical memory or the commit limit. podman stats showed 12.88 GB in ADR 0038''s probe, so sysinfo may differ from /proc/meminfo (unverified). 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects).'
 - id: sentry-keyring-release
   title: Free keyrings in the Sentry
   track: sentry
@@ -5225,7 +5224,7 @@
   folded: []
   overview: false
   plain: The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
-  notes: 'Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types.'
+  notes: 'Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types. 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects).'
 - id: fs-podman-run-flush-count
   title: Count flushes of one podman run
   track: fs
@@ -5390,7 +5389,7 @@
   title: UPX's block headers mark its compressed bytes as data
   track: platform
   kind: feature
-  state: blocked
+  state: parked
   outcome: unrated
   evidence:
   - docs/results/3zg-upx-tool-hatch.md
@@ -5406,7 +5405,7 @@
   folded: []
   overview: false
   plain: A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data.
-  notes: 'Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4''s own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates.'
+  notes: 'Proposed by the coordinator on 2026-12-08; waits for an owner decision. UPX 4.2.4''s own stub page 0x88d000 has five unreached 0f 05 pairs (0x88d293, 0x88d4b7, 0x88dccb, 0x88dcd3, 0x88deae) and only four debug registers (ADR 0051); the fifth is not run today. NX is page-granular and patching changes what the decompressor reads, so no other exact guard exists on x86. Way out: parse l_info, p_info and the b_info headers (sz_unc, sz_cpr, method) of the packed file and treat the compressed ranges as data, leaving only the error-path sites (stub +0x433, +0x43b) as candidates. 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: rare case (one stub page with a fifth unreached look-alike) and no exact guard exists on x86.'
 - id: ops-cleanup-2026-12
   title: Clean up the platform after v0.7.0
   track: ops
@@ -5523,3 +5522,24 @@
   overview: false
   plain: In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled.
   notes: 'podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path. 2026-12-08: Fail-first on the same base: vecstate with gvisor_ref 3455695920 lost ymm-high/zmm/opmask on signal return 500/500, fork child 50/50, async signal 2/20 in rewrite-fxsave (48143370848); with the fix every row kept (48143389472). Gates on fxsave-state green: platform 48143332726, sentry-guests 48143340954, runsc 48143351226, podman-windows 48143357263, merge gate 48143363168 PASS. Merged into windows 2026-12-08; ADR 0056 Accepted. 2026-12-08: First seen as binary-v512/vector-state failures on AVX-512 runners in rewrite-fxsave: podman-portable 48074286824 (EPYC 9V74), while EPYC 7763 runners passed by SIGILL (47810680525, 47948822645).'
+
+- id: ops-cleanup-2026-12-followup
+  title: Finish the December cleanup
+  track: ops
+  kind: tooling
+  state: next
+  outcome: unrated
+  evidence:
+  - podman-portable docs/reviews/2026-12-08-cleanup-review.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-cleanup-2026-12
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-10
+  end: ''
+  folded: []
+  overview: false
+  plain: The review points of the 2026-12-08 cleanup that were not fixed yet.
+  notes: 'Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan. G1 (upstream-merge reporting) is done. Open, from podman-portable docs/reviews/2026-12-08-cleanup-review.md: G6 (preRepairOthers keeps thread pointers alive, its last line does nothing), G7 (cpu.stat ends with job_error "", not a number), G10 (appmem-run.ps1 builds its own leg environment), D5 (production exports that only tests use), D6 (a diagnostic that is always paid for), C2 (audit exports repeat the per-site planning loop), C3 (two spare pools, see D2), C4 (ud2 fallback written twice in patchCode), C5 (file-identity stat written twice), C6 (two ELF builders test the same function and live in the wrong package). Done when each is fixed or dropped with a reason.'
