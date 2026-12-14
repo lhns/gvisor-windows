@@ -121,9 +121,9 @@ func LowGuest() {
 	GuestMin = AreaHi
 }
 
-// TEB slots the stub owns in rewrite mode (ADR 0020): TlsSlots[1] and [2], which a
-// process without a CRT never touches. TebSave holds the guest's scratch register
-// while a veneer runs; TebFS holds the guest's %fs base.
+// TEB slots the stub owns (ADR 0020, 0058): TlsSlots[1] and [2], which a process
+// without a CRT never touches. TebSave holds the guest's scratch register while a
+// veneer runs; TebFS holds the guest's %fs base (the stub writes it in both modes).
 const (
 	TebSave uint32 = 0x1488
 	TebFS   uint32 = 0x1490
@@ -191,8 +191,8 @@ func copyCode(p unsafe.Pointer) []byte {
 }
 
 // Image lays the routines out at the StubCode offsets. rewrite: the CPU has no
-// FSGSBASE, the guest's %fs base goes to the TEB (TebFS) instead of the CPU
-// (ADR 0020); fxsave: no XSAVE, the vector state is saved with fxsave64/fxrstor64.
+// FSGSBASE, the guest's %fs base goes to the TEB (TebFS) only, not to the CPU
+// (ADR 0020); otherwise the stub writes both (ADR 0058); fxsave: no XSAVE, the vector state is saved with fxsave64/fxrstor64.
 func Image(rewrite, fxsave bool) []byte {
 	img := image()
 	replace := func(from, to []byte) {
@@ -209,9 +209,12 @@ func Image(rewrite, fxsave bool) []byte {
 		}
 	}
 	if rewrite {
-		// wrfsbase %rax; nop4  ->  mov %rax,%gs:TebFS
-		replace([]byte{0xF3, 0x48, 0x0F, 0xAE, 0xD0, 0x0F, 0x1F, 0x40, 0x00},
-			[]byte{0x65, 0x48, 0x89, 0x04, 0x25, byte(TebFS & 0xFF), byte(TebFS >> 8), 0, 0})
+		// wrfsbase %rax; mov %rax,%gs:TebFS  ->  nop5; mov %rax,%gs:TebFS (wrfsbase
+		// would #UD without FSGSBASE)
+		store := []byte{0x65, 0x48, 0x89, 0x04, 0x25, 0, 0, 0, 0}
+		binary.LittleEndian.PutUint32(store[5:], TebFS)
+		replace(append([]byte{0xF3, 0x48, 0x0F, 0xAE, 0xD0}, store...),
+			append([]byte{0x0F, 0x1F, 0x44, 0x00, 0x00}, store...))
 	}
 	if GuestMin != 0x400000 {
 		// The tripwire's lower bound of guest text: cmp $0x400000,%r10.

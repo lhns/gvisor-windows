@@ -67,7 +67,8 @@ type Platform struct {
 	maxTokens     int32
 	denied        atomic.Int32 // contexts that found no token free since the last handover
 	xmask         uint64
-	fsRewrite     bool // %fs instructions are rewritten (CPU without FSGSBASE or forced)
+	fsRewrite     bool // the %fs base is never in the CPU (CPU without FSGSBASE or forced)
+	fsVeneers     bool // %fs sites are rewritten into veneers that use TebFS: every site in rewrite mode, in native mode those a lost base would not fault on (ADR 0058)
 	fpSize        int
 	stubPath      string
 	image         []byte
@@ -91,7 +92,8 @@ type Platform struct {
 // New creates the platform.
 func New(opts platform.Options) (*Platform, error) {
 	// ADR 0020: guests of CPUs without FSGSBASE get their %fs instructions
-	// rewritten; WINSTUB_FSMODE=native|rewrite forces a mode.
+	// rewritten; WINSTUB_FSMODE=native|rewrite forces a mode. Native mode also
+	// rewrites the sites a lost base would not fault on (ADR 0058, fsVeneers).
 	hasFS := stubasm.HasFSGSBASE()
 	rewrite := !hasFS
 	switch m := os.Getenv("WINSTUB_FSMODE"); m {
@@ -166,6 +168,7 @@ func New(opts platform.Options) (*Platform, error) {
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
 		xmask:     xmask,
 		fsRewrite: rewrite,
+		fsVeneers: rewrite || envOn("WINSTUB_FSVENEERS", true), // =0: native sites only, as before ADR 0058
 		fpSize:    int(fpSize),
 		stubPath:  stubPath,
 		image:     stubasm.Image(rewrite, fxsave),

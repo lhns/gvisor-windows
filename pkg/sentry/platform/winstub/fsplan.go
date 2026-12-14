@@ -170,6 +170,16 @@ loop:
 	return r, true
 }
 
+// fsFaultsWithoutBase reports whether the %fs access b (an instruction's bytes)
+// faults when the %fs base is zero: no base or index register, and a displacement
+// that leaves the address below 64 KiB or, negative, in the kernel half, where
+// nothing is ever mapped. Native mode leaves such sites as they are: a lost base
+// faults there and repairFS reloads it.
+func fsFaultsWithoutBase(b []byte) bool {
+	r, ok := parseFS(b)
+	return ok && r.base < 0 && r.index < 0 && r.disp < 0x10000
+}
+
 // regIsDigit reports whether the modrm.reg field of the instruction is an opcode
 // extension (/digit) rather than a register. Opcodes not listed count as register.
 func (r *fsRaw) regIsDigit() bool {

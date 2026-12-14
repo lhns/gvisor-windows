@@ -185,6 +185,27 @@ func TestScanFS(t *testing.T) {
 	}
 }
 
+// TestFSFaultsWithoutBase checks which %fs accesses native mode leaves alone.
+func TestFSFaultsWithoutBase(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"fs:0x28", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, true},
+		{"fs:-0x58", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0xa8, 0xff, 0xff, 0xff}, true},
+		{"fs:0x3000000", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0x03}, false},
+		{"fs:(%rdx)", []byte{0x64, 0x48, 0x8b, 0x02}, false},
+		{"rip-relative", []byte{0x64, 0x48, 0x8b, 0x05, 0, 0, 0, 0}, false},
+		{"fs:0x10000", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0x01, 0}, false},
+		{"fs:8(%rsp)", []byte{0x64, 0x48, 0x8b, 0x44, 0x24, 0x08}, false},
+	} {
+		if got := fsFaultsWithoutBase(c.b); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestFSVeneerVEX checks the veneers of VEX-encoded %fs instructions byte for
 // byte (the decoder does not know them all).
 func TestFSVeneerVEX(t *testing.T) {

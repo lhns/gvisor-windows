@@ -337,7 +337,7 @@ func (info *fsVenInfo) inJump(rip uint64) bool {
 // thread is inside a veneer, it returns the guest address to report and puts the
 // guest's scratch register back in the thread's page.
 func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
-	if !as.p.fsRewrite {
+	if !as.p.fsVeneers {
 		return rip, false
 	}
 	info := as.fsLocate(t, rip)

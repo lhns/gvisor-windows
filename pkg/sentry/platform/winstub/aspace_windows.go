@@ -807,7 +807,7 @@ func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryMana
 		{Start: hostarch.Addr(stubasm.WinWindow), End: hostarch.Addr(stubasm.WinWindow + stubasm.WinWindowSize)},
 		{Start: hostarch.Addr(stubasm.FSBig), End: hostarch.Addr(stubasm.FSBig + stubasm.FSBigSize)},
 	} {
-		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsRewrite {
+		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsVeneers {
 			continue
 		}
 		if _, _, err := mm.FindVMAByName(h, holeName); err == nil {

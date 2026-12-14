@@ -416,7 +416,7 @@ func (as *addressSpace) start() error {
 	if as.ctlSec, as.ctlView, err = section(stubasm.CtlSize, true); err != nil {
 		return fail(fmt.Errorf("control area: %w", err))
 	}
-	if as.p.fsRewrite {
+	if as.p.fsVeneers {
 		if as.fbigSec, as.fbigView, err = section(stubasm.FSBigSize, true); err != nil {
 			return fail(fmt.Errorf("%%fs veneer area: %w", err))
 		}
@@ -995,7 +995,7 @@ func (as *addressSpace) interrupt(t *thread) bool {
 	// (Refusing every thread in a veneer starves a loop of %fs accesses:
 	// docs/results/1q-window-resume.md.)
 	inJump := false
-	if as.p.fsRewrite {
+	if as.p.fsVeneers {
 		if info := as.fsLocate(t, rip); info != nil {
 			inJump = info.inJump(rip)
 		}

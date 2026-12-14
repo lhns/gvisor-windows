@@ -30,9 +30,9 @@ import (
 )
 
 // TestFSBaseLostSilent counts %fs accesses that went to the wrong address without
-// a fault. Guest threads read %fs:(%rdx) in a loop; the bare operand (rdx, without
-// the base) is a mapped canary page, and each thread's own base leads to a value of
-// its own, so a thread whose base Windows dropped reads the canary, one that runs
+// a fault. Guest threads read %fs:(%rdx), %fs:0x3000000 or %fs:0x28 in a loop (three
+// variants); the bare operand (without the base) is a mapped canary page, except
+// at 0x28, and each thread's own base leads to a value of its own, so a thread whose base Windows dropped reads the canary, one that runs
 // with another thread's base reads that thread's value, and either is reported.
 // Phases: threads alone, more threads than CPUs (descheduling), with a thread
 // making debug events (in native mode also without preRepairOthers, which only
@@ -50,19 +50,31 @@ func TestFSBaseLostSilent(t *testing.T) {
 	a := &asm{base: textBase}
 	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
 	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
-	top := a.emit(0xb9)
-	a.emit(le32(iters)...)                  // mov $iters,%ecx
-	inner := a.emit(0x64, 0x48, 0x8b, 0x02) // mov %fs:(%rdx),%rax
-	a.emit(0x48, 0x39, 0xd8)                // cmp %rbx,%rax
-	jne := a.emit(0x75, 0)                  // jne miss
-	a.emit(0xff, 0xc9)                      // dec %ecx
-	a.emit(0x75, rel8(a.pc(), inner))       // jnz inner
-	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov $500,%eax; syscall: progress
-	a.emit(0xeb, rel8(a.pc(), top))         // jmp top
-	miss := a.emit(0x48, 0x89, 0xc7)        // mov %rax,%rdi
-	a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05) // mov $501,%eax; syscall: a silent miss
-	a.emit(0xeb, rel8(a.pc(), top))         // jmp top
-	a.b[jne-textBase+1] = rel8(jne, miss)
+	// Three loops, thread i runs variant i%3: the same read with a register-based
+	// operand (the bare operand is the canary), with a large displacement (rewritten
+	// since ADR 0058; the bare operand is the canary too) and with a small one (stays
+	// native: a lost base faults at 0x28 and is repaired).
+	var tops []uint64
+	for _, rd := range [][]byte{
+		{0x64, 0x48, 0x8b, 0x02},                      // mov %fs:(%rdx),%rax
+		{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0x03}, // mov %fs:0x3000000,%rax
+		{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, // mov %fs:0x28,%rax
+	} {
+		top := a.emit(0xb9)
+		tops = append(tops, top)
+		a.emit(le32(iters)...) // mov $iters,%ecx
+		inner := a.emit(rd...)
+		a.emit(0x48, 0x39, 0xd8)                // cmp %rbx,%rax
+		jne := a.emit(0x75, 0)                  // jne miss
+		a.emit(0xff, 0xc9)                      // dec %ecx
+		a.emit(0x75, rel8(a.pc(), inner))       // jnz inner
+		a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov $500,%eax; syscall: progress
+		a.emit(0xeb, rel8(a.pc(), top))         // jmp top
+		miss := a.emit(0x48, 0x89, 0xc7)        // mov %rax,%rdi
+		a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05) // mov $501,%eax; syscall: a silent miss
+		a.emit(0xeb, rel8(a.pc(), top))         // jmp top
+		a.b[jne-textBase+1] = rel8(jne, miss)
+	}
 	evSite := a.emit(0x0f, 0x0b) // ud2: one debug event per run
 	a.emit(0xeb, rel8(a.pc(), evSite))
 
@@ -76,6 +88,7 @@ func TestFSBaseLostSilent(t *testing.T) {
 			own = append(own, bytes.Repeat(le64(good+uint64(i)), pageSz/8)...)
 		}
 		h.mapAt(mm, canaryAt+fsBase0, h.pages(own, threads), rw)
+		h.mapAt(mm, fsBase0, h.pages(own, threads), rw) // (the value at base+0x28)
 		as := mm.as.(*addressSpace)
 		old := h.p.preRepair
 		h.p.preRepair = preRepair && !h.p.fsRewrite
@@ -93,7 +106,7 @@ func TestFSBaseLostSilent(t *testing.T) {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				ac := newAC(top, 0)
+				ac := newAC(tops[i%len(tops)], 0)
 				r := &ac.StateData().Regs
 				r.Fs_base, r.Rdx, r.Rbx = fsBase0+uint64(i)*pageSz, canaryAt, good+uint64(i)
 				for !stop.Load() {
