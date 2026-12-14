@@ -274,6 +274,7 @@ gantt
     Upstream merge, December 2026 :ops_upstream_merge_2026_12, 2026-12-08, 2026-12-08
     Clean up the platform after v0.7.0 :ops_cleanup_2026_12, 2026-12-08, 2026-12-09
     Finish the December cleanup :ops_cleanup_2026_12_followup, 2026-12-10, 2026-12-14
+    Release verdict for v0.8.0 :ops_release_v080, 2026-12-14, 2026-12-14
 ```
 
 Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`

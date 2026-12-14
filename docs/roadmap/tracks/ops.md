@@ -42,6 +42,7 @@ flowchart TB
     ops_upstream_merge_2026_12["✔ Upstream merge,<br/>December 2026"]
     ops_cleanup_2026_12["✔ Clean up the<br/>platform after v0.7.0"]
     ops_cleanup_2026_12_followup["○ Finish the December<br/>cleanup"]
+    ops_release_v080[/"✔ Release verdict for<br/>v0.8.0"/]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -75,8 +76,8 @@ flowchart TB
     ops_stale_branches ~~~ ops_upstream_merge_2026_12
     ops_engine_working_set_v070 ~~~ ops_cleanup_2026_12
     ops_merge_speed_gate ~~~ ops_cleanup_2026_12_followup
-    ops_upstream_merge_2026_12 ~~~ ops_cleanup_2026_12_followup
-    ops_cleanup_2026_12 ~~~ ops_cleanup_2026_12_followup
+    ops_upstream_merge_2026_12 ~~~ ops_release_v080
+    ops_cleanup_2026_12 ~~~ ops_release_v080
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -110,7 +111,7 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds,ops_stage2_pg_gate_corrected,ops_perf_levers_go,ops_owner_fix_isolation,ops_pg_after_pull_reported decided
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure,ops_stage2_final_run,ops_integration_v070,ops_engine_working_set_v070 succ
-    class ops_syscall_tests_on_windows,ops_stage2_verdict mixed
+    class ops_syscall_tests_on_windows,ops_stage2_verdict,ops_release_v080 mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_cleanup_port_code,ops_stage1_dev_vm_new_pin,ops_stale_branches,ops_merge_speed_gate,ops_upstream_merge_2026_12,ops_cleanup_2026_12 unrated
     class ops_cleanup_2026_12_followup next
 ```
@@ -155,6 +156,7 @@ flowchart TB
 | `ops-upstream-merge-2026-12` | Upstream merge, December 2026 | tooling | linux-ci | done | unrated | 2026-12-08 | 2026-12-08 | ops-upstream-merges |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/47949724635; https://github.com/lhns/gvisor-windows/actions/runs/47963343065 |
 | `ops-cleanup-2026-12` | Clean up the platform after v0.7.0 | tooling | windows-ci | done | unrated | 2026-12-08 | 2026-12-09 | ops-cleanup-port-code |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/48076589173; docs/reviews or podman-portable docs/reviews/2026-12-08-cleanup-review.md |
 | `ops-cleanup-2026-12-followup` | Finish the December cleanup | tooling | windows-ci | next | unrated | 2026-12-10 |  | ops-cleanup-2026-12 |  |  |  | podman-portable docs/reviews/2026-12-08-cleanup-review.md |
+| `ops-release-v080` | Release verdict for v0.8.0 | experiment | windows-ci | done | mixed | 2026-12-14 | 2026-12-14 |  |  |  |  | docs/results/3zh-v080-release-verdict.md; https://github.com/lhns/podman-portable/releases/tag/v0.8.0 |
 
 ### Details per node
 
@@ -194,6 +196,7 @@ flowchart TB
 | `ops-upstream-merge-2026-12` | Upstream merge, December 2026 |  |  | Take in the 259 upstream gVisor commits the weekly merge could not merge on its own (conflicts on 2026-12-07). | Owner decision 2026-12-08. Branch upstream-merge merges upstream go c37b92619e (range 26a23e1b54..c37b92619e). Conflicts in gofer.go (POSIX ACL xattrs kept with upstream's lock annotation), usage/memory.go (upstream's memfd sealing moved to usage_host_linux.go), runsc/boot/vfs.go (upstream's GoferMountConf host-FS checks plus the Windows host root and host-folder mounts, ADR 0005; owner_xattr, ADR 0041) and runsc/gofer/fs/lisafs.go (both Config fields). Upstream API changes adapted: gofer createAndOpenChildLocked/getOrCreateInode, netip address types in winnat. Done when: the gates pass on the branch and it is merged into windows. Merged into windows 2026-12-08. Gates: ci 47949724635, podman-windows 47949730849, podman-acceptance-linux 47949736697 green; merge speed gate 47949745250 failed one row (pgbench -S native 1.197x), rerun 47963343065 PASS 0 FAIL (that row 1.010x) - runner noise. |  |  |  |  |
 | `ops-cleanup-2026-12` | Clean up the platform after v0.7.0 |  |  | A review-and-fix pass over the platform after v0.7.0: bugs, compare-only switches, experiments that stayed, stale workflows, and the split of the largest files. | Findings from the 2026-12-08 review, owner decisions the same day; branch cleanup-flip (with the AppContainer flip). Fixed: G2 (fsFault, fsSplitRun and splitFSAt use insnLen, the sweep's step, so a VEX %fs instruction split between pieces runs instead of SIGILL; fail-first test TestFSVEXSplitAcrossPieces, run 48057560991), G8 (warnUnenforced writes with the supervisor context), G4 (windows-platform builds the test list from -test.list; four tests had never run), G5 (port files gofmt'd, gofmt job in ci), G3 (the spin-limit step). Dropped: winstub's own spare stubs, the limit/always/adaptive spin policies, the compare-only switches (EAGER, TEXTDATA, TEXTRELOC, RECYCLE, THREADREUSE, NOSHARE, REPLACE_STALLED, the DELTACHECK and FSLOG env reads), GVISOR_NO_FAULT_STACK, WINSTUB_KEEP_AVX512 setters, sandbox variants low and lockdown-noimp with _MITIGATIONS/_JOB, dead cgroup2fs fields, release.yml and ten dispatch-only workflows; measurement steps behind windows-platform's measure input; one envOn rule for boolean switches. ADRs 0046, 0047, 0049, 0051 Accepted. scan.go split into five files and text patching moved to text_windows.go (moves only, last commit; upx-tool's mapText/patchText hunks will need re-applying there). Merged into windows 2026-12-09; ci 48076589173 green. TestAddressReuseAfterUnmap was a stale test (sites in the first 48 bytes after an unmapped page get ud2, no restart target), fixed in a606cfa556. |  | the gates on cleanup-flip, then the merge |  |  |
 | `ops-cleanup-2026-12-followup` | Finish the December cleanup |  |  | The review points of the 2026-12-08 cleanup that were not fixed yet. | Order (owner, 2026-12-10): small cleanup in the post-v0.8.0 plan. G1 (upstream-merge reporting) is done. Open, from podman-portable docs/reviews/2026-12-08-cleanup-review.md: G6 (preRepairOthers keeps thread pointers alive, its last line does nothing), G7 (cpu.stat ends with job_error "", not a number), G10 (appmem-run.ps1 builds its own leg environment), D5 (production exports that only tests use), D6 (a diagnostic that is always paid for), C2 (audit exports repeat the per-site planning loop), C3 (two spare pools, see D2), C4 (ud2 fallback written twice in patchCode), C5 (file-identity stat written twice), C6 (two ELF builders test the same function and live in the wrong package). Done when each is fixed or dropped with a reason. |  |  |  |  |
+| `ops-release-v080` | Release verdict for v0.8.0 | every CI gate is green in the three Windows modes and on Linux except one isolation row listed as known, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.8.0 ships with two known issues: native-mode %fs silent corruption, and removal failing at 0 free on Linux (reserve off) |  | v0.8.0 of podman-portable, pinned to 563a8c9065, passed every release gate except one isolation row now listed as a known issue, and shipped with two known issues: silent corruption after a lost %fs base in native mode, and an unremovable container when the Linux store fills to exactly zero with the reserve off. | Gates on podman-portable 1945c67: ci 49267285019, workloads 49267302959, hard 49267393111 (Linux legs 49270545774), agent-workspace 49267313626, isolation-probes 49267295587 then 49321589380 on 5b9691f (row known); windows-profile release gate and 60-min stress 49267319589 (0 FAIL, no hang). The fill row's bisect to store-wedge was refuted (diag 49308584840, control 49314356835). Dev VM: partial pass on the final exe (memory guard), full pass on ae879da; timing open. | 2026-12-14 |  |  |  |
 
 ### Folded items per node
 
