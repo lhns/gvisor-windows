@@ -156,7 +156,7 @@ flowchart TB
 | `ops-upstream-merge-2026-12` | Upstream merge, December 2026 | tooling | linux-ci | done | unrated | 2026-12-08 | 2026-12-08 | ops-upstream-merges |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/47949724635; https://github.com/lhns/gvisor-windows/actions/runs/47963343065 |
 | `ops-cleanup-2026-12` | Clean up the platform after v0.7.0 | tooling | windows-ci | done | unrated | 2026-12-08 | 2026-12-09 | ops-cleanup-port-code |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/48076589173; docs/reviews or podman-portable docs/reviews/2026-12-08-cleanup-review.md |
 | `ops-cleanup-2026-12-followup` | Finish the December cleanup | tooling | windows-ci | next | unrated | 2026-12-10 |  | ops-cleanup-2026-12 |  |  |  | podman-portable docs/reviews/2026-12-08-cleanup-review.md |
-| `ops-release-v080` | Release verdict for v0.8.0 | experiment | windows-ci | done | mixed | 2026-12-14 | 2026-12-14 |  |  |  |  | docs/results/3zh-v080-release-verdict.md; https://github.com/lhns/podman-portable/releases/tag/v0.8.0 |
+| `ops-release-v080` | Release verdict for v0.8.0 | experiment | windows-ci | done | mixed | 2026-12-14 | 2026-12-14 |  |  | platform-fs-unrewritten-sites-silent |  | docs/results/3zh-v080-release-verdict.md; https://github.com/lhns/podman-portable/releases/tag/v0.8.0 |
 
 ### Details per node
 

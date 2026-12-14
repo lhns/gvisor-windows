@@ -208,7 +208,8 @@ flowchart TB
 | Measure stub recycling cost | ○ next | We measure what a fresh stub per process costs against recycling stubs, using the fork-and-exec test (dyn-forkexec). |
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
 | UPX's block headers mark its compressed bytes as data | ⏸ parked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
-| Lost %fs base can corrupt silently | ⚠ open | High priority: in native mode a guest %fs access whose base Windows dropped goes to the bare operand address, and when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently. |
+| Lost %fs base can corrupt silently | ⚠ open | High priority: in native mode Windows drops a stub thread's %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently. |
+| Unrewritten %fs sites can corrupt silently | ⚠ open | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -253,6 +254,7 @@ flowchart TB
 - `sentry-keyring-release`: Free keyrings in the Sentry
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
 - `platform-native-fs-base-lost-silent`: Lost %fs base can corrupt silently
+- `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -594,7 +596,7 @@ Generated on 2026-12-14.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
-- [platform - platform](roadmap/tracks/platform.md): 97 nodes (80 done, 1 in progress, 3 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 98 nodes (80 done, 1 in progress, 4 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 31 nodes (25 done, 4 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
