@@ -157,7 +157,7 @@ func TestFSUnsureSites(t *testing.T) {
 	if bytes.Equal(b[0x70c:0x713], u.page[0x70c:0x713]) {
 		t.Errorf("the syscall in the unsure range's code is not patched: % x", b[0x70c:0x713])
 	}
-	if h.p.fsRewrite && (bytes.Equal(b[:9], u.page[:9]) || bytes.Equal(b[0x700:0x709], u.page[0x700:0x709])) {
+	if fsSiteRewritten(h.p, u.page[:9]) && (bytes.Equal(b[:9], u.page[:9]) || bytes.Equal(b[0x700:0x709], u.page[0x700:0x709])) {
 		t.Errorf("an %%fs load in code is not patched: % x ... % x", b[:9], b[0x700:0x709])
 	}
 	u.run(h, mm)
@@ -343,7 +343,7 @@ func TestFSUnsureResync(t *testing.T) {
 		if bytes.Equal(b[rsHi1:rsHi1+7], page[rsHi1:rsHi1+7]) {
 			t.Fatalf("space %d: the syscall after the first table is not patched: % x", i, b[rsHi1:rsHi1+7])
 		}
-		if h.p.fsRewrite && bytes.Equal(b[rsHi2:rsHi2+9], page[rsHi2:rsHi2+9]) {
+		if fsSiteRewritten(h.p, page[rsHi2:rsHi2+9]) && bytes.Equal(b[rsHi2:rsHi2+9], page[rsHi2:rsHi2+9]) {
 			t.Fatalf("space %d: the %%fs load after the second table is not patched: % x", i, b[rsHi2:rsHi2+9])
 		}
 		if !bytes.Equal(b[rsLo1:rsHi1], tab1) || !bytes.Equal(b[rsLo2:rsHi2], tab2) {

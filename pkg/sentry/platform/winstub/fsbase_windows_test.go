@@ -29,6 +29,13 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
+// fsSiteRewritten reports whether p rewrites the %fs instruction b into a veneer:
+// every one in rewrite mode, in native mode those a lost base would not fault on
+// (ADR 0058).
+func fsSiteRewritten(p *Platform, b []byte) bool {
+	return p.fsVeneers && (p.fsRewrite || !fsFaultsWithoutBase(b))
+}
+
 // TestFSBaseLostSilent counts %fs accesses that went to the wrong address without
 // a fault. Guest threads read %fs:(%rdx), %fs:0x3000000 or %fs:0x28 in a loop (three
 // variants); the bare operand (without the base) is a mapped canary page, except
