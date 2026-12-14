@@ -85,7 +85,7 @@ func main() {
 	}
 	var tot winstub.FSReport
 	var textBytes int
-	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P")
+	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s | %6s %5s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P", "native", "ie")
 	for _, f := range os.Args[1:] {
 		r, n, err := scanFile(f)
 		if err != nil {
@@ -104,6 +104,8 @@ func main() {
 		tot.Far.None += r.Far.None
 		tot.Near.Pin += r.Near.Pin
 		tot.Far.Pin += r.Far.Pin
+		tot.Native += r.Native
+		tot.IE += r.IE
 		textBytes += n
 	}
 	line("TOTAL", tot, textBytes)
@@ -113,8 +115,8 @@ func line(name string, r winstub.FSReport, text int) {
 	if len(name) > 44 {
 		name = "..." + name[len(name)-41:]
 	}
-	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d\n", name, text, r.Total,
-		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin)
+	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d | %6d %5d\n", name, text, r.Total,
+		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin, r.Native, r.IE)
 }
 
 // scanFile scans the executable segments of an ELF file.
