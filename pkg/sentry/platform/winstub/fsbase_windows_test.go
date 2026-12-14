@@ -29,18 +29,16 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
-// TestFSBaseLostSilent counts lost %fs bases that do not fault. Guest threads
-// read %fs:(%rdx) in a loop; the bare operand (rdx, without the base) is a mapped
-// canary page, so a thread whose base Windows dropped reads the canary instead of
-// its own value, and reports it. Phases: threads alone, more threads than CPUs
-// (descheduling), with a thread making debug events (with and without
-// preRepairOthers), and with interrupts. Native mode only: rewrite mode never
-// keeps the guest's base in the CPU.
+// TestFSBaseLostSilent counts %fs accesses that went to the wrong address without
+// a fault. Guest threads read %fs:(%rdx) in a loop; the bare operand (rdx, without
+// the base) is a mapped canary page, and each thread's own base leads to a value of
+// its own, so a thread whose base Windows dropped reads the canary, one that runs
+// with another thread's base reads that thread's value, and either is reported.
+// Phases: threads alone, more threads than CPUs (descheduling), with a thread
+// making debug events (in native mode also without preRepairOthers, which only
+// shows the mechanism), and with interrupts.
 func TestFSBaseLostSilent(t *testing.T) {
 	h := newHarness(t)
-	if h.p.fsRewrite {
-		t.Skip("rewrite mode: the guest's fs base is never in the CPU")
-	}
 	const (
 		canaryAt = 0x3000000 // the bare operand
 		fsBase0  = 0x5000000 // thread i: base fsBase0+i*pageSz, so its value lies at canaryAt+fsBase0+i*pageSz
@@ -68,15 +66,19 @@ func TestFSBaseLostSilent(t *testing.T) {
 	evSite := a.emit(0x0f, 0x0b) // ud2: one debug event per run
 	a.emit(0xeb, rel8(a.pc(), evSite))
 
-	type counts struct{ rounds, misses, intrs, events int64 }
+	type counts struct{ rounds, misses, foreign, intrs, events int64 }
 	run := func(t *testing.T, threads int, events, intr, preRepair bool) counts {
 		mm := h.newMM()
 		h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
 		h.mapAt(mm, canaryAt, h.pages(bytes.Repeat(le64(bad), pageSz/8), 1), rw)
-		h.mapAt(mm, canaryAt+fsBase0, h.pages(bytes.Repeat(le64(good), threads*pageSz/8), threads), rw)
+		var own []byte
+		for i := 0; i < threads; i++ {
+			own = append(own, bytes.Repeat(le64(good+uint64(i)), pageSz/8)...)
+		}
+		h.mapAt(mm, canaryAt+fsBase0, h.pages(own, threads), rw)
 		as := mm.as.(*addressSpace)
 		old := h.p.preRepair
-		h.p.preRepair = preRepair
+		h.p.preRepair = preRepair && !h.p.fsRewrite
 		defer func() { h.p.preRepair = old }()
 		ev0, rep0, pre0 := as.nEvents.Load(), as.nFSRepair.Load(), as.nFSPreRepair.Load()
 		var c counts
@@ -93,7 +95,7 @@ func TestFSBaseLostSilent(t *testing.T) {
 				defer wg.Done()
 				ac := newAC(top, 0)
 				r := &ac.StateData().Regs
-				r.Fs_base, r.Rdx, r.Rbx = fsBase0+uint64(i)*pageSz, canaryAt, good
+				r.Fs_base, r.Rdx, r.Rbx = fsBase0+uint64(i)*pageSz, canaryAt, good+uint64(i)
 				for !stop.Load() {
 					_, _, err := ctxs[i].Switch(pkgcontext.Background(), mm, ac, -1)
 					switch {
@@ -102,6 +104,9 @@ func TestFSBaseLostSilent(t *testing.T) {
 						r.Rax = 0
 					case err == nil && r.Orig_rax == 501 && r.Rdi == bad:
 						atomic.AddInt64(&c.misses, 1)
+						r.Rax = 0
+					case err == nil && r.Orig_rax == 501 && r.Rdi-good < uint64(threads):
+						atomic.AddInt64(&c.foreign, 1)
 						r.Rax = 0
 					case err == platform.ErrContextInterrupt:
 						atomic.AddInt64(&c.intrs, 1)
@@ -156,8 +161,8 @@ func TestFSBaseLostSilent(t *testing.T) {
 		for err := range errs {
 			t.Error(err)
 		}
-		t.Logf("FSSILENT %s: %d threads on %d CPUs, %d progress rounds (%d reads), %d silent misses, %d interrupts, %d ud2 events; debug events %d, repairs %d, reloaded ahead %d",
-			t.Name(), threads, runtime.NumCPU(), c.rounds, c.rounds*iters, c.misses, c.intrs, c.events,
+		t.Logf("FSSILENT %s: %d threads on %d CPUs, %d progress rounds (%d reads), %d silent misses at the bare operand, %d with another thread's base, %d interrupts, %d ud2 events; debug events %d, repairs %d, reloaded ahead %d",
+			t.Name(), threads, runtime.NumCPU(), c.rounds, c.rounds*iters, c.misses, c.foreign, c.intrs, c.events,
 			as.nEvents.Load()-ev0, as.nFSRepair.Load()-rep0, as.nFSPreRepair.Load()-pre0)
 		return c
 	}
@@ -174,14 +179,16 @@ func TestFSBaseLostSilent(t *testing.T) {
 		{"events without pre-repair", n, true, false, false},
 		{"interrupts", n, false, true, true},
 	} {
+		if !ph.preRepair && h.p.fsRewrite {
+			continue // (the same as "events")
+		}
 		t.Run(ph.name, func(t *testing.T) {
-			if m := run(t, ph.threads, ph.events, ph.intr, ph.preRepair).misses; ph.preRepair {
-				total += m
+			if c := run(t, ph.threads, ph.events, ph.intr, ph.preRepair); ph.preRepair {
+				total += c.misses + c.foreign
 			}
 		})
 	}
-	// The phase without pre-repair only shows the mechanism; the others must be clean.
 	if total > 0 {
-		t.Errorf("%d %%fs reads went to the bare operand without a fault (FSSILENT lines)", total)
+		t.Errorf("%d %%fs reads went to the wrong address without a fault (FSSILENT lines)", total)
 	}
 }
