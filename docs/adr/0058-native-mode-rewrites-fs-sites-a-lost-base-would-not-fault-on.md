@@ -1,0 +1,22 @@
+# 0058. Native mode rewrites the %fs sites a lost base would not fault on
+
+- Status: Proposed (node platform-native-fs-base-lost-silent; awaiting the owner's merge)
+- Date: 2026-12-14
+- Amends: ADR 0020 (native mode no longer leaves every %fs instruction as it is)
+
+## Context
+- In native mode the guest's %fs base lives only in the CPU (the stub's `wrfsbase`). Windows drops it to 0 on plain context switches, not only at debug events: TestFSBaseLostSilent counts 500 to 6500 lost-base reads per 5 s with 4 busy guest threads and no debug event at all (windows-platform 49333299838, 49336548500). The lost value was always 0, never another thread's base.
+- A lost-base access goes to its bare operand. It is repaired only if that faults (repairFS). When the bare operand is mapped, the guest silently reads or writes the wrong memory. preRepairOthers (results 3r) reloads bases at debug events but cannot see a context switch, so no restore-on-resume scheme closes this.
+- Rewrite mode (ADR 0020) never depends on the CPU base, but it rewrites every site, which costs native's speed (java -version 1.4 to 1.8x of native in the release runs) and breaks translated processes (ADR 0049).
+
+## Decision
+- Native mode keeps the CPU base and also keeps the base in TebFS (the stub writes both on every return).
+- An %fs site stays native only if a zero base provably faults: no base or index register, not rip-relative, and a displacement below 64 KiB or negative (kernel half). Nothing is ever mapped there, so a lost base faults and repairFS reloads it. This is the common case (the stack protector's `%fs:0x28`, glibc's `%fs:0x10`, Go's `%fs:-8`).
+- Every other site (register operands, such as initial-exec TLS `%fs:(%reg)`, and large displacements) is rewritten into the rewrite-mode veneer, which adds TebFS and never reads the CPU base.
+- `WINSTUB_FSVENEERS=0` restores the old native behaviour (diagnostics only).
+
+## Consequences
+- A lost base can no longer reach mapped memory through a patched text site. TestFSBaseLostSilent runs three forms (`%fs:(%rdx)`, `%fs:0x3000000`, `%fs:0x28`) in all modes and requires zero silent misses.
+- Residual, as in rewrite mode (where these run with base 0 every time): %fs instructions the patcher never rewrites run natively, i.e. JIT/rwx memory, lazy anonymous text (ADR 0053), data-like gaps outside the FDEs (ADR 0042), encodings the rewriter cannot take apart (clsFSBad) and translated processes (ADR 0049).
+- Native mode now reserves the %fs veneer area (FSBig) in the guest range, as rewrite mode does, and patches pages with register-form %fs sites.
+- Speed and memory: see the speed-gate run of the merge.

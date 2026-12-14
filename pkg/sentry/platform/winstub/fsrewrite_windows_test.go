@@ -214,7 +214,7 @@ func TestFSInterrupt(t *testing.T) {
 		if r.Rip < loop || r.Rip >= end {
 			t.Fatalf("interrupt %d: rip %#x outside the loop [%#x,%#x)", i, r.Rip, loop, end)
 		}
-		if h.p.fsRewrite && (r.Rip > win && r.Rip <= inc || r.Rip > win2 && r.Rip <= inc2) {
+		if h.p.fsVeneers && (r.Rip > win && r.Rip <= inc || r.Rip > win2 && r.Rip <= inc2) {
 			t.Fatalf("interrupt %d: rip %#x is under the jump of a window (%#x, %#x)", i, r.Rip, win, win2)
 		}
 		if r.Rcx < last {
@@ -352,7 +352,7 @@ func TestFSFaultUnderJump(t *testing.T) {
 				}
 			}
 			h.mapAt(mm, base, h.pages(a.b, 1), rx)
-			if as := mm.as.(*addressSpace); h.p.fsRewrite && !tc.rollBack {
+			if as := mm.as.(*addressSpace); h.p.fsVeneers && !tc.rollBack {
 				// The load under the jump: a window through a pinned slot, not the debugger.
 				as.mu.Lock()
 				pinned := as.pins.n4 > 0 && as.fsUD2[fsInsn] == nil && as.restartAt[load] != 0
@@ -378,7 +378,7 @@ func TestFSFaultUnderJump(t *testing.T) {
 				t.Fatalf("want the fault of the load at %#x, got %v %+v", faultAt, res.err, res.si)
 			}
 			want := load
-			if h.p.fsRewrite && tc.rollBack {
+			if h.p.fsVeneers && tc.rollBack {
 				want = fsInsn
 			}
 			if r.Rip != want {
@@ -631,7 +631,7 @@ func TestFSBranchWindow(t *testing.T) {
 				a.emit(0xeb, 0xfe)
 				copy(a.b[rel-base:], le32(uint32(taken-(rel+4))))
 				h.mapAt(mm, base, h.pages(a.b, 1), rx)
-				if as := mm.as.(*addressSpace); h.p.fsRewrite {
+				if as := mm.as.(*addressSpace); h.p.fsVeneers {
 					as.mu.Lock()
 					ud := as.fsUD2[fsInsn] != nil
 					as.mu.Unlock()
@@ -697,8 +697,8 @@ func runPinnedGuest(t *testing.T, h *harness, mm *testMM, start uint64) {
 func TestFSPinnedExhausted(t *testing.T) {
 	const base = 0x3_0000_0000
 	h := newHarness(t)
-	if !h.p.fsRewrite {
-		t.Skip("rewrite mode only")
+	if !h.p.fsVeneers {
+		t.Skip("no fs veneers (WINSTUB_FSVENEERS=0)")
 	}
 	mm := h.newMM()
 	as := mm.as.(*addressSpace)
@@ -726,8 +726,8 @@ func TestFSPinnedExhausted(t *testing.T) {
 func TestFSPinnedReplacesCached(t *testing.T) {
 	const base = 0x3_0000_0000
 	h := newHarness(t)
-	if !h.p.fsRewrite {
-		t.Skip("rewrite mode only")
+	if !h.p.fsVeneers {
+		t.Skip("no fs veneers (WINSTUB_FSVENEERS=0)")
 	}
 	mm := h.newMM()
 	as := mm.as.(*addressSpace)
@@ -768,7 +768,7 @@ func TestFSInterruptPinnedAndBranch(t *testing.T) {
 	end := a.pc()
 	a.emit(0xeb, 0xfe)
 	h.mapAt(mm, base, h.pages(a.b, 1), rx)
-	if as := mm.as.(*addressSpace); h.p.fsRewrite {
+	if as := mm.as.(*addressSpace); h.p.fsVeneers {
 		as.mu.Lock()
 		var taken uint32
 		for _, v := range as.fsVen {
@@ -805,7 +805,7 @@ func TestFSInterruptPinnedAndBranch(t *testing.T) {
 		if r.Rip < loop || r.Rip >= end {
 			t.Fatalf("interrupt %d: rip %#x outside the loop [%#x,%#x)", i, r.Rip, loop, end)
 		}
-		if h.p.fsRewrite && (r.Rip > w1 && r.Rip < w1+7 || r.Rip > w2 && r.Rip < w2+7) {
+		if h.p.fsVeneers && (r.Rip > w1 && r.Rip < w1+7 || r.Rip > w2 && r.Rip < w2+7) {
 			t.Fatalf("interrupt %d: rip %#x is under the jump of a window (%#x, %#x)", i, r.Rip, w1, w2)
 		}
 		if r.Rcx < last || r.Rip > w1+4 && r.Rsi != 0x6666 && r.Rcx > 1 {
