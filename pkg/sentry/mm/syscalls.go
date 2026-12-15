@@ -918,7 +918,7 @@ func (mm *MemoryManager) Brk(ctx context.Context, addr hostarch.Addr) (hostarch.
 		mm.brk.End = addr
 		if mm.defMLockMode == memmap.MLockEager {
 			mm.populateVMAAndUnlock(ctx, vseg, ar, memmap.PlatformEffectCommit)
-		} else if EagerExecMap && ar.Length() <= hostarch.HugePageSize {
+		} else if EagerExecMap && ar.Length() <= hostarch.Addr(hostarch.HugePageSize) {
 			// gvisor-windows: as small anonymous mmaps, rather than one fault per
 			// page on platforms with costly faults (eager.go).
 			mm.populateVMAAndUnlock(ctx, vseg, ar, memmap.PlatformEffectDefault)
