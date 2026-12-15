@@ -1,6 +1,6 @@
 # 0059. Shared executable memory runs unpatched; text of a file that is not ELF is patched by the flow of the code
 
-- Status: Proposed (worker, 2026-12-14; for the owner)
+- Status: Accepted (owner, 2026-12-15; proposed by a worker, 2026-12-14)
 - Date: 2026-12-14
 - Changes: ADR 0031's "memory made executable without write is scanned and patched as text", for shared mappings of the memory file; ADR 0047's and ADR 0051's lazy files, which now include every file that is not an x86-64 ELF file. Corrects ADR 0030's "Runtimes not affected": .NET's second mapping is not patched text since this ADR, and was stale patched text before it.
 
