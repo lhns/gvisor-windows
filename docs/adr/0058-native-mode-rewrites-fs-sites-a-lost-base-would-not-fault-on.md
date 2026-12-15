@@ -1,6 +1,6 @@
 # 0058. Native mode rewrites the %fs sites a lost base would not fault on
 
-- Status: Proposed (node platform-native-fs-base-lost-silent; awaiting the owner's merge)
+- Status: Accepted (owner, 2026-12-15; node platform-native-fs-base-lost-silent)
 - Date: 2026-12-14
 - Amends: ADR 0020 (native mode no longer leaves every %fs instruction as it is)
 

@@ -277,5 +277,5 @@ gantt
     Release verdict for v0.8.0 :ops_release_v080, 2026-12-14, 2026-12-14
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-native-fs-near-veneers`, `sentry-event-loop-iocp`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

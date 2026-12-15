@@ -107,6 +107,7 @@ flowchart TB
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_upx_stub_block_headers["⏸ UPX's block headers<br/>mark its compressed<br/>bytes as data"]
     platform_fs_unrewritten_sites_silent>"⚠ Unrewritten %fs<br/>sites can corrupt<br/>silently"]
+    platform_native_fs_near_veneers>"⚠ Veneers near each<br/>library"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -214,7 +215,7 @@ flowchart TB
     platform_native_fs_base_lost_silent ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
-    platform_binary_translation_fallback ~~~ platform_fs_unrewritten_sites_silent
+    platform_binary_translation_fallback ~~~ platform_native_fs_near_veneers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -265,6 +266,7 @@ flowchart TB
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
+    platform_native_fs_base_lost_silent --> platform_native_fs_near_veneers
     linkStyle 108,109,144 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
@@ -290,7 +292,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_native_fs_base_lost_silent,platform_fs_unrewritten_sites_silent finding
+    class platform_native_fs_base_lost_silent,platform_fs_unrewritten_sites_silent,platform_native_fs_near_veneers finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -397,6 +399,7 @@ flowchart TB
 | `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode | defect | windows-ci | done | unrated | 2026-12-08 | 2026-12-08 |  |  |  |  | docs/adr/0056-fp-state-format-follows-xcr0.md; https://github.com/lhns/podman-portable/actions/runs/48138974506; https://github.com/lhns/podman-portable/actions/runs/48143389472; https://github.com/lhns/podman-portable/actions/runs/48143370848; https://github.com/lhns/gvisor-windows/actions/runs/48143332726; https://github.com/lhns/gvisor-windows/actions/runs/48143363168 |
 | `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently | defect | windows-ci | next | unrated | 2026-12-14 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/48458053469; docs/results/3r-java-native-speed.md |
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-native-fs-near-veneers` | Veneers near each library | defect | windows-ci | next | unrated |  |  | platform-native-fs-base-lost-silent |  |  |  |  |
 
 ### Details per node
 
@@ -500,6 +503,7 @@ flowchart TB
 | `platform-fxsave-avx-state-lost` | FP state follows XCR0 in fxsave mode |  |  | In rewrite-fxsave mode on a CPU with AVX, programs that find AVX through CPUID lost their upper vector registers on signal return and fork; the engine now saves the state in the format the OS enabled. | podman-portable vecstate (48138974506, 48138991216): rewrite-fxsave lost ymm-high (and with AVX-512 zmm-high, zmm16-31, opmask) on signal return 500/500, fork child 50/50, async signal 1/20; kept over syscall, sleep, preemption; native and rewrite kept all. Fix on branch fxsave-state: pkg/cpuid no longer hides XSAVE for WINSTUB_FPMODE=fxsave, the platform ignores it where OSXSAVE is set (ADR 0056); runsctest avx512 no longer excuses the loss. Lost: CI coverage of the 512-byte fxsave path. 2026-12-08: Fail-first on the same base: vecstate with gvisor_ref 3455695920 lost ymm-high/zmm/opmask on signal return 500/500, fork child 50/50, async signal 2/20 in rewrite-fxsave (48143370848); with the fix every row kept (48143389472). Gates on fxsave-state green: platform 48143332726, sentry-guests 48143340954, runsc 48143351226, podman-windows 48143357263, merge gate 48143363168 PASS. Merged into windows 2026-12-08; ADR 0056 Accepted. 2026-12-08: First seen as binary-v512/vector-state failures on AVX-512 runners in rewrite-fxsave: podman-portable 48074286824 (EPYC 9V74), while EPYC 7763 runners passed by SIGILL (47810680525, 47948822645). |  |  |  |  |
 | `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently |  |  | High priority: in native mode Windows drops a stub thread's %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently. | Mechanism (measured 2026-12-14, TestFSBaseLostSilent, windows-platform 49333299838 and 49336548500): in native mode (FSGSBASE) the guest base lives only in the CPU, and Windows resets it to 0 on plain context switches, not only when a debug event stops the process: with 4 busy guest threads on 4 CPUs and no debug event at all 500 to 6500 reads per 5 s went to the bare operand (about 25 to 60 losses per second per busy thread), with 16 threads 630 to 1500, with a thread making debug events 200 to 430 (pre-repair on) and 10000 to 16700 (off). The lost value was always 0, never another thread's base. Corruption needs a mapped bare address (displacement plus registers); otherwise the access faults and repairFS reloads the base. preRepairOthers (results 3r) cannot see a context switch, so no restore-on-resume scheme closes it. Fix (branch native-fs-guarantee, ADR 0058, proposed): native mode also keeps the base in TebFS and rewrites every %fs site except those whose bare operand provably faults (no base or index register, displacement below 64 KiB or negative); green in windows-platform 49340010922. Rewrite mode is not hole-free either: sites the patcher never rewrites run with base 0 there (node platform-fs-unrewritten-sites-silent). |  |  |  |  |
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently |  |  | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. | Found 2026-12-14 while fixing platform-native-fs-base-lost-silent. Rewrite mode: the stub never writes the CPU base (stubasm Image), so an unrewritten %fs access uses base 0; the platform only catches it when it faults (process_windows.go onException: fsFault, only for rwx, lazy and unsure views, fsrewrite_windows.go fsFault). Unrewritten in both modes: rwx/JIT memory (fsFault rwx), lazy anonymous text (ADR 0053, patch_windows.go "Lazy anonymous text: so is every %fs site"), data-like gaps outside the FDEs (ADR 0042, patch_windows.go dataAround), clsFSBad encodings and sites whose window is taken (fsrewrite_windows.go patchFS: fsBad++ and return, no ud2), and in native mode translated processes (ADR 0049; rewrite mode refuses them). Native mode with ADR 0058 is exposed only after a lost base, rewrite mode on every execution. Next: measure how many such sites real workloads execute (JIT %fs use was zero in Java, results 3r) and decide between ud2/debugger runs for clsFSBad, a guard for rwx and lazy anonymous text, or documenting it. 2026-12-15: Since ADR 0059, JIT code running from a shared mapping (.NET's and BEAM's double-mapped code) runs unpatched, like RWX memory (ADR 0031); in native mode its %fs instructions run as they are, so a lost base reads the bare operand silently. In the rewrite modes they fault and fsFault runs them. |  |  |  |  |
+| `platform-native-fs-near-veneers` | Veneers near each library |  |  | Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x). | Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp's reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. |  |  |  |  |
 
 ### Folded items per node
 
