@@ -40,6 +40,7 @@ flowchart TB
     sentry_meminfo_windows>"⚠ Guests see a fixed 2<br/>GB"]
     sentry_keyring_release["○ Free keyrings in the<br/>Sentry"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
+    sentry_binder["⏸ Android binder in<br/>the Sentry"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -70,8 +71,8 @@ flowchart TB
     sentry_mount_setattr ~~~ sentry_meminfo_windows
     sentry_dummy_link ~~~ sentry_keyring_release
     sentry_shared_pages_hostile_audit ~~~ sentry_event_loop_iocp
-    sentry_meminfo_windows ~~~ sentry_event_loop_iocp
-    sentry_keyring_release ~~~ sentry_event_loop_iocp
+    sentry_meminfo_windows ~~~ sentry_binder
+    sentry_keyring_release ~~~ sentry_binder
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -95,7 +96,7 @@ flowchart TB
     class sentry_go_fault_recovery,sentry_unix_shim,sentry_fault_recovery,sentry_host_stdio_and_tty,sentry_threads_and_signals,sentry_dynamic_elf_and_exec,sentry_timers_and_clocks,sentry_netpoll_failure,sentry_fchmod_std_stream,sentry_pasta_in_sandbox,sentry_epoll_timeout_overshoot,sentry_host_io_under_locks,sentry_sh_wait_status_flake,sentry_keyctl_linux_errors,sentry_posix_acl_enodata,sentry_linux_owner_xattr,sentry_mount_setattr,sentry_dummy_link succ
     class sentry_windows_build,sentry_memory_file_sections,sentry_container_resource_limits,sentry_cpu_limit_job_objects,sentry_file_cache_bound,sentry_unenforced_limit_warning unrated
     class sentry_profile_small_file_path mixed
-    class sentry_waitgroup_panic,sentry_event_loop_iocp parked
+    class sentry_waitgroup_panic,sentry_event_loop_iocp,sentry_binder parked
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_keyring_release next
     class sentry_meminfo_windows finding
 ```
@@ -137,6 +138,7 @@ flowchart TB
 | `sentry-shared-pages-hostile-audit` | Audit shared pages as hostile input | experiment | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `sentry-meminfo-windows` | Guests see a fixed 2 GB | defect | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/47810680525 |
 | `sentry-keyring-release` | Free keyrings in the Sentry | feature | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/47218265336 |
+| `sentry-binder` | Android binder in the Sentry | feature | windows-ci | parked | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -173,6 +175,7 @@ flowchart TB
 | `sentry-shared-pages-hostile-audit` | Audit shared pages as hostile input |  |  | We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted. | Audit row 6 (med): a guest can write its own thread pages and control area at any time while the Sentry reads registers and requests from them (results 3m "The shared pages", ADR 0040). Done when a review lists each read with its validation and the gaps get defects. 2026-12-10: Order (owner, 2026-12-10): design first in the post-v0.8.0 plan. |  |  |  |  |
 | `sentry-meminfo-windows` | Guests see a fixed 2 GB |  |  | /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small. | Audit row 15, measured on the candidate: podman-portable workloads run 47810680525, oom guest-meminfo "MemTotal: 2097152 kB"; code: usage.MinimumTotalMemoryBytes. Inferred (not measured): JVM default heap is a quarter of it. Fix: MemTotal from host physical memory or the commit limit. podman stats showed 12.88 GB in ADR 0038's probe, so sysinfo may differ from /proc/meminfo (unverified). 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects). 2026-12-15: Fix on branch parity-defects (ADR 0062, proposed): runsc.exe passes the host's physical memory as TotalMem, as runsc does on Linux; TotalHostMem (tmpfs default sizes) is left unset. Red: oom guest-meminfo gated, MemTotal 2097152 kB on a 16379 MB host (podman-portable workloads 49513390508). Green pending. |  |  |  |  |
 | `sentry-keyring-release` | Free keyrings in the Sentry |  |  | The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux. | Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types. 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects). 2026-12-15: Fix on branch parity-defects (381024076, merged there): a session keyring holds a count of the tasks that use it (join, clone, exit) and leaves its KeySet at 0; user keyrings stay. Red: 250 joins of a new keyring fail from join 201 with EDQUOT on both engines (podman-portable ci 49513379262 limits-linux, workloads 49513390508 oom); podman-portable drops keyring = false (its ADR 0023). Unit tests in windows-sentry 49514027353. Green pending (podman-portable ci 49516087527). 2026-12-15: Green on Linux (podman-portable ci 49516087527 and 49563831990: keyring-session-release 0 of 250 failed, keyring-no-quota with keyrings on). Save/restore of the hand-edited auth_state_autogen.go (new Key fields set, userKeyring, refs; set points into UserNamespace.Keys) is untested: the repo has no state generator and nothing in CI checkpoints. |  |  |  |  |
+| `sentry-binder` | Android binder in the Sentry |  |  | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder. | Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android's shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs. |  |  |  |  |
 
 ### Folded items per node
 

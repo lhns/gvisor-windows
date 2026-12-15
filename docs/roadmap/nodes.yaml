@@ -5592,3 +5592,22 @@
   plain: 'v0.8.0 of podman-portable, pinned to 563a8c9065, passed every release gate except one isolation row now listed as a known issue, and shipped with two known issues: silent corruption after a lost %fs base in native mode, and an unremovable container when the Linux store fills to exactly zero with the reserve off.'
   notes: 'Gates on podman-portable 1945c67: ci 49267285019, workloads 49267302959, hard 49267393111 (Linux legs 49270545774), agent-workspace 49267313626, isolation-probes 49267295587 then 49321589380 on 5b9691f (row known); windows-profile release gate and 60-min stress 49267319589 (0 FAIL, no hang). The fill row''s bisect to store-wedge was refuted (diag 49308584840, control 49314356835). Dev VM: partial pass on the final exe (memory guard), full pass on ae879da; timing open.'
   confirmed: 2026-12-14
+
+- id: sentry-binder
+  title: Android binder in the Sentry
+  track: sentry
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder.
+  notes: 'Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android''s shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs.'

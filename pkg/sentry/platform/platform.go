@@ -477,6 +477,16 @@ type UnpatchedMapper interface {
 	MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error
 }
 
+// CodeWriteObserver is implemented by an AddressSpace that runs executable
+// memory from patched copies (gvisor-windows: winstub, ADR 0060), where a write
+// by a tracer (ptrace POKETEXT, /proc/[pid]/mem) does not reach the code that
+// runs. After such a write to executable memory, the memory manager calls
+// CodeWritten with the bytes before (old) and after (new) the write, then
+// unmaps the pages from the AddressSpace: the next fetch maps the new bytes.
+type CodeWriteObserver interface {
+	CodeWritten(addr hostarch.Addr, old, new []byte)
+}
+
 // AddressSpaceOptions contains options for Platform.NewAddressSpace.
 type AddressSpaceOptions struct {
 	// DisableSyscallPatching is used by systrap to indicate that the platform must not patch

@@ -169,6 +169,8 @@ type addressSpace struct {
 	// The shared veneers as holds (veneers_windows.go): every one it got, until
 	// it is released, whether its site is still mapped or not.
 	vheld map[*sharedVen]bool
+	// tracer: the bytes of code a tracer wrote, by address (ptrace_windows.go).
+	tracer map[uint64]tracerByte
 
 	createMu  sync.Mutex // serializes thread creation
 	lastEvent atomic.Value
@@ -717,12 +719,6 @@ func (as *addressSpace) PreFork() {}
 
 // PostFork implements platform.AddressSpace.PostFork.
 func (as *addressSpace) PostFork() {}
-
-// PrepareForPtrace implements platform.AddressSpace.PrepareForPtrace. Rewritten
-// syscall sites cannot be restored, so ptrace is not supported.
-func (as *addressSpace) PrepareForPtrace(ctx context.Context, mm platform.MemoryManager) error {
-	return linuxerr.EPERM
-}
 
 // UserModifiedGS implements platform.AddressSpace.UserModifiedGS. The trampoline
 // uses %gs for the thread environment block.

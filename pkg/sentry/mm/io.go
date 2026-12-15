@@ -135,6 +135,13 @@ func (mm *MemoryManager) CopyOut(ctx context.Context, addr hostarch.Addr, src []
 		return mm.asCopyOut(ctx, ar, src, opts)
 	}
 
+	// A tracer's write to code the platform runs from copies (codewrite.go).
+	if opts.IgnorePermissions {
+		if n, err, ok := mm.copyOutCode(ctx, ar, src, opts); ok {
+			return n, err
+		}
+	}
+
 	// Go through internal mappings.
 	// NOTE(gvisor.dev/issue/10331): Using mm.withInternalMappings() here means
 	// that if we encounter any memmap.BufferedIOFallbackErrs, this copy will

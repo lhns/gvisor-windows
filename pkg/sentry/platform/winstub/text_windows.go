@@ -45,7 +45,12 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 	}
 	k.data = dataKey(rel)
 	want := as.basesWith(k, lo)
-	e := as.textLookup(k, content, want)
+	var e *textEntry
+	if as.hasTracerBytes(lo, content) {
+		as.histOK = false // a tracer's bytes: patched here, never from or into the cache
+	} else {
+		e = as.textLookup(k, content, want)
+	}
 	refused := ""
 	if e != nil {
 		defer as.p.texts.done(e)
@@ -232,7 +237,9 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	if stop < len(buf) {
 		splitBytes = append([]byte(nil), buf[stop:]...)
 	}
-	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keepData(len(pre), data, nil), u)
+	keep, untrace := as.tracerBytes(buf, bufBase, keepData(len(pre), data, nil))
+	st, scan := as.patchCode(buf, bufBase, from, len(pre), zone, stop, keep, u)
+	untrace()
 	if splitBytes != nil && u.contains(stop) {
 		debugf("%%fs instruction split at the end of %#x in an unsure range: left as it is", hi)
 	} else if splitBytes != nil {
@@ -402,7 +409,9 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	if !exact {
 		zone = zoneContext
 	}
-	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keepData(len(tail), data, keep), ti.unsureCtx(len(tail), len(tail)+int(v.hi-lo), nil))
+	keep, untrace := as.tracerBytes(buf, lo-uint64(len(tail)), keepData(len(tail), data, keep))
+	rst, _ := as.patchCode(buf, lo-uint64(len(tail)), 0, len(tail), zone, len(tail)+end, keep, ti.unsureCtx(len(tail), len(tail)+int(v.hi-lo), nil))
+	untrace()
 	debugf("reseam %#x: tail % x | head % x | patched %+v exact %v", lo, tail[max(0, len(tail)-16):], orig[:24], rst, exact)
 	fix := append([]byte(nil), buf[len(tail):len(tail)+end]...)
 	for _, r := range data {

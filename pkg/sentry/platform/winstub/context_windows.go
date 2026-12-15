@@ -219,7 +219,8 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	}
 	*t.u32(stubasm.PgCPU) = uint32(c.cpu)
 	*t.u64(stubasm.PgReply) = r.Rax
-	*t.u64(stubasm.PgFlags) = (r.Eflags & 0xCD5) | 0x202
+	*t.u64(stubasm.PgFlags) = (r.Eflags & 0xDD5) | 0x202 // (with TF: a single step)
+	t.armStep(r.Eflags)
 	*t.u32(stubasm.PgMode) = mode
 	if !t.started {
 		return as.startThread(t)
