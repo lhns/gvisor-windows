@@ -25,11 +25,14 @@
   - the trap at the resume address itself, when the stub's restore (or the %fs repair routine) jumped there, is not reported; after a system call it is, as Linux reports the step over a syscall there;
   - a step into the syscall trampoline continues without TF: the Sentry runs the syscall and resumes the thread with TF, and the trap at the return address is the step.
   - The park routine never runs with TF.
+  - Native mode: a debug event can drop the thread's %fs base, and a step makes one before every instruction, so an %fs instruction whose base was lost would fault forever (it did: guest `ptrace`, run 49503389823, 125 000 repairs of one instruction). It runs in a step veneer in the thread page instead, without TF: the repair routine's reload of the base, a copy of the instruction, int3; the int3 ends the step at the next instruction. A branch or rip-relative %fs instruction is not copied: it runs without TF, and the step ends at the thread's next stop.
 
 ## Consequences
-- gdb and strace run in all three modes (to be shown: guest `ptrace`, workload `debuggers`).
+- gdb and strace run in all three modes.
+  - Guest `ptrace` (windows-sentry-guests): red 49502117357 (TRACEME `EIO` in every leg; the same binary passes on the Linux runner), green 49504875523 in native, rewrite and rewrite-fxsave.
+  - podman-portable workload `debuggers` (debian 12, gdb 13, strace 6.1): red 49499802830 (strace rc 1 after one line, gdb `ptrace: Input/output error`); green 49502458666: `strace -f` across a fork and an exec, gdb run, break, print, bt, stepi and continue pass in all three modes, as on the Linux engine and stock.
 - Not exact against Linux:
   - A step onto a patched syscall site runs the patch's whole window (the `mov` and the syscall of a `mov $nr,%eax; syscall` site) and stops after it.
   - A thread stopped inside a window whose bytes a tracer then restores resumes inside the jump that replaced them, unless it is at the syscall itself (`restartAt`). gdb stops at its breakpoints, which are at instruction starts; a breakpoint on an instruction inside a window keeps that window unpatched while it is set.
   - Debug registers (PEEKUSER/POKEUSER of u_debugreg) are what upstream gVisor gives: reads 0, writes ignored. Hardware watchpoints do not work, as on the Linux engine.
-- Cost: none for an untraced process: the hooks run on writes that ignore permissions and on single-step exceptions. A traced process pays a re-patch of the pages for each breakpoint set or removed, and about 20 debug events per single step (the stub's restore code is stepped through).
+- Cost: none for an untraced process: the hooks run on writes that ignore permissions and on single-step exceptions. A traced process pays a re-patch of the pages for each breakpoint set or removed, and about 20 debug events per single step (the stub's restore code is stepped through: guest `ptrace` made 231 single-step events natively, 452 in the rewrite mode, for its 7 steps and the restores after its breakpoint and syscall stops).
