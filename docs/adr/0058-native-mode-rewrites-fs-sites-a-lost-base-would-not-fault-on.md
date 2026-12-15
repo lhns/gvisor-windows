@@ -21,7 +21,7 @@
 - `WINSTUB_FSVENEERS=0` restores the old native behaviour (diagnostics only).
 
 ## Consequences
-- A lost base can no longer reach mapped memory through a patched text site. TestFSBaseLostSilent runs three forms (`%fs:(%rdx)`, `%fs:0x3000000`, `%fs:0x28`) in all modes and requires zero silent misses.
+- A lost base can no longer reach mapped memory through a patched text site. TestFSBaseLostSilent runs five forms (`%fs:(%rdx)`, `%fs:0x3000000`, `%fs:0x28`, the relaxed and the GOT initial-exec form) in all modes and requires zero silent misses.
 - Residual, as in rewrite mode (where these run with base 0 every time): %fs instructions the patcher never rewrites run natively, i.e. JIT/rwx memory, lazy anonymous text (ADR 0053), data-like gaps outside the FDEs (ADR 0042), encodings the rewriter cannot take apart (clsFSBad) and translated processes (ADR 0049).
 - Native mode now reserves the %fs veneer area (FSBig) in the guest range, as rewrite mode does, and patches pages with register-form %fs sites.
 - Speed and memory: see the speed-gate run of the merge.
