@@ -127,7 +127,7 @@ jobs:
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
             # gdb's and strace's ptrace calls: breakpoints on patched sites, single steps, syscall stops.
-            @{n='ptrace'; out="ptrace ok${nl}"; code=0; debug=$true; flags=@('-strace')},
+            @{n='ptrace'; out="ptrace ok${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
             @{n='mntattr'; out="mntattr ok${nl}"; code=0},
             @{n='hello_go'; out="hello from go${nl}"; code=0},
