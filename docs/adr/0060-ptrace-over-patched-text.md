@@ -31,7 +31,7 @@
 ## Consequences
 - gdb and strace run in all three modes.
   - Guest `ptrace` (windows-sentry-guests): red 49502117357 (TRACEME `EIO` in every leg; the same binary passes on the Linux runner), green 49504875523 in native, rewrite and rewrite-fxsave.
-  - podman-portable workload `debuggers` (debian 12, gdb 13, strace 6.1): red 49499802830 (strace rc 1 after one line, gdb `ptrace: Input/output error`); green 49502458666: `strace -f` across a fork and an exec, gdb run, break, print, bt, stepi and continue pass in all three modes, as on the Linux engine and stock.
+  - podman-portable workload `debuggers` (debian 12, gdb 13, strace 6.1): red 49499802830 (strace rc 1 after one line, gdb `ptrace: Input/output error`); green 49502458666: `strace -f` across a fork and an exec, gdb run, break, print, bt, three stepi and continue run to a normal exit in all three modes, as on the Linux engine and stock (the stepi count is checked from podman-portable run 49505499912 on).
 - Not exact against Linux:
   - A step onto a patched syscall site runs the patch's whole window (the `mov` and the syscall of a `mov $nr,%eax; syscall` site) and stops after it.
   - A thread stopped inside a window whose bytes a tracer then restores resumes inside the jump that replaced them, unless it is at the syscall itself (`restartAt`). gdb stops at its breakpoints, which are at instruction starts; a breakpoint on an instruction inside a window keeps that window unpatched while it is set.
