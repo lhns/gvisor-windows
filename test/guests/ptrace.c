@@ -156,9 +156,15 @@ static void forkcase(void) {
 	if (ptrace(PTRACE_DETACH, (pid_t)c, 0, 0))
 		fail("DETACH the fork child", errno, c);
 	poke(a, w);
-	if (ptrace(PTRACE_CONT, pid, 0, 0))
-		fail("CONT", errno, 0);
-	st = waitstop(0);
+	int sig = 0;
+	for (;;) { // (the child's exit stops the tracee with SIGCHLD: passed on)
+		if (ptrace(PTRACE_CONT, pid, 0, sig))
+			fail("CONT", errno, 0);
+		st = waitstop(0);
+		if (!WIFSTOPPED(st))
+			break;
+		sig = WSTOPSIG(st);
+	}
 	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
 		fail("fork child status (through its parent)", st, 0);
 }
