@@ -47,6 +47,7 @@ type tracerByte struct{ orig, now byte }
 
 // CodeWritten implements platform.CodeWriteObserver.CodeWritten.
 func (as *addressSpace) CodeWritten(addr hostarch.Addr, old, new []byte) {
+	debugf("tracer wrote %#x: % x over % x", addr, new, old)
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	for i := range new {
@@ -145,6 +146,7 @@ func (as *addressSpace) stepTrap(t *thread, ctx *ctxBuf, rip uint64) bool {
 	if !t.step.armed {
 		return false
 	}
+	debugf("single step at %#x (thread %d, skip %v)", rip, t.idx, t.step.skip)
 	fl := (*uint32)(ptr(ctx.base() + ctxEFlagsOff))
 	switch {
 	case rip == stubasm.StubCode+stubasm.OffTramp:
