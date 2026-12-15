@@ -736,6 +736,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.park(t, ctx, request{kind: reqFault, sig: 4, code: 1, addr: rip})
 		}
 	case excBreakpoint:
+		if as.stepFSDone(t, ctx, excAddr) {
+			break
+		}
 		if as.fsSplitRun(t, ctx, excAddr) || as.windowResume(t, ctx, excAddr) {
 			as.setClass("int3: split %%fs or window resume")
 			break
@@ -833,7 +836,8 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64, likel
 	}
 	as.nFSRepair.Add(1)
 	if t.step.armed {
-		t.step.skip = true // (the instruction runs after the routine returns to it)
+		as.stepFS(t, ctx, rip)
+		return true
 	}
 	*t.u64(stubasm.PgRetRIP) = rip
 	*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
