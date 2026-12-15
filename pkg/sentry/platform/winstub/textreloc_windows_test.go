@@ -169,7 +169,7 @@ func TestTextRelocate(t *testing.T) {
 	if len(want.relAt) == 0 || len(want.absAt) == 0 || len(want.shared) == 0 {
 		t.Fatalf("the pieces were not patched as the test needs: %d rel32 jumps, %d addresses in the stub area, %d shared veneers", len(want.relAt), len(want.absAt), len(want.shared))
 	}
-	if h.p.fsRewrite && len(want.fsVen) != 6 {
+	if h.p.fsVeneers && len(want.fsVen) != 6 { // (register operands: rewritten in native mode too, ADR 0058)
 		t.Fatalf("%d %%fs veneers, want three per piece (rip load, pinned slot, jcc)", len(want.fsVen))
 	}
 	compareStates(t, got, want)

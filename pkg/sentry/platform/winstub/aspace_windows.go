@@ -520,7 +520,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false)
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -528,13 +528,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, false, false, true)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, lazyText, file, raw bool) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -656,7 +656,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return nil
 	}
 	if isText {
-		return as.mapText(lo, hi, content, buf, data, unsure, nil, nil)
+		return as.mapText(lo, hi, content, buf, data, unsure, tls, nil, nil)
 	}
 	// Anonymous memory to be patched lazily (lazy): the shared memory, read-only.
 	// Execute with write (a JIT's code cache): the shared memory, writable and
@@ -807,7 +807,7 @@ func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryMana
 		{Start: hostarch.Addr(stubasm.WinWindow), End: hostarch.Addr(stubasm.WinWindow + stubasm.WinWindowSize)},
 		{Start: hostarch.Addr(stubasm.FSBig), End: hostarch.Addr(stubasm.FSBig + stubasm.FSBigSize)},
 	} {
-		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsRewrite {
+		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsVeneers {
 			continue
 		}
 		if _, _, err := mm.FindVMAByName(h, holeName); err == nil {

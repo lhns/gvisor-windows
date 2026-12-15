@@ -316,6 +316,10 @@ type TextData struct {
 	// does not cover: constant tables, say. An %fs instruction there is left alone.
 	FSUnsure []MappableRange
 
+	// TLSSlots: file-offset-frame positions (see elfdata) of GOT slots holding a
+	// static TLS offset (R_X86_64_TPOFF64). Sorted.
+	TLSSlots []uint64
+
 	// Lazy: the file has no section headers and no unwind information, so nothing
 	// tells its code from its data (a UPX-packed program: code, a compressed
 	// payload and a stub in one segment). The platform patches a page when it first

@@ -40,12 +40,14 @@ package main
 import (
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 
+	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 )
 
@@ -66,11 +68,57 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 3 && os.Args[1] == "-none" {
+	if len(os.Args) > 3 && (os.Args[1] == "-none" || os.Args[1] == "-nonenative") {
 		minLen, _ := strconv.Atoi(os.Args[2])
 		for _, f := range os.Args[3:] {
-			if err := none(f, minLen); err != nil {
+			if err := none(f, minLen, os.Args[1] == "-nonenative"); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
+			}
+		}
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "-plan" {
+		// -plan HEX...: the %fs sites of each code snippet (hex bytes) without a window
+		// of 7 and of 5 bytes, with their neighbourhood (T: branch target, F: cannot
+		// fault, R: re-executable, P: precise, B: rolls back).
+		for _, h := range os.Args[2:] {
+			b, err := hex.DecodeString(strings.ReplaceAll(h, " ", ""))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", h, err)
+				continue
+			}
+			for _, minLen := range []int{7, 5} {
+				offs, desc := winstub.FSUnpatchable(b, minLen)
+				fmt.Printf("%s: %d sites without a window of %d bytes\n", h, len(offs), minLen)
+				for i, o := range offs {
+					fmt.Printf("  +%#x%s\n", o, desc[i])
+				}
+			}
+		}
+		return
+	}
+	if len(os.Args) > 3 && os.Args[1] == "-padding" {
+		// -padding FILE PAGEOFF...: nop padding a 2-byte jmp from the %fs sites at
+		// those page offsets can reach (FSPaddingNear).
+		var offs []uint64
+		for _, a := range os.Args[3:] {
+			v, _ := strconv.ParseUint(strings.TrimPrefix(a, "0x"), 16, 64)
+			offs = append(offs, v)
+		}
+		f, err := elf.Open(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return
+		}
+		for _, p := range f.Progs {
+			if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+				continue
+			}
+			b := make([]byte, p.Filesz)
+			if _, err := p.ReadAt(b, 0); err == nil {
+				for _, l := range winstub.FSPaddingNear(b, p.Vaddr, offs) {
+					fmt.Println(l)
+				}
 			}
 		}
 		return
@@ -85,7 +133,7 @@ func main() {
 	}
 	var tot winstub.FSReport
 	var textBytes int
-	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P")
+	fmt.Printf("%-44s %9s %7s | %6s %7s %6s | %6s %7s %6s | %6s %5s | %6s %6s | %6s %5s %7s %6s\n", "file", "text", "%fs", "near-D", "near-W", "near-N", "far-D", "far-W", "far-N", "unsupp", "rip", "near-P", "far-P", "native", "ie", "relaxed", "got")
 	for _, f := range os.Args[1:] {
 		r, n, err := scanFile(f)
 		if err != nil {
@@ -104,6 +152,10 @@ func main() {
 		tot.Far.None += r.Far.None
 		tot.Near.Pin += r.Near.Pin
 		tot.Far.Pin += r.Far.Pin
+		tot.Native += r.Native
+		tot.IE += r.IE
+		tot.Relaxed += r.Relaxed
+		tot.GOT += r.GOT
 		textBytes += n
 	}
 	line("TOTAL", tot, textBytes)
@@ -113,8 +165,8 @@ func line(name string, r winstub.FSReport, text int) {
 	if len(name) > 44 {
 		name = "..." + name[len(name)-41:]
 	}
-	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d\n", name, text, r.Total,
-		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin)
+	fmt.Printf("%-44s %9d %7d | %6d %7d %6d | %6d %7d %6d | %6d %5d | %6d %6d | %6d %5d %7d %6d\n", name, text, r.Total,
+		r.Near.Direct, r.Near.Window, r.Near.None, r.Far.Direct, r.Far.Window, r.Far.None, r.Unsupp, r.Rip, r.Near.Pin, r.Far.Pin, r.Native, r.IE, r.Relaxed, r.GOT)
 }
 
 // scanFile scans the executable segments of an ELF file.
@@ -125,6 +177,14 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		return rep, 0, err
 	}
 	defer f.Close()
+	// The GOT slots with a static TLS offset, in the frame of file offsets.
+	var slots []uint64
+	if of, err := os.Open(path); err == nil {
+		if st, err := of.Stat(); err == nil {
+			slots = elfdata.TLSSlots(of, st.Size())
+		}
+		of.Close()
+	}
 	n := 0
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
@@ -134,7 +194,7 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		if _, err := p.ReadAt(b, 0); err != nil {
 			return rep, n, err
 		}
-		r := winstub.ScanFS(b)
+		r := winstub.ScanFSTLS(b, p.Off, slots)
 		rep.Total += r.Total
 		rep.Unsupp += r.Unsupp
 		rep.Rip += r.Rip
@@ -146,6 +206,10 @@ func scanFile(path string) (winstub.FSReport, int, error) {
 		rep.Far.None += r.Far.None
 		rep.Near.Pin += r.Near.Pin
 		rep.Far.Pin += r.Far.Pin
+		rep.Native += r.Native
+		rep.IE += r.IE
+		rep.Relaxed += r.Relaxed
+		rep.GOT += r.GOT
 		n += len(b)
 	}
 	return rep, n, nil
@@ -452,12 +516,23 @@ func dumpWindows(path string, seen map[string]bool) error {
 }
 
 // none lists the %fs sites of path that have no window of minLen bytes.
-func none(path string, minLen int) error {
+// With native, only those native mode rewrites (ADR 0058): the ones it runs in the
+// debugger.
+func none(path string, minLen int, native bool) error {
 	f, err := elf.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	var slots []uint64
+	if native {
+		if of, err := os.Open(path); err == nil {
+			if st, err := of.Stat(); err == nil {
+				slots = elfdata.TLSSlots(of, st.Size())
+			}
+			of.Close()
+		}
+	}
 	shapes := map[string]int{}
 	n := 0
 	for _, p := range f.Progs {
@@ -469,6 +544,9 @@ func none(path string, minLen int) error {
 			return err
 		}
 		offs, desc := winstub.FSUnpatchable(b, minLen)
+		if native {
+			offs, desc = winstub.FSUnpatchableNative(b, p.Off, slots, minLen)
+		}
 		for i, o := range offs {
 			n++
 			fmt.Printf("%s %#x % x%s\n", path, p.Vaddr+uint64(o), b[o:min(len(b), o+24)], desc[i])

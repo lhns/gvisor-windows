@@ -128,7 +128,7 @@ func (u unsurePage) mapUnsure(h *harness, mm *testMM, with bool) []byte {
 	if with {
 		unsure = []hostarch.AddrRange{{Start: textBase + unsureLo, End: textBase + unsureHi}}
 	}
-	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(u.page, 1), rx, false, nil, unsure); err != nil {
+	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(u.page, 1), rx, false, nil, unsure, nil); err != nil {
 		h.t.Fatalf("MapFileText: %v", err)
 	}
 	b, ok := mm.as.(*addressSpace).readStub(textBase, pageSz)
@@ -157,7 +157,7 @@ func TestFSUnsureSites(t *testing.T) {
 	if bytes.Equal(b[0x70c:0x713], u.page[0x70c:0x713]) {
 		t.Errorf("the syscall in the unsure range's code is not patched: % x", b[0x70c:0x713])
 	}
-	if h.p.fsRewrite && (bytes.Equal(b[:9], u.page[:9]) || bytes.Equal(b[0x700:0x709], u.page[0x700:0x709])) {
+	if fsSiteRewritten(h.p, u.page[:9]) && (bytes.Equal(b[:9], u.page[:9]) || bytes.Equal(b[0x700:0x709], u.page[0x700:0x709])) {
 		t.Errorf("an %%fs load in code is not patched: % x ... % x", b[:9], b[0x700:0x709])
 	}
 	u.run(h, mm)
@@ -213,7 +213,7 @@ func TestFSUnsureSeams(t *testing.T) {
 		for p := 2; p >= 0; p-- {
 			lo, hi := max(0x100, p*pageSz), min(0x2f00, (p+1)*pageSz)
 			unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
-			if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure); err != nil {
+			if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil); err != nil {
 				t.Fatalf("MapFileText(page %d): %v", p, err)
 			}
 			check(mm, p*pageSz, fmt.Sprintf("space %d after mapping page %d", i, p))
@@ -246,7 +246,7 @@ func TestFSUnsureFault(t *testing.T) {
 	mm := h.newMM()
 	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 	unsure := []hostarch.AddrRange{{Start: textBase + pageSz + 0x100, End: textBase + pageSz + 0x800}}
-	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, nil, unsure); err != nil {
+	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, nil, unsure, nil); err != nil {
 		t.Fatalf("MapFileText: %v", err)
 	}
 	run := func(what string) {
@@ -332,7 +332,7 @@ func TestFSUnsureResync(t *testing.T) {
 		mm := h.newMM()
 		h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 		as := mm.as.(*addressSpace)
-		if err := as.MapFileText(textBase, h.mf, h.pages(page, 1), rx, false, nil, unsure); err != nil {
+		if err := as.MapFileText(textBase, h.mf, h.pages(page, 1), rx, false, nil, unsure, nil); err != nil {
 			t.Fatalf("MapFileText: %v", err)
 		}
 		b, ok := as.readStub(textBase, pageSz)
@@ -343,7 +343,7 @@ func TestFSUnsureResync(t *testing.T) {
 		if bytes.Equal(b[rsHi1:rsHi1+7], page[rsHi1:rsHi1+7]) {
 			t.Fatalf("space %d: the syscall after the first table is not patched: % x", i, b[rsHi1:rsHi1+7])
 		}
-		if h.p.fsRewrite && bytes.Equal(b[rsHi2:rsHi2+9], page[rsHi2:rsHi2+9]) {
+		if fsSiteRewritten(h.p, page[rsHi2:rsHi2+9]) && bytes.Equal(b[rsHi2:rsHi2+9], page[rsHi2:rsHi2+9]) {
 			t.Fatalf("space %d: the %%fs load after the second table is not patched: % x", i, b[rsHi2:rsHi2+9])
 		}
 		if !bytes.Equal(b[rsLo1:rsHi1], tab1) || !bytes.Equal(b[rsLo2:rsHi2], tab2) {
@@ -434,7 +434,7 @@ func TestFSUnsurePieceEdge(t *testing.T) {
 			for _, p := range order {
 				lo, hi := max(peLo, p*pageSz), min(peHi, (p+1)*pageSz)
 				unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
-				if err := as.MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure); err != nil {
+				if err := as.MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil); err != nil {
 					t.Fatalf("MapFileText(page %d): %v", p, err)
 				}
 				mapped = append(mapped, p)
@@ -459,14 +459,14 @@ func TestFSUnsurePieceEdge(t *testing.T) {
 func TestScanCacheStops(t *testing.T) {
 	var c scanCache
 	code := swallowCode()
-	plain, cut := c.scan(code, 0, true, nil), c.scan(code, 0, true, []int{18})
+	plain, cut := c.scan(code, 0, fsAll, nil), c.scan(code, 0, fsAll, []int{18})
 	if plain == cut || len(plain.sites) != 0 || len(cut.sites) != 1 {
 		t.Fatalf("scans without and with the stop: %d and %d sites (same scan %v)", len(plain.sites), len(cut.sites), plain == cut)
 	}
-	if c.scan(code, 0, true, nil) != plain || c.scan(code, 0, true, []int{18}) != cut {
+	if c.scan(code, 0, fsAll, nil) != plain || c.scan(code, 0, fsAll, []int{18}) != cut {
 		t.Error("a scan with the same bytes and stops is not served from the cache")
 	}
-	if other := c.scan(code, 0, true, []int{16}); other == cut || other == plain {
+	if other := c.scan(code, 0, fsAll, []int{16}); other == cut || other == plain {
 		t.Error("a scan with other stops was served from another entry")
 	}
 }

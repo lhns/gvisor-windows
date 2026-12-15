@@ -18,17 +18,21 @@
 #include <unistd.h>
 
 // tgt: getpid as `mov $39,%eax; syscall` (a site the platform patches).
-// plain: no site. fsfn: an %fs load (a site in the rewrite modes).
+// plain: no site. fsfn: an %fs load (a site in the rewrite modes). fsreg: an %fs
+// load through a register (a veneer site in native mode too, ADR 0058).
 long tgt(void);
 long plain(void);
 long fsfn(void);
+long fsreg(void);
 asm(".text\n"
     ".globl tgt\n.type tgt,@function\ntgt:\n.cfi_startproc\n"
     "  mov $39,%eax\n  syscall\n  ret\n.cfi_endproc\n.size tgt,.-tgt\n"
     ".globl plain\n.type plain,@function\nplain:\n.cfi_startproc\n"
     "  mov $1,%eax\n  add $2,%eax\n  add $3,%eax\n  ret\n.cfi_endproc\n.size plain,.-plain\n"
     ".globl fsfn\n.type fsfn,@function\nfsfn:\n.cfi_startproc\n"
-    "  mov %fs:0,%rax\n  ret\n.cfi_endproc\n.size fsfn,.-fsfn\n");
+    "  mov %fs:0,%rax\n  ret\n.cfi_endproc\n.size fsfn,.-fsfn\n"
+    ".globl fsreg\n.type fsreg,@function\nfsreg:\n.cfi_startproc\n"
+    "  xor %ecx,%ecx\n  mov %fs:(%rcx),%rax\n  nop\n  nop\n  nop\n  ret\n.cfi_endproc\n.size fsreg,.-fsreg\n");
 
 static pid_t pid;
 
@@ -113,6 +117,8 @@ static void child(void) {
 		_exit(12);
 	long fs = fsfn();
 	(void)fs;
+	if (fsreg() != fsfn())
+		_exit(13);
 	for (int i = 0; i < 3; i++)
 		tgt();
 	_exit(0);
@@ -233,6 +239,17 @@ int main(void) {
 		fail("step over the %fs load", r.rip, a + 9);
 	if (r.rax != r.fs_base)
 		fail("%fs:0 after the step", r.rax, r.fs_base);
+
+	// An %fs load through a register, a veneer site in every mode: a step lands after
+	// it (Linux: on the first nop) with the TCB pointer.
+	a = (uintptr_t)fsreg + 2;
+	bpt("fsreg+2", a);
+	step();
+	r = regs();
+	if (r.rip < a + 4 || r.rip > a + 7)
+		fail("step over the %fs load through a register", r.rip, a + 4);
+	if (r.rax != r.fs_base)
+		fail("%fs:(%rcx) after the step", r.rax, r.fs_base);
 
 	// A breakpoint on the syscall instruction itself (inside the patched window),
 	// then a step over it.

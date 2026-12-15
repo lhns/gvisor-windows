@@ -4426,6 +4426,8 @@
   overview: false
   plain: javac and jshell take 2.4-2.8x gVisor on Linux in native mode but only about 1.8x in the rewrite modes, the opposite of what the modes should give; the cause is not known.
   notes: 'Final speed run 47012754600 (results 3o). Diagnose first. Cause: native mode lost the other guest threads'' %fs bases at every debug event, and each repair was another debug event (99.7% of repairs after another thread''s event). Fix: preRepairOthers reloads them while the process is stopped (WINSTUB_FSPREREPAIR=0 turns it off). javac Check.java native 2.82x -> 1.84x gVisor on Linux, below rewrite (1.86x).'
+  qualified_by:
+  - platform-native-fs-base-lost-silent
 - id: fs-watch-test-flaky
   title: Watcher test fails now and then
   track: fs
@@ -4970,7 +4972,7 @@
   folded: []
   overview: false
   plain: Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
-  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on.'
+  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on. 2026-12-15: The gate can pass a regression on the threads row (java_threads, bound 1.25) by luck: on branch native-fs-guarantee the gate passed at 1.232x (49502246207) and failed at 1.408x (49562265548) on near-identical code, while an interleaved java-only A/B with 2 reps per column (49575600530) put the same code at 1.23 to 1.46x of v0.8.0. Three medians per column are too few for that row''s noise; a merge decision on it needs an interleaved A/B with 3 or more reps.'
 - id: platform-fs-return-window-flaky
   title: Rare fault-window test failure
   track: platform
@@ -5554,22 +5556,27 @@
   title: Lost %fs base can corrupt silently
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/48458053469
   - docs/results/3r-java-native-speed.md
+  - docs/adr/0058-native-mode-rewrites-fs-sites-a-lost-base-would-not-fault-on.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/49664227974
+  - https://github.com/lhns/gvisor-windows/actions/runs/49675052457
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: 2026-12-14
-  end: ''
+  end: 2026-12-16
   folded: []
   overview: false
-  plain: 'High priority: in native mode a guest %fs access whose base Windows dropped goes to the bare operand address, and when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently.'
-  notes: 'Mechanism: in native mode (FSGSBASE) the stub thread''s %fs base lives only in the CPU; Windows can drop it when the thread is stopped and resumed, which happens whenever another thread of the address space has a debug event (results 3r: 99 % of the repairs of a JVM run followed another thread''s event). The platform only notices a lost base when the access faults: repairFS (process_windows.go) then reloads it; since 8e8c406e4f any fault whose decoded %fs operand proves the loss is repaired, not only faults below 64 KiB or in the kernel half (TestFSReturnIntoWindow, windows-platform 48458053469: 3 of 200 native runs faulted at the bare operand 0x2000000). preRepairOthers reloads the bases of the other threads ahead of their next %fs access after each debug event, which narrows the window but does not close it (a thread past its check, or one that cannot be stopped, keeps running without its base). When the bare operand (displacement plus registers, without the base) is mapped guest memory, nothing faults and the access silently hits the wrong address. Rewrite mode is not affected (every %fs access is rewritten, base always zero). Next: measure how often a lost base is observed without a fault (e.g. a test with the bare operand mapped to a canary page), then decide between restoring the base on every resume of every thread, forcing rewrite of %fs sites in native mode, or another guarantee.'
+  plain: 'High priority: in native mode Windows drops a stub thread''s %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently.'
+  notes: 'Mechanism (measured 2026-12-14, TestFSBaseLostSilent, windows-platform 49333299838 and 49336548500): in native mode (FSGSBASE) the guest base lives only in the CPU, and Windows resets it to 0 on plain context switches, not only when a debug event stops the process: with 4 busy guest threads on 4 CPUs and no debug event at all 500 to 6500 reads per 5 s went to the bare operand (about 25 to 60 losses per second per busy thread), with 16 threads 630 to 1500, with a thread making debug events 200 to 430 (pre-repair on) and 10000 to 16700 (off). The lost value was always 0, never another thread''s base. Corruption needs a mapped bare address (displacement plus registers); otherwise the access faults and repairFS reloads the base. preRepairOthers (results 3r) cannot see a context switch, so no restore-on-resume scheme closes it. Fix (branch native-fs-guarantee, ADR 0058, proposed): native mode also keeps the base in TebFS and rewrites every %fs site except those whose bare operand provably faults (no base or index register, displacement below 64 KiB or negative); green in windows-platform 49340010922. Rewrite mode is not hole-free either: sites the patcher never rewrites run with base 0 there (node platform-fs-unrewritten-sites-silent). 2026-12-16: Fixed by ADR 0058 (accepted by the owner 2026-12-15): native mode keeps the CPU base and TebFS, keeps native only the %fs sites a zero base provably faults on (small or negative displacement, relaxed and GOT-proven initial-exec), rewrites the rest; sites with no window use padding before or nearby, else the debugger runs them; the event''s own thread is pre-repaired too. Red to green: TestFSBaseLostSilent (49336548500 red: 2000-8800 silent misses per run; green and count=10 on 8d4aa9ee51, 49675052457). Final head 8d4aa9ee51: windows-platform 49664201641, ci 49664210912, windows-sentry-guests 49664219737 (ptrace incl. a step over a veneered %fs site), podman-portable workloads dotnet+rabbitmq native 49664235992, merge gate 49664227974 PASS (0 FAIL; Check threads native 1.348x known against platform-native-fs-near-veneers up to 1.40x; python overhead 1.010x, pgbench -S 0.968x). appmem 49664227974: rewrite-fxsave level with v0.8.0; native +30 to +100 MB private (the text cache keeps the veneer-patched texts, owner decision). Residual: unrewritten sites, platform-fs-unrewritten-sites-silent.'
+  qualified_by:
+  - platform-fs-unrewritten-sites-silent
 
 - id: ops-release-v080
   title: Release verdict for v0.8.0
@@ -5592,6 +5599,47 @@
   plain: 'v0.8.0 of podman-portable, pinned to 563a8c9065, passed every release gate except one isolation row now listed as a known issue, and shipped with two known issues: silent corruption after a lost %fs base in native mode, and an unremovable container when the Linux store fills to exactly zero with the reserve off.'
   notes: 'Gates on podman-portable 1945c67: ci 49267285019, workloads 49267302959, hard 49267393111 (Linux legs 49270545774), agent-workspace 49267313626, isolation-probes 49267295587 then 49321589380 on 5b9691f (row known); windows-profile release gate and 60-min stress 49267319589 (0 FAIL, no hang). The fill row''s bisect to store-wedge was refuted (diag 49308584840, control 49314356835). Dev VM: partial pass on the final exe (memory guard), full pass on ae879da; timing open.'
   confirmed: 2026-12-14
+  qualified_by:
+  - platform-fs-unrewritten-sites-silent
+
+- id: platform-fs-unrewritten-sites-silent
+  title: Unrewritten %fs sites can corrupt silently
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault.
+  notes: 'Found 2026-12-14 while fixing platform-native-fs-base-lost-silent. Rewrite mode: the stub never writes the CPU base (stubasm Image), so an unrewritten %fs access uses base 0; the platform only catches it when it faults (process_windows.go onException: fsFault, only for rwx, lazy and unsure views, fsrewrite_windows.go fsFault). Unrewritten in both modes: rwx/JIT memory (fsFault rwx), lazy anonymous text (ADR 0053, patch_windows.go "Lazy anonymous text: so is every %fs site"), data-like gaps outside the FDEs (ADR 0042, patch_windows.go dataAround), clsFSBad encodings and sites whose window is taken (fsrewrite_windows.go patchFS: fsBad++ and return, no ud2), and in native mode translated processes (ADR 0049; rewrite mode refuses them). Native mode with ADR 0058 is exposed only after a lost base, rewrite mode on every execution. Next: measure how many such sites real workloads execute (JIT %fs use was zero in Java, results 3r) and decide between ud2/debugger runs for clsFSBad, a guard for rwx and lazy anonymous text, or documenting it. 2026-12-15: Since ADR 0059, JIT code running from a shared mapping (.NET''s and BEAM''s double-mapped code) runs unpatched, like RWX memory (ADR 0031); in native mode its %fs instructions run as they are, so a lost base reads the bare operand silently. In the rewrite modes they fault and fsFault runs them.'
+
+- id: platform-native-fs-near-veneers
+  title: Veneers near each library
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-native-fs-base-lost-silent
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Native mode with ADR 0058 runs the JDK image''s glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java''s 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).'
+  notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed.'
 
 - id: sentry-binder
   title: Android binder in the Sentry

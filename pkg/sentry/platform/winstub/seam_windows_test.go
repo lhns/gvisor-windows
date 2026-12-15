@@ -302,7 +302,7 @@ func TestFSSeamBinary(t *testing.T) {
 			// (An %fs instruction the veneers cannot express is left alone by design;
 			// the ELF header page of the Go guest, whose build ID changes with every
 			// commit, sometimes decodes as one: `64 6f`, outsd.)
-			if s.fs && (!h.p.fsRewrite || x.cls == clsFSBad) {
+			if s.fs && (!fsSiteRewritten(h.p, code[s.off:s.off+x.n]) || x.cls == clsFSBad) {
 				continue
 			}
 			if bytes.Equal(got[s.off:s.off+x.n], code[s.off:s.off+x.n]) {
