@@ -294,6 +294,9 @@ func (app *runApp) execute(t *Task) taskRunState {
 		profT0 = profNow()
 	}
 	info, at, err := t.p.Switch(t, t.MemoryManager(), t.Arch(), t.rseqCPU)
+	// A plain store: only this goroutine writes it, the ticker tolerates a
+	// stale value (ADR 0064).
+	t.sentryEntries.StoreRelaxed(t.sentryEntries.RacyLoad() + 1)
 	if ProfStats {
 		o := 4
 		switch err {

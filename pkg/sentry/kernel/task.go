@@ -152,6 +152,12 @@ type Task struct {
 	// at the last tick it ran (ADR 0064, 0065), so its tick samples are not
 	// its cgroup's usage; only the ticker touches it.
 	cpuCapped bool `state:"nosave"`
+	// sentryEntries counts the task's returns from application code to the
+	// Sentry (system calls, faults, signals, interrupts); the Sentry's CPU
+	// time is split over tasks by it (ADR 0064). Written by the task
+	// goroutine only; entriesCharged is how many the ticker has used.
+	sentryEntries  atomicbitops.Uint64 `state:"nosave"`
+	entriesCharged uint64              `state:"nosave"`
 
 	// appCPUClock approximates the amount of time the task goroutine has spent
 	// in TaskGoroutineRunningApp.
