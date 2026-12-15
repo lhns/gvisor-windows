@@ -149,15 +149,16 @@ func TestLazyELF(t *testing.T) {
 		{"neither", func(b []byte) { noSections(b); noEHFrame(b) }, true},
 		{"unreadable sections, no eh_frame_hdr", func(b []byte) { le.PutUint64(b[40:], 1<<40); noEHFrame(b) }, true},
 		{"too many sections, no eh_frame_hdr", func(b []byte) { le.PutUint16(b[60:], 9000); noEHFrame(b) }, true},
-		{"not an ELF file", func(b []byte) { b[0] = 0; noSections(b); noEHFrame(b) }, false},
+		{"not an ELF file", func(b []byte) { b[0] = 0; noSections(b); noEHFrame(b) }, true},
+		{"not an ELF file, sections and eh_frame_hdr", func(b []byte) { b[0] = 0 }, true},
 	} {
 		b := ehELF(tc.mod)
-		before := RefusalCount("lazy: no sections and no .eh_frame_hdr")
+		before := RefusalCount(lazyWhy) + RefusalCount(lazyNotELF)
 		data, unsure, lazy := Analyze(bytes.NewReader(b), int64(len(b)))
 		if lazy != tc.lazy {
 			t.Errorf("%s: lazy = %v, want %v", tc.name, lazy, tc.lazy)
 		}
-		if n := RefusalCount("lazy: no sections and no .eh_frame_hdr") - before; (n == 1) != tc.lazy || n > 1 {
+		if n := RefusalCount(lazyWhy) + RefusalCount(lazyNotELF) - before; (n == 1) != tc.lazy || n > 1 {
 			t.Errorf("%s: counted %d times", tc.name, n)
 		}
 		if lazy && (data != nil || unsure != nil) {

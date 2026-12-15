@@ -82,7 +82,8 @@ type privSection struct {
 // range; the Windows protection is uniform over the view.
 //
 // Execute permission requested together with write: the view is the shared memory
-// mapped read-write-execute, unpatched (rwx, ADR 0031).
+// mapped read-write-execute, unpatched (rwx, ADR 0031). An executable shared mapping
+// is the shared memory mapped read-execute, unpatched, too (ADR 0059).
 //
 // lazy: anonymous memory the guest made read-execute, or the text of a file that
 // has no information to tell code from data (ADR 0047). The view is the memory,
@@ -106,8 +107,11 @@ type view struct {
 	walk *walkText
 }
 
-// rwx reports whether v is guest memory mapped writable and executable (ADR 0031).
-func (v *view) rwx() bool { return !v.sys && v.priv == nil && v.prot&(protW|protX) == protW|protX }
+// rwx reports whether v is guest code that runs unpatched as the shared memory
+// itself: mapped writable and executable (ADR 0031), or executable from a shared
+// mapping, which another mapping may write (ADR 0059). (No other view of the
+// shared memory is executable.)
+func (v *view) rwx() bool { return !v.sys && v.priv == nil && v.prot&protX != 0 }
 
 // addressSpace implements platform.AddressSpace on one stub process.
 type addressSpace struct {

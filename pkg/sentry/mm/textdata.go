@@ -180,11 +180,17 @@ const (
 // address space (ADR 0049) nothing is patched lazily: every executable mapping
 // but the translator's own stays byte-exact, and the translator's text is
 // patched when it is mapped, as in a normal process without lazy patching.
-func execRouteOf(exec, translated, translatorText, anon bool, td *memmap.TextData) execRoute {
+//
+// A shared mapping (MAP_SHARED) runs unpatched, as the shared memory itself (ADR
+// 0059): another mapping of the same memory may write it at any time, as a JIT's
+// W^X double mapping does, and a patched copy would run stale code.
+func execRouteOf(exec, translated, translatorText, anon, shared bool, td *memmap.TextData) execRoute {
 	switch {
 	case !exec:
 		return routeMapFile
 	case translated && !translatorText:
+		return routeUnpatched
+	case shared:
 		return routeUnpatched
 	case !translated && td != nil && td.Lazy:
 		// A page that runs is patched whole, data in it too (the data ranges are
@@ -205,7 +211,11 @@ func execRouteOf(exec, translated, translatorText, anon bool, td *memmap.TextDat
 func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, perms hostarch.AccessType, precommit bool) error {
 	pma := pseg.ValuePtr()
 	fr := pseg.fileRangeOf(ar)
-	switch execRouteOf(perms.Execute, mm.translated, pma.translatorText, pma.anon, pma.textData) {
+	// A pma of a MAP_SHARED vma is neither private memory nor copy-on-write. Only the
+	// memory file's pages can be mapped as they are; another file's shared mapping is
+	// a copy in any case and keeps its route.
+	shared := !pma.private && !pma.needCOW && pma.file == memmap.File(mm.mf)
+	switch execRouteOf(perms.Execute, mm.translated, pma.translatorText, pma.anon, shared, pma.textData) {
 	case routeUnpatched:
 		if um, ok := mm.as.(platform.UnpatchedMapper); ok {
 			return um.MapFileUnpatched(ar.Start, pma.file, fr, perms, precommit)
