@@ -40,6 +40,11 @@ import (
 // fsForceUD2 (WINSTUB_FSUD2=1, a diagnostic) leaves every %fs instruction to the debugger path.
 var fsForceUD2 = envOn("WINSTUB_FSUD2", false)
 
+// fsTargetTrap (diagnostic, WINSTUB_FSTARGETTRAP=1): sites with no window take one
+// whose branch targets trap (planFSTargetTrap), to measure per site whether that
+// costs fewer traps than the debugger runs.
+var fsTargetTrap = envOn("WINSTUB_FSTARGETTRAP", false)
+
 // fsVenInfo describes a veneer in the address space.
 type fsVenInfo struct {
 	lo, hi uint64 // code range (the entry is lo)
@@ -91,6 +96,11 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 				a, b, ok = planFSPadding(win, tgt, site.s, minLen, free)
 				pad = ok
 			}
+			trap := false
+			if !ok && minLen == 7 && fsTargetTrap {
+				a, b, pins, ok = planFSTargetTrap(win, tgt, site.s, as.fsPinAvail, free)
+				trap = ok
+			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
 				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
@@ -112,6 +122,9 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 					}
 					if pad {
 						k += " in the padding before it"
+					}
+					if trap {
+						k += ", branch targets under it trap"
 					}
 					profkeys.Count(k, 0)
 				}
@@ -247,6 +260,9 @@ func (as *addressSpace) windowResume(t *thread, ctx *ctxBuf, a uint64) bool {
 		return false
 	}
 	*ctx.u64(ctxRipOff) = target
+	if profkeys.On {
+		profkeys.Count(fmt.Sprintf("winstub %%fs window entered at an int3, page offset %#x", a&0xfff), 0)
+	}
 	return ctx.set(t.hThread)
 }
 
