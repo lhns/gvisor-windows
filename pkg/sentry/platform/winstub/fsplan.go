@@ -434,6 +434,30 @@ func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, fr
 	return planWindow(list, tgt, s, 7, avail, free)
 }
 
+// planFSPadding is the window of a site that has no other (its neighbours are
+// branch targets): the %fs instruction list[s] and the padding nop before it, which
+// follows an unconditional jmp or a ret and is at least minLen long. The jump to the
+// veneer goes in the nop; the %fs instruction becomes a 2-byte jmp back to the nop
+// (patchFS). The veneer runs the nop and the %fs instruction and continues after
+// it, which is what running the padding and the instruction does, so a branch to
+// either, or to the padding, is right (ADR 0058). Nothing falls into the padding.
+func planFSPadding(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
+	if s < 2 || list[s].n < 2 {
+		return 0, 0, false
+	}
+	pad, before := list[s-1], list[s-2]
+	if pad.op != x86asm.NOP || pad.n < minLen || pad.off+pad.n != list[s].off || before.off+before.n != pad.off {
+		return 0, 0, false
+	}
+	if before.op != x86asm.JMP && before.op != x86asm.RET {
+		return 0, 0, false
+	}
+	if !free(pad.off, list[s].off+list[s].n) {
+		return 0, 0, false
+	}
+	return s - 1, s, true
+}
+
 // planWindow is planFSWindow, and planFSPinned when avail is set.
 func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
 	pin := avail != nil

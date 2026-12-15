@@ -230,3 +230,45 @@ func TestFSBaseLostSilent(t *testing.T) {
 		t.Errorf("%d %%fs reads went to the wrong address without a fault (FSSILENT lines)", total)
 	}
 }
+
+// TestFSPaddingTrampoline: an %fs load whose neighbours are branch targets has no
+// window; the 10-byte padding before it (after a jmp) holds the jump to its veneer
+// and the load becomes a short jump back (planFSPadding). A branch to the load and a
+// branch to the padding both read the thread's own value (ADR 0058).
+func TestFSPaddingTrampoline(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	a := &asm{base: textBase}
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
+	toSite := a.emit(0xeb, 0)                                  // jmp site
+	toPad := a.emit(0xeb, 0)                                   // jmp pad (and nothing falls into the padding)
+	pad := a.emit(0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0) // nopw %cs:0(%rax,%rax,1)
+	site := a.emit(0x64, 0x48, 0x8b, 0x02)                     // mov %fs:(%rdx),%rax
+	next := a.emit(0x48, 0x89, 0xc7)                           // mov %rax,%rdi: a branch target
+	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)                    // mov $500,%eax; syscall
+	a.emit(0xeb, rel8(a.pc(), next))                           // jmp next
+	a.b[toSite-textBase+1], a.b[toPad-textBase+1] = rel8(toSite, site), rel8(toPad, pad)
+	h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	as := mm.as.(*addressSpace)
+	if b, ok := as.readStub(site, 2); !ok || b[0] != 0xEB || uint64(int64(site)+2+int64(int8(b[1]))) != pad {
+		t.Fatalf("the load at %#x is % x, want a jmp to the padding at %#x", site, b, pad)
+	}
+	as.mu.Lock()
+	ud := as.fsUD2[site] != nil
+	as.mu.Unlock()
+	if ud {
+		t.Fatalf("the load went to the debugger")
+	}
+	for _, start := range []uint64{toSite, toPad} {
+		c := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(start, 0)
+		r := &ac.StateData().Regs
+		r.Fs_base, r.Rdx = tlsBase, 8
+		if nr := h.syscall(c, mm, ac); nr != 500 || r.Rdi != 0x2222 {
+			t.Errorf("from %#x: syscall %d rdi %#x, want 500 and the TLS word at 8 (0x2222)", start, nr, r.Rdi)
+		}
+		c.Release()
+	}
+}

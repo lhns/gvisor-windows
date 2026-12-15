@@ -86,6 +86,11 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			if !ok && minLen == 7 {
 				a, b, pins, ok = planFSPinned(win, tgt, site.s, as.fsPinAvail, free)
 			}
+			pad := false
+			if !ok {
+				a, b, ok = planFSPadding(win, tgt, site.s, minLen, free)
+				pad = ok
+			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
 				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
@@ -95,10 +100,18 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			}
 			if as.fsWindow(code, base, win, a, b, site.s, minLen, pins, cl) {
 				st.fs++
+				if pad {
+					// The jump sits in the padding; the %fs instruction, a branch
+					// target, becomes a short jump back to it (planFSPadding).
+					code[x.off], code[x.off+1] = 0xEB, byte(int8(win[a].off-(x.off+2)))
+				}
 				if profkeys.On {
 					k := fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes", minLen)
 					if pins != 0 {
 						k += ", pinned slot"
+					}
+					if pad {
+						k += " in the padding before it"
 					}
 					profkeys.Count(k, 0)
 				}

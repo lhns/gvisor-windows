@@ -19,6 +19,7 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"slices"
 	"testing"
 
@@ -554,4 +555,42 @@ func TestFSGotFaults(t *testing.T) {
 			t.Errorf("%s: fsGotFaults = %v, want %v", c.name, got, c.want)
 		}
 	}
+}
+
+// TestFSPlanPadding: the hot site of glibc's parser loop (an engine's libc, page
+// offset 0x4c0): the instruction after the %fs load is a branch target, so no window
+// fits, but the 10-byte padding before it, after a jmp, takes the jump.
+func TestFSPlanPadding(t *testing.T) {
+	code, err := hex.DecodeString("84c07510eb2d662e0f1f84000000000064498b30480fbec8f6444e012075043c3a75100fb6420148" + "83c201c642ff0084")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := func(lo, hi int) bool { return true }
+	for _, f := range fsSites(code) {
+		if f.x.off != 0x10 {
+			continue
+		}
+		if _, _, ok := planFSWindow(f.win, f.tgt, f.s, 7, free); ok {
+			t.Fatalf("a window of 7 bytes: want none (the next instruction is a branch target)")
+		}
+		a, b, ok := planFSPadding(f.win, f.tgt, f.s, 7, free)
+		if !ok || f.win[a].off != 6 || f.win[b].off != 0x10 {
+			t.Fatalf("padding window %v [%d,%d]: want the nop at 6 and the site at 0x10", ok, a, b)
+		}
+		// A shorter padding than the jump, or no unconditional jmp before it: none.
+		if _, _, ok := planFSPadding(f.win, f.tgt, f.s, 11, free); ok {
+			t.Errorf("an 11-byte jump in 10 bytes of padding")
+		}
+		short := append([]byte(nil), code...)
+		short[4] = 0x74 // je instead of jmp: the padding can be fallen into
+		for _, g := range fsSites(short) {
+			if g.x.off == 0x10 {
+				if _, _, ok := planFSPadding(g.win, g.tgt, g.s, 7, free); ok {
+					t.Errorf("padding after a conditional branch")
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("no fs site at 0x10")
 }
