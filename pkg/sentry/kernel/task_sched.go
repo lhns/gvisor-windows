@@ -332,7 +332,20 @@ func (k *Kernel) runCPUClockTicker() {
 		// below and feed the kernel-wide CPU time accumulators.
 		var userTickInc, userSysTickInc int64
 		for _, t := range incTasks[:numIncTasks] {
-			switch t.TaskGoroutineState() {
+			state := t.TaskGoroutineState()
+			if t.cpuCapped {
+				// Its cpu.stat usage is measured with host clocks
+				// (chargeCPU), not by this sample.
+				if cg := t.Cgroup2(); cg != nil {
+					switch state {
+					case TaskGoroutineRunningApp:
+						cg.ExcludeCPUSample(linux.ClockTick, 0)
+					case TaskGoroutineRunningSys:
+						cg.ExcludeCPUSample(0, linux.ClockTick)
+					}
+				}
+			}
+			switch state {
 			case TaskGoroutineRunningApp:
 				t.appCPUClock.Add(linux.ClockTick)
 				t.tg.appCPUClockLast.Store(t)

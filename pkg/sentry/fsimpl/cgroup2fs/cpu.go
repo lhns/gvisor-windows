@@ -66,6 +66,36 @@ type cpu struct {
 	// The state of the cpu.max throttle. It is not saved: after a restore every
 	// period starts with its full quota. See cpu_throttle.go.
 	thr cpuThrottle `state:"nosave"`
+
+	// host is the CPU time of the tasks of cc's domain measured with host
+	// clocks, which replaces their tick samples in usage (ADR 0064, 0065).
+	host cpuHostUsage `state:"nosave"`
+}
+
+// cpuHostUsage is the CPU time of a cpu controller's own domain measured with
+// host clocks (kernel.Cgroup2.NoteCPUCharge) and the tick samples it
+// replaces, in nanoseconds.
+type cpuHostUsage struct {
+	user, sys         atomicbitops.Int64 // measured: app, the Sentry's share
+	exclUser, exclSys atomicbitops.Int64 // tick samples taken out
+	wall              atomicbitops.Int64 // the run time ADR 0061 charges, shown only
+	clockErrs         atomicbitops.Int64
+}
+
+// adjust replaces the excluded samples in acc by the measured time.
+func (h *cpuHostUsage) adjust(acc *usage.CPUStats) {
+	acc.UserTime += time.Duration(h.user.Load() - h.exclUser.Load())
+	acc.SysTime += time.Duration(h.sys.Load() - h.exclSys.Load())
+}
+
+// moveTo folds h into o and clears it, for a controller that is disabled.
+func (h *cpuHostUsage) moveTo(o *cpuHostUsage) {
+	o.user.Add(h.user.Swap(0))
+	o.sys.Add(h.sys.Swap(0))
+	o.exclUser.Add(h.exclUser.Swap(0))
+	o.exclSys.Add(h.exclSys.Swap(0))
+	o.wall.Add(h.wall.Swap(0))
+	o.clockErrs.Add(h.clockErrs.Swap(0))
 }
 
 // cpuThrottle is the cpu.max enforcement state of a cpu controller.
@@ -161,6 +191,7 @@ func (cc *cpu) collectCPUStatsLocked(acc *usage.CPUStats) {
 	cc.mu.Lock()
 	acc.Accumulate(cc.usage)
 	cc.mu.Unlock()
+	cc.host.adjust(acc)
 }
 
 // accumulateDomainLocked adds the live usage of every task in cc's domain to acc:
@@ -194,6 +225,9 @@ func (cc *cpu) collectCPUStats() usage.CPUStats {
 
 	var cs usage.CPUStats
 	cc.collectCPUStatsLocked(&cs)
+	// A sample can be excluded a moment before it shows in the task's clock.
+	cs.UserTime = max(cs.UserTime, 0)
+	cs.SysTime = max(cs.SysTime, 0)
 	return cs
 }
 
@@ -240,6 +274,7 @@ func (c *cgroup) reparentCPUOnDisableLocked(oldCPU *cpu) {
 	newCPU.mu.Lock()
 	newCPU.usage.Accumulate(reparented)
 	newCPU.mu.Unlock()
+	oldCPU.host.moveTo(&newCPU.host)
 }
 
 // interfaceFiles implements controller.interfaceFiles.
@@ -269,11 +304,11 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	sysUSec := cs.SysTime.Microseconds()
 	nrPeriods, nrThrottled, throttledUSec := cstat.cc.throttleStats()
 	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\nnr_job_stuck %d\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec, cstat.cc.c.nrJobStuck.Load())
-	// What the cpu.max charges were measured with (ADR 0064), only for a
-	// cgroup that was charged with host CPU clocks.
-	c := cstat.cc.c
-	if app, errs := c.chargeAppNS.Load(), c.chargeClockErrs.Load(); app != 0 || errs != 0 {
-		fmt.Fprintf(buf, "charge_app_usec %d\ncharge_sentry_usec %d\ncharge_wall_usec %d\ncharge_clock_errors %d\n", app/1000, c.chargeSentryNS.Load()/1000, c.chargeWallNS.Load()/1000, errs)
+	// What was measured with host CPU clocks in the cgroup's own domain (ADR
+	// 0064, 0065), only for a cgroup that has some.
+	h := &cstat.cc.host
+	if app, errs := h.user.Load(), h.clockErrs.Load(); app != 0 || errs != 0 {
+		fmt.Fprintf(buf, "charge_app_usec %d\ncharge_sentry_usec %d\ncharge_wall_usec %d\ncharge_clock_errors %d\n", app/1000, h.sys.Load()/1000, h.wall.Load()/1000, errs)
 	}
 	// job_error is non-numeric in a flat-keyed file: print it only when set.
 	if msg := cstat.cc.c.jobError(); msg != "" {

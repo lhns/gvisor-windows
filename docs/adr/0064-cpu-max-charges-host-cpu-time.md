@@ -25,4 +25,4 @@
 - Tasks of one address space in different cgroups (threaded cgroups, a vfork child moved before exec) are charged the stub's time by whichever is read first.
 - A new thread (not yet marked capped) that is the first task of its address space read in a tick discards the stub's delta for that tick.
 - A stub read races its recycling: no reference is taken (one could race the pool's `InitRefs`), so after a release one read may see another address space's stubs.
-- `usage_usec` is unchanged (sampled task CPU clocks).
+- `usage_usec` is unchanged here (sampled task CPU clocks); ADR 0065 takes it from these clocks for capped cgroups.

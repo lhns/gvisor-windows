@@ -115,12 +115,6 @@ type cgroup struct {
 	cpuGrp atomic.Pointer[cpuGroupState] `state:"nosave"`
 	// nrJobStuck counts the tasks that could not join the cgroup's CPU group.
 	nrJobStuck atomicbitops.Int64 `state:"nosave"`
-	// How the cpu.max charges of the cgroup's tasks were measured
-	// (NoteCPUCharge, ADR 0064).
-	chargeAppNS     atomicbitops.Int64 `state:"nosave"`
-	chargeSentryNS  atomicbitops.Int64 `state:"nosave"`
-	chargeWallNS    atomicbitops.Int64 `state:"nosave"`
-	chargeClockErrs atomicbitops.Int64 `state:"nosave"`
 	// warned is set once the unenforced settings of the cgroup have been
 	// reported to a container (warn.go).
 	warned atomicbitops.Bool `state:"nosave"`

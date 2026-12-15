@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
 // On a platform with CPU groups a cgroup with a CPU group is limited by the
@@ -146,28 +147,36 @@ func (c *cgroup) ChargeCPU(d time.Duration) bool {
 	return throttled
 }
 
-// CPUQuotaCharged implements kernel.Cgroup2.CPUQuotaCharged.
-func (c *cgroup) CPUQuotaCharged() bool {
-	for cc := cpuOf(c); cc != nil; cc = cc.parent {
-		if cc.maxUSec.Load() != math.MaxInt64 && cc.c.cpuGrp.Load() == nil {
-			return true
+// CPUCharging implements kernel.Cgroup2.CPUCharging.
+func (c *cgroup) CPUCharging() (throttle bool, group platform.CPUGroup) {
+	for cc := cpuOf(c); cc != nil && !throttle; cc = cc.parent {
+		throttle = cc.maxUSec.Load() != math.MaxInt64 && cc.c.cpuGrp.Load() == nil
+	}
+	for cur := c; cur != nil; cur = cur.parent {
+		if g := cur.cpuGrp.Load(); g != nil {
+			return throttle, g.g
 		}
 	}
-	return false
+	return throttle, nil
 }
 
-// NoteCPUCharge implements kernel.Cgroup2.NoteCPUCharge.
+// NoteCPUCharge implements kernel.Cgroup2.NoteCPUCharge. It counts in c's
+// domain, the closest controller, where the task's tick samples are.
 func (c *cgroup) NoteCPUCharge(app, sentry, wall time.Duration, errs int64) {
-	// Counted where cpu.stat is, the closest cgroup with the controller.
-	cc := cpuOf(c)
-	if cc == nil {
-		return
+	if cc := cpuOf(c); cc != nil {
+		cc.host.user.Add(int64(app))
+		cc.host.sys.Add(int64(sentry))
+		cc.host.wall.Add(int64(wall))
+		cc.host.clockErrs.Add(errs)
 	}
-	c = cc.c
-	c.chargeAppNS.Add(int64(app))
-	c.chargeSentryNS.Add(int64(sentry))
-	c.chargeWallNS.Add(int64(wall))
-	c.chargeClockErrs.Add(errs)
+}
+
+// ExcludeCPUSample implements kernel.Cgroup2.ExcludeCPUSample.
+func (c *cgroup) ExcludeCPUSample(user, sys time.Duration) {
+	if cc := cpuOf(c); cc != nil {
+		cc.host.exclUser.Add(int64(user))
+		cc.host.exclSys.Add(int64(sys))
+	}
 }
 
 // CPUThrottle implements kernel.Cgroup2.CPUThrottle.

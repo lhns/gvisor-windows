@@ -133,16 +133,23 @@ type Cgroup2 interface {
 	// now throttled. Called by the CPU clock ticker, so it must not block.
 	ChargeCPU(d time.Duration) bool
 
-	// CPUQuotaCharged returns whether a cpu.max quota of the cgroup or an
-	// ancestor is enforced by ChargeCPU, i.e. whether charging it has any
-	// effect.
-	CPUQuotaCharged() bool
+	// CPUCharging returns how the CPU time of the cgroup's tasks is limited:
+	// throttle is whether a cpu.max quota of the cgroup or an ancestor is
+	// enforced by ChargeCPU; group is the platform CPU group (job) of the
+	// closest cgroup that has one, or nil.
+	CPUCharging() (throttle bool, group platform.CPUGroup)
 
-	// NoteCPUCharge adds to the cgroup's counters of how its charges were
-	// measured (cpu.stat charge_*, ADR 0064): app is the host CPU time of the
-	// platform's processes, sentry the share of the Sentry's, wall the run
-	// time ADR 0061 charged instead, errs the failed clock reads.
+	// NoteCPUCharge adds host CPU time a task of the cgroup used, measured
+	// with host clocks, to its cpu.stat (ADR 0064, 0065): app is the time of
+	// the platform's processes (user_usec), sentry its share of the Sentry's
+	// (system_usec), wall the run time ADR 0061 charges instead (shown only),
+	// errs the failed clock reads. The tick samples of such a task are taken
+	// out with ExcludeCPUSample.
 	NoteCPUCharge(app, sentry, wall time.Duration, errs int64)
+
+	// ExcludeCPUSample takes a tick sample of a task whose CPU time is
+	// counted by NoteCPUCharge out of the cgroup's usage.
+	ExcludeCPUSample(user, sys time.Duration)
 
 	// CPUThrottle returns a channel that is closed when the cgroup stops being
 	// throttled by cpu.max, or nil if it is not throttled.

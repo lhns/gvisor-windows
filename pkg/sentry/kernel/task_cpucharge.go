@@ -20,7 +20,8 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
-// cpuCharger is the CPU clock ticker's state for charging cpu.max.
+// cpuCharger is the CPU clock ticker's state for charging cpu.max and for the
+// usage of capped cgroups.
 type cpuCharger struct {
 	// runs[i] is the run time of the i-th task of the tick since the
 	// previous one.
@@ -31,17 +32,38 @@ type cpuCharger struct {
 	// baseline.
 	sentryCPU time.Duration
 	sentryOK  bool
+	// grouped are the tasks of the tick in a CPU group with a clock, and
+	// groups the groups' run time and CPU time of the tick.
+	grouped []groupedTask
+	groups  map[platform.CPUGroupClock]*groupTick
+}
+
+type groupedTask struct {
+	t  *Task
+	cg Cgroup2
+	g  platform.CPUGroupClock
+	d  int64
+}
+
+type groupTick struct {
+	runs  int64
+	cpu   time.Duration
+	err   error
+	taken bool
 }
 
 // chargeCPU charges the cpu cgroups of tasks for the CPU they used since the
 // previous tick; now is the tick's gohacks.Nanotime.
 //
-// A task of a cgroup with a quota on a platform with host CPU clocks (systrap)
-// is charged the host CPU time of its address space's processes (the stub)
-// and its share, by run time, of the Sentry's host CPU time (ADR 0064).
-// Otherwise, or if a clock fails, it is charged the time it ran (ADR 0061).
-// Tasks of cgroups without a quota are not charged and no clock is read for
-// them.
+// A task of a cgroup with a cpu.max quota enforced by the throttle, on a
+// platform with host CPU clocks (systrap), is charged the host CPU time of
+// its address space's processes (the stub) and its share, by run time, of the
+// Sentry's host CPU time (ADR 0064). Otherwise, or if a clock fails, it is
+// charged the time it ran (ADR 0061). A task of a cgroup capped by a platform
+// CPU group (a Windows job) is not charged, but its share of the group's and
+// the Sentry's CPU time is its usage (ADR 0065). Both kinds of task are marked
+// cpuCapped and their tick samples are left out of cpu.stat. Tasks of other
+// cgroups cost a walk of the cgroup per tick and no clock read.
 func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 	c.runs = c.runs[:0]
 	var sum int64
@@ -68,40 +90,84 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 	if capped {
 		sentry = c.readSentry(k)
 	}
+	share := func(d int64) time.Duration {
+		if sentry < 0 {
+			sentry = c.readSentry(k)
+		}
+		return time.Duration(int64(sentry) * d / sum)
+	}
+	c.grouped = c.grouped[:0]
 	for i, t := range tasks {
 		d := c.runs[i]
 		if d == 0 {
 			continue
 		}
 		cg := t.Cgroup2()
-		if cg == nil || !cg.CPUQuotaCharged() {
+		if cg == nil {
 			t.cpuCapped = false
 			continue
 		}
-		charge := time.Duration(d)
-		if ac, ok := t.p.(platform.AppCPUClock); ok {
-			if app, err := ac.TakeAppCPUTime(); err != nil {
-				cg.NoteCPUCharge(0, 0, 0, 1)
-				t.cpuCapped = false
-			} else {
-				if !t.cpuCapped {
-					// The stub's time since the previous take was not
-					// spent under the quota.
-					app = 0
+		throttle, group := cg.CPUCharging()
+		switch {
+		case throttle:
+			charge := time.Duration(d)
+			hosted := false
+			if ac, ok := t.p.(platform.AppCPUClock); ok {
+				if app, err := ac.TakeAppCPUTime(); err != nil {
+					cg.NoteCPUCharge(0, 0, 0, 1)
+				} else {
+					if !t.cpuCapped {
+						// The stub's time since the previous take was
+						// not spent under the quota.
+						app = 0
+					}
+					s := share(d)
+					charge, hosted = app+s, true
+					cg.NoteCPUCharge(app, s, time.Duration(d), 0)
 				}
-				t.cpuCapped = true
-				if sentry < 0 {
-					sentry = c.readSentry(k)
-				}
-				share := time.Duration(int64(sentry) * d / sum)
-				charge = app + share
-				cg.NoteCPUCharge(app, share, time.Duration(d), 0)
 			}
-		}
-		if charge > 0 {
-			cg.ChargeCPU(charge)
+			t.cpuCapped = hosted
+			if charge > 0 {
+				cg.ChargeCPU(charge)
+			}
+		case group != nil:
+			gc, ok := group.(platform.CPUGroupClock)
+			if !ok {
+				t.cpuCapped = false
+				continue
+			}
+			if c.groups == nil {
+				c.groups = make(map[platform.CPUGroupClock]*groupTick)
+			}
+			gt := c.groups[gc]
+			if gt == nil {
+				gt = &groupTick{}
+				c.groups[gc] = gt
+			}
+			gt.runs += d
+			c.grouped = append(c.grouped, groupedTask{t, cg, gc, d})
+		default:
+			t.cpuCapped = false
 		}
 	}
+	// A CPU group's time since the previous tick is split over its tasks
+	// that ran by their run time.
+	for _, e := range c.grouped {
+		gt := c.groups[e.g]
+		if !gt.taken {
+			gt.cpu, gt.err = e.g.TakeCPUTime()
+			gt.taken = true
+		}
+		if gt.err != nil {
+			e.cg.NoteCPUCharge(0, 0, 0, 1)
+			e.t.cpuCapped = false
+			continue
+		}
+		e.t.cpuCapped = true
+		e.cg.NoteCPUCharge(time.Duration(int64(gt.cpu)*e.d/gt.runs), share(e.d), time.Duration(e.d), 0)
+	}
+	clear(c.groups)
+	clear(c.grouped)
 	if sentry < 0 {
 		c.sentryOK = false
 	}
@@ -110,7 +176,7 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 // readSentry reads the Sentry's host CPU clock and returns its advance since
 // the previous read, or 0 if that is unknown.
 func (c *cpuCharger) readSentry(k *Kernel) time.Duration {
-	sc, ok := k.Platform.(platform.SentryCPUClock)
+	sc, ok := platform.SentryCPUClockOf(k.Platform)
 	if !ok {
 		return 0
 	}
