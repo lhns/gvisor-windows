@@ -1,6 +1,6 @@
 # 0063. Guest mount destinations are compared as slash paths on Windows
 
-- Status: Proposed (worker, 2026-12-15)
+- Status: Accepted (owner, 2026-12-15)
 - Date: 2026-12-15
 
 ## Context
