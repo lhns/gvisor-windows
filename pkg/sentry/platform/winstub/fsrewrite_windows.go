@@ -239,12 +239,18 @@ func (as *addressSpace) windowResume(t *thread, ctx *ctxBuf, a uint64) bool {
 
 // fsUD2At returns the original bytes of a %fs instruction left as ud2 at a.
 func (as *addressSpace) fsUD2At(a uint64) []byte {
+	var t0 int64
+	if profkeys.On {
+		t0 = qpc()
+	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	if b := as.fsUD2[a]; b != nil {
 		as.fsHits[a]++
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
+			profkeys.Count("winstub %fs debugger run: wait for the address space lock", qpc()-t0)
+			profkeys.Count(fmt.Sprintf("winstub %%fs debugger run at page offset %#x, % x", a&0xfff, b), 0)
 			if as.fsHits[a] == 50 {
 				// (the page offset and the bytes around find the site in the file)
 				ctx, _ := as.readStub(a-16, 48)
