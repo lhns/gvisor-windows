@@ -310,6 +310,13 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	if app, errs := h.user.Load(), h.clockErrs.Load(); app != 0 || errs != 0 {
 		fmt.Fprintf(buf, "charge_app_usec %d\ncharge_sentry_usec %d\ncharge_wall_usec %d\ncharge_clock_errors %d\n", app/1000, h.sys.Load()/1000, h.wall.Load()/1000, errs)
 	}
+	// Sandbox-wide, cumulative: how the ticker split the Sentry's CPU time
+	// while a task was capped (diagnostic, ADR 0064).
+	if k := cstat.cc.c.fs.k; k != nil {
+		if seen, toCapped, noEntries, resumed := k.CPUSentryStats(); seen != 0 || resumed != 0 {
+			fmt.Fprintf(buf, "charge_k_sentry_seen_usec %d\ncharge_k_sentry_to_capped_usec %d\ncharge_k_sentry_no_entries_usec %d\ncharge_k_sentry_resumed_usec %d\n", seen.Microseconds(), toCapped.Microseconds(), noEntries.Microseconds(), resumed.Microseconds())
+		}
+	}
 	// job_error is non-numeric in a flat-keyed file: print it only when set.
 	if msg := cstat.cc.c.jobError(); msg != "" {
 		fmt.Fprintf(buf, "job_error %q\n", msg)

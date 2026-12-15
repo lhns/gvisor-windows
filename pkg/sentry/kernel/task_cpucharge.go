@@ -111,7 +111,9 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 		if sumE == 0 {
 			return 0
 		}
-		return time.Duration(uint64(sentry) * e / sumE)
+		sh := time.Duration(uint64(sentry) * e / sumE)
+		k.cpuSentryStats[sentryToCapped].Add(int64(sh))
+		return sh
 	}
 	c.grouped = c.grouped[:0]
 	for i, t := range tasks {
@@ -187,7 +189,28 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 	clear(c.grouped)
 	if sentry < 0 {
 		c.sentryOK = false
+	} else if sentry > 0 {
+		k.cpuSentryStats[sentrySeen].Add(int64(sentry))
+		if sumE == 0 {
+			k.cpuSentryStats[sentryNoEntries].Add(int64(sentry))
+		}
 	}
+}
+
+// Indexes of Kernel.cpuSentryStats.
+const (
+	sentrySeen      = iota // the Sentry's CPU in ticks that read it
+	sentryToCapped         // shares given to capped tasks
+	sentryNoEntries        // in ticks without an entry into the Sentry
+	sentryResumed          // between the ticker's stop and resume, not split
+)
+
+// CPUSentryStats returns how the ticker split the Sentry's CPU time (ADR
+// 0064): the time it saw, the shares given to capped tasks, the time in ticks
+// without an entry into the Sentry, and the time skipped across ticker stops.
+func (k *Kernel) CPUSentryStats() (seen, toCapped, noEntries, resumed time.Duration) {
+	return time.Duration(k.cpuSentryStats[sentrySeen].Load()), time.Duration(k.cpuSentryStats[sentryToCapped].Load()),
+		time.Duration(k.cpuSentryStats[sentryNoEntries].Load()), time.Duration(k.cpuSentryStats[sentryResumed].Load())
 }
 
 // readSentry reads the Sentry's host CPU clock and returns its advance since
@@ -214,6 +237,6 @@ func (c *cpuCharger) readSentry(k *Kernel) time.Duration {
 // nothing ran: the Sentry's CPU in between was not the tasks'.
 func (c *cpuCharger) resume(k *Kernel) {
 	if c.sentryOK {
-		c.readSentry(k)
+		k.cpuSentryStats[sentryResumed].Add(int64(c.readSentry(k)))
 	}
 }
