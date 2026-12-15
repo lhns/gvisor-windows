@@ -459,14 +459,14 @@ func TestFSUnsurePieceEdge(t *testing.T) {
 func TestScanCacheStops(t *testing.T) {
 	var c scanCache
 	code := swallowCode()
-	plain, cut := c.scan(code, 0, true, nil), c.scan(code, 0, true, []int{18})
+	plain, cut := c.scan(code, 0, fsAll, nil), c.scan(code, 0, fsAll, []int{18})
 	if plain == cut || len(plain.sites) != 0 || len(cut.sites) != 1 {
 		t.Fatalf("scans without and with the stop: %d and %d sites (same scan %v)", len(plain.sites), len(cut.sites), plain == cut)
 	}
-	if c.scan(code, 0, true, nil) != plain || c.scan(code, 0, true, []int{18}) != cut {
+	if c.scan(code, 0, fsAll, nil) != plain || c.scan(code, 0, fsAll, []int{18}) != cut {
 		t.Error("a scan with the same bytes and stops is not served from the cache")
 	}
-	if other := c.scan(code, 0, true, []int{16}); other == cut || other == plain {
+	if other := c.scan(code, 0, fsAll, []int{16}); other == cut || other == plain {
 		t.Error("a scan with other stops was served from another entry")
 	}
 }

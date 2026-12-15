@@ -799,6 +799,10 @@ jobs:
           foreach ($p in Get-ChildItem C:\ci\out -Recurse -Filter *.heap.pprof) {
             "===== $($p.Name) (in use)" | Tee-Object -Append C:\ci\out\heap-top.txt
             go tool pprof -top -nodecount=40 -sample_index=inuse_space $p.FullName 2>&1 | Tee-Object -Append C:\ci\out\heap-top.txt | Out-Null
+            if ($p.Name -match 'after-check|idle180') {
+              "===== $($p.Name) (in use, by line)" | Tee-Object -Append C:\ci\out\heap-top.txt
+              go tool pprof -top -lines -nodecount=40 -sample_index=inuse_space $p.FullName 2>&1 | Tee-Object -Append C:\ci\out\heap-top.txt | Out-Null
+            }
           }
           exit 0
       - name: Engine logs

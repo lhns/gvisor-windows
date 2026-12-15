@@ -91,7 +91,7 @@ func decodeRange(code []byte, from, end int, list []ins, stops []int) []ins {
 // scan sites of them (their windows may reach into the instructions around).
 type sink struct {
 	code   []byte
-	wantFS bool
+	wantFS fsWant
 	tgt    []uint64 // shared by the sinks of a sweep (atomic)
 	ring   [7]ins
 	emits  [7]bool
@@ -157,8 +157,11 @@ func (k *sink) flush() {
 // reaches up to instruction hi.
 func (k *sink) site(c, hi int) {
 	x := &k.ring[c%7]
-	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS && (x.cls == clsFS || x.cls == clsFSBad)) {
+	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS != fsNone && (x.cls == clsFS || x.cls == clsFSBad)) {
 		return
+	}
+	if k.wantFS == fsUnproven && x.cls == clsFS && fsFaultsWithoutBase(k.code[x.off:x.off+x.n]) {
+		return // (native mode leaves it as it is: kept out of the cached result)
 	}
 	lo := max(0, c-3)
 	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
@@ -181,7 +184,7 @@ type chunkScan struct {
 
 // sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
 // the sites at its end), emitting from instruction emitFrom on.
-func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int, stops []int) *chunkScan {
+func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, stops []int) *chunkScan {
 	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
 	after := 0
 	sc := newStopCursor(stops, lo)
@@ -217,7 +220,7 @@ func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int, st
 // joinChunk decodes serially from where the stream before chunk c ended (prev)
 // until it meets c's head, and makes the sites and targets of that stretch and
 // of the head. false: they did not meet within the head.
-func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops []int) (*sink, bool) {
+func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, stops []int) (*sink, bool) {
 	h := scanHead
 	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
 		return nil, false
@@ -264,13 +267,31 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops
 // start in the middle of an instruction to drop a real syscall from the sweep; it
 // then runs unpatched and the tripwire ends it (the trust level of ADR 0042).
 func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
+	w := fsNone
+	if wantFS {
+		w = fsAll
+	}
+	return scanTextWant(code, from, w, stops)
+}
+
+// fsWant is which %fs instructions a scan reports as sites.
+type fsWant uint8
+
+const (
+	fsNone     fsWant = iota
+	fsAll             // every one (rewrite mode)
+	fsUnproven        // all but those a zero base provably faults on (fsFaultsWithoutBase): native mode, ADR 0058
+)
+
+// scanTextWant is scanText with the %fs sites chosen by w.
+func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
 		if code[i] == 0x0F && code[i+1] == 0x05 {
 			r.pairs++
 		}
 	}
-	if !wantFS && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
+	if wantFS == fsNone && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
 		r.end15 = from
 		return r
 	}

@@ -224,7 +224,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	// fsFault runs it, reading the whole instruction across the pieces.
 	stop := len(buf)
 	if as.p.fsVeneers && !ti.anon && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
-		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true, u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
+		if p := splitFSAt(buf, as.p.scans.scan(buf, from, as.p.fsWant(), u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
 	}
