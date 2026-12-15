@@ -289,6 +289,13 @@ func (ts *TaskSet) newTask(ctx context.Context, cfg *TaskConfig) (*Task, error) 
 		noNewPrivs:      cfg.NoNewPrivs,
 		cgroup2:         cgroup2,
 	}
+	if key := cfg.SessionKeyring; key != nil {
+		// The task holds a reference on its session keyring until it exits
+		// (see runExitMain). The parent holds one while it executes the clone,
+		// so the key cannot be freed before this IncRef.
+		key.IncRef()
+		cu.Add(key.DecRef)
+	}
 	t.netns = cfg.NetworkNamespace
 	t.creds.Store(cfg.Credentials)
 	t.fsContext.Store(cfg.FSContext)
