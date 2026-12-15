@@ -15,3 +15,5 @@
 - On Windows, as on Linux: `/dev` is the Sentry's dev filesystem with every registered device (fuse 10,229, and the others the Sentry registers), plus the spec's devices; `/proc`, `/sys` and `/dev` are mounted once.
 - `--device /dev/fuse` works on the Windows engine; a FUSE server in a container is as supported as on the Linux engine.
 - CI: podman-portable sweep `device-fuse`, `device-fuse-open` (gated on the engines) and full ci in all three modes.
+- Measured (podman-portable sweep `device-engine-dev`, the engine's top-level character devices as a privileged container sees them): before, workloads 49513390508, native: `1,7 full`, `1,3 null`, `1,8 random`, `5,0 tty`, `1,9 urandom`, `1,5 zero`; after, workloads 49571703257, native, rewrite and rewrite-fxsave: the same plus `10,229 fuse`, identical to the Linux engine. `device-fuse` and `device-fuse-open` pass in all three modes.
+- Isolation probes after the change (49571723788, all targets): no gaps and no problems. Their device-related rows are `ipc.devshm` (hidden) and `info.ipc.container-ns.devshm` (visible), the same on every target; the probes have no row for other device nodes.
