@@ -1,6 +1,6 @@
 # 0060. ptrace works over the patched text: the tracer sees and changes the guest's bytes, the platform keeps its patches out of the way
 
-- Status: Proposed (worker, 2026-12-15; node engine-win-ptrace of podman-portable)
+- Status: Accepted (owner, 2026-12-15; proposed by a worker, 2026-12-15; node engine-win-ptrace of podman-portable)
 - Date: 2026-12-15
 - Changes: winstub's PrepareForPtrace, which refused (`EPERM`, so every PTRACE_TRACEME, ATTACH and SEIZE failed with `EIO`).
 
