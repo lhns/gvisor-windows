@@ -358,7 +358,7 @@ func TestSyscallsFaultsInterrupt(t *testing.T) {
 		t.Fatalf("ud2 site resume at %#x, want %#x", r.Rip, g.udAfter)
 	}
 	want := 2
-	if h.p.fsRewrite {
+	if h.p.fsVeneers {
 		want = 3 // and the %fs veneer area
 	}
 	if mm.mmaps != want {

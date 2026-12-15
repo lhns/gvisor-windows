@@ -95,6 +95,14 @@ MERGE_ROWS = [
     ("cpu_wall", "whole podman run of cpu.sh, host wall (s)", "x", 1.20),
     ("cpu_ovh", "cpu run, host overhead: wall less the loop (s)", "ovh", None),
 ]
+# Known slowdowns (owner decisions): (key, mode) -> (node, ceiling). Within its bound the row passes as usual; above it,
+# up to the ceiling, it is shown as known against the open node and does not fail the gate; above the ceiling it fails.
+KNOWN = {
+    # ADR 0058 (owner, 2026-12-15): native rewrites the %fs sites a lost base would not fault on; glibc's errno store
+    # at page offset 0xba2 of the JDK image's libc has no window and runs in the debugger. Interleaved A/B 49587886685:
+    # 1.14-1.35x of v0.8.0 (earlier code 1.23-1.46x, 49575600530).
+    ("java_threads", "native"): ("platform-native-fs-near-veneers", 1.40),
+}
 OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
        "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}
 # VOID: the native column's CPU-loop time over Linux runsc's (the baseline's in a merge run, the candidate's in a release
@@ -188,8 +196,10 @@ def merge():
             if base in t.rows and cand in t.rows:
                 b, c, r = slowdown(base, cand, key, kind)
             ok = r is not None and (bound is None or r <= bound)
-            fails += not ok
             res = "FAIL" if not ok else ("PASS" if bound is not None else "info")
+            if not ok and r is not None and (key, mo) in KNOWN and r <= KNOWN[key, mo][1]:
+                ok, res = True, "known (%s, up to %.2fx)" % KNOWN[key, mo]
+            fails += not ok
             f = (lambda v: "%.0f" % v) if kind == "pct" else (lambda v: "%.2f" % v)
             print("| %s | %s | %s | %s | %s | %s | %s |" % (title, mo, f(b) if b else "missing", f(c) if c else "missing",
                   "%.3fx" % r if r else "n/a", "<= %.2fx" % bound if bound else "reported", res))

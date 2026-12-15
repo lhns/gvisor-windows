@@ -18,7 +18,10 @@ package winstub
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 )
 
 // FSClassCount counts %fs instructions by how a patch can reach them.
@@ -35,6 +38,10 @@ type FSReport struct {
 	Unsupp    int          // of those, in an encoding the rewrite does not handle
 	Rip       int          // supported ones whose best window relocates a rip-relative load
 	Near, Far FSClassCount // jump rel32 (5 bytes), jump through a low slot (7 bytes)
+	Native    int          // left native in native mode: a lost base faults (fsFaultsWithoutBase, ADR 0058)
+	IE        int          // rewritten in native mode, but %fs:(%reg) right after a rip-relative load of reg (initial-exec TLS)
+	Relaxed   int          // left native in native mode: relaxed initial-exec TLS (fsRelaxedFaults)
+	GOT       int          // left native in native mode: initial-exec TLS through a GOT slot with an R_X86_64_TPOFF64 relocation (fsGotFaults)
 }
 
 // fsSite is one %fs instruction of the scan of a piece of code with its decoded
@@ -84,10 +91,29 @@ func (f *fsSite) plan(minLen int) (p fsPlan) {
 
 // ScanFS counts the %fs instructions of code by class (see FSClassCount): Near
 // when the veneer is within rel32 reach of the code, Far otherwise.
-func ScanFS(code []byte) FSReport {
+func ScanFS(code []byte) FSReport { return ScanFSTLS(code, 0, nil) }
+
+// ScanFSTLS is ScanFS for a file with TLS slots (elfdata.TLSSlots): slots are in a
+// frame where code[0] is at position base.
+func ScanFSTLS(code []byte, base uint64, slots []uint64) FSReport {
 	var rep FSReport
+	isSlot := func(off int64) bool {
+		_, ok := slices.BinarySearch(slots, base+uint64(off))
+		return ok
+	}
 	for _, f := range fsSites(code) {
 		rep.Total++
+		if b := code[f.x.off : f.x.off+f.x.n]; fsFaultsWithoutBase(b) {
+			rep.Native++
+		} else if p := f.win[max(f.s-1, 0)]; f.s > 0 && !f.tgt[f.s] && p.off+p.n == f.x.off && fsRelaxedFaults(code[p.off:f.x.off], b) {
+			rep.Relaxed++
+		} else if len(slots) > 0 && fsGotFaults(f.win, f.tgt, f.s, b, isSlot) {
+			rep.GOT++
+		} else if r, ok := parseFS(b); ok && r.index < 0 && r.disp == 0 && f.s > 0 {
+			if p := f.win[f.s-1]; p.cls == clsRip && p.rkind == ripLoad64 && int(p.rdst) == r.base && p.off+p.n == f.x.off {
+				rep.IE++
+			}
+		}
 		if f.bad {
 			rep.Unsupp++
 			continue
@@ -175,8 +201,29 @@ func Decoded(code []byte) (starts, fs []int) {
 // flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
 // to the instruction before the site as window start).
 func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
+	return fsUnpatchable(code, minLen, nil)
+}
+
+// FSUnpatchableNative is FSUnpatchable for native mode (ADR 0058): only the sites it
+// rewrites, so those without a window run in the debugger. slots and base as for
+// ScanFSTLS.
+func FSUnpatchableNative(code []byte, base uint64, slots []uint64, minLen int) (offs []int, desc []string) {
+	isSlot := func(off int64) bool {
+		_, ok := slices.BinarySearch(slots, base+uint64(off))
+		return ok
+	}
+	return fsUnpatchable(code, minLen, func(f *fsSite) bool {
+		b := code[f.x.off : f.x.off+f.x.n]
+		p := f.win[max(f.s-1, 0)]
+		return fsFaultsWithoutBase(b) ||
+			f.s > 0 && !f.tgt[f.s] && p.off+p.n == f.x.off && fsRelaxedFaults(code[p.off:f.x.off], b) ||
+			len(slots) > 0 && fsGotFaults(f.win, f.tgt, f.s, b, isSlot)
+	})
+}
+
+func fsUnpatchable(code []byte, minLen int, keep func(*fsSite) bool) (offs []int, desc []string) {
 	for _, f := range fsSites(code) {
-		if f.bad {
+		if f.bad || keep != nil && keep(&f) {
 			continue
 		}
 		if p := f.plan(minLen); p.direct || p.windowed || p.pinned {
@@ -212,4 +259,55 @@ func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
 		desc = append(desc, sb.String())
 	}
 	return
+}
+
+// FSPaddingNear lists, for each %fs site of code (mapped at base) whose page offset
+// is in pageOffs, the runs of nop padding a 2-byte jmp from it can reach: start,
+// length, whether the instruction before is a jmp or ret (dead padding) and whether
+// a direct branch of code targets an instruction inside the run past its start.
+// A linear decode of all of code: an estimate for picking patch shapes.
+func FSPaddingNear(code []byte, base uint64, pageOffs []uint64) []string {
+	var list []ins
+	tgt := map[int]bool{}
+	for off := 0; off < len(code); {
+		x, next, ok := step(code, off)
+		if ok {
+			list = append(list, x)
+			if x.hasTgt {
+				tgt[x.tgt] = true
+			}
+		}
+		off = next
+	}
+	isNop := func(x ins) bool {
+		b := code[x.off:]
+		return x.op == x86asm.NOP && !(len(b) >= 4 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E) // (not endbr)
+	}
+	var out []string
+	for i, x := range list {
+		if x.cls != clsFS && x.cls != clsFSBad || !slices.Contains(pageOffs, (base+uint64(x.off))&0xfff) {
+			continue
+		}
+		s := fmt.Sprintf("site %#x (page offset %#x) % x:", base+uint64(x.off), (base+uint64(x.off))&0xfff, code[x.off:x.off+x.n])
+		for j := max(0, i-80); j < min(len(list), i+80); j++ {
+			if !isNop(list[j]) || j > 0 && isNop(list[j-1]) && list[j-1].off+list[j-1].n == list[j].off {
+				continue // (not the start of a run)
+			}
+			k, n, inner := j, 0, false
+			for ; k < len(list) && isNop(list[k]) && list[k].off == list[j].off+n; k++ {
+				if k > j && tgt[list[k].off] {
+					inner = true
+				}
+				n += list[k].n
+			}
+			d := list[j].off - (x.off + 2)
+			if d < -128-8 || d > 127 {
+				continue
+			}
+			dead := j > 0 && (list[j-1].op == x86asm.JMP || list[j-1].op == x86asm.RET) && list[j-1].off+list[j-1].n == list[j].off
+			s += fmt.Sprintf(" [%+d len %d dead %v target-at-start %v target-inside %v]", d, n, dead, tgt[list[j].off], inner)
+		}
+		out = append(out, s)
+	}
+	return out
 }

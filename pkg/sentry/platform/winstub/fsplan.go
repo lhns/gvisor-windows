@@ -170,6 +170,54 @@ loop:
 	return r, true
 }
 
+// fsFaultsWithoutBase reports whether the %fs access b (an instruction's bytes)
+// faults when the %fs base is zero: no base or index register, and a displacement
+// that leaves the address below 64 KiB or, negative, in the kernel half, where
+// nothing is ever mapped. Native mode leaves such sites as they are: a lost base
+// faults there and repairFS reloads it.
+func fsFaultsWithoutBase(b []byte) bool {
+	r, ok := parseFS(b)
+	return ok && r.base < 0 && r.index < 0 && r.disp < 0x10000
+}
+
+// fsRelaxedFaults reports whether the %fs access b, right after prev and not a branch
+// target, faults when the %fs base is zero because prev is `mov $imm32,%reg`
+// (REX.W C7 /0, sign-extended) into its only address register: the linker's relaxed
+// initial-exec TLS access. The bare address imm32+disp is then known.
+func fsRelaxedFaults(prev, b []byte) bool {
+	r, ok := parseFS(b)
+	if !ok || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
+		return false
+	}
+	if int(prev[2]&7)|int(prev[0]&1)<<3 != r.base {
+		return false
+	}
+	return int64(int32(binary.LittleEndian.Uint32(prev[3:])))+int64(r.disp) < 0x10000
+}
+
+// fsGotFaults reports whether the %fs access b, the instruction win[s] and not a
+// branch target, faults when the %fs base is zero because win[s-1] directly before it
+// is `mov x(%rip),%reg` (64 bits) into its only address register and the slot it
+// loads holds a static TLS offset: glibc's initial-exec access, `mov
+// x@gottpoff(%rip),%reg; mov %fs:(%reg),...`. Static TLS offsets are negative (x86-64
+// TLS variant II), so reg+disp is in the kernel half. isSlot says whether an offset
+// (from code[0], the frame of win) is such a slot (the file's R_X86_64_TPOFF64
+// relocations, elfdata.TLSSlots).
+func fsGotFaults(win []ins, tgt []bool, s int, b []byte, isSlot func(off int64) bool) bool {
+	if s <= 0 || tgt[s] {
+		return false
+	}
+	x, prev := win[s], win[s-1]
+	if prev.off+prev.n != x.off || prev.cls != clsRip || prev.rkind != ripLoad64 {
+		return false
+	}
+	r, ok := parseFS(b)
+	if !ok || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
+		return false
+	}
+	return isSlot(int64(x.off) + int64(prev.ripDisp))
+}
+
 // regIsDigit reports whether the modrm.reg field of the instruction is an opcode
 // extension (/digit) rather than a register. Opcodes not listed count as register.
 func (r *fsRaw) regIsDigit() bool {
@@ -384,6 +432,62 @@ func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, fr
 		avail = func(uint8) bool { return true }
 	}
 	return planWindow(list, tgt, s, 7, avail, free)
+}
+
+// planFSPadding is the window of a site that has no other (its neighbours are
+// branch targets): the %fs instruction list[s] and the padding nop before it, which
+// follows an unconditional jmp or a ret and is at least minLen long. The jump to the
+// veneer goes in the nop; the %fs instruction becomes a 2-byte jmp back to the nop
+// (patchFS). The veneer runs the nop and the %fs instruction and continues after
+// it, which is what running the padding and the instruction does, so a branch to
+// either, or to the padding, is right (ADR 0058). Nothing falls into the padding.
+func planFSPadding(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
+	if s < 2 || list[s].n < 2 {
+		return 0, 0, false
+	}
+	pad, before := list[s-1], list[s-2]
+	if pad.op != x86asm.NOP || pad.n < minLen || pad.off+pad.n != list[s].off || before.off+before.n != pad.off {
+		return 0, 0, false
+	}
+	if before.op != x86asm.JMP && before.op != x86asm.RET {
+		return 0, 0, false
+	}
+	if !free(pad.off, list[s].off+list[s].n) {
+		return 0, 0, false
+	}
+	return s - 1, s, true
+}
+
+// planFSNearPad finds, for the %fs instruction x of a site with no window, a run
+// of nop padding within a 2-byte jmp of it: the run's first 2 bytes become a jmp
+// over the run, the jump of jlen bytes to the veneer of x alone follows them, and x
+// becomes a 2-byte jmp to that jump (patchFS). Whatever enters the run at its start
+// (falling through, a branch) skips it as the nops did; only the jmp from x reaches
+// the jump. No branch may target the run past its start (inner). It returns where
+// the jump goes and where the run ends.
+func planFSNearPad(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (at, end int, ok bool) {
+	if x.n < 2 {
+		return 0, 0, false
+	}
+	best, bestEnd := -1, 0
+	for _, p := range pads {
+		at := p.off + 2
+		d := at - (x.off + 2)
+		if p.inner || p.n < 2+jlen || p.n-2 > 127 || d < -128 || d > 127 || !free(p.off, p.off+p.n) {
+			continue
+		}
+		if best < 0 || abs(d) < abs(best-(x.off+2)) {
+			best, bestEnd = at, p.off+p.n
+		}
+	}
+	return best, bestEnd, best >= 0
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // planWindow is planFSWindow, and planFSPinned when avail is set.

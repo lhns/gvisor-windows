@@ -19,6 +19,8 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
+	"slices"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -182,6 +184,27 @@ func TestScanFS(t *testing.T) {
 	}
 	if rep.Rip != 1 {
 		t.Errorf("windows with a rip-relative load: %d, want 1", rep.Rip)
+	}
+}
+
+// TestFSFaultsWithoutBase checks which %fs accesses native mode leaves alone.
+func TestFSFaultsWithoutBase(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"fs:0x28", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, true},
+		{"fs:-0x58", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0xa8, 0xff, 0xff, 0xff}, true},
+		{"fs:0x3000000", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0x03}, false},
+		{"fs:(%rdx)", []byte{0x64, 0x48, 0x8b, 0x02}, false},
+		{"rip-relative", []byte{0x64, 0x48, 0x8b, 0x05, 0, 0, 0, 0}, false},
+		{"fs:0x10000", []byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0x01, 0}, false},
+		{"fs:8(%rsp)", []byte{0x64, 0x48, 0x8b, 0x44, 0x24, 0x08}, false},
+	} {
+		if got := fsFaultsWithoutBase(c.b); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -470,5 +493,137 @@ func TestFSBranchVeneer(t *testing.T) {
 	}
 	if a, b, ok = planFSWindow(l, tgt, 1, 5, func(int, int) bool { return true }); !ok || a != 0 || b != 1 {
 		t.Errorf("5-byte window %d..%d %v, want 0..1", a, b, ok)
+	}
+}
+
+func TestFSRelaxedFaults(t *testing.T) {
+	for _, c := range []struct {
+		prev, b []byte
+		want    bool
+	}{
+		{[]byte{0x48, 0xc7, 0xc0, 0xa8, 0xff, 0xff, 0xff}, []byte{0x64, 0x48, 0x8b, 0x00}, true},        // mov $-0x58,%rax; mov %fs:(%rax),%rax
+		{[]byte{0x49, 0xc7, 0xc0, 0xa8, 0xff, 0xff, 0xff}, []byte{0x64, 0x49, 0x8b, 0x00}, true},        // %r8
+		{[]byte{0x48, 0xc7, 0xc0, 0x00, 0x00, 0x00, 0x03}, []byte{0x64, 0x48, 0x8b, 0x00}, false},       // 0x3000000: mapped maybe
+		{[]byte{0x48, 0xc7, 0xc1, 0xa8, 0xff, 0xff, 0xff}, []byte{0x64, 0x48, 0x8b, 0x00}, false},       // another register
+		{[]byte{0x48, 0xc7, 0xc0, 0xa8, 0xff, 0xff, 0xff}, []byte{0x64, 0x48, 0x8b, 0x04, 0x08}, false}, // an index register
+	} {
+		if got := fsRelaxedFaults(c.prev, c.b); got != c.want {
+			t.Errorf("fsRelaxedFaults(% x, % x) = %v, want %v", c.prev, c.b, got, c.want)
+		}
+	}
+}
+
+// TestFSGotFaults: `mov x(%rip),%reg; mov %fs:disp(%reg),...` is kept native only when
+// the slot is a TPOFF64 slot and the access is reg + disp, disp small.
+func TestFSGotFaults(t *testing.T) {
+	ld := []byte{0x48, 0x8b, 0x05, 0x10, 0, 0, 0}  // mov 0x10(%rip),%rax: slot at 7+0x10
+	ld8 := []byte{0x4c, 0x8b, 0x05, 0x10, 0, 0, 0} // mov 0x10(%rip),%r8
+	ld32 := []byte{0x8b, 0x05, 0x10, 0, 0, 0}      // mov 0x10(%rip),%eax
+	lea := []byte{0x48, 0x8d, 0x05, 0x10, 0, 0, 0} // lea 0x10(%rip),%rax
+	const slot = 7 + 0x10
+	for _, c := range []struct {
+		name  string
+		prev  []byte
+		fs    []byte
+		slots []int64
+		tgt   bool
+		want  bool
+	}{
+		{"mov %fs:(%rax),%rax", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, false, true},
+		{"%r8", ld8, []byte{0x64, 0x49, 0x8b, 0x00}, []int64{slot}, false, true},
+		{"disp8", ld, []byte{0x64, 0x48, 0x8b, 0x40, 0x08}, []int64{slot}, false, true},
+		{"disp32 negative", ld, []byte{0x64, 0x48, 0x8b, 0x80, 0xf0, 0xff, 0xff, 0xff}, []int64{slot}, false, true},
+		{"disp32 large", ld, []byte{0x64, 0x48, 0x8b, 0x80, 0, 0, 1, 0}, []int64{slot}, false, false},
+		{"not a slot", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot + 8}, false, false},
+		{"no slots", ld, []byte{0x64, 0x48, 0x8b, 0x00}, nil, false, false},
+		{"branch target", ld, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, true, false},
+		{"another register", ld, []byte{0x64, 0x48, 0x8b, 0x01}, []int64{slot}, false, false},
+		{"index register", ld, []byte{0x64, 0x48, 0x8b, 0x04, 0x08}, []int64{slot}, false, false},
+		{"32-bit load", ld32, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot - 1}, false, false},
+		{"lea", lea, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, false, false},
+	} {
+		code := append(slices.Clone(c.prev), c.fs...)
+		l := decodeRange(code, 0, len(code), nil, nil)
+		if len(l) < 2 {
+			t.Errorf("%s: decoded %d instructions", c.name, len(l))
+			continue
+		}
+		tgt := make([]bool, len(l))
+		tgt[1] = c.tgt
+		isSlot := func(off int64) bool { return slices.Contains(c.slots, off) }
+		if got := fsGotFaults(l, tgt, 1, c.fs, isSlot); got != c.want {
+			t.Errorf("%s: fsGotFaults = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestFSPlanPadding: the hot site of glibc's parser loop (an engine's libc, page
+// offset 0x4c0): the instruction after the %fs load is a branch target, so no window
+// fits, but the 10-byte padding before it, after a jmp, takes the jump.
+func TestFSPlanPadding(t *testing.T) {
+	code, err := hex.DecodeString("84c07510eb2d662e0f1f84000000000064498b30480fbec8f6444e012075043c3a75100fb6420148" + "83c201c642ff0084")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := func(lo, hi int) bool { return true }
+	for _, f := range fsSites(code) {
+		if f.x.off != 0x10 {
+			continue
+		}
+		if _, _, ok := planFSWindow(f.win, f.tgt, f.s, 7, free); ok {
+			t.Fatalf("a window of 7 bytes: want none (the next instruction is a branch target)")
+		}
+		a, b, ok := planFSPadding(f.win, f.tgt, f.s, 7, free)
+		if !ok || f.win[a].off != 6 || f.win[b].off != 0x10 {
+			t.Fatalf("padding window %v [%d,%d]: want the nop at 6 and the site at 0x10", ok, a, b)
+		}
+		// A shorter padding than the jump, or no unconditional jmp before it: none.
+		if _, _, ok := planFSPadding(f.win, f.tgt, f.s, 11, free); ok {
+			t.Errorf("an 11-byte jump in 10 bytes of padding")
+		}
+		short := append([]byte(nil), code...)
+		short[4] = 0x74 // je instead of jmp: the padding can be fallen into
+		for _, g := range fsSites(short) {
+			if g.x.off == 0x10 {
+				if _, _, ok := planFSPadding(g.win, g.tgt, g.s, 7, free); ok {
+					t.Errorf("padding after a conditional branch")
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("no fs site at 0x10")
+}
+
+// TestFSPlanNearPad: a scan reports the runs of nop padding, and planFSNearPad takes
+// the nearest one a 2-byte jmp reaches, skipping runs that are too short, too far,
+// taken or a branch target inside.
+func TestFSPlanNearPad(t *testing.T) {
+	code := []byte{0x31, 0xdb} // xor %ebx,%ebx
+	pad := len(code)
+	code = append(code, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0) // 10-byte nop
+	code = append(code, 0xb3, 0x07, 0xeb, 0xfe)                      // mov $7,%bl; jmp .
+	site := len(code)
+	code = append(code, 0x64, 0x48, 0x8b, 0x02, 0x48, 0x89, 0xc7, 0xc3) // mov %fs:(%rdx),%rax; mov %rax,%rdi; ret
+	r := scanText(code, 0, true, nil)
+	if len(r.pads) != 1 || r.pads[0].off != pad || r.pads[0].n != 10 || r.pads[0].inner {
+		t.Fatalf("pads %+v: want one of 10 bytes at %d", r.pads, pad)
+	}
+	x := ins{off: site, n: 4}
+	free := func(lo, hi int) bool { return true }
+	if at, end, ok := planFSNearPad(r.pads, x, 7, free); !ok || at != pad+2 || end != pad+10 {
+		t.Fatalf("planFSNearPad: %d %d %v, want the jump at %d, the run's end %d", at, end, ok, pad+2, pad+10)
+	}
+	if _, _, ok := planFSNearPad(r.pads, x, 9, free); ok {
+		t.Errorf("a 9-byte jump after the 2-byte jmp in 10 bytes")
+	}
+	if _, _, ok := planFSNearPad([]padRun{{off: pad, n: 10, inner: true}}, x, 7, free); ok {
+		t.Errorf("a run with a branch target inside")
+	}
+	if _, _, ok := planFSNearPad([]padRun{{off: site + 200, n: 10}}, x, 7, free); ok {
+		t.Errorf("a run out of reach")
+	}
+	if _, _, ok := planFSNearPad(r.pads, x, 7, func(lo, hi int) bool { return false }); ok {
+		t.Errorf("a taken run")
 	}
 }

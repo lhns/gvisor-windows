@@ -65,6 +65,7 @@ import (
 // instruction starts.
 type textInfo struct {
 	data, unsure []rng
+	tls          []int64 // GOT slots of static TLS offsets (R_X86_64_TPOFF64), signed offsets from the piece start, sorted
 	walked       bool
 	reach        []rng
 	anon         bool
@@ -79,16 +80,16 @@ var fsUnsureOn = os.Getenv("WINSTUB_FDERULE") != "0"
 var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
 
 // MapFileText implements platform.TextDataMapper.MapFileText.
-func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error {
+func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr) error {
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure, false, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, data, unsure, tlsSlots, false, false, false)
 }
 
 // MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
 func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit, file bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, true, file, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.
@@ -102,21 +103,36 @@ func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 	return out
 }
 
-// dataKey encodes the ranges of a piece for a text cache key.
+// relSlots returns the slot addresses (sorted) as offsets from lo, the start of the
+// piece. The slots are not clipped to the piece: they lie in the GOT.
+func relSlots(lo uint64, slots []hostarch.Addr) []int64 {
+	var out []int64
+	for _, s := range slots {
+		out = append(out, int64(uint64(s)-lo))
+	}
+	return out
+}
+
+// dataKey encodes the ranges of a piece for a text cache key. Everything in it is
+// relative to the piece start, so the key does not change where the piece is mapped.
 func dataKey(ti textInfo) string {
 	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 24+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*len(ti.starts))
+	b := make([]byte, 0, 32+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*(len(ti.starts)+len(ti.tls)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.starts)))
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.tls)))
 	for _, r := range slices.Concat(ti.data, ti.unsure, ti.reach) {
 		b = binary.LittleEndian.AppendUint64(b, r.lo)
 		b = binary.LittleEndian.AppendUint64(b, r.hi)
 	}
 	for _, a := range ti.starts {
 		b = binary.LittleEndian.AppendUint64(b, a)
+	}
+	for _, a := range ti.tls {
+		b = binary.LittleEndian.AppendUint64(b, uint64(a))
 	}
 	if ti.walked {
 		b = append(b, 1)
@@ -129,7 +145,7 @@ func dataKey(ti textInfo) string {
 
 // empty reports whether there are no ranges.
 func (ti textInfo) empty() bool {
-	return len(ti.data) == 0 && len(ti.unsure) == 0 && !ti.walked && !ti.anon
+	return len(ti.data) == 0 && len(ti.unsure) == 0 && len(ti.tls) == 0 && !ti.walked && !ti.anon
 }
 
 // shifted returns the ranges of ti after offset by, relative to by.
@@ -140,7 +156,11 @@ func (ti textInfo) shifted(by uint64) textInfo {
 			starts = append(starts, a-by)
 		}
 	}
-	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), ti.walked, shiftData(ti.reach, by), ti.anon, starts}
+	var tls []int64
+	for _, s := range ti.tls {
+		tls = append(tls, s-int64(by))
+	}
+	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), tls, ti.walked, shiftData(ti.reach, by), ti.anon, starts}
 }
 
 // unsureCtx is what patchCode knows of the unsure ranges of the piece in its buffer.
@@ -149,10 +169,17 @@ type unsureCtx struct {
 	lo, hi int    // the piece in the buffer: a range that reaches lo or hi may go on in the next piece
 	above  []byte // the original first bytes of the piece above hi, when it is already mapped
 
-	walked bool  // the piece is lazy file text: only reach is patched
-	anon   bool  // the piece is lazy anonymous text: no %fs site is patched
-	reach  []rng // the runs of reached instructions, offsets in the buffer, sorted
-	starts []int // known instruction starts, offsets in the buffer
+	walked bool    // the piece is lazy file text: only reach is patched
+	anon   bool    // the piece is lazy anonymous text: no %fs site is patched
+	reach  []rng   // the runs of reached instructions, offsets in the buffer, sorted
+	starts []int   // known instruction starts, offsets in the buffer
+	tls    []int64 // GOT slots of static TLS offsets, offsets from the buffer start (may lie outside it), sorted
+}
+
+// isTLSSlot reports whether off, an offset from the start of the buffer, is a slot.
+func (u unsureCtx) isTLSSlot(off int64) bool {
+	_, ok := slices.BinarySearch(u.tls, off)
+	return ok
 }
 
 // unsureCtx returns the unsure ranges for a buffer where the piece starts at off
@@ -167,6 +194,9 @@ func (ti textInfo) unsureCtx(off, hi int, above []byte) unsureCtx {
 	}
 	for _, a := range ti.starts {
 		u.starts = append(u.starts, off+int(a))
+	}
+	for _, s := range ti.tls {
+		u.tls = append(u.tls, int64(off)+s)
 	}
 	return u
 }

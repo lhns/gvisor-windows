@@ -55,7 +55,7 @@ type fsKey struct {
 
 // patchFS rewrites the %fs instruction of site into a jump to a veneer, or, if
 // that is impossible, leaves it as ud2 for the debugger to run (fsRunInline).
-func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *claims, st *siteStats, unsure bool) {
+func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *claims, st *siteStats, unsure bool, pads []padRun) {
 	win, tgt := site.win[:site.n], site.tgt[:site.n]
 	x := win[site.s]
 	if x.cls != clsFS {
@@ -86,6 +86,11 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			if !ok && minLen == 7 {
 				a, b, pins, ok = planFSPinned(win, tgt, site.s, as.fsPinAvail, free)
 			}
+			pad := false
+			if !ok {
+				a, b, ok = planFSPadding(win, tgt, site.s, minLen, free)
+				pad = ok
+			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
 				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
@@ -95,16 +100,37 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			}
 			if as.fsWindow(code, base, win, a, b, site.s, minLen, pins, cl) {
 				st.fs++
+				if pad {
+					// The jump sits in the padding; the %fs instruction, a branch
+					// target, becomes a short jump back to it (planFSPadding).
+					code[x.off], code[x.off+1] = 0xEB, byte(int8(win[a].off-(x.off+2)))
+				}
 				if profkeys.On {
 					k := fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes", minLen)
 					if pins != 0 {
 						k += ", pinned slot"
+					}
+					if pad {
+						k += " in the padding before it"
 					}
 					profkeys.Count(k, 0)
 				}
 				return
 			}
 			why = "veneer area full or veneer not buildable"
+		}
+		// The last resort before the debugger: padding nearby (planFSNearPad).
+		for _, minLen := range lens {
+			if !free(x.off, x.off+x.n) {
+				break
+			}
+			if at, end, near := planFSNearPad(pads, x, minLen, free); near && as.fsNearPad(code, base, win, site.s, at, end, minLen, cl) {
+				st.fs++
+				if profkeys.On {
+					profkeys.Count(fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes in padding nearby", minLen), 0)
+				}
+				return
+			}
 		}
 	}
 	if profkeys.On {
@@ -128,6 +154,20 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 // a jump of minLen bytes to it; pins (7 bytes only) are the offsets of the jump
 // whose byte must be int3 (planFSPinned).
 func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, minLen int, pins uint8, cl *claims) bool {
+	return as.fsWindowAt(code, base, win, a, b, s, minLen, pins, cl, -1, 0)
+}
+
+// fsNearPad is fsWindow for the %fs instruction win[s] alone with its jump at
+// code[at] in a run of padding that starts at at-2 and is padLen long
+// (planFSNearPad) that ends at end: the run starts with a jmp to its end, and the
+// instruction becomes a 2-byte jmp to at.
+func (as *addressSpace) fsNearPad(code []byte, base uint64, win []ins, s, at, end, minLen int, cl *claims) bool {
+	return as.fsWindowAt(code, base, win, s, s, s, minLen, 0, cl, at, end)
+}
+
+// fsWindowAt is fsWindow with the jump at code[jumpAt] instead of the window start
+// when jumpAt >= 0 (fsNearPad).
+func (as *addressSpace) fsWindowAt(code []byte, base uint64, win []ins, a, b, s, minLen int, pins uint8, cl *claims, jumpAt, padEnd int) bool {
 	v, ok := buildFSVeneer(code, base, win, a, b, s)
 	if !ok {
 		return false
@@ -166,7 +206,11 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 			entry = va
 		}
 		if minLen == 5 {
-			if d := int64(entry) - int64(w0+5); d != int64(int32(d)) {
+			from := w0
+			if jumpAt >= 0 {
+				from = base + uint64(jumpAt)
+			}
+			if d := int64(entry) - int64(from+5); d != int64(int32(d)) {
 				return false // (the veneer ended up out of reach of this code: only the low area can do that)
 			}
 		}
@@ -183,6 +227,9 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		if minLen == 5 {
 			vi.jlen = 5
 		}
+		if jumpAt >= 0 {
+			vi.jlen = 2 // (the window holds only the jmp to the padding)
+		}
 		i := sort.Search(len(as.fsVen), func(i int) bool { return as.fsVen[i].lo > vi.lo })
 		as.fsVen = append(as.fsVen, nil)
 		copy(as.fsVen[i+1:], as.fsVen[i:])
@@ -192,14 +239,36 @@ func (as *addressSpace) fsWindow(code []byte, base uint64, win []ins, a, b, s, m
 		}
 		v.code = nil
 	}
+	jOff := w0off
+	if jumpAt >= 0 {
+		jOff = jumpAt
+	}
+	ja := base + uint64(jOff)
 	var j []byte
 	if minLen == 5 {
 		j = []byte{0xE9}
-		j = binary.LittleEndian.AppendUint32(j, uint32(int32(int64(entry)-int64(w0+5))))
-		as.relAt = append(as.relAt, relRec{w0 + 1, entry})
+		j = binary.LittleEndian.AppendUint32(j, uint32(int32(int64(entry)-int64(ja+5))))
+		as.relAt = append(as.relAt, relRec{ja + 1, entry})
 	} else {
 		j = []byte{0xFF, 0x24, 0x25}
 		j = binary.LittleEndian.AppendUint32(j, uint32(slot))
+	}
+	if jumpAt >= 0 {
+		// The padding: a jmp over it, the jump, int3 to its end (nothing runs
+		// there); the window: a jmp to the jump, int3.
+		code[jumpAt-2], code[jumpAt-1] = 0xEB, byte(padEnd-jumpAt)
+		copy(code[jumpAt:], j)
+		for i := jumpAt + len(j); i < padEnd; i++ {
+			code[i] = 0xCC
+		}
+		cl.add(jumpAt-2, padEnd)
+		w := []byte{0xEB, byte(int8(jumpAt - (w0off + 2)))}
+		for len(w) < wlen {
+			w = append(w, 0xCC)
+		}
+		copy(code[w0off:], w)
+		cl.add(w0off, w0off+wlen)
+		return true
 	}
 	for len(j) < wlen {
 		j = append(j, 0xCC) // (planFSWindow: the other instruction starts are here)
@@ -239,13 +308,19 @@ func (as *addressSpace) windowResume(t *thread, ctx *ctxBuf, a uint64) bool {
 
 // fsUD2At returns the original bytes of a %fs instruction left as ud2 at a.
 func (as *addressSpace) fsUD2At(a uint64) []byte {
+	var t0 int64
+	if profkeys.On {
+		t0 = qpc()
+	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	if b := as.fsUD2[a]; b != nil {
 		as.fsHits[a]++
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
-			if as.fsHits[a] == 500 {
+			profkeys.Count("winstub %fs debugger run: wait for the address space lock", qpc()-t0)
+			profkeys.Count(fmt.Sprintf("winstub %%fs debugger run at page offset %#x, % x", a&0xfff, b), 0)
+			if as.fsHits[a] == 50 {
 				// (the page offset and the bytes around find the site in the file)
 				ctx, _ := as.readStub(a-16, 48)
 				log.Printf("winstub: hot %%fs debugger site %#x (page offset %#x), %s: % x", a, a&0xfff, as.fsWhy[a], ctx)
@@ -337,7 +412,7 @@ func (info *fsVenInfo) inJump(rip uint64) bool {
 // thread is inside a veneer, it returns the guest address to report and puts the
 // guest's scratch register back in the thread's page.
 func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
-	if !as.p.fsRewrite {
+	if !as.p.fsVeneers {
 		return rip, false
 	}
 	info := as.fsLocate(t, rip)
