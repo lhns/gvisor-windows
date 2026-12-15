@@ -60,6 +60,9 @@ type sharedContext struct {
 	// dispatcher.
 	sync           syncevent.Waiter
 	startWaitingTS int64
+	// switchOverhead is the time the last switch spent outside application
+	// code: the handoff to a stub thread and back (cputime.go).
+	switchOverhead cpuTicks
 	kicked         bool
 	// The task associated with the context fell asleep.
 	sleeping bool

@@ -1036,7 +1036,7 @@ func (s *subprocess) waitOnState(ctx *sharedContext) error {
 		}
 	}
 
-	ctx.recordLatency()
+	ctx.switchOverhead = ctx.recordLatency()
 	ctx.resetLatencyMeasures()
 	ctx.enableSentryFastPath()
 

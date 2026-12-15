@@ -330,6 +330,16 @@ type SentryCPUClock interface {
 	SentryCPUTime() (time.Duration, error)
 }
 
+// SwitchOverhead is implemented by a Context that can tell how long its last
+// Switch spent outside application code (systrap: handing the context to a
+// stub thread and noticing its return). cpu.max uses it to weigh a task's
+// entries into the Sentry (ADR 0064).
+type SwitchOverhead interface {
+	// LastSwitchOverhead returns that time of the last Switch. It is called
+	// on the task goroutine.
+	LastSwitchOverhead() time.Duration
+}
+
 // AppCPUClock is implemented by a Context whose application code runs in host
 // processes the Sentry can read the CPU time of (systrap's stubs). cpu.max
 // charges it instead of the time the task was running (ADR 0064).

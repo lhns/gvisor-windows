@@ -288,6 +288,9 @@ func (app *runApp) execute(t *Task) taskRunState {
 	}
 
 	region := trace.StartRegion(t.traceContext, runRegion)
+	if t.entrySampling {
+		t.endEntrySample()
+	}
 	t.accountTaskGoroutineEnter(TaskGoroutineRunningApp)
 	var profT0 int64
 	if ProfStats {
@@ -297,6 +300,9 @@ func (app *runApp) execute(t *Task) taskRunState {
 	// A plain store: only this goroutine writes it, the ticker tolerates a
 	// stale value (ADR 0064).
 	t.sentryEntries.StoreRelaxed(t.sentryEntries.RacyLoad() + 1)
+	if t.entrySkip--; t.entrySkip < 0 {
+		t.startEntrySample()
+	}
 	if ProfStats {
 		o := 4
 		switch err {

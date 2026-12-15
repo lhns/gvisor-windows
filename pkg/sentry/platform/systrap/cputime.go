@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/gohacks"
 	"gvisor.dev/gvisor/pkg/log"
 )
 
@@ -111,6 +112,32 @@ func (c *platformContext) TakeAppCPUTime() (time.Duration, error) {
 		return 0, nil
 	}
 	return s.takeCPUTime()
+}
+
+// tscBase and nsBase are a cputicks() and a gohacks.Nanotime() reading taken
+// together at the platform's start, to convert cputicks() to nanoseconds by
+// the measured rate rather than the nominal one.
+var tscBase, nsBase int64
+
+func initTicksToNs() {
+	tscBase, nsBase = cputicks(), gohacks.Nanotime()
+}
+
+// ticksToNs converts a cputicks() duration to nanoseconds.
+func ticksToNs(t cpuTicks) time.Duration {
+	if dt, dn := cputicks()-tscBase, gohacks.Nanotime()-nsBase; tscBase != 0 && dn >= int64(100*time.Millisecond) && dt > 0 {
+		return time.Duration(float64(t) * float64(dn) / float64(dt))
+	}
+	return time.Duration(uint64(t) * uint64(time.Second) / cputicksFreq())
+}
+
+// LastSwitchOverhead implements platform.SwitchOverhead.LastSwitchOverhead.
+func (c *platformContext) LastSwitchOverhead() time.Duration {
+	sc := c.sharedContext.Load()
+	if sc == nil {
+		return 0
+	}
+	return ticksToNs(sc.switchOverhead)
 }
 
 // SentryCPUTime implements platform.SentryCPUClock.SentryCPUTime.

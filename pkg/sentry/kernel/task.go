@@ -158,6 +158,19 @@ type Task struct {
 	// goroutine only; entriesCharged is how many the ticker has used.
 	sentryEntries  atomicbitops.Uint64 `state:"nosave"`
 	entriesCharged uint64              `state:"nosave"`
+	// The Sentry time of a random sample of the task's entries
+	// (task_entrysample.go): the number of samples, their sum and a moving
+	// average, in nanoseconds; written by the task goroutine only.
+	entrySamples   atomicbitops.Uint64 `state:"nosave"`
+	entrySampleSum atomicbitops.Uint64 `state:"nosave"`
+	entryEstimate  atomicbitops.Uint64 `state:"nosave"`
+	// The task goroutine's sampling state: the PRNG, the entries to skip
+	// before the next sample, and the sample in progress.
+	entryRand       uint64 `state:"nosave"`
+	entrySkip       int64  `state:"nosave"`
+	entrySampling   bool   `state:"nosave"`
+	entrySampleRun  int64  `state:"nosave"`
+	entrySampleOver int64  `state:"nosave"`
 
 	// appCPUClock approximates the amount of time the task goroutine has spent
 	// in TaskGoroutineRunningApp.
