@@ -659,7 +659,9 @@ func TestFSBranchWindow(t *testing.T) {
 // offset 4 under the far jump, a pinned slot's window (ADR 0026).
 func pinnedGuest(base uint64) (code []byte, start, fsInsn, load uint64) {
 	a := &asm{base: base}
-	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	// (the sites in the first bytes of a text range are handled by the debugger; int3,
+	// not nops: nop padding in reach would give the site a window of its own, planFSNearPad)
+	a.emit(bytes.Repeat([]byte{0xcc}, 64)...)
 	start = a.pc()
 	fsInsn = a.emit(0x64, 0x48, 0x8b, 0x02) // mov %fs:(%rdx),%rax
 	load = a.emit(0x48, 0x8b, 0x30)         // mov (%rax),%rsi

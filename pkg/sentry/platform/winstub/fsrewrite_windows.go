@@ -91,17 +91,6 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 				a, b, ok = planFSPadding(win, tgt, site.s, minLen, free)
 				pad = ok
 			}
-			if !ok && free(x.off, x.off+x.n) {
-				if at, end, near := planFSNearPad(pads, x, minLen, free); near {
-					if as.fsNearPad(code, base, win, site.s, at, end, minLen, cl) {
-						st.fs++
-						if profkeys.On {
-							profkeys.Count(fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes in padding nearby", minLen), 0)
-						}
-						return
-					}
-				}
-			}
 			if !ok {
 				why = fmt.Sprintf("no window of %d bytes", minLen)
 				if _, _, _, any := planFSPinned(win, tgt, site.s, nil, free); minLen == 7 && any {
@@ -129,6 +118,19 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 				return
 			}
 			why = "veneer area full or veneer not buildable"
+		}
+		// The last resort before the debugger: padding nearby (planFSNearPad).
+		for _, minLen := range lens {
+			if !free(x.off, x.off+x.n) {
+				break
+			}
+			if at, end, near := planFSNearPad(pads, x, minLen, free); near && as.fsNearPad(code, base, win, site.s, at, end, minLen, cl) {
+				st.fs++
+				if profkeys.On {
+					profkeys.Count(fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes in padding nearby", minLen), 0)
+				}
+				return
+			}
 		}
 	}
 	if profkeys.On {
