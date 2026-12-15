@@ -22,9 +22,7 @@ import (
 	"fmt"
 	"log"
 	"math/bits"
-	"os"
 	"sort"
-	"strings"
 	"sync/atomic"
 	"unsafe"
 
@@ -41,11 +39,6 @@ import (
 
 // fsForceUD2 (WINSTUB_FSUD2=1, a diagnostic) leaves every %fs instruction to the debugger path.
 var fsForceUD2 = envOn("WINSTUB_FSUD2", false)
-
-// fsNoWindowNative (native mode, WINSTUB_FSNOWIN=native; diagnostic): a site with no
-// window stays native instead of going to the debugger on every run. It is then
-// exposed to a lost base again (ADR 0058), so it is off unless the owner decides.
-var fsNoWindowNative = os.Getenv("WINSTUB_FSNOWIN") == "native"
 
 // fsVenInfo describes a veneer in the address space.
 type fsVenInfo struct {
@@ -113,10 +106,6 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 			}
 			why = "veneer area full or veneer not buildable"
 		}
-	}
-	if fsNoWindowNative && !as.p.fsRewrite && strings.HasPrefix(why, "no window") {
-		st.fsNative++
-		return
 	}
 	if profkeys.On {
 		profkeys.Count("winstub %fs site: debugger, "+why, 0)
