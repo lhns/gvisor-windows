@@ -1,0 +1,26 @@
+# 0064. cpu.max charges host CPU time on systrap: the stubs' and a share of the Sentry's
+
+- Status: Proposed (spike on branch cpu-charge-cputime; owner decided to charge real CPU time)
+- Date: 2026-12-15
+- Changes: ADR 0061 for capped tasks on systrap (what a task is charged); the throttle, periods and carried debt (ADR 0038) stay. Other platforms, and Windows (job objects), keep ADR 0061.
+
+## Context
+- ADR 0061 charges a task the wall time it is in a running state. One busy process then gets its cap (0.529 to 0.545 cores for 0.5), but four get 0.445 to 0.476 for 0.5 and 1.31 to 1.365 for 1.5 (podman-portable ci 49516087527, 49563831990, limits-linux): they burst together and are on a CPU only about 87 % of the time they are charged.
+- On systrap, application code runs in stub processes: per address space a syscall thread and sysmsg threads, the latter cloned without `CLONE_THREAD`, so each is a thread group leader of its own. They are in the Sentry's pid namespace, and Linux lets any process read the CPU clock of a thread group leader there (`clock_gettime` with `MAKE_PROCESS_CPUCLOCK(pid, CPUCLOCK_SCHED)`, no permission check). The Sentry's seccomp filter allows `clock_gettime` with any arguments.
+- The Sentry's own work for a task (system calls, and the dispatcher spinning for the stubs inside `Switch`) is host CPU too, but per-task it cannot be measured: task goroutines move between OS threads, so thread CPU clocks do not follow them.
+
+## Decision
+- Each tick, for every task that ran since the previous tick and whose cgroup has a quota charged by the throttle (`CPUQuotaCharged`: a `cpu.max` quota on it or an ancestor, no CPU group), the ticker charges:
+  - the host CPU time of the stub processes of its address space since the previous read (`platform.AppCPUClock`, systrap: one `clock_gettime` per stub process; the first task of an address space read in a tick takes the whole delta), plus
+  - its share of the Sentry process's host CPU time since the previous tick (`platform.SentryCPUClock`, `CLOCK_PROCESS_CPUTIME_ID`, read once per tick while some task is charged this way), split over all tasks that ran by their ADR 0061 run time.
+- A stub's first read after it was created or recycled, a task's first read after it became capped, and the Sentry's first read after a gap of more than 5 ticks only set the baseline.
+- Without these clocks (other platforms, Windows) or when a read fails, the task is charged its run time as in ADR 0061.
+- Tasks of cgroups without a quota are not charged and no clock is read for them. Nothing is added to the system call or block/unblock path.
+- `cpu.stat` of a cgroup charged this way shows `charge_app_usec`, `charge_sentry_usec`, `charge_wall_usec` (what ADR 0061 would have charged) and `charge_clock_errors`.
+
+## Consequences
+- Results: to be filled in from podman-portable limits-linux runs on branch cpu-charge-cputime.
+- Cost: per tick and capped task, one `clock_gettime` per stub process of its address space (1 plus its sysmsg threads) and a cgroup walk; one `clock_gettime` per tick for the Sentry. Uncapped tasks: one cgroup walk of atomic loads per tick in the ticker, nothing else.
+- The Sentry's share is apportioned, not measured per task: with capped and uncapped containers busy in one Sentry, a capped one is charged for Sentry work by run time, so a compute-bound container pays for some of a syscall-heavy neighbour's Sentry time and vice versa. With one busy container it is exact.
+- Tasks of one address space in different cgroups (threaded cgroups, a vfork child moved before exec) are charged the stub's time by whichever is read first.
+- `usage_usec` is unchanged (sampled task CPU clocks).

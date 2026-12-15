@@ -269,6 +269,12 @@ func (cstat *cpuStat) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	sysUSec := cs.SysTime.Microseconds()
 	nrPeriods, nrThrottled, throttledUSec := cstat.cc.throttleStats()
 	fmt.Fprintf(buf, "usage_usec %d\nuser_usec %d\nsystem_usec %d\nnice_usec 0\nnr_periods %d\nnr_throttled %d\nthrottled_usec %d\nnr_bursts 0\nburst_usec 0\nnr_job_stuck %d\n", usageUSec, userUSec, sysUSec, nrPeriods, nrThrottled, throttledUSec, cstat.cc.c.nrJobStuck.Load())
+	// What the cpu.max charges were measured with (ADR 0064), only for a
+	// cgroup that was charged with host CPU clocks.
+	c := cstat.cc.c
+	if app, errs := c.chargeAppNS.Load(), c.chargeClockErrs.Load(); app != 0 || errs != 0 {
+		fmt.Fprintf(buf, "charge_app_usec %d\ncharge_sentry_usec %d\ncharge_wall_usec %d\ncharge_clock_errors %d\n", app/1000, c.chargeSentryNS.Load()/1000, c.chargeWallNS.Load()/1000, errs)
+	}
 	// job_error is non-numeric in a flat-keyed file: print it only when set.
 	if msg := cstat.cc.c.jobError(); msg != "" {
 		fmt.Fprintf(buf, "job_error %q\n", msg)

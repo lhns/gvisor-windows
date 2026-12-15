@@ -133,6 +133,17 @@ type Cgroup2 interface {
 	// now throttled. Called by the CPU clock ticker, so it must not block.
 	ChargeCPU(d time.Duration) bool
 
+	// CPUQuotaCharged returns whether a cpu.max quota of the cgroup or an
+	// ancestor is enforced by ChargeCPU, i.e. whether charging it has any
+	// effect.
+	CPUQuotaCharged() bool
+
+	// NoteCPUCharge adds to the cgroup's counters of how its charges were
+	// measured (cpu.stat charge_*, ADR 0064): app is the host CPU time of the
+	// platform's processes, sentry the share of the Sentry's, wall the run
+	// time ADR 0061 charged instead, errs the failed clock reads.
+	NoteCPUCharge(app, sentry, wall time.Duration, errs int64)
+
 	// CPUThrottle returns a channel that is closed when the cgroup stops being
 	// throttled by cpu.max, or nil if it is not throttled.
 	CPUThrottle() <-chan struct{}

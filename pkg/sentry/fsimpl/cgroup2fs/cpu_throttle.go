@@ -26,8 +26,9 @@ import (
 // remains for the other platforms (and for a cgroup whose group could not be
 // created).
 //
-// cpu.max is enforced by accounting. The CPU clock ticker (Kernel.runCPUClockTicker)
-// charges each tick it accounts to a task to the task's cpu cgroup and its
+// cpu.max is enforced by accounting. The CPU clock ticker (Kernel.chargeCPU)
+// charges what each task used since the previous tick (host CPU time on
+// systrap, ADR 0064; run time elsewhere, ADR 0061) to the task's cpu cgroup and its
 // ancestors through cgroup.ChargeCPU. A controller whose charge in the current
 // period reaches the quota is throttled: the ticker preempts its running tasks
 // and tasks about to return to application code wait on its channel
@@ -143,6 +144,24 @@ func (c *cgroup) ChargeCPU(d time.Duration) bool {
 		}
 	}
 	return throttled
+}
+
+// CPUQuotaCharged implements kernel.Cgroup2.CPUQuotaCharged.
+func (c *cgroup) CPUQuotaCharged() bool {
+	for cc := cpuOf(c); cc != nil; cc = cc.parent {
+		if cc.maxUSec.Load() != math.MaxInt64 && cc.c.cpuGrp.Load() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// NoteCPUCharge implements kernel.Cgroup2.NoteCPUCharge.
+func (c *cgroup) NoteCPUCharge(app, sentry, wall time.Duration, errs int64) {
+	c.chargeAppNS.Add(int64(app))
+	c.chargeSentryNS.Add(int64(sentry))
+	c.chargeWallNS.Add(int64(wall))
+	c.chargeClockErrs.Add(errs)
 }
 
 // CPUThrottle implements kernel.Cgroup2.CPUThrottle.

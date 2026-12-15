@@ -148,6 +148,9 @@ type Task struct {
 	runSince   atomicbitops.Int64 `state:"nosave"`
 	runTotal   atomicbitops.Int64 `state:"nosave"`
 	runCharged int64              `state:"nosave"`
+	// cpuCapped is whether the ticker charged the task with host CPU clocks
+	// at the last tick it ran (ADR 0064); only the ticker touches it.
+	cpuCapped bool `state:"nosave"`
 
 	// appCPUClock approximates the amount of time the task goroutine has spent
 	// in TaskGoroutineRunningApp.

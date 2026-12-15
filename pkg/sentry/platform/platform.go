@@ -20,6 +20,7 @@ package platform
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -319,6 +320,25 @@ type Context interface {
 	// If the context never ran on a CPU, it may return any valid CPU number, as long as the first
 	// call to Switch will detect that the CPU number is incorrect and return ErrContextCPUPreempted.
 	LastCPUNumber() int32
+}
+
+// SentryCPUClock is implemented by a Platform that can read the host CPU time
+// of the Sentry process. cpu.max charges a capped task its share of it (ADR
+// 0064).
+type SentryCPUClock interface {
+	// SentryCPUTime returns the host CPU time the Sentry process has used.
+	SentryCPUTime() (time.Duration, error)
+}
+
+// AppCPUClock is implemented by a Context whose application code runs in host
+// processes the Sentry can read the CPU time of (systrap's stubs). cpu.max
+// charges it instead of the time the task was running (ADR 0064).
+type AppCPUClock interface {
+	// TakeAppCPUTime returns the host CPU time used by the host processes of
+	// the context's address space since the previous call for any context of
+	// that address space. The first call after the processes were created or
+	// recycled returns 0. It may be called from any goroutine.
+	TakeAppCPUTime() (time.Duration, error)
 }
 
 // LastCPUNumber implements Context.LastCPUNumber.
