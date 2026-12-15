@@ -152,6 +152,7 @@ func (as *addressSpace) reset() string {
 	as.clearBreakpoints()
 	as.hist, as.histOK, as.bases, as.histNew = [32]byte{}, true, [2]uint64{}, false
 	as.absAt, as.relAt, as.shared, as.jr = nil, nil, nil, nil
+	as.tracer = nil
 	as.holesDone.Store(false)
 	// Nothing of the guest may remain: every committed page of the guest range is
 	// in a view of the stub's own or in a hole Windows keeps for itself

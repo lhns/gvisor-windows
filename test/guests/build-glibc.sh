@@ -26,6 +26,8 @@ gcc -O1 -pthread -o $O/dbin/clone3dyn $G/clone3dyn.c
 gcc -static -no-pie -O1 -fstack-protector-all -o $O/hello_glibc $G/hello.c
 gcc -static-pie -O1 -fstack-protector-all -o $O/hello_glibc_pie $G/hello.c
 gcc -static -no-pie -O1 -o $O/fork_glibc $G/fork.c
+# A tracer and its tracee: breakpoints, single steps and syscall stops (engine-win-ptrace).
+gcc -static -no-pie -O1 -o $O/ptrace $G/ptrace.c
 gcc -static -no-pie -O1 -o $O/keys $G/keys.c
 gcc -static -no-pie -O1 -o $O/mntattr $G/mntattr.c
 gcc -static -no-pie -O1 -o $O/jit_glibc $G/jit.c

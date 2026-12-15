@@ -5636,3 +5636,22 @@
   overview: false
   plain: 'Native mode with ADR 0058 runs the JDK image''s glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java''s 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).'
   notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed.'
+
+- id: sentry-binder
+  title: Android binder in the Sentry
+  track: sentry
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder.
+  notes: 'Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android''s shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs.'

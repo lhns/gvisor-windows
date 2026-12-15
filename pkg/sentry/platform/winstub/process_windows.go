@@ -123,6 +123,9 @@ type thread struct {
 	// drHave: the execute breakpoints programmed in the Windows thread (dr_windows.go);
 	// the stop of the thread (stopMu) guards it.
 	drHave drSet
+
+	// step: the thread was resumed with the trap flag (ptrace_windows.go).
+	step stepState
 }
 
 func (t *thread) u64(off int) *uint64 { return (*uint64)(unsafe.Add(t.page, off)) }
@@ -733,14 +736,19 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.park(t, ctx, request{kind: reqFault, sig: 4, code: 1, addr: rip})
 		}
 	case excBreakpoint:
+		if as.stepFSDone(t, ctx, excAddr) {
+			break
+		}
 		if as.fsSplitRun(t, ctx, excAddr) || as.windowResume(t, ctx, excAddr) {
 			as.setClass("int3: split %%fs or window resume")
 			break
 		}
 		as.setClass("int3: to the Sentry")
-		as.park(t, ctx, request{kind: reqFault, sig: 5, code: 128, addr: rip})
+		// Windows reports the int3's own address; Linux the one after it, where a
+		// debugger looks for its breakpoint.
+		as.parkAs(t, ctx, request{kind: reqFault, sig: 5, code: 128, addr: rip}, excAddr+1)
 	case excSingleStep:
-		if as.drHit(t, ctx, rip) {
+		if as.drHit(t, ctx, rip) || as.stepTrap(t, ctx, rip) {
 			break
 		}
 		as.setClass("single step")
@@ -827,6 +835,10 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64, likel
 		}
 	}
 	as.nFSRepair.Add(1)
+	if t.step.armed {
+		as.stepFS(t, ctx, rip)
+		return true
+	}
 	*t.u64(stubasm.PgRetRIP) = rip
 	*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
 	for try := 0; try < 3; try++ {
@@ -864,7 +876,7 @@ func (as *addressSpace) preRepairOthers() {
 	}
 	ctx := as.preCtx
 	for _, t := range ts {
-		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 {
+		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 || t.step.armed {
 			continue
 		}
 		if !t.stopMu.TryLock() {
@@ -876,7 +888,9 @@ func (as *addressSpace) preRepairOthers() {
 		if !parked && ctx.get(t.hThread, ctxControlInt) {
 			rip := *ctx.u64(ctxRipOff)
 			inStub := rip >= stubasm.StubCode && rip < stubasm.StubCode+stubasm.StubCodeSize
-			inDyn := rip >= t.addr+stubasm.PgDyn && rip < t.addr+stubasm.PgDyn+stubasm.PgDynSize
+			// (Not the step veneer of a single-stepped thread, stepFS: it reloads the base
+			// itself and keeps the guest's rax in the same scratch word as the repair routine.)
+			inDyn := t.step.fsInt3 == 0 && rip >= t.addr+stubasm.PgDyn && rip < t.addr+stubasm.PgDyn+stubasm.PgDynSize
 			if inDyn || !inStub && rip < stubasm.CtlBase && rip >= stubasm.AreaLo {
 				*t.u64(stubasm.PgRetRIP) = rip
 				*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
@@ -944,6 +958,7 @@ func (as *addressSpace) parkAs(t *thread, ctx *ctxBuf, req request, resume uint6
 	}
 	*t.u64(stubasm.PgRIP) = resume
 	*t.u64(stubasm.PgFlags) = uint64(ctx.eflags())
+	*(*uint32)(ptr(ctx.base() + ctxEFlagsOff)) &^= eflagsTF // (the park routine is not single-stepped)
 	*ctx.u64(ctxRipOff) = stubasm.StubCode + stubasm.OffTrampPark
 	t.mu.Lock()
 	t.req = req
