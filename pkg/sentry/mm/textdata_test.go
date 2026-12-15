@@ -31,22 +31,28 @@ func TestExecRoute(t *testing.T) {
 		exec, translated, trText, anon bool
 		td                             *memmap.TextData
 		want                           execRoute
+		shared                         bool
 	}{
-		{"not executable", false, false, false, true, nil, routeMapFile},
-		{"not executable, translated", false, true, false, true, nil, routeMapFile},
-		{"file without text data", true, false, false, false, nil, routeMapFile},
-		{"file with text data", true, false, false, false, plain, routeText},
-		{"lazy file", true, false, false, false, lazy, routeLazy},
-		{"anonymous", true, false, false, true, nil, routeLazy},
-		{"translated: file", true, true, false, false, nil, routeUnpatched},
-		{"translated: file with text data", true, true, false, false, plain, routeUnpatched},
-		{"translated: lazy file", true, true, false, false, lazy, routeUnpatched},
-		{"translated: anonymous", true, true, false, true, nil, routeUnpatched},
-		{"translator text", true, true, true, false, nil, routeMapFile},
-		{"translator text with text data", true, true, true, false, plain, routeText},
-		{"translator text, lazy file", true, true, true, false, lazy, routeText},
+		{"not executable", false, false, false, true, nil, routeMapFile, false},
+		{"not executable, translated", false, true, false, true, nil, routeMapFile, false},
+		{"file without text data", true, false, false, false, nil, routeMapFile, false},
+		{"file with text data", true, false, false, false, plain, routeText, false},
+		{"lazy file", true, false, false, false, lazy, routeLazy, false},
+		{"anonymous", true, false, false, true, nil, routeLazy, false},
+		{"translated: file", true, true, false, false, nil, routeUnpatched, false},
+		{"translated: file with text data", true, true, false, false, plain, routeUnpatched, false},
+		{"translated: lazy file", true, true, false, false, lazy, routeUnpatched, false},
+		{"translated: anonymous", true, true, false, true, nil, routeUnpatched, false},
+		{"translator text", true, true, true, false, nil, routeMapFile, false},
+		{"translator text with text data", true, true, true, false, plain, routeText, false},
+		{"translator text, lazy file", true, true, true, false, lazy, routeText, false},
+		// ADR 0059: a shared mapping runs as the shared memory, whatever its file.
+		{"shared", true, false, false, false, nil, routeUnpatched, true},
+		{"shared file with text data", true, false, false, false, plain, routeUnpatched, true},
+		{"shared lazy file", true, false, false, false, lazy, routeUnpatched, true},
+		{"shared, not executable", false, false, false, false, nil, routeMapFile, true},
 	} {
-		if got := execRouteOf(c.exec, c.translated, c.trText, c.anon, c.td); got != c.want {
+		if got := execRouteOf(c.exec, c.translated, c.trText, c.anon, c.shared, c.td); got != c.want {
 			t.Errorf("%s: execRouteOf = %d, want %d", c.name, got, c.want)
 		}
 	}

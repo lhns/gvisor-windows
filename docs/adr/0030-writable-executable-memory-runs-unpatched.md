@@ -4,6 +4,7 @@
 - Date: 2026-11-29
 - Supersedes: in ADR 0012, "anonymous executable memory (JIT) is scanned" for memory mapped writable and executable at once
 - Superseded in part by: ADR 0031, which removes the window flips and the private copy (writable and executable memory is one read-write-execute view of the shared memory). The rest of this decision stands. The tripwire of the Limitation below is on by default since results 3c, releases included (`WINSTUB_TRIPWIRE=0` turns it off).
+- Corrected by: ADR 0059. .NET's second mapping is shared (a memfd mapped twice); it ran as stale patched text and crashed, and now runs unpatched like writable and executable memory.
 
 ## Context
 Memory mapped with write and execute (W^X, ADR 0012) starts as the shared memory, read-write. The first instruction fetch from it scanned a 1 MiB window, patched every syscall and (in rewrite mode, ADR 0020) every %fs site it decoded, and mapped that patched copy read-execute. A write flipped the window back.

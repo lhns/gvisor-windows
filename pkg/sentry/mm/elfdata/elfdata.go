@@ -30,8 +30,11 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
-// lazyWhy is the decision counted (RefusalCount) for a lazy file.
-const lazyWhy = "lazy: no sections and no .eh_frame_hdr"
+// lazyWhy and lazyNotELF are the decisions counted (RefusalCount) for a lazy file.
+const (
+	lazyWhy    = "lazy: no sections and no .eh_frame_hdr"
+	lazyNotELF = "lazy: not an x86-64 ELF file with executable segments"
+)
 
 // Range is a range of file offsets [Start, End).
 type Range struct{ Start, End uint64 }
@@ -79,20 +82,28 @@ type file struct {
 // PT_GNU_EH_FRAME, so nothing tells its code from its data (a UPX-packed program
 // puts its compressed payload in the segment with its stub) and the platform
 // patches only the pages that run. Then data and unsure are nil. A Go binary has
-// sections and a file that is not an x86-64 ELF is no such file: neither is lazy.
+// sections, so it is not lazy.
+//
+// A file that is not an x86-64 ELF file with executable segments is lazy too
+// (ADR 0059): nothing tells its code from its data either. A .NET assembly is a PE
+// file whose executable section holds its metadata and IL next to its precompiled
+// code; patching the look-alikes in them corrupted the metadata.
 func Analyze(r io.ReaderAt, size int64) (data, unsure []Range, lazy bool) {
 	f := &file{r: r, size: uint64(size)}
-	if !f.readHeaders() {
-		return nil, nil, false
+	why := ""
+	switch {
+	case !f.readHeaders():
+		why = lazyNotELF
+	case f.lazy():
+		why = lazyWhy
+	default:
+		return f.dataRanges(), f.fsUnsure(), false
 	}
-	if f.lazy() {
-		count(lazyWhy)
-		if profkeys.On {
-			profkeys.Count("elfdata: "+lazyWhy, 0)
-		}
-		return nil, nil, true
+	count(why)
+	if profkeys.On {
+		profkeys.Count("elfdata: "+why, 0)
 	}
-	return f.dataRanges(), f.fsUnsure(), false
+	return nil, nil, true
 }
 
 // lazy reports whether the file has no usable section headers and no
