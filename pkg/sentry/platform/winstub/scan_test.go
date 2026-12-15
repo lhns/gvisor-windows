@@ -594,3 +594,36 @@ func TestFSPlanPadding(t *testing.T) {
 	}
 	t.Fatal("no fs site at 0x10")
 }
+
+// TestFSPlanNearPad: a scan reports the runs of nop padding, and planFSNearPad takes
+// the nearest one a 2-byte jmp reaches, skipping runs that are too short, too far,
+// taken or a branch target inside.
+func TestFSPlanNearPad(t *testing.T) {
+	code := []byte{0x31, 0xdb} // xor %ebx,%ebx
+	pad := len(code)
+	code = append(code, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0) // 10-byte nop
+	code = append(code, 0xb3, 0x07, 0xeb, 0xfe)                      // mov $7,%bl; jmp .
+	site := len(code)
+	code = append(code, 0x64, 0x48, 0x8b, 0x02, 0x48, 0x89, 0xc7, 0xc3) // mov %fs:(%rdx),%rax; mov %rax,%rdi; ret
+	r := scanText(code, 0, true, nil)
+	if len(r.pads) != 1 || r.pads[0].off != pad || r.pads[0].n != 10 || r.pads[0].inner {
+		t.Fatalf("pads %+v: want one of 10 bytes at %d", r.pads, pad)
+	}
+	x := ins{off: site, n: 4}
+	free := func(lo, hi int) bool { return true }
+	if at, end, ok := planFSNearPad(r.pads, x, 7, free); !ok || at != pad+2 || end != pad+10 {
+		t.Fatalf("planFSNearPad: %d %d %v, want the jump at %d, the run's end %d", at, end, ok, pad+2, pad+10)
+	}
+	if _, _, ok := planFSNearPad(r.pads, x, 9, free); ok {
+		t.Errorf("a 9-byte jump after the 2-byte jmp in 10 bytes")
+	}
+	if _, _, ok := planFSNearPad([]padRun{{off: pad, n: 10, inner: true}}, x, 7, free); ok {
+		t.Errorf("a run with a branch target inside")
+	}
+	if _, _, ok := planFSNearPad([]padRun{{off: site + 200, n: 10}}, x, 7, free); ok {
+		t.Errorf("a run out of reach")
+	}
+	if _, _, ok := planFSNearPad(r.pads, x, 7, func(lo, hi int) bool { return false }); ok {
+		t.Errorf("a taken run")
+	}
+}

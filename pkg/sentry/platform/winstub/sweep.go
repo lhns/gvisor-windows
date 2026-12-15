@@ -102,6 +102,30 @@ type sink struct {
 	last  []ins
 	tailB []int
 	end15 int
+	// The current run of nop padding and the runs found (%fs scans).
+	padOff, padN int
+	pads         []padRun
+}
+
+// padFeed follows the runs of nop padding of the emitted instructions.
+func (k *sink) padFeed(x ins) {
+	b := k.code[x.off:]
+	nop := x.op == x86asm.NOP && !(len(b) >= 3 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E) // (endbr starts a function)
+	if nop && k.padN > 0 && k.padOff+k.padN == x.off {
+		k.padN += x.n
+		return
+	}
+	k.padEnd()
+	if nop {
+		k.padOff, k.padN = x.off, x.n
+	}
+}
+
+func (k *sink) padEnd() {
+	if k.padN >= padMin {
+		k.pads = append(k.pads, padRun{off: k.padOff, n: k.padN})
+	}
+	k.padN = 0
 }
 
 func (k *sink) mark(a int) {
@@ -113,8 +137,14 @@ func (k *sink) feed(x ins, emit bool) {
 	k.ring[i%7], k.emits[i%7] = x, emit
 	k.n++
 	if emit {
+		if k.wantFS != fsNone {
+			k.padFeed(x)
+		}
 		if x.hasTgt && x.tgt >= 0 && x.tgt < len(k.code) {
 			k.mark(x.tgt)
+			if w := (len(k.code) + 63) / 64; len(k.tgt) == 2*w {
+				atomic.OrUint64(&k.tgt[w+x.tgt/64], 1<<(x.tgt%64))
+			}
 		}
 		// The instruction after padding, a return or an unconditional jump is probably the
 		// entry of a function that other ranges call (Debian's __read_nocancel begins after
@@ -148,6 +178,7 @@ func (k *sink) feed(x ins, emit bool) {
 
 // flush makes the sites of the last instructions fed, whose windows end early.
 func (k *sink) flush() {
+	k.padEnd()
 	for c := max(0, k.n-3); c < k.n; c++ {
 		k.site(c, k.n-1)
 	}
@@ -253,6 +284,7 @@ func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, sto
 	for i := j; i < len(c.head); i++ {
 		k.feed(c.head[i], i < h)
 	}
+	k.padEnd()
 	return k, true
 }
 
@@ -298,7 +330,14 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 	n := len(code) - from
 	workers := min(runtime.GOMAXPROCS(0), n/scanMinChunk)
 	var sinks []*sink
-	tgt := make([]uint64, (len(code)+63)/64)
+	// The branch targets; for %fs scans a second half holds those of direct
+	// branches alone (padRun.inner: the instruction after a nop counts as a target
+	// too, and padding is nops).
+	words := (len(code) + 63) / 64
+	tgt := make([]uint64, words, 2*words)
+	if wantFS != fsNone {
+		tgt = tgt[:2*words]
+	}
 	if workers >= 2 && scanHead >= 3 {
 		cs := (n + workers - 1) / workers
 		chunks := make([]*chunkScan, workers)
@@ -336,6 +375,7 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 	var lastStart, end = -1, from
 	for _, k := range sinks {
 		r.sites = append(r.sites, k.sites...)
+		r.pads = append(r.pads, k.pads...)
 		r.end15 = max(r.end15, k.end15)
 		if m := len(k.last); m > 0 && k.last[m-1].off > lastStart {
 			lastStart, end = k.last[m-1].off, k.last[m-1].off+k.last[m-1].n
@@ -347,6 +387,12 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 	sort.Sort(sort.Reverse(sort.IntSlice(r.tailB)))
 	// (the decoder may or may not report a lone 0x0f as an instruction)
 	r.tail0f = len(code) > 0 && (end == len(code)-1 || lastStart == len(code)-1) && code[len(code)-1] == 0x0F
+	for i := range r.pads {
+		p := &r.pads[i]
+		for a := p.off + 1; a < p.off+p.n && !p.inner; a++ {
+			p.inner = tgt[words+a/64]&(1<<(a%64)) != 0
+		}
+	}
 	for i := range r.sites {
 		s := &r.sites[i]
 		for k := 0; k < s.n; k++ {

@@ -272,3 +272,49 @@ func TestFSPaddingTrampoline(t *testing.T) {
 		c.Release()
 	}
 }
+
+// TestFSNearPadTrampoline: an %fs load with no window and no padding right before
+// it uses a run of padding further away (planFSNearPad): the run starts with a jmp
+// over it, then the jump to the veneer, and the load becomes a jmp to that jump. A
+// branch to the load reads the thread's own value; code that falls into the padding
+// goes on after it as before (ADR 0058).
+func TestFSNearPadTrampoline(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	a := &asm{base: textBase}
+	a.emit(bytes.Repeat([]byte{0x90}, 64)...) // (the sites in the first bytes of a text range are handled by the debugger)
+	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
+	toSite := a.emit(0xeb, 0)                                  // jmp site
+	live := a.emit(0x31, 0xdb)                                 // xor %ebx,%ebx (falls into the padding)
+	pad := a.emit(0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0) // nopw %cs:0(%rax,%rax,1)
+	a.emit(0xb3, 0x07)                                         // mov $7,%bl
+	a.emit(0x48, 0x89, 0xdf)                                   // mov %rbx,%rdi
+	a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05)                    // mov $501,%eax; syscall
+	self := a.emit(0xeb, 0xfe)                                 // jmp .
+	site := a.emit(0x64, 0x48, 0x8b, 0x02)                     // mov %fs:(%rdx),%rax
+	next := a.emit(0x48, 0x89, 0xc7)                           // mov %rax,%rdi: a branch target
+	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05)                    // mov $500,%eax; syscall
+	a.emit(0xeb, rel8(a.pc(), next))                           // jmp next
+	a.b[toSite-textBase+1] = rel8(toSite, site)
+	_ = self
+	h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	as := mm.as.(*addressSpace)
+	b, ok := as.readStub(site, 2)
+	p, okp := as.readStub(pad, 2)
+	if !ok || !okp || b[0] != 0xEB || uint64(int64(site)+2+int64(int8(b[1]))) != pad+2 || p[0] != 0xEB || p[1] != 8 {
+		t.Fatalf("the load at %#x is % x and the padding at %#x % x: want a jmp to the padding's jump and a jmp over the padding", site, b, pad, p)
+	}
+	for _, c := range []struct {
+		start, nr, rdi uint64
+	}{{toSite, 500, 0x2222}, {live, 501, 7}} {
+		ctx := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(c.start, 0)
+		r := &ac.StateData().Regs
+		r.Fs_base, r.Rdx, r.Rbx = tlsBase, 8, 0x1100
+		if nr := h.syscall(ctx, mm, ac); nr != c.nr || r.Rdi != c.rdi {
+			t.Errorf("from %#x: syscall %d rdi %#x, want %d and %#x", c.start, nr, r.Rdi, c.nr, c.rdi)
+		}
+		ctx.Release()
+	}
+}

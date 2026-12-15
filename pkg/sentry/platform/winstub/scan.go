@@ -89,7 +89,21 @@ type scanResult struct {
 	// end15: where the last instruction that ends at least 15 bytes before the
 	// end of the range ends (from if there is none): splitFSAt decodes from there.
 	end15 int
+	// pads: runs of nop padding of at least padMin bytes (%fs scans only), for
+	// sites with no window (planFSNearPad).
+	pads []padRun
 }
+
+// padRun is a run of nop instructions [off, off+n); inner: a branch targets a byte
+// of it past its first.
+type padRun struct {
+	off, n int
+	inner  bool
+}
+
+// padMin is the shortest run planFSNearPad can use: a 2-byte jmp over the rest and
+// a 5-byte jump to the veneer.
+const padMin = 7
 
 // ---- decoding ------------------------------------------------------------------
 

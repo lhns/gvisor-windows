@@ -342,7 +342,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 				st.fsNative++ // (stays native; a window may copy it as it is)
 				continue
 			}
-			as.patchFS(code, base, site, &cl, &st, unsure)
+			as.patchFS(code, base, site, &cl, &st, unsure, scan.pads)
 			continue
 		}
 		st.syscalls++

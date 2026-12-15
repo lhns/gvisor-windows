@@ -458,6 +458,38 @@ func planFSPadding(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) 
 	return s - 1, s, true
 }
 
+// planFSNearPad finds, for the %fs instruction x of a site with no window, a run
+// of nop padding within a 2-byte jmp of it: the run's first 2 bytes become a jmp
+// over the run, the jump of jlen bytes to the veneer of x alone follows them, and x
+// becomes a 2-byte jmp to that jump (patchFS). Whatever enters the run at its start
+// (falling through, a branch) skips it as the nops did; only the jmp from x reaches
+// the jump. No branch may target the run past its start (inner). It returns where
+// the jump goes and where the run ends.
+func planFSNearPad(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (at, end int, ok bool) {
+	if x.n < 2 {
+		return 0, 0, false
+	}
+	best, bestEnd := -1, 0
+	for _, p := range pads {
+		at := p.off + 2
+		d := at - (x.off + 2)
+		if p.inner || p.n < 2+jlen || p.n-2 > 127 || d < -128 || d > 127 || !free(p.off, p.off+p.n) {
+			continue
+		}
+		if best < 0 || abs(d) < abs(best-(x.off+2)) {
+			best, bestEnd = at, p.off+p.n
+		}
+	}
+	return best, bestEnd, best >= 0
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // planWindow is planFSWindow, and planFSPinned when avail is set.
 func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
 	pin := avail != nil
