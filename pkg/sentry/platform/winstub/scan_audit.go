@@ -199,8 +199,29 @@ func Decoded(code []byte) (starts, fs []int) {
 // flags (T branch target, F cannot fault, R re-executable, P precise, B rolls back
 // to the instruction before the site as window start).
 func FSUnpatchable(code []byte, minLen int) (offs []int, desc []string) {
+	return fsUnpatchable(code, minLen, nil)
+}
+
+// FSUnpatchableNative is FSUnpatchable for native mode (ADR 0058): only the sites it
+// rewrites, so those without a window run in the debugger. slots and base as for
+// ScanFSTLS.
+func FSUnpatchableNative(code []byte, base uint64, slots []uint64, minLen int) (offs []int, desc []string) {
+	isSlot := func(off int64) bool {
+		_, ok := slices.BinarySearch(slots, base+uint64(off))
+		return ok
+	}
+	return fsUnpatchable(code, minLen, func(f *fsSite) bool {
+		b := code[f.x.off : f.x.off+f.x.n]
+		p := f.win[max(f.s-1, 0)]
+		return fsFaultsWithoutBase(b) ||
+			f.s > 0 && !f.tgt[f.s] && p.off+p.n == f.x.off && fsRelaxedFaults(code[p.off:f.x.off], b) ||
+			len(slots) > 0 && fsGotFaults(f.win, f.tgt, f.s, b, isSlot)
+	})
+}
+
+func fsUnpatchable(code []byte, minLen int, keep func(*fsSite) bool) (offs []int, desc []string) {
 	for _, f := range fsSites(code) {
-		if f.bad {
+		if f.bad || keep != nil && keep(&f) {
 			continue
 		}
 		if p := f.plan(minLen); p.direct || p.windowed || p.pinned {

@@ -67,10 +67,10 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 3 && os.Args[1] == "-none" {
+	if len(os.Args) > 3 && (os.Args[1] == "-none" || os.Args[1] == "-nonenative") {
 		minLen, _ := strconv.Atoi(os.Args[2])
 		for _, f := range os.Args[3:] {
-			if err := none(f, minLen); err != nil {
+			if err := none(f, minLen, os.Args[1] == "-nonenative"); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
 			}
 		}
@@ -469,12 +469,23 @@ func dumpWindows(path string, seen map[string]bool) error {
 }
 
 // none lists the %fs sites of path that have no window of minLen bytes.
-func none(path string, minLen int) error {
+// With native, only those native mode rewrites (ADR 0058): the ones it runs in the
+// debugger.
+func none(path string, minLen int, native bool) error {
 	f, err := elf.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	var slots []uint64
+	if native {
+		if of, err := os.Open(path); err == nil {
+			if st, err := of.Stat(); err == nil {
+				slots = elfdata.TLSSlots(of, st.Size())
+			}
+			of.Close()
+		}
+	}
 	shapes := map[string]int{}
 	n := 0
 	for _, p := range f.Progs {
@@ -486,6 +497,9 @@ func none(path string, minLen int) error {
 			return err
 		}
 		offs, desc := winstub.FSUnpatchable(b, minLen)
+		if native {
+			offs, desc = winstub.FSUnpatchableNative(b, p.Off, slots, minLen)
+		}
 		for i, o := range offs {
 			n++
 			fmt.Printf("%s %#x % x%s\n", path, p.Vaddr+uint64(o), b[o:min(len(b), o+24)], desc[i])
