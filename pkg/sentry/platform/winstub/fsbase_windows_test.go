@@ -78,7 +78,7 @@ func TestFSBaseLostSilent(t *testing.T) {
 		nil,
 	} {
 		if rd == nil {
-			rd = append([]byte{0x48, 0x8b, 0x05}, le32(uint32(gotSlot-(a.pc()+7)))...)
+			rd = append([]byte{0x48, 0x8b, 0x05}, le32(uint32(gotSlot-(a.pc()+5+7)))...) // (it follows the 5-byte mov $iters,%ecx)
 			rd = append(rd, 0x64, 0x48, 0x8b, 0x00)
 		}
 		top := a.emit(0xb9)
