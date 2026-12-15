@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 )
 
 // FSClassCount counts %fs instructions by how a patch can reach them.
@@ -257,4 +259,55 @@ func fsUnpatchable(code []byte, minLen int, keep func(*fsSite) bool) (offs []int
 		desc = append(desc, sb.String())
 	}
 	return
+}
+
+// FSPaddingNear lists, for each %fs site of code (mapped at base) whose page offset
+// is in pageOffs, the runs of nop padding a 2-byte jmp from it can reach: start,
+// length, whether the instruction before is a jmp or ret (dead padding) and whether
+// a direct branch of code targets an instruction inside the run past its start.
+// A linear decode of all of code: an estimate for picking patch shapes.
+func FSPaddingNear(code []byte, base uint64, pageOffs []uint64) []string {
+	var list []ins
+	tgt := map[int]bool{}
+	for off := 0; off < len(code); {
+		x, next, ok := step(code, off)
+		if ok {
+			list = append(list, x)
+			if x.hasTgt {
+				tgt[x.tgt] = true
+			}
+		}
+		off = next
+	}
+	isNop := func(x ins) bool {
+		b := code[x.off:]
+		return x.op == x86asm.NOP && !(len(b) >= 4 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E) // (not endbr)
+	}
+	var out []string
+	for i, x := range list {
+		if x.cls != clsFS && x.cls != clsFSBad || !slices.Contains(pageOffs, (base+uint64(x.off))&0xfff) {
+			continue
+		}
+		s := fmt.Sprintf("site %#x (page offset %#x) % x:", base+uint64(x.off), (base+uint64(x.off))&0xfff, code[x.off:x.off+x.n])
+		for j := max(0, i-80); j < min(len(list), i+80); j++ {
+			if !isNop(list[j]) || j > 0 && isNop(list[j-1]) && list[j-1].off+list[j-1].n == list[j].off {
+				continue // (not the start of a run)
+			}
+			k, n, inner := j, 0, false
+			for ; k < len(list) && isNop(list[k]) && list[k].off == list[j].off+n; k++ {
+				if k > j && tgt[list[k].off] {
+					inner = true
+				}
+				n += list[k].n
+			}
+			d := list[j].off - (x.off + 2)
+			if d < -128-8 || d > 127 {
+				continue
+			}
+			dead := j > 0 && (list[j-1].op == x86asm.JMP || list[j-1].op == x86asm.RET) && list[j-1].off+list[j-1].n == list[j].off
+			s += fmt.Sprintf(" [%+d len %d dead %v target-at-start %v target-inside %v]", d, n, dead, tgt[list[j].off], inner)
+		}
+		out = append(out, s)
+	}
+	return out
 }

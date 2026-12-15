@@ -97,6 +97,32 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 3 && os.Args[1] == "-padding" {
+		// -padding FILE PAGEOFF...: nop padding a 2-byte jmp from the %fs sites at
+		// those page offsets can reach (FSPaddingNear).
+		var offs []uint64
+		for _, a := range os.Args[3:] {
+			v, _ := strconv.ParseUint(strings.TrimPrefix(a, "0x"), 16, 64)
+			offs = append(offs, v)
+		}
+		f, err := elf.Open(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return
+		}
+		for _, p := range f.Progs {
+			if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+				continue
+			}
+			b := make([]byte, p.Filesz)
+			if _, err := p.ReadAt(b, 0); err == nil {
+				for _, l := range winstub.FSPaddingNear(b, p.Vaddr, offs) {
+					fmt.Println(l)
+				}
+			}
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-targets" {
 		for _, f := range os.Args[2:] {
 			if err := targets(f); err != nil {

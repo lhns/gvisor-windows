@@ -69,6 +69,10 @@ jobs:
           jvm=$(ls "${JAVA_HOME_21_X64:-/nonexistent}"/lib/server/libjvm.so 2>/dev/null)
           ./fsscan -nonenative 7 fed/* $jvm 2>&1 | tee nonenative.txt | grep -v ' 0x' | head -200
           echo "=== per file"; grep ' 0x' nonenative.txt | awk '{print $1}' | sort | uniq -c
+          # Padding near the hot debugger sites of the Java image's libc (javaprof) and of the engine's.
+          docker run --rm -v "$PWD:/out" eclipse-temurin:21-jdk sh -c 'cp -L /lib/x86_64-linux-gnu/libc.so.6 /out/jlibc.so.6; chmod a+r /out/jlibc.so.6'
+          ./fsscan -padding jlibc.so.6 a60 ba2 98c 7e3
+          ./fsscan -padding fed/libc.so.6 4c0
           # The hot debugger sites of the JDK image's libc (javaprof, run 49496878315), ud2 put back.
           ./fsscan -plan 410fb60684c0750ceb2b660f1f44000064488b37480fbed0f64456012075043c3a7512410fb646014983c60141c646ff 29551600000f8453010000e8fed4ffff64448923498b074885c00f848e000000a80f0f856e0100004889c2488d70f04c
       - name: Scan tests, the one-pass sweep against the old one on real binaries (ADR 0027)
