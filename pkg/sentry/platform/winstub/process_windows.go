@@ -538,7 +538,7 @@ func (as *addressSpace) debugLoop() {
 			exited = true
 		}
 		if as.p.preRepair && !exited {
-			as.preRepairOthers(ev.tid())
+			as.preRepairOthers()
 		}
 		cr, _, ce := pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), uintptr(status))
 		if profkeys.On {
@@ -839,17 +839,21 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64, likel
 	return true
 }
 
-// preRepairOthers (native mode; off with WINSTUB_FSPREREPAIR=0) sends every other thread
+// preRepairOthers (native mode; off with WINSTUB_FSPREREPAIR=0) sends every thread
 // that runs guest code to its %fs repair routine while the process is stopped at a
-// debug event. Stopping and resuming a thread can drop its %fs base; without this
-// its next %fs access faults, which is one more debug event, which stops the
-// others again: 99 % of the repairs of a JVM run came after another thread's event
-// (results 3r). Threads are chosen as interrupt chooses them.
-func (as *addressSpace) preRepairOthers(skip uint32) {
+// debug event, the event's own thread too once its event is handled. Stopping and
+// resuming a thread can drop its %fs base; without this its next %fs access faults,
+// which is one more debug event, which stops the others again: 99 % of the repairs
+// of a JVM run came after another thread's event (results 3r), and a thread that
+// continues from its own event (an %fs instruction the debugger runs in its veneer,
+// a lazily patched page) faulted on its next %fs access as often as it had the
+// event. Threads are chosen as interrupt chooses them, plus one in its own %fs
+// veneer (PgDyn: the debugger runs an %fs instruction there).
+func (as *addressSpace) preRepairOthers() {
 	as.tmu.Lock()
 	ts := as.preBuf[:0]
-	for tid, t := range as.byTid {
-		if tid != skip && t.idx != 0 && t.started {
+	for _, t := range as.byTid {
+		if t.idx != 0 && t.started {
 			ts = append(ts, t)
 		}
 	}
@@ -872,7 +876,8 @@ func (as *addressSpace) preRepairOthers(skip uint32) {
 		if !parked && ctx.get(t.hThread, ctxControlInt) {
 			rip := *ctx.u64(ctxRipOff)
 			inStub := rip >= stubasm.StubCode && rip < stubasm.StubCode+stubasm.StubCodeSize
-			if !inStub && rip < stubasm.CtlBase && rip >= stubasm.AreaLo {
+			inDyn := rip >= t.addr+stubasm.PgDyn && rip < t.addr+stubasm.PgDyn+stubasm.PgDynSize
+			if inDyn || !inStub && rip < stubasm.CtlBase && rip >= stubasm.AreaLo {
 				*t.u64(stubasm.PgRetRIP) = rip
 				*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
 				if ctx.set(t.hThread) {
