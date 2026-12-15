@@ -56,6 +56,8 @@ jobs:
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x200000 -o out/lowbase_asm $G/hello.S
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x1ff000 -o out/lowbase1ff_asm $G/hello.S
           docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all'
+          # The ptrace guest's expectations hold on Linux itself.
+          out/ptrace | tee ptrace-linux.txt; grep -qx 'ptrace ok' ptrace-linux.txt
           # A UPX-packed static program (UPX 4.2.4): a file without sections or .eh_frame_hdr (lazy, ADR 0047), whose stub copies its own code.
           curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
           ./upx-4.2.4-amd64_linux/upx -q -o out/hello_upx out/hello_glibc
@@ -124,6 +126,8 @@ jobs:
             @{n='hello_upx'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='hello_glibc_pie'; out="hello from glibc: argc=1 tv=5 work=10 heap=ok${nl}"; code=7},
             @{n='fork_glibc'; out="child${nl}parent: child exited 3${nl}"; code=0},
+            # gdb's and strace's ptrace calls: breakpoints on patched sites, single steps, syscall stops.
+            @{n='ptrace'; out="ptrace ok${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
             @{n='mntattr'; out="mntattr ok${nl}"; code=0},
             @{n='hello_go'; out="hello from go${nl}"; code=0},
