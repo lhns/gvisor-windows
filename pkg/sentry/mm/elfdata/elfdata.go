@@ -449,3 +449,151 @@ func clip(rs, in []Range) []Range {
 	}
 	return merge(out)
 }
+
+// Limits and constants of TLSSlots.
+const (
+	maxRela     = 1 << 22
+	maxTLSSlots = 1 << 16
+	rTPOFF64    = 18 // R_X86_64_TPOFF64
+	relaEnt     = 24
+)
+
+// TLSSlots returns the sorted positions of the GOT slots of the x86-64 ELF file r
+// that the dynamic relocations (DT_RELA) fill with a static TLS offset
+// (R_X86_64_TPOFF64: the slot of an initial-exec `mov x@gottpoff(%rip),%reg`), or
+// nil. A position is vaddr - (v - o), v and o the vaddr and file offset of the
+// executable PT_LOAD segments, so that a mapping of file offset o at address a puts
+// the slot at a + (position - o). Static TLS offsets are negative (x86-64 TLS
+// variant II), which the platform relies on to know that %fs:(reg) faults without a
+// base. Unlike ranges, a mistake here keeps a site native that must not be, so every
+// doubt returns nil: more than one delta among the executable segments, a duplicate
+// or odd DT_RELA tag, a table that does not fit the file, too many entries, or
+// another relocation on the same slot.
+func TLSSlots(r io.ReaderAt, size int64) []uint64 {
+	f := &file{r: r, size: uint64(size)}
+	if !f.readHeaders() {
+		return nil
+	}
+	return f.tlsSlots()
+}
+
+func (f *file) tlsSlots() []uint64 {
+	// The one delta between vaddr and file offset of the executable segments.
+	var delta uint64
+	have := false
+	for _, s := range f.segs {
+		if s.typ != ptLoad || s.flags&pfX == 0 || s.filesz == 0 {
+			continue
+		}
+		if d := s.vaddr - s.off; !have {
+			delta, have = d, true
+		} else if d != delta {
+			return nil
+		}
+	}
+	var dyn *seg
+	for i, s := range f.segs {
+		if s.typ == ptDynamic {
+			if dyn != nil {
+				return nil
+			}
+			dyn = &f.segs[i]
+		}
+	}
+	if !have || dyn == nil {
+		return nil
+	}
+	n := dyn.filesz / 16
+	if n > maxDynamic {
+		return nil
+	}
+	b := f.read(dyn.off, n*16)
+	if b == nil {
+		return nil
+	}
+	le := binary.LittleEndian
+	const dtNull, dtRela, dtRelasz, dtRelaent = 0, 7, 8, 9
+	var rela, relasz, relaent uint64
+	var seen [3]bool
+	for i := uint64(0); i < n; i++ {
+		t, v := le.Uint64(b[i*16:]), le.Uint64(b[i*16+8:])
+		if t == dtNull {
+			break
+		}
+		var p *uint64
+		var k int
+		switch t {
+		case dtRela:
+			p, k = &rela, 0
+		case dtRelasz:
+			p, k = &relasz, 1
+		case dtRelaent:
+			p, k = &relaent, 2
+		default:
+			continue
+		}
+		if seen[k] {
+			return nil
+		}
+		seen[k], *p = true, v
+	}
+	if !seen[0] || !seen[1] || relasz == 0 || seen[2] && relaent != relaEnt || relasz%relaEnt != 0 || relasz/relaEnt > maxRela {
+		return nil
+	}
+	start, ok := f.offsetOf(rela)
+	if !ok || start+relasz < start || start+relasz > f.size {
+		return nil
+	}
+	// The table must lie in one segment's file part.
+	if end, ok := f.offsetOf(rela + relasz - 1); !ok || end-start != relasz-1 {
+		return nil
+	}
+	var slots []uint64
+	set := map[uint64]bool{}
+	if !f.eachRela(start, relasz, func(off, info uint64) bool {
+		if uint32(info) != rTPOFF64 {
+			return true
+		}
+		if len(slots) == maxTLSSlots {
+			return false
+		}
+		if !set[off] {
+			set[off] = true
+			slots = append(slots, off)
+		}
+		return true
+	}) || len(slots) == 0 {
+		return nil
+	}
+	// No other relocation may fill one of the slots.
+	if !f.eachRela(start, relasz, func(off, info uint64) bool {
+		return uint32(info) == rTPOFF64 || !set[off]
+	}) {
+		return nil
+	}
+	sort.Slice(slots, func(i, j int) bool { return slots[i] < slots[j] })
+	for i := range slots {
+		slots[i] -= delta
+	}
+	return slots
+}
+
+// eachRela calls fn with r_offset and r_info of each Elf64_Rela of the table of size
+// bytes at file offset start, until it returns false (then eachRela returns false,
+// as it does for a read error).
+func (f *file) eachRela(start, size uint64, fn func(off, info uint64) bool) bool {
+	const chunk = 4096 * relaEnt
+	le := binary.LittleEndian
+	for done := uint64(0); done < size; done += chunk {
+		b := f.read(start+done, min(chunk, size-done))
+		if b == nil {
+			return false
+		}
+		for i := 0; i+relaEnt <= len(b); i += relaEnt {
+			if !fn(le.Uint64(b[i:]), le.Uint64(b[i+8:])) {
+				return false
+			}
+		}
+	}
+	return true
+}

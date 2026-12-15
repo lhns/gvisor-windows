@@ -32,11 +32,11 @@ import (
 // text: the runs of reached instructions, relative to lo (walk.go). starts (not nil)
 // makes it a piece of lazy anonymous text: the known instruction starts, relative
 // to lo (where it was first fetched).
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, reach []span, starts []uint64) error {
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
-	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), anon: starts != nil, starts: starts}
+	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), tls: relSlots(lo, tls), anon: starts != nil, starts: starts}
 	if reach != nil {
 		rel.walked = true
 		for _, r := range reach {
@@ -228,8 +228,8 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	// end there) it is left as it is: it faults like any %fs instruction there and
 	// fsFault runs it, reading the whole instruction across the pieces.
 	stop := len(buf)
-	if as.p.fsRewrite && !ti.anon && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
-		if p := splitFSAt(buf, as.p.scans.scan(buf, from, true, u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
+	if as.p.fsVeneers && !ti.anon && bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 {
+		if p := splitFSAt(buf, as.p.scans.scan(buf, from, as.p.fsWant(), u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
 	}

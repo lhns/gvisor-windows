@@ -69,3 +69,7 @@ All on f48697757: windows-platform 47101869446, windows-sentry-guests 4710187475
 
 - Descheduling alone loses a base too, rarely (18 to 58 repairs per run with no other event in between, with or without the fix); those still go through `repairFS`.
 - The 3a/3c observation that repairs "went with the flips" was this same mechanism: each flip was a debug event.
+
+## Qualification (2026-12-14)
+
+"Descheduling alone loses a base too, rarely" undercounts it. The counts above are of repairs, i.e. lost bases followed by an %fs access that faulted. TestFSBaseLostSilent (windows-platform 49333299838, 49336548500) counts every access after a loss: with 4 busy guest threads on 4 CPUs and no debug event at all, 500 to 6500 reads per 5 s went to the bare operand (about 25 to 60 losses per second per busy thread), always with base 0. Plain context switches drop the base; preRepairOthers only removes the losses that come from debug events, and when the bare operand is mapped a loss corrupts silently. Node platform-native-fs-base-lost-silent, fix proposed in ADR 0058.
