@@ -297,13 +297,13 @@ func (k *Kernel) runCPUClockTicker() {
 			// running task overcharged the tasks that had just woken (at a
 			// period's start, after a throttle, or when this ticker
 			// resumed), so a capped container got 60 to 80 % of its cap.
-			if cg := t.Cgroup2(); cg != nil {
-				total := t.runTotal.Load()
-				if since := t.runSince.Load(); since != 0 {
-					total += now - since
-				}
-				if d := total - t.runCharged; d > 0 {
-					t.runCharged = total
+			total := t.runTotal.Load()
+			if since := t.runSince.Load(); since != 0 {
+				total += now - since
+			}
+			if d := total - t.runCharged; d > 0 {
+				t.runCharged = total
+				if cg := t.Cgroup2(); cg != nil {
 					cg.ChargeCPU(time.Duration(d))
 				}
 			}
