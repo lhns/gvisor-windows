@@ -406,7 +406,7 @@ func gsMov(load bool, r int, off uint32) []byte {
 // it, see interrupt). The %fs instruction always faults. The shortest such
 // window wins.
 func planFSWindow(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) bool) (a, b int, ok bool) {
-	a, b, _, ok = planWindow(list, tgt, s, minLen, nil, free, false)
+	a, b, _, ok = planWindow(list, tgt, s, minLen, nil, free)
 	return
 }
 
@@ -431,18 +431,7 @@ func planFSPinned(list []ins, tgt []bool, s int, avail func(pins uint8) bool, fr
 	if avail == nil {
 		avail = func(uint8) bool { return true }
 	}
-	return planWindow(list, tgt, s, 7, avail, free, false)
-}
-
-// planFSTargetTrap is planFSPinned that also lets a branch target lie under the
-// jump at a pinned offset or in the filler after it: a branch there meets the int3
-// and windowResume continues in the veneer, one trap per taken branch instead of
-// one per run of the site (WINSTUB_FSTARGETTRAP, measured per site, ADR 0058).
-func planFSTargetTrap(list []ins, tgt []bool, s int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
-	if avail == nil {
-		avail = func(uint8) bool { return true }
-	}
-	return planWindow(list, tgt, s, 7, avail, free, true)
+	return planWindow(list, tgt, s, 7, avail, free)
 }
 
 // planFSPadding is the window of a site that has no other (its neighbours are
@@ -470,7 +459,7 @@ func planFSPadding(list []ins, tgt []bool, s, minLen int, free func(lo, hi int) 
 }
 
 // planWindow is planFSWindow, and planFSPinned when avail is set.
-func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool, tgtTrap bool) (a, b int, pins uint8, ok bool) {
+func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bool, free func(lo, hi int) bool) (a, b int, pins uint8, ok bool) {
 	pin := avail != nil
 	contig := func(i int) bool { return i > 0 && list[i-1].off+list[i-1].n == list[i].off }
 	best := 1 << 30
@@ -494,15 +483,7 @@ func planWindow(list []ins, tgt []bool, s, minLen int, avail func(pins uint8) bo
 					good = false
 				}
 				if k > ia && tgt[k] {
-					switch o := list[k].off - list[ia].off; {
-					case tgtTrap && pin && o >= minLen:
-					case tgtTrap && pin && o == 4:
-						need |= pinAt4
-					case tgtTrap && pin && o == 5:
-						need |= pinAt5
-					default:
-						good = false
-					}
+					good = false
 				}
 				if o := list[k].off - list[ia].off; o > 0 && o < minLen && !rollsBack(list, ia, k) && (k == s || !list[k].noFault) {
 					switch {
