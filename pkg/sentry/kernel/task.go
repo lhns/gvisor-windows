@@ -138,6 +138,17 @@ type Task struct {
 	// gostate is owned by the task goroutine.
 	gostate atomicbitops.Uint64
 
+	// The time the task goroutine runs (TaskGoroutineRunningSys or
+	// RunningApp), in gohacks.Nanotime units, for cpu.max (ADR 0061).
+	// runSince is when the current stretch began, 0 while the task is
+	// blocked or stopped; runTotal sums the finished stretches. Both are
+	// written by the task goroutine only. runCharged is how much of it the
+	// CPU clock ticker charged to the task's cpu cgroup; only the ticker
+	// touches it.
+	runSince   atomicbitops.Int64 `state:"nosave"`
+	runTotal   atomicbitops.Int64 `state:"nosave"`
+	runCharged int64              `state:"nosave"`
+
 	// appCPUClock approximates the amount of time the task goroutine has spent
 	// in TaskGoroutineRunningApp.
 	appCPUClock ktime.SyntheticClock

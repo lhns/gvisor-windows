@@ -23,6 +23,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/gohacks"
 	"gvisor.dev/gvisor/pkg/sentry/hostcpu"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/sched"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
@@ -109,6 +110,10 @@ func (t *Task) accountTaskGoroutineEnter(state TaskGoroutineState) {
 	t.setGostate(state)
 	if state != TaskGoroutineRunningApp {
 		// Task is blocking/stopping.
+		if since := t.runSince.RacyLoad(); since != 0 {
+			t.runTotal.Add(gohacks.Nanotime() - since)
+			t.runSince.Store(0)
+		}
 		t.k.decRunningTasks()
 	}
 	if state == TaskGoroutineBlockedUninterruptible {
@@ -124,6 +129,7 @@ func (t *Task) accountTaskGoroutineEnter(state TaskGoroutineState) {
 func (t *Task) accountTaskGoroutineLeave(state TaskGoroutineState) {
 	if state != TaskGoroutineRunningApp {
 		// Task is unblocking/continuing.
+		t.runSince.Store(gohacks.Nanotime())
 		t.k.incRunningTasks()
 	}
 	if state == TaskGoroutineBlockedUninterruptible {
@@ -236,10 +242,6 @@ func (k *Kernel) runCPUClockTicker() {
 		incTasks = make([]*Task, k.applicationCores)
 	)
 	concurrencyCount := k.ConcurrencyCount()
-	// lastTick is the wall time of the previous tick. cpu.max charges the time
-	// that really passed, not linux.ClockTick: timers fire late (Windows) and a
-	// fixed charge would under-count.
-	lastTick := time.Now()
 
 	for {
 		// Stop CPU clocks while nothing is running.
@@ -255,7 +257,6 @@ func (k *Kernel) runCPUClockTicker() {
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
-			lastTick = time.Now().Add(-linux.ClockTick)
 		}
 
 		// Wait for the next CPU clock tick.
@@ -268,9 +269,6 @@ func (k *Kernel) runCPUClockTicker() {
 
 		// Advance the "kernel CPU clock".
 		k.cpuClock.Add(linux.ClockTick.Nanoseconds())
-		tickNow := time.Now()
-		tickElapsed := min(max(tickNow.Sub(lastTick), time.Millisecond), 10*linux.ClockTick)
-		lastTick = tickNow
 
 		// Advance CPU clocks. gVisor generally has no knowledge of when sentry
 		// or application code is actually running on a CPU (due to Go and/or
@@ -292,7 +290,23 @@ func (k *Kernel) runCPUClockTicker() {
 		allTasks = k.tasks.Root.TasksAppend(allTasks)
 		runningTasks := 0
 		runningAppTasks := 0
+		now := gohacks.Nanotime()
 		for _, t := range allTasks {
+			// cpu.max charges each task the time it ran since the last tick,
+			// measured at its state changes (ADR 0061). A whole tick per
+			// running task overcharged the tasks that had just woken (at a
+			// period's start, after a throttle, or when this ticker
+			// resumed), so a capped container got 60 to 80 % of its cap.
+			if cg := t.Cgroup2(); cg != nil {
+				total := t.runTotal.Load()
+				if since := t.runSince.Load(); since != 0 {
+					total += now - since
+				}
+				if d := total - t.runCharged; d > 0 {
+					t.runCharged = total
+					cg.ChargeCPU(time.Duration(d))
+				}
+			}
 			state := t.TaskGoroutineState()
 			if state == TaskGoroutineRunningApp {
 				runningAppTasks++
@@ -338,10 +352,6 @@ func (k *Kernel) runCPUClockTicker() {
 				t.tg.appSysCPUClockLast.Store(t)
 				t.tg.appSysCPUClock.Add(linux.ClockTick)
 				userSysTickInc++
-			}
-			// Count the tick against the task's cpu cgroup (cpu.max).
-			if cg := t.Cgroup2(); cg != nil {
-				cg.ChargeCPU(tickElapsed)
 			}
 		}
 		if k.cpuThrottled.Load() != 0 {
