@@ -193,6 +193,12 @@ type subprocess struct {
 
 	// dead indicates whether the subprocess is alive or not.
 	dead atomicbitops.Bool
+
+	// cpuSeen is the CPU time of each host process of the subprocess, by
+	// pid, at the last takeCPUTime; nil before the first one (cputime.go).
+	cpuMu sync.Mutex
+	// +checklocks:cpuMu
+	cpuSeen map[int32]int64
 }
 
 // errStubSeccompRejected is returned when the stub seccomp filter rejects a
@@ -375,6 +381,7 @@ func newSubprocess(create func() (*thread, error), memoryFile *pgalloc.MemoryFil
 	if sp := globalPool.fetchAvailable(); sp != nil {
 		sp.subprocessRefs.InitRefs()
 		sp.usertrap = usertrap.New(disablePatching)
+		sp.resetCPUTime()
 		return sp, nil
 	}
 

@@ -240,6 +240,7 @@ func (k *Kernel) runCPUClockTicker() {
 	var (
 		allTasks []*Task
 		incTasks = make([]*Task, k.applicationCores)
+		charger  cpuCharger
 	)
 	concurrencyCount := k.ConcurrencyCount()
 
@@ -247,16 +248,21 @@ func (k *Kernel) runCPUClockTicker() {
 		// Stop CPU clocks while nothing is running.
 		if k.runningTasks.Load() == 0 {
 			k.runningTasksMu.Lock()
+			stopped := false
 			if k.runningTasks.Load() == 0 {
 				k.cpuClockTickerRunning = false
 				k.cpuClockTickerStopCond.Broadcast()
 				k.runningTasksCond.Wait()
+				stopped = true
 				// k.cpuClockTickerRunning was set to true by our waker
 				// (Kernel.incRunningTasks()). For reasons described there, we must
 				// process at least one CPU clock tick between calls to
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
+			if stopped {
+				charger.resume(k)
+			}
 		}
 
 		// Wait for the next CPU clock tick.
@@ -290,23 +296,12 @@ func (k *Kernel) runCPUClockTicker() {
 		allTasks = k.tasks.Root.TasksAppend(allTasks)
 		runningTasks := 0
 		runningAppTasks := 0
-		now := gohacks.Nanotime()
+		// cpu.max charges each task what it used since the last tick
+		// (ADR 0061, 0064), not a whole tick per running task: that
+		// overcharged the tasks that had just woken, so a capped container
+		// got 60 to 80 % of its cap.
+		k.chargeCPU(&charger, allTasks, gohacks.Nanotime())
 		for _, t := range allTasks {
-			// cpu.max charges each task the time it ran since the last tick,
-			// measured at its state changes (ADR 0061). A whole tick per
-			// running task overcharged the tasks that had just woken (at a
-			// period's start, after a throttle, or when this ticker
-			// resumed), so a capped container got 60 to 80 % of its cap.
-			total := t.runTotal.Load()
-			if since := t.runSince.Load(); since != 0 {
-				total += now - since
-			}
-			if d := total - t.runCharged; d > 0 {
-				t.runCharged = total
-				if cg := t.Cgroup2(); cg != nil {
-					cg.ChargeCPU(time.Duration(d))
-				}
-			}
 			state := t.TaskGoroutineState()
 			if state == TaskGoroutineRunningApp {
 				runningAppTasks++
@@ -337,7 +332,20 @@ func (k *Kernel) runCPUClockTicker() {
 		// below and feed the kernel-wide CPU time accumulators.
 		var userTickInc, userSysTickInc int64
 		for _, t := range incTasks[:numIncTasks] {
-			switch t.TaskGoroutineState() {
+			state := t.TaskGoroutineState()
+			if t.cpuCapped {
+				// Its cpu.stat usage is measured with host clocks
+				// (chargeCPU), not by this sample.
+				if cg := t.Cgroup2(); cg != nil {
+					switch state {
+					case TaskGoroutineRunningApp:
+						cg.ExcludeCPUSample(linux.ClockTick, 0)
+					case TaskGoroutineRunningSys:
+						cg.ExcludeCPUSample(0, linux.ClockTick)
+					}
+				}
+			}
+			switch state {
 			case TaskGoroutineRunningApp:
 				t.appCPUClock.Add(linux.ClockTick)
 				t.tg.appCPUClockLast.Store(t)
