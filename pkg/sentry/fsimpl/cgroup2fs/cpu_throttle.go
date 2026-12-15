@@ -158,6 +158,12 @@ func (c *cgroup) CPUQuotaCharged() bool {
 
 // NoteCPUCharge implements kernel.Cgroup2.NoteCPUCharge.
 func (c *cgroup) NoteCPUCharge(app, sentry, wall time.Duration, errs int64) {
+	// Counted where cpu.stat is, the closest cgroup with the controller.
+	cc := cpuOf(c)
+	if cc == nil {
+		return
+	}
+	c = cc.c
 	c.chargeAppNS.Add(int64(app))
 	c.chargeSentryNS.Add(int64(sentry))
 	c.chargeWallNS.Add(int64(wall))

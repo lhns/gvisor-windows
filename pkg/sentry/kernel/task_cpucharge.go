@@ -17,7 +17,6 @@ package kernel
 import (
 	"time"
 
-	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
@@ -26,16 +25,13 @@ type cpuCharger struct {
 	// runs[i] is the run time of the i-th task of the tick since the
 	// previous one.
 	runs []int64
-	// sentryCPU is the Sentry's host CPU time at sentryAt (gohacks.Nanotime),
-	// the last tick that read it; sentryAt is 0 if there was none.
+	// sentryCPU is the Sentry's host CPU time at the last read. sentryOK is
+	// whether that read was at the previous tick or, if the ticker stopped
+	// since, when it resumed; otherwise the next read only sets the
+	// baseline.
 	sentryCPU time.Duration
-	sentryAt  int64
+	sentryOK  bool
 }
-
-// sentryGap is how long after the previous read the Sentry's CPU clock may be
-// read for a delta. Across a longer gap the ticker was stopped or no task was
-// capped, and the Sentry's CPU in between was not the capped tasks'.
-const sentryGap = 5 * linux.ClockTick
 
 // chargeCPU charges the cpu cgroups of tasks for the CPU they used since the
 // previous tick; now is the tick's gohacks.Nanotime.
@@ -49,6 +45,7 @@ const sentryGap = 5 * linux.ClockTick
 func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 	c.runs = c.runs[:0]
 	var sum int64
+	capped := false
 	for _, t := range tasks {
 		total := t.runTotal.Load()
 		if since := t.runSince.Load(); since != 0 {
@@ -62,8 +59,15 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 		}
 		c.runs = append(c.runs, d)
 		sum += d
+		capped = capped || t.cpuCapped
 	}
-	sentry := time.Duration(-1) // read on first use
+	// While a capped task exists the Sentry's clock is read every tick, also
+	// when no capped task ran (e.g. while its cgroup is throttled), so that
+	// the delta charged when one runs again covers one tick only.
+	sentry := time.Duration(-1)
+	if capped {
+		sentry = c.readSentry(k)
+	}
 	for i, t := range tasks {
 		d := c.runs[i]
 		if d == 0 {
@@ -87,7 +91,7 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 				}
 				t.cpuCapped = true
 				if sentry < 0 {
-					sentry = c.sentryDelta(k, now)
+					sentry = c.readSentry(k)
 				}
 				share := time.Duration(int64(sentry) * d / sum)
 				charge = app + share
@@ -98,24 +102,35 @@ func (k *Kernel) chargeCPU(c *cpuCharger, tasks []*Task, now int64) {
 			cg.ChargeCPU(charge)
 		}
 	}
+	if sentry < 0 {
+		c.sentryOK = false
+	}
 }
 
-// sentryDelta returns the Sentry's host CPU time since the previous tick, or 0
-// if it is unknown.
-func (c *cpuCharger) sentryDelta(k *Kernel, now int64) time.Duration {
+// readSentry reads the Sentry's host CPU clock and returns its advance since
+// the previous read, or 0 if that is unknown.
+func (c *cpuCharger) readSentry(k *Kernel) time.Duration {
 	sc, ok := k.Platform.(platform.SentryCPUClock)
 	if !ok {
 		return 0
 	}
 	cpu, err := sc.SentryCPUTime()
 	if err != nil {
-		c.sentryAt = 0
+		c.sentryOK = false
 		return 0
 	}
 	var d time.Duration
-	if c.sentryAt != 0 && now-c.sentryAt <= sentryGap.Nanoseconds() {
+	if c.sentryOK {
 		d = max(cpu-c.sentryCPU, 0)
 	}
-	c.sentryCPU, c.sentryAt = cpu, now
+	c.sentryCPU, c.sentryOK = cpu, true
 	return d
+}
+
+// resume is called when the ticker starts again after it stopped because
+// nothing ran: the Sentry's CPU in between was not the tasks'.
+func (c *cpuCharger) resume(k *Kernel) {
+	if c.sentryOK {
+		c.readSentry(k)
+	}
 }

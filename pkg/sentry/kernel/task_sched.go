@@ -248,16 +248,21 @@ func (k *Kernel) runCPUClockTicker() {
 		// Stop CPU clocks while nothing is running.
 		if k.runningTasks.Load() == 0 {
 			k.runningTasksMu.Lock()
+			stopped := false
 			if k.runningTasks.Load() == 0 {
 				k.cpuClockTickerRunning = false
 				k.cpuClockTickerStopCond.Broadcast()
 				k.runningTasksCond.Wait()
+				stopped = true
 				// k.cpuClockTickerRunning was set to true by our waker
 				// (Kernel.incRunningTasks()). For reasons described there, we must
 				// process at least one CPU clock tick between calls to
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
+			if stopped {
+				charger.resume(k)
+			}
 		}
 
 		// Wait for the next CPU clock tick.

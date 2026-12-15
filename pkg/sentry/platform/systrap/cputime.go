@@ -22,6 +22,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/log"
 )
 
 // Host CPU clocks for cpu.max (ADR 0064). An address space runs in several
@@ -30,6 +32,9 @@ import (
 // Linux lets any process read the CPU clock of a thread group leader in its
 // pid namespace (clock_gettime with a process CPU clock id, no permission
 // check), and the stubs are in the Sentry's.
+
+// cpuClockWarned is set once a failed clock read was logged.
+var cpuClockWarned atomicbitops.Bool
 
 // processCPUTime returns the CPU time of the host process pid.
 func processCPUTime(pid int32) (int64, error) {
@@ -57,6 +62,9 @@ func (s *subprocess) takeCPUTime() (time.Duration, error) {
 		if e != nil {
 			if err == nil {
 				err = e
+				if !s.dead.Load() && cpuClockWarned.CompareAndSwap(false, true) {
+					log.Warningf("cpu.max: reading the CPU clock of stub process %d failed: %v; charging run time instead", pid, e)
+				}
 			}
 			return
 		}
@@ -95,11 +103,13 @@ func (c *platformContext) TakeAppCPUTime() (time.Duration, error) {
 	if sc == nil {
 		return 0, nil
 	}
+	// No reference is taken: if the task released the subprocess meanwhile
+	// and it was recycled, this reads another address space's stubs once,
+	// which is harmless; a reference could race the pool's InitRefs.
 	s := sc.subprocess
-	if s.dead.Load() || !s.TryIncRef() {
+	if s.dead.Load() {
 		return 0, nil
 	}
-	defer s.DecRef(s.release)
 	return s.takeCPUTime()
 }
 
