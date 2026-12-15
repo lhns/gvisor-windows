@@ -1,6 +1,6 @@
 # 0061. cpu.max charges the time a task ran, not a tick per running task
 
-- Status: Proposed (worker, 2026-12-15)
+- Status: Accepted (owner, 2026-12-15); first consequence corrected after the green run, same day
 - Date: 2026-12-15
 - Changes: ADR 0038's tick throttle (the path of platforms without CPU groups, i.e. systrap on Linux) in how a cgroup is charged; the throttle itself, the periods and the carried overshoot stay.
 
@@ -17,7 +17,7 @@
 - The state fields are not saved; after a restore the count starts at 0.
 
 ## Consequences
-- A capped container gets its cap within the ±10 % the Windows check uses; limits-linux gates `cpu-cap-*` both ways now (was: only not above 110 %).
-- Run time is wall time in a running state, not host CPU: a task the host kernel does not schedule (more busy tasks than host CPUs) is still charged, as before. A container under a cap leaves the host CPUs to others, so this matters only for caps near the host's size.
+- One busy process gets its cap: 0.529 cores for 0.5, 1.057 for 1.5 with 1 wanted (podman-portable ci 49516087527 limits-linux; before: 0.392).
+- Several busy processes still get less, because run time is wall time in a running state, not host CPU: four processes under a cap burst together and on a 4-vCPU runner are on a CPU about 87 % of the time they are charged for (4 x 1.5: unthrottled 37.5 % of the time, so 1.5 cores charged, 1.311 delivered; 4 x 0.5: 0.445; before: 0.959 and 0.292). This applies at any cap, not only near the host's size. Charging host CPU time instead (systrap stub processes' CPU clocks) would be a new decision.
 - Cost: one monotonic clock read when a task blocks and one when it wakes (not on the system call path, which stays in `RunningApp`/`RunningSys` transitions that do not touch it), and a few atomic loads per task per tick in the ticker, which already walks every task. On Windows the charge is computed too, but a cgroup with a CPU group (job) is not charged (ADR 0038).
 - `cpu.stat` `usage_usec` still comes from the sampled task CPU clocks; it is not changed here.

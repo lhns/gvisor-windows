@@ -323,7 +323,7 @@ func compileMounts(spec *specs.Spec, conf *config.Config) []specs.Mount {
 			// Under this flag, we only want a single unified mount at
 			// /sys/fs/cgroup. Skip any legacy v1 controller sub-mounts
 			// (e.g., /sys/fs/cgroup/cpu) requested by the OCI spec.
-			if (m.Type == cgroupfs.Name || m.Type == cgroup2fs.Name) && strings.HasPrefix(filepath.Clean(m.Destination), "/sys/fs/cgroup/") {
+			if (m.Type == cgroupfs.Name || m.Type == cgroup2fs.Name) && strings.HasPrefix(path.Clean(m.Destination), "/sys/fs/cgroup/") {
 				continue
 			}
 		} else {
@@ -335,7 +335,9 @@ func compileMounts(spec *specs.Spec, conf *config.Config) []specs.Mount {
 			}
 		}
 
-		switch filepath.Clean(m.Destination) {
+		// Destinations are guest paths: path, not filepath, which on Windows
+		// turns "/dev" into "\dev" and matched none of these (ADR 0063).
+		switch path.Clean(m.Destination) {
 		case "/proc":
 			procMounted = true
 		case "/sys":
