@@ -118,6 +118,51 @@ static void child(void) {
 	_exit(0);
 }
 
+// forkcase: the tracee forks with a breakpoint set in tgt; the tracer takes the new
+// child (PTRACE_O_TRACEFORK), puts the original byte back in it and lets it go, as
+// gdb does with a fork child it does not follow. The child runs tgt's syscall.
+static void forkcase(void) {
+	pid = fork();
+	if (pid == 0) {
+		if (ptrace(PTRACE_TRACEME, 0, 0, 0))
+			_exit(10);
+		raise(SIGSTOP);
+		pid_t c = fork();
+		if (c == 0)
+			_exit(tgt() == getpid() ? 0 : 21);
+		int cst = 0;
+		waitpid(c, &cst, 0);
+		_exit(WIFEXITED(cst) ? WEXITSTATUS(cst) : 30 + WTERMSIG(cst));
+	}
+	waitstop(SIGSTOP);
+	if (ptrace(PTRACE_SETOPTIONS, pid, 0, PTRACE_O_TRACEFORK))
+		fail("SETOPTIONS", errno, 0);
+	uintptr_t a = (uintptr_t)tgt;
+	long w = peek(a);
+	poke(a, (w & ~0xFFL) | 0xCC);
+	if (ptrace(PTRACE_CONT, pid, 0, 0))
+		fail("CONT", errno, 0);
+	int st = waitstop(SIGTRAP);
+	if (st >> 8 != (SIGTRAP | (PTRACE_EVENT_FORK << 8)))
+		fail("fork event", st, 0);
+	unsigned long c = 0;
+	if (ptrace(PTRACE_GETEVENTMSG, pid, 0, &c))
+		fail("GETEVENTMSG", errno, 0);
+	int cst = 0;
+	if (waitpid((pid_t)c, &cst, __WALL) != (pid_t)c || !WIFSTOPPED(cst))
+		fail("fork child stop", cst, c);
+	if (ptrace(PTRACE_POKETEXT, (pid_t)c, a, w))
+		fail("POKETEXT in the fork child", errno, c);
+	if (ptrace(PTRACE_DETACH, (pid_t)c, 0, 0))
+		fail("DETACH the fork child", errno, c);
+	poke(a, w);
+	if (ptrace(PTRACE_CONT, pid, 0, 0))
+		fail("CONT", errno, 0);
+	st = waitstop(0);
+	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+		fail("fork child status (through its parent)", st, 0);
+}
+
 int main(void) {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	alarm(100);
@@ -218,6 +263,7 @@ int main(void) {
 	}
 	if (entries != 2 || exits != 2) // (the first of the three calls ran in the steps above: one left after tgt+5, so 2 more)
 		fail("getpid syscall stops", entries, exits);
+	forkcase();
 	printf("ptrace ok\n");
 	return 0;
 }

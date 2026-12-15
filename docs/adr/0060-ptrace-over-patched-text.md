@@ -18,6 +18,7 @@
 - `PrepareForPtrace` succeeds and changes nothing: the patches stay.
 - **Writes.** mm hands a write that ignores permissions to executable memory (ptrace, /proc/pid/mem) to an address space that implements `platform.CodeWriteObserver`: with the bytes before and after, then it unmaps those pages from it. The next fetch maps the new bytes, and patches them again.
   - winstub remembers each byte a tracer wrote over the guest's (forgotten when the tracer writes the guest's byte back). When it patches a piece that still holds such a byte, it decodes the guest's byte there, so that the decoder finds the guest's instructions, and no patch covers the tracer's byte: a site whose window would include it gets a smaller window or ud2, a site under it is not patched (the int3 runs first).
+  - An int3 the address space did not see written (a breakpoint a fork child inherited) that a tracer replaces is taken for the tracer's: the new byte is the guest's (gdb takes its breakpoints out of a fork child it does not follow).
   - Such a piece is patched in place, not taken from or stored into the text cache, and the address space stops recording its text history.
 - **int3.** The stop reports rip after the int3, as Linux.
 - **Single step.** TF passes to the stub. A thread resumed with TF reports the first trap at a guest address after a guest instruction ran:
@@ -34,5 +35,7 @@
 - Not exact against Linux:
   - A step onto a patched syscall site runs the patch's whole window (the `mov` and the syscall of a `mov $nr,%eax; syscall` site) and stops after it.
   - A thread stopped inside a window whose bytes a tracer then restores resumes inside the jump that replaced them, unless it is at the syscall itself (`restartAt`). gdb stops at its breakpoints, which are at instruction starts; a breakpoint on an instruction inside a window keeps that window unpatched while it is set.
+  - A step from a syscall-exit stop reports at once, at the return address, without running an instruction (the platform cannot tell it from a step over the syscall). Upstream gVisor's systrap is off by one the other way there.
+  - A step as the first run of a new stub thread (after an exec or a clone) is not trapped: the thread's start does not restore the flags. gdb's `starti` then `stepi` runs on.
   - Debug registers (PEEKUSER/POKEUSER of u_debugreg) are what upstream gVisor gives: reads 0, writes ignored. Hardware watchpoints do not work, as on the Linux engine.
 - Cost: none for an untraced process: the hooks run on writes that ignore permissions and on single-step exceptions. A traced process pays a re-patch of the pages for each breakpoint set or removed, and about 20 debug events per single step (the stub's restore code is stepped through: guest `ptrace` made 231 single-step events natively, 452 in the rewrite mode, for its 7 steps and the restores after its breakpoint and syscall stops).

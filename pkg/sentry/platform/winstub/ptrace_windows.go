@@ -62,6 +62,10 @@ func (as *addressSpace) CodeWritten(addr hostarch.Addr, old, new []byte) {
 			delete(as.tracer, a) // put back
 		case ok:
 			as.tracer[a] = tracerByte{b.orig, new[i]}
+		case old[i] == 0xCC:
+			// An int3 the address space did not see written: a breakpoint inherited
+			// through fork, which the tracer takes out of the child. The new byte is
+			// the guest's.
 		case old[i] != new[i]:
 			if as.tracer == nil {
 				as.tracer = map[uint64]tracerByte{}
@@ -142,7 +146,7 @@ func (as *addressSpace) guestVisible(rip uint64) bool {
 	if rip < stubasm.GuestMin || rip >= stubasm.CtlBase {
 		return false
 	}
-	return !as.p.fsRewrite || rip < stubasm.FSBig || rip >= stubasm.FSBig+stubasm.FSBigSize
+	return as.fbigSec == 0 || rip < stubasm.FSBig || rip >= stubasm.FSBig+stubasm.FSBigSize // (the big %fs veneer area, when there is one)
 }
 
 // stepTrap handles a single-step exception of the thread t at rip. It reports
@@ -185,6 +189,13 @@ func (as *addressSpace) stepTrap(t *thread, ctx *ctxBuf, rip uint64) bool {
 func (as *addressSpace) stepFS(t *thread, ctx *ctxBuf, rip uint64) {
 	fl := (*uint32)(ptr(ctx.base() + ctxEFlagsOff))
 	*fl &^= eflagsTF
+	if v := t.addr + stubasm.PgDyn; t.step.fsInt3 != 0 && rip >= v && rip < t.step.fsInt3 {
+		// The base was lost again inside the veneer: run it again from its start,
+		// which reloads it.
+		*ctx.u64(ctxRipOff) = v
+		ctx.set(t.hThread)
+		return
+	}
 	b, ok := as.readStub(rip, 16)
 	var in x86asm.Inst
 	var err error
