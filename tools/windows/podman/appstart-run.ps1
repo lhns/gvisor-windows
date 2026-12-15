@@ -23,7 +23,7 @@ if (-not $Label) { $Label = "$Kind-$Mode" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $runsc = "$Root\bin\runsc.exe"
 $podman = Find-Podman $Root
-$work = "$Root\std\as-$Kind"   # one store per kind: later sessions reuse the pulled images (the text cache is per session)
+$work = "$Root\std\as-$Label"   # (each session runs as a new standard user, who cannot open an earlier one's store)
 New-Item -ItemType Directory -Force $Out | Out-Null
 Remove-Item "$work\logs" -Recurse -Force -ErrorAction SilentlyContinue
 $res = "$Out\appstart-$Label.txt"
@@ -76,19 +76,19 @@ function Pull([string]$img) {
 
 # Start-App <step> <poll url> <run args...>: runs the app detached, a sidecar polling <poll url> in its network namespace,
 # waits for the sidecar's UP (at most 600 s), memdumps (-Series: every 20 s, -stacks at 30 and 90 s), emits the times.
-function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Series) {
+function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Series, [string]$Every = '0.2') {
   P rm -f app poll 2>&1 | Out-Null
   $t0 = Now
-  P run -d --name app @runArgs 2>&1 | Out-Null
+  P run -d --name app --log-driver k8s-file @runArgs 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { Emit "${step}_run_to_up_s" 'fail(run)'; return }
-  $sh = 'echo START $(date +%s.%N); until wget -q -T 2 -O /dev/null ''{URL}''; do sleep 0.2; done; echo UP $(date +%s.%N)'.Replace('{URL}', $poll)
-  P run -d --name poll --network container:app $alpine sh -c $sh 2>&1 | Out-Null
+  $sh = 'echo START $(date +%s.%N); until wget -q -T 2 -O /dev/null ''{URL}''; do sleep {EVERY}; done; echo UP $(date +%s.%N)'.Replace('{URL}', $poll).Replace('{EVERY}', $Every)
+  P run -d --name poll --log-driver k8s-file --network container:app $alpine sh -c $sh 2>&1 | Out-Null
   $w = Start-Process -FilePath $podman -ArgumentList '--url', $url, 'wait', 'poll' -PassThru -NoNewWindow -RedirectStandardOutput "$Out\wait-$Label-$step.txt"
-  $next = 20; $stk = @(30, 90)
+  $next = 20; $stk = @(30, 90); $tick = 0
   while (-not $w.WaitForExit(1000)) {
     $el = (Now) - $t0
     if ($el -gt 600) { break }
-    if ([int]$el % 10 -eq 0 -and (P inspect app --format '{{.State.Running}}' 2>&1 | Out-String).Trim() -ne 'true') { Write-Host "${step}: the app stopped"; break }
+    if ((++$tick % 10) -eq 0 -and (P inspect app --format '{{.State.Running}}' 2>&1 | Out-String).Trim() -ne 'true') { Write-Host "${step}: the app stopped"; break }
     if ($Series -and $el -ge $next) { Dump "$step-t$next"; $next += 20 }
     if ($Series -and $stk.Count -gt 0 -and $el -ge $stk[0]) { & $runsc memdump -stacks podman-ci "$Out\as-$Label-$step-t$($stk[0])" 2>&1 | Out-Null; $stk = @($stk | Select-Object -Skip 1) }
   }
@@ -100,6 +100,8 @@ function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Se
     Emit "${step}_run_to_up_s" (F ($up - $t0))
     if ($sa -match '^\d+$') { Emit "${step}_start_to_up_s" (F ($up - [double]$sa / 1e9)) }
   }
+  P logs app 2>&1 | Set-Content "$Out\appstart-$Label-$step-app.log"
+  Emit "${step}_app_state" ((P inspect app --format '{{.State.Status}} exit={{.State.ExitCode}}' 2>&1 | Out-String).Trim() -replace '\s+', ' ')
   Dump $step
 }
 function Stop-App { P rm -f -t 5 poll app 2>&1 | Out-Null }
@@ -108,8 +110,9 @@ switch ($Kind) {
   'clickhouse' {
     if (-not (Pull $ch)) { break }
     Pull $alpine | Out-Null
+    P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
-    Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', $ch) -Series
+    Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', $ch) -Series -Every 1
     $info = 'nproc; echo threads $(ls /proc/1/task | wc -l); echo maps $(wc -l < /proc/1/maps); ls -l /usr/bin/clickhouse; grep -E ''^(VmSize|VmRSS|Threads)'' /proc/1/status; ps -eo pid,nlwp,time,args'
     P exec app sh -c $info 2>&1 | Tee-Object "$Out\appstart-$Label-cold-proc.txt" | Out-Null
     $t = @(); for ($i = 0; $i -lt 3; $i++) { $s = Now; P exec app clickhouse-client -q 'SELECT 1' 2>&1 | Out-Null; $t += if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { 'fail' } }
@@ -117,7 +120,7 @@ switch ($Kind) {
     Dump 'exec-client'
     P exec app sh -c 'cat /var/log/clickhouse-server/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-cold-server.log"
     Stop-App; Dump 'stopped'
-    Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', $ch)
+    Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', $ch) -Every 1
     P exec app sh -c 'cat /var/log/clickhouse-server/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
     for ($i = 1; $i -le 2; $i++) {
@@ -137,7 +140,7 @@ switch ($Kind) {
   { $_ -in 'health', 'healthtrace' } {
     if (-not (Pull $alpine)) { break }
     P rm -f hc 2>&1 | Out-Null
-    P run -d --name hc --health-cmd 'true' --health-interval disable $alpine sleep 1000000 2>&1 | Out-Null
+    P run -d --name hc --log-driver k8s-file --health-cmd 'true' --health-interval disable $alpine sleep 1000000 2>&1 | Out-Null
     # (warm-up: the first podman call of each kind after the start patches the binaries)
     P healthcheck run hc 2>&1 | Out-Null
     Dump 'ready'
@@ -155,7 +158,7 @@ for ((i = 0; i < n; i++)); do
   [ "$3" = gap ] && sleep 3
 done
 '@
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($g -replace "`r`n", "`n"))
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($g -replace "`r`n", "`n")))
     $gn = if ($Kind -eq 'healthtrace') { 3 } else { 10 }
     $gap = if ($Kind -eq 'healthtrace') { 'gap' } else { 'nogap' }
     if ($Kind -eq 'health') {

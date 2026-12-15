@@ -43,9 +43,9 @@ start_app dn-wxoff 'http://127.0.0.1:8080/' -e DOTNET_EnableWriteXorExecute=0 "$
 
 $P run -d --name hc --health-cmd true --health-interval disable $alpine sleep 1000000 >/dev/null </dev/null
 $P healthcheck run hc >/dev/null 2>&1 </dev/null
-for c in version "inspect hc" "exec hc true" "healthcheck run hc"; do
-  t=""; for i in 1 2 3; do s=$(now); $P $c >/dev/null 2>&1 </dev/null; t="$t $(sub "$(now)" "$s")"; done
-  emit "api_${c%% *}_s" "$t"
+for c in version:version inspect:"inspect hc" exec:"exec hc true" hcrun:"healthcheck run hc"; do
+  t=""; for i in 1 2 3; do s=$(now); $P ${c#*:} >/dev/null 2>&1 </dev/null; t="$t $(sub "$(now)" "$s")"; done
+  emit "api_${c%%:*}_s" "$t"
 done
 docker exec "$NAME" bash -c '
 c=hc
