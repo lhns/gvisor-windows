@@ -91,7 +91,7 @@ func decodeRange(code []byte, from, end int, list []ins, stops []int) []ins {
 // scan sites of them (their windows may reach into the instructions around).
 type sink struct {
 	code   []byte
-	wantFS bool
+	wantFS fsWant
 	tgt    []uint64 // shared by the sinks of a sweep (atomic)
 	ring   [7]ins
 	emits  [7]bool
@@ -102,6 +102,30 @@ type sink struct {
 	last  []ins
 	tailB []int
 	end15 int
+	// The current run of nop padding and the runs found (%fs scans).
+	padOff, padN int
+	pads         []padRun
+}
+
+// padFeed follows the runs of nop padding of the emitted instructions.
+func (k *sink) padFeed(x ins) {
+	b := k.code[x.off:]
+	nop := x.op == x86asm.NOP && !(len(b) >= 3 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E) // (endbr starts a function)
+	if nop && k.padN > 0 && k.padOff+k.padN == x.off {
+		k.padN += x.n
+		return
+	}
+	k.padEnd()
+	if nop {
+		k.padOff, k.padN = x.off, x.n
+	}
+}
+
+func (k *sink) padEnd() {
+	if k.padN >= padMin {
+		k.pads = append(k.pads, padRun{off: k.padOff, n: k.padN})
+	}
+	k.padN = 0
 }
 
 func (k *sink) mark(a int) {
@@ -113,8 +137,14 @@ func (k *sink) feed(x ins, emit bool) {
 	k.ring[i%7], k.emits[i%7] = x, emit
 	k.n++
 	if emit {
+		if k.wantFS != fsNone {
+			k.padFeed(x)
+		}
 		if x.hasTgt && x.tgt >= 0 && x.tgt < len(k.code) {
 			k.mark(x.tgt)
+			if w := (len(k.code) + 63) / 64; len(k.tgt) == 2*w {
+				atomic.OrUint64(&k.tgt[w+x.tgt/64], 1<<(x.tgt%64))
+			}
 		}
 		// The instruction after padding, a return or an unconditional jump is probably the
 		// entry of a function that other ranges call (Debian's __read_nocancel begins after
@@ -148,6 +178,7 @@ func (k *sink) feed(x ins, emit bool) {
 
 // flush makes the sites of the last instructions fed, whose windows end early.
 func (k *sink) flush() {
+	k.padEnd()
 	for c := max(0, k.n-3); c < k.n; c++ {
 		k.site(c, k.n-1)
 	}
@@ -157,8 +188,11 @@ func (k *sink) flush() {
 // reaches up to instruction hi.
 func (k *sink) site(c, hi int) {
 	x := &k.ring[c%7]
-	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS && (x.cls == clsFS || x.cls == clsFSBad)) {
+	if !k.emits[c%7] || x.op != x86asm.SYSCALL && !(k.wantFS != fsNone && (x.cls == clsFS || x.cls == clsFSBad)) {
 		return
+	}
+	if k.wantFS == fsUnproven && x.cls == clsFS && fsFaultsWithoutBase(k.code[x.off:x.off+x.n]) {
+		return // (native mode leaves it as it is: kept out of the cached result)
 	}
 	lo := max(0, c-3)
 	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
@@ -181,7 +215,7 @@ type chunkScan struct {
 
 // sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
 // the sites at its end), emitting from instruction emitFrom on.
-func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int, stops []int) *chunkScan {
+func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, stops []int) *chunkScan {
 	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
 	after := 0
 	sc := newStopCursor(stops, lo)
@@ -217,7 +251,7 @@ func sweepChunk(code []byte, tgt []uint64, wantFS bool, lo, hi, emitFrom int, st
 // joinChunk decodes serially from where the stream before chunk c ended (prev)
 // until it meets c's head, and makes the sites and targets of that stretch and
 // of the head. false: they did not meet within the head.
-func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops []int) (*sink, bool) {
+func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, stops []int) (*sink, bool) {
 	h := scanHead
 	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
 		return nil, false
@@ -250,6 +284,7 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops
 	for i := j; i < len(c.head); i++ {
 		k.feed(c.head[i], i < h)
 	}
+	k.padEnd()
 	return k, true
 }
 
@@ -264,20 +299,45 @@ func joinChunk(code []byte, tgt []uint64, wantFS bool, prev, c *chunkScan, stops
 // start in the middle of an instruction to drop a real syscall from the sweep; it
 // then runs unpatched and the tripwire ends it (the trust level of ADR 0042).
 func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
+	w := fsNone
+	if wantFS {
+		w = fsAll
+	}
+	return scanTextWant(code, from, w, stops)
+}
+
+// fsWant is which %fs instructions a scan reports as sites.
+type fsWant uint8
+
+const (
+	fsNone     fsWant = iota
+	fsAll             // every one (rewrite mode)
+	fsUnproven        // all but those a zero base provably faults on (fsFaultsWithoutBase): native mode, ADR 0058
+)
+
+// scanTextWant is scanText with the %fs sites chosen by w.
+func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
 		if code[i] == 0x0F && code[i+1] == 0x05 {
 			r.pairs++
 		}
 	}
-	if !wantFS && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
+	if wantFS == fsNone && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
 		r.end15 = from
 		return r
 	}
 	n := len(code) - from
 	workers := min(runtime.GOMAXPROCS(0), n/scanMinChunk)
 	var sinks []*sink
-	tgt := make([]uint64, (len(code)+63)/64)
+	// The branch targets; for %fs scans a second half holds those of direct
+	// branches alone (padRun.inner: the instruction after a nop counts as a target
+	// too, and padding is nops).
+	words := (len(code) + 63) / 64
+	tgt := make([]uint64, words, 2*words)
+	if wantFS != fsNone {
+		tgt = tgt[:2*words]
+	}
 	if workers >= 2 && scanHead >= 3 {
 		cs := (n + workers - 1) / workers
 		chunks := make([]*chunkScan, workers)
@@ -315,6 +375,7 @@ func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
 	var lastStart, end = -1, from
 	for _, k := range sinks {
 		r.sites = append(r.sites, k.sites...)
+		r.pads = append(r.pads, k.pads...)
 		r.end15 = max(r.end15, k.end15)
 		if m := len(k.last); m > 0 && k.last[m-1].off > lastStart {
 			lastStart, end = k.last[m-1].off, k.last[m-1].off+k.last[m-1].n
@@ -326,6 +387,12 @@ func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
 	sort.Sort(sort.Reverse(sort.IntSlice(r.tailB)))
 	// (the decoder may or may not report a lone 0x0f as an instruction)
 	r.tail0f = len(code) > 0 && (end == len(code)-1 || lastStart == len(code)-1) && code[len(code)-1] == 0x0F
+	for i := range r.pads {
+		p := &r.pads[i]
+		for a := p.off + 1; a < p.off+p.n && !p.inner; a++ {
+			p.inner = tgt[words+a/64]&(1<<(a%64)) != 0
+		}
+	}
 	for i := range r.sites {
 		s := &r.sites[i]
 		for k := 0; k < s.n; k++ {

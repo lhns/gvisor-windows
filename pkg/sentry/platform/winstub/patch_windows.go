@@ -43,6 +43,7 @@ type siteStats struct {
 	fs       int // %fs instructions rewritten into veneers
 	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
 	fsBad    int // %fs instructions in an encoding that cannot be rewritten
+	fsNative int // %fs instructions kept native: a lost base faults there (fsFaultsWithoutBase, fsRelaxedFaults, fsGotFaults)
 	fsLeft   int // %fs instructions left as they are: data-like bytes in code no FDE covers (looksLikeData)
 	sysLeft  int // syscall instructions left as they are, likewise
 }
@@ -126,7 +127,7 @@ type scanCache struct {
 type scanEntry struct {
 	code   []byte
 	from   int
-	wantFS bool
+	wantFS fsWant
 	stops  []int
 	r      *scanResult
 }
@@ -137,7 +138,7 @@ const scanCacheBytes = 256 << 20
 // scan scans code, starting at offset from (1 when the first byte is the second
 // half of a syscall instruction that begins in the previous range), with the forced
 // decoder boundaries stops (scanText).
-func (c *scanCache) scan(code []byte, from int, wantFS bool, stops []int) *scanResult {
+func (c *scanCache) scan(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
 	c.mu.Lock()
 	if c.m == nil {
 		c.seed = maphash.MakeSeed()
@@ -154,7 +155,7 @@ func (c *scanCache) scan(code []byte, from int, wantFS bool, stops []int) *scanR
 		}
 	}
 	c.mu.Unlock()
-	r := scanText(code, from, wantFS, stops)
+	r := scanTextWant(code, from, wantFS, stops)
 	if len(code) >= releaseAfterScan {
 		releaseHeapSoon()
 	}
@@ -234,7 +235,7 @@ const (
 func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep []rng, u unsureCtx) (siteStats, *scanResult) {
 	var st siteStats
 	t0 := qpc()
-	scan := as.p.scans.scan(code, from, as.p.fsRewrite, u.stops(len(code)))
+	scan := as.p.scans.scan(code, from, as.p.fsWant(), u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
 	st.pairs = scan.pairs
 	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt, walked: u.walked, reach: u.reach}
@@ -334,7 +335,14 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		// boundaries, so the sites there only get the safe patch (ud2).
 		unsure := site.off < skip+zone
 		if site.fs {
-			as.patchFS(code, base, site, &cl, &st, unsure)
+			if x := site.win[site.s]; !as.p.fsRewrite && (fsFaultsWithoutBase(code[x.off:x.off+x.n]) ||
+				site.s > 0 && !site.tgt[site.s] && site.win[site.s-1].off+site.win[site.s-1].n == x.off &&
+					fsRelaxedFaults(code[site.win[site.s-1].off:x.off], code[x.off:x.off+x.n]) ||
+				!unsure && len(u.tls) > 0 && fsGotFaults(win, tgt, site.s, code[x.off:x.off+x.n], u.isTLSSlot)) {
+				st.fsNative++ // (stays native; a window may copy it as it is)
+				continue
+			}
+			as.patchFS(code, base, site, &cl, &st, unsure, scan.pads)
 			continue
 		}
 		st.syscalls++
@@ -352,6 +360,17 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		debugf("ud2 site %#x", base+uint64(site.off))
 	}
 	return st, scan
+}
+
+// fsWant is which %fs sites the patcher needs from a scan.
+func (p *Platform) fsWant() fsWant {
+	switch {
+	case p.fsRewrite:
+		return fsAll
+	case p.fsVeneers:
+		return fsUnproven
+	}
+	return fsNone
 }
 
 // ud2At is the safe patch of the syscall at code[off]: ud2, which the debugger turns
@@ -493,8 +512,10 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 				ok := !cl.taken(list[ia].off, list[ib].off+list[ib].n)
 				for k := ia; ok && k <= ib; k++ {
 					c := list[k].cls
-					if !as.p.fsRewrite && (c == clsFS || c == clsFSBad) {
-						c = clsOK // natively an %fs instruction is copied as it is
+					if c == clsFS || c == clsFSBad {
+						if x := list[k]; !as.p.fsVeneers || !as.p.fsRewrite && fsFaultsWithoutBase(code[x.off:x.off+x.n]) {
+							c = clsOK // natively an %fs instruction that cannot hit mapped memory is copied as it is
+						}
 					}
 					if k != s && (c != clsOK && !(c == clsLastOnly && k == ib)) {
 						ok = false

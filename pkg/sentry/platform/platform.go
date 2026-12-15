@@ -453,8 +453,10 @@ type AddressSpace interface {
 // not to be code: an ELF file's tables and read-only data in its executable
 // segment. unsure (same form) is code that may hold data too, where an %fs
 // instruction is not to be rewritten: the bytes no unwind information covers.
+// tlsSlots (sorted) are the addresses of GOT slots, not necessarily inside the
+// mapping, that hold a static TLS offset (memmap.TextData.TLSSlots).
 type TextDataMapper interface {
-	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange) error
+	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr) error
 }
 
 // LazyTextMapper is implemented by an AddressSpace that patches code lazily, a
