@@ -40,6 +40,7 @@ package main
 import (
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sort"
@@ -72,6 +73,26 @@ func main() {
 		for _, f := range os.Args[3:] {
 			if err := none(f, minLen, os.Args[1] == "-nonenative"); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
+			}
+		}
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "-plan" {
+		// -plan HEX...: the %fs sites of each code snippet (hex bytes) without a window
+		// of 7 and of 5 bytes, with their neighbourhood (T: branch target, F: cannot
+		// fault, R: re-executable, P: precise, B: rolls back).
+		for _, h := range os.Args[2:] {
+			b, err := hex.DecodeString(strings.ReplaceAll(h, " ", ""))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", h, err)
+				continue
+			}
+			for _, minLen := range []int{7, 5} {
+				offs, desc := winstub.FSUnpatchable(b, minLen)
+				fmt.Printf("%s: %d sites without a window of %d bytes\n", h, len(offs), minLen)
+				for i, o := range offs {
+					fmt.Printf("  +%#x%s\n", o, desc[i])
+				}
 			}
 		}
 		return
