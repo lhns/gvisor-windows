@@ -81,9 +81,9 @@ static void step(void) {
 	waitstop(SIGTRAP);
 }
 
-// brk runs the child to an int3 at a, checks the stop (rip after the int3, as Linux
+// bpt runs the child to an int3 at a, checks the stop (rip after the int3, as Linux
 // reports it), puts the original word back and moves rip to a.
-static void brk(const char *what, uintptr_t a) {
+static void bpt(const char *what, uintptr_t a) {
 	long w = peek(a);
 	poke(a, (w & ~0xFFL) | 0xCC);
 	if ((peek(a) & 0xFF) != 0xCC)
@@ -149,7 +149,7 @@ int main(void) {
 	// return: Linux stops after the mov (tgt+5); a platform that runs the patched
 	// window in one step stops after the syscall (tgt+7).
 	uintptr_t a = (uintptr_t)tgt;
-	brk("tgt", a);
+	bpt("tgt", a);
 	step();
 	struct user_regs_struct r = regs();
 	if (r.rip == a + 5)
@@ -161,7 +161,7 @@ int main(void) {
 
 	// Plain code: exact single steps.
 	a = (uintptr_t)plain;
-	brk("plain+5", a + 5);
+	bpt("plain+5", a + 5);
 	if (regs().rax != 1)
 		fail("rax at plain+5", regs().rax, 1);
 	step();
@@ -175,7 +175,7 @@ int main(void) {
 
 	// An %fs load: a step runs it whole and lands after it with the TCB pointer.
 	a = (uintptr_t)fsfn;
-	brk("fsfn", a);
+	bpt("fsfn", a);
 	step();
 	r = regs();
 	if (r.rip != a + 9)
@@ -186,7 +186,7 @@ int main(void) {
 	// A breakpoint on the syscall instruction itself (inside the patched window),
 	// then a step over it.
 	a = (uintptr_t)tgt + 5;
-	brk("tgt+5", a);
+	bpt("tgt+5", a);
 	step();
 	r = regs();
 	if (r.rip != a + 2 || (long)r.rax != pid)
