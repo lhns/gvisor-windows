@@ -102,6 +102,7 @@ flowchart TB
     platform_textcache_default_256["✔ Text cache bound 384<br/>MB by default"]
     platform_fxsave_avx_state_lost>"✔ FP state follows<br/>XCR0 in fxsave mode"]
     platform_native_fs_base_lost_silent>"✔ Lost %fs base can<br/>corrupt silently"]
+    platform_guest_reads_patched_code>"⚠ Guests see patches<br/>in their code"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -210,12 +211,15 @@ flowchart TB
     platform_textcache_bound_decision ~~~ platform_textcache_default_256
     platform_upx_tool_missed_syscall ~~~ platform_fxsave_avx_state_lost
     platform_upx_tool_missed_syscall ~~~ platform_native_fs_base_lost_silent
-    platform_textcache_default_256 ~~~ platform_64k_mapping_conflicts
-    platform_fxsave_avx_state_lost ~~~ platform_hardware_acceleration
-    platform_native_fs_base_lost_silent ~~~ platform_binary_translation_fallback
+    platform_textcache_default_256 ~~~ platform_guest_reads_patched_code
+    platform_fxsave_avx_state_lost ~~~ platform_64k_mapping_conflicts
+    platform_native_fs_base_lost_silent ~~~ platform_hardware_acceleration
+    platform_guest_reads_patched_code ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
     platform_binary_translation_fallback ~~~ platform_native_fs_near_veneers
+    platform_upx_stub_block_headers ~~~ platform_native_fs_near_veneers
+    platform_fs_unrewritten_sites_silent ~~~ platform_native_fs_near_veneers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -268,7 +272,7 @@ flowchart TB
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     platform_native_fs_base_lost_silent --> platform_native_fs_near_veneers
-    linkStyle 108,109,144,155 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 111,112,147,158 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -293,7 +297,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_fs_unrewritten_sites_silent,platform_native_fs_near_veneers finding
+    class platform_guest_reads_patched_code,platform_fs_unrewritten_sites_silent,platform_native_fs_near_veneers finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -401,6 +405,7 @@ flowchart TB
 | `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently | defect | windows-ci | done | unrated | 2026-12-14 | 2026-12-16 |  |  | platform-fs-unrewritten-sites-silent |  | https://github.com/lhns/gvisor-windows/actions/runs/48458053469; docs/results/3r-java-native-speed.md; docs/adr/0058-native-mode-rewrites-fs-sites-a-lost-base-would-not-fault-on.md; https://github.com/lhns/gvisor-windows/actions/runs/49664227974; https://github.com/lhns/gvisor-windows/actions/runs/49675052457 |
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-native-fs-near-veneers` | Veneers near each library | defect | windows-ci | next | unrated |  |  | platform-native-fs-base-lost-silent |  |  |  |  |
+| `platform-guest-reads-patched-code` | Guests see patches in their code | defect | windows-ci | next | unrated | 2026-12-16 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/49696742738; https://github.com/lhns/podman-portable/actions/runs/49505499912 |
 
 ### Details per node
 
@@ -505,6 +510,7 @@ flowchart TB
 | `platform-native-fs-base-lost-silent` | Lost %fs base can corrupt silently |  |  | High priority: in native mode Windows drops a stub thread's %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently. | Mechanism (measured 2026-12-14, TestFSBaseLostSilent, windows-platform 49333299838 and 49336548500): in native mode (FSGSBASE) the guest base lives only in the CPU, and Windows resets it to 0 on plain context switches, not only when a debug event stops the process: with 4 busy guest threads on 4 CPUs and no debug event at all 500 to 6500 reads per 5 s went to the bare operand (about 25 to 60 losses per second per busy thread), with 16 threads 630 to 1500, with a thread making debug events 200 to 430 (pre-repair on) and 10000 to 16700 (off). The lost value was always 0, never another thread's base. Corruption needs a mapped bare address (displacement plus registers); otherwise the access faults and repairFS reloads the base. preRepairOthers (results 3r) cannot see a context switch, so no restore-on-resume scheme closes it. Fix (branch native-fs-guarantee, ADR 0058, proposed): native mode also keeps the base in TebFS and rewrites every %fs site except those whose bare operand provably faults (no base or index register, displacement below 64 KiB or negative); green in windows-platform 49340010922. Rewrite mode is not hole-free either: sites the patcher never rewrites run with base 0 there (node platform-fs-unrewritten-sites-silent). 2026-12-16: Fixed by ADR 0058 (accepted by the owner 2026-12-15): native mode keeps the CPU base and TebFS, keeps native only the %fs sites a zero base provably faults on (small or negative displacement, relaxed and GOT-proven initial-exec), rewrites the rest; sites with no window use padding before or nearby, else the debugger runs them; the event's own thread is pre-repaired too. Red to green: TestFSBaseLostSilent (49336548500 red: 2000-8800 silent misses per run; green and count=10 on 8d4aa9ee51, 49675052457). Final head 8d4aa9ee51: windows-platform 49664201641, ci 49664210912, windows-sentry-guests 49664219737 (ptrace incl. a step over a veneered %fs site), podman-portable workloads dotnet+rabbitmq native 49664235992, merge gate 49664227974 PASS (0 FAIL; Check threads native 1.348x known against platform-native-fs-near-veneers up to 1.40x; python overhead 1.010x, pgbench -S 0.968x). appmem 49664227974: rewrite-fxsave level with v0.8.0; native +30 to +100 MB private (the text cache keeps the veneer-patched texts, owner decision). Residual: unrewritten sites, platform-fs-unrewritten-sites-silent. |  |  |  |  |
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently |  |  | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. | Found 2026-12-14 while fixing platform-native-fs-base-lost-silent. Rewrite mode: the stub never writes the CPU base (stubasm Image), so an unrewritten %fs access uses base 0; the platform only catches it when it faults (process_windows.go onException: fsFault, only for rwx, lazy and unsure views, fsrewrite_windows.go fsFault). Unrewritten in both modes: rwx/JIT memory (fsFault rwx), lazy anonymous text (ADR 0053, patch_windows.go "Lazy anonymous text: so is every %fs site"), data-like gaps outside the FDEs (ADR 0042, patch_windows.go dataAround), clsFSBad encodings and sites whose window is taken (fsrewrite_windows.go patchFS: fsBad++ and return, no ud2), and in native mode translated processes (ADR 0049; rewrite mode refuses them). Native mode with ADR 0058 is exposed only after a lost base, rewrite mode on every execution. Next: measure how many such sites real workloads execute (JIT %fs use was zero in Java, results 3r) and decide between ud2/debugger runs for clsFSBad, a guard for rwx and lazy anonymous text, or documenting it. 2026-12-15: Since ADR 0059, JIT code running from a shared mapping (.NET's and BEAM's double-mapped code) runs unpatched, like RWX memory (ADR 0031); in native mode its %fs instructions run as they are, so a lost base reads the bare operand silently. In the rewrite modes they fault and fsFault runs them. |  |  |  |  |
 | `platform-native-fs-near-veneers` | Veneers near each library |  |  | Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x). | Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp's reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. |  |  |  |  |
+| `platform-guest-reads-patched-code` | Guests see patches in their code |  |  | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). | High priority. ClickHouse 24.8 hashes its loaded code at start and compares it with the hash stored in the binary: 'Calculated checksum of the executable (01F7...) does not correspond to the reference checksum stored in the executable (032C...)', code 246, 0.4 s after the server starts, in every mode and with any text cache bound (windows-profile 49677559912 and 49696742738 on 1a25e3372e, branch slow-start). podman-portable: clickhouse-select-1 would be PASS after 311 s before ADR 0060 (hard 49373810013) and FAIL after it (49505499912, the ptrace build); ungated, so unseen. Suspected mechanism, to be confirmed by strace: on a mismatch the server calls ptrace(PTRACE_TRACEME) and only warns when it fails (a debugger's breakpoints); since ADR 0060 it succeeds. Workaround for users: skip_binary_checksum_checks. Hiding the patches from the guest's own reads is the open question (options to the owner). |  |  |  |  |
 
 ### Folded items per node
 
