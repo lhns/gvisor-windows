@@ -144,6 +144,11 @@ switch ($Kind) {
     Dump 'exec-client'
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log; echo ===== err; tail -n 200 /l/clickhouse-server.err.log' 2>&1 | Set-Content "$Out\appstart-$Label-cold-server.log"
     Stop-App; Dump 'stopped'
+    # APPSTART_MIX_DOTNET=n: n starts of the .NET sample between ClickHouse's cold and warm starts, one engine (ADR 0066's
+    # mixed case: .NET's never-reused entries must not grow the cache, nor wipe ClickHouse's after its growth).
+    if ($env:APPSTART_MIX_DOTNET -and (Pull $dn)) {
+      for ($i = 1; $i -le [int]$env:APPSTART_MIX_DOTNET; $i++) { Start-App "dn$i" 'http://127.0.0.1:8080/' @($dn); Stop-App; Dump "dn-stopped$i" }
+    }
     Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
