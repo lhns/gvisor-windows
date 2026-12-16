@@ -318,3 +318,57 @@ func TestFSNearPadTrampoline(t *testing.T) {
 		ctx.Release()
 	}
 }
+
+// TestFSRelayTrampoline: an %fs load with no window, no padding before it and no run
+// long enough within a short jump reaches its veneer through a hop (planFSRelay): a
+// 6-byte run nearby becomes `jmp +2; jmp rel8` to the jump in a 10-byte run further
+// away. A branch to the load reads the thread's own value; code that falls into
+// either run goes on after it as before (ADR 0058).
+func TestFSRelayTrampoline(t *testing.T) {
+	h := newHarness(t)
+	mm := h.newMM()
+	a := &asm{base: textBase}
+	fill := func(to uint64) {
+		for a.pc() < to {
+			a.emit(0xcc)
+		}
+	}
+	rel8 := func(at, to uint64) byte { return byte(int8(int64(to) - int64(at+2))) }
+	fill(textBase + 64)                                       // (the sites in the first bytes of a text range are handled by the debugger)
+	toSite := a.emit(0xe9, 0, 0, 0, 0)                        // jmp site
+	live2 := a.emit(0x31, 0xdb)                               // xor %ebx,%ebx (falls into the long run)
+	r2 := a.emit(0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0) // 10-byte nop
+	a.emit(0xb3, 0x09, 0x48, 0x89, 0xdf)                      // mov $9,%bl; mov %rbx,%rdi
+	a.emit(0xb8, 0xf6, 1, 0, 0, 0x0f, 0x05, 0xeb, 0xfe)       // mov $502,%eax; syscall; jmp .
+	site := r2 + 142                                          // out of a short jump's reach from the site, in reach of the hop
+	r1 := site - 26
+	fill(r1 - 2)
+	live1 := a.emit(0x31, 0xdb)                         // xor %ebx,%ebx (falls into the short run)
+	a.emit(0x66, 0x0f, 0x1f, 0x44, 0, 0)                // 6-byte nop at r1
+	a.emit(0xb3, 0x07, 0x48, 0x89, 0xdf)                // mov $7,%bl; mov %rbx,%rdi
+	a.emit(0xb8, 0xf5, 1, 0, 0, 0x0f, 0x05, 0xeb, 0xfe) // mov $501,%eax; syscall; jmp .
+	fill(site)
+	a.emit(0x64, 0x48, 0x8b, 0x02)          // mov %fs:(%rdx),%rax
+	next := a.emit(0x48, 0x89, 0xc7)        // mov %rax,%rdi: a branch target
+	a.emit(0xb8, 0xf4, 1, 0, 0, 0x0f, 0x05) // mov $500,%eax; syscall
+	a.emit(0xeb, rel8(a.pc(), next))        // jmp next
+	copy(a.b[toSite-textBase+1:], le32(uint32(site-(toSite+5))))
+	h.mapAt(mm, textBase, h.pages(a.b, 1), rx)
+	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
+	as := mm.as.(*addressSpace)
+	b, _ := as.readStub(site, 2)
+	p1, _ := as.readStub(r1, 4)
+	if len(b) < 2 || len(p1) < 4 || b[0] != 0xEB || uint64(int64(site)+2+int64(int8(b[1]))) != r1+2 || p1[0] != 0xEB || p1[1] != 4 || p1[2] != 0xEB || uint64(int64(r1)+4+int64(int8(p1[3]))) != r2+2 {
+		t.Fatalf("the load %#x is % x, the short run %#x % x: want a jmp to the hop and a hop to the long run's jump at %#x", site, b, r1, p1, r2+2)
+	}
+	for _, c := range []struct{ start, nr, rdi uint64 }{{toSite, 500, 0x2222}, {live1, 501, 7}, {live2, 502, 9}} {
+		ctx := h.p.NewContext(pkgcontext.Background())
+		ac := newAC(c.start, 0)
+		r := &ac.StateData().Regs
+		r.Fs_base, r.Rdx, r.Rbx = tlsBase, 8, 0x1100
+		if nr := h.syscall(ctx, mm, ac); nr != c.nr || r.Rdi != c.rdi {
+			t.Errorf("from %#x: syscall %d rdi %#x, want %d and %#x", c.start, nr, r.Rdi, c.nr, c.rdi)
+		}
+		ctx.Release()
+	}
+}

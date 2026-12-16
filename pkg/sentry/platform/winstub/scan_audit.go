@@ -266,7 +266,7 @@ func fsUnpatchable(code []byte, minLen int, keep func(*fsSite) bool) (offs []int
 // length, whether the instruction before is a jmp or ret (dead padding) and whether
 // a direct branch of code targets an instruction inside the run past its start.
 // A linear decode of all of code: an estimate for picking patch shapes.
-func FSPaddingNear(code []byte, base uint64, pageOffs []uint64) []string {
+func FSPaddingNear(code []byte, base uint64, pageOffs []uint64, fdeStart func(off int) bool) []string {
 	var list []ins
 	tgt := map[int]bool{}
 	for off := 0; off < len(code); {
@@ -289,7 +289,7 @@ func FSPaddingNear(code []byte, base uint64, pageOffs []uint64) []string {
 			continue
 		}
 		s := fmt.Sprintf("site %#x (page offset %#x) % x:", base+uint64(x.off), (base+uint64(x.off))&0xfff, code[x.off:x.off+x.n])
-		for j := max(0, i-80); j < min(len(list), i+80); j++ {
+		for j := max(0, i-200); j < min(len(list), i+200); j++ {
 			if !isNop(list[j]) || j > 0 && isNop(list[j-1]) && list[j-1].off+list[j-1].n == list[j].off {
 				continue // (not the start of a run)
 			}
@@ -301,11 +301,17 @@ func FSPaddingNear(code []byte, base uint64, pageOffs []uint64) []string {
 				n += list[k].n
 			}
 			d := list[j].off - (x.off + 2)
-			if d < -128-8 || d > 127 {
+			if d < -300 || d > 300 {
 				continue
 			}
+			fde := ""
+			for a := list[j].off; a < list[j].off+n; a++ {
+				if fdeStart != nil && fdeStart(a) {
+					fde = fmt.Sprintf(" fde-start@%+d", a-list[j].off)
+				}
+			}
 			dead := j > 0 && (list[j-1].op == x86asm.JMP || list[j-1].op == x86asm.RET) && list[j-1].off+list[j-1].n == list[j].off
-			s += fmt.Sprintf(" [%+d len %d dead %v target-at-start %v target-inside %v]", d, n, dead, tgt[list[j].off], inner)
+			s += fmt.Sprintf(" [%+d len %d dead %v target-at-start %v target-inside %v%s]", d, n, dead, tgt[list[j].off], inner, fde)
 		}
 		out = append(out, s)
 	}

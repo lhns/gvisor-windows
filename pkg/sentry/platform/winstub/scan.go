@@ -101,9 +101,9 @@ type padRun struct {
 	inner  bool
 }
 
-// padMin is the shortest run planFSNearPad can use: a 2-byte jmp over the rest and
-// a 5-byte jump to the veneer.
-const padMin = 7
+// padMin is the shortest run the padding forms use: a 2-byte jmp over a 2-byte hop
+// (planFSRelay); planFSNearPad needs 2 bytes more than its jump.
+const padMin = 4
 
 // ---- decoding ------------------------------------------------------------------
 
