@@ -67,7 +67,11 @@ static int reaped(pid_t pid, int bysignal) {
 			}
 			left.tv_sec = ns / 1000000000L;
 			left.tv_nsec = ns % 1000000000L;
-			sigtimedwait(&s, NULL, &left); // the next SIGCHLD (or the deadline)
+			// The next SIGCHLD: without one the parent (conmon) never looks again.
+			if (sigtimedwait(&s, NULL, &left) < 0) {
+				printf("no SIGCHLD that lets the parent reap it within 5 s\n");
+				return 0;
+			}
 		}
 	}
 	if (!WIFEXITED(st) || WEXITSTATUS(st) != 7) {
