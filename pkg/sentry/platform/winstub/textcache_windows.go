@@ -84,7 +84,12 @@ type lazySum struct {
 
 func (l *lazySum) of(b []byte) [32]byte {
 	if !l.done {
+		t0 := qpc()
 		l.v, l.done = sha256.Sum256(b), true
+		if profkeys.On { // (the ms column; MB hashed: the count of "(MB) hashed")
+			profkeys.Count("winstub text cache: SHA-256 of a large text", qpc()-t0)
+			profkeys.Count("winstub text cache: SHA-256 of a large text (MB) hashed", int64(len(b)))
+		}
 	}
 	return l.v
 }
@@ -363,6 +368,10 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	}
 	bases := as.basesWith(k, lo)
 	as.bases = bases
+	var sum lazySum
+	if textHashBytes > 0 && len(orig) >= textHashBytes {
+		sum.of(orig) // (outside the cache's lock: a huge text takes a while)
+	}
 	c := &as.p.texts
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -379,7 +388,6 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	// taken (the lookup takes the other), and execs at random bases would add one
 	// each: keep at most maxSameBytes of them.
 	same := 0
-	var sum lazySum
 	for _, x := range c.m[k] {
 		if x.n == len(orig) && x.same(orig, &sum) {
 			if x.bases == bases {
