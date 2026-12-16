@@ -1,6 +1,6 @@
 # 0066. The patched-text cache grows when large programs thrash it
 
-- Status: Proposed (owner direction 2026-12-16: grow on thrash, default 384 MB, a manual override)
+- Status: Accepted (owner, 2026-12-16)
 - Date: 2026-12-16
 - Changes: the bound of the patched-text cache (`textcache_windows.go`, results 3zf; default 384 MB) becomes adaptive, large entries keep a digest of their original bytes instead of a copy once the cache has grown, and an option fixes the bound.
 
@@ -22,13 +22,14 @@
 ## Decision
 - Growth on thrash. Between two wipes the cache sums the distinct content it stored: an entry's original bytes count once, under a seeded 64-bit fingerprint of them (a statistic only; equality still compares bytes or a SHA-256). A wipe whose distinct content since the previous wipe exceeds the bound is thrash: the bound becomes 1.25 times that content, at most the cap, and large entries switch to digests. A wipe of repeated content (the .NET case) does not grow it.
 - Cap: min(1 GiB, 10 % of physical memory). No growth while the system's available memory is below 15 % of physical memory (`GlobalMemoryStatusEx`).
-- Shrink only on memory pressure: when available memory falls below that line (checked at each store and every 30 s while the cache is above 384 MB), the cache is wiped back to the default bound. Not on a quiet period: a running server makes no lookups, and shrinking would cost its next exec a full patch and the next wipe a regrowth.
+- Shrink on memory pressure: when available memory falls below that line (checked at each store and every 30 s while the cache is above 384 MB), the cache is wiped back to the default bound.
+- Shrink after 30 minutes without a lookup or a store (owner, 2026-12-16): the memory of a large program that ran once comes back without pressure. A running server makes no lookups, so this also shrinks under a long-running ClickHouse; the price is one full patch (and one growth) at its next exec after the idle period, about 8 to 14 s, accepted. Shorter periods would hit interactive use (a `podman exec` every few minutes).
 - Digests: once the bound has grown, an entry of a piece of 1 MiB and more keeps the SHA-256 of its original bytes instead of a copy. The digest of a piece is computed once per source: the Sentry passes with each executable mapping an identity of its file that it guarantees immutable (an overlay lower-layer file, by its Sentry object and a write generation; nothing from stat, which the guest controls), and the platform remembers (identity, offset, length) to digest. Other sources hash at each lookup, in 1 MiB chunks on all CPUs (a digest of the chunk digests), outside the cache's lock.
-- Override: `WINSTUB_TEXTCACHE_MB` (runsc environment; podman-portable passes its start option through) fixes the bound and turns growth off. `WINSTUB_TEXTCACHE_TEST_AVAIL_MB` makes the memory check read that value (the low-memory gate; runners are never low).
+- Override: `WINSTUB_TEXTCACHE_MB` (runsc environment; podman-portable passes its start option through) fixes the bound and turns growth off. `WINSTUB_TEXTCACHE_TEST_AVAIL_MB` makes the memory check read that value (the low-memory gate; runners are never low), `WINSTUB_TEXTCACHE_IDLE_S` sets the idle period (default 1800; the gate shortens it).
 
 ## Consequences
 - Small programs keep today's cache exactly (384 MB, originals kept, no hashing); the merge speed gate and appmem at the default must not move.
 - ClickHouse: one wipe at the first server start, then about 660 MB (1.25 times the measured 530 MB), within the cap on hosts with 6.6 GB and more; a smaller host caps lower and ClickHouse keeps wiping there (as today).
-- Memory: up to the cap of private memory more for runsc.exe while a large program runs, returned only under memory pressure or at engine stop.
+- Memory: up to the cap of private memory more for runsc.exe while a large program runs, returned under memory pressure, after 30 idle minutes, or at engine stop.
 - The immutable-source identity is new plumbing from mm to the platform (`memmap.TextData`); a source it does not cover costs a chunked hash per lookup (CI: about 0.1 s per ClickHouse exec at 4 CPUs).
-- Gate: ClickHouse settles at 768 MB or less with no wipe after the first growth; a mixed ClickHouse and .NET session; appmem at the default and after growth; the low-memory case through `WINSTUB_TEXTCACHE_TEST_AVAIL_MB` (no growth, shrink to 384 MB).
+- Gate: ClickHouse settles at 768 MB or less with no wipe after the first growth; a mixed ClickHouse and .NET session; appmem at the default and after growth; the low-memory case through `WINSTUB_TEXTCACHE_TEST_AVAIL_MB` (no growth, shrink to 384 MB); the idle case through `WINSTUB_TEXTCACHE_IDLE_S` (back to 384 MB after the period, one re-patch at the next exec).
