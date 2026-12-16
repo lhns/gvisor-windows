@@ -28,6 +28,8 @@ gcc -static-pie -O1 -fstack-protector-all -o $O/hello_glibc_pie $G/hello.c
 gcc -static -no-pie -O1 -o $O/fork_glibc $G/fork.c
 # A tracer and its tracee: breakpoints, single steps and syscall stops (engine-win-ptrace).
 gcc -static -no-pie -O1 -o $O/ptrace $G/ptrace.c
+# A traced leader that exits before its threads, reaped by its parent (runsc-container-running-after-exit).
+gcc -static -no-pie -O1 -pthread -o $O/tracedexit $G/tracedexit.c
 gcc -static -no-pie -O1 -o $O/keys $G/keys.c
 gcc -static -no-pie -O1 -o $O/mntattr $G/mntattr.c
 gcc -static -no-pie -O1 -o $O/jit_glibc $G/jit.c
