@@ -103,6 +103,7 @@ flowchart TB
     platform_fxsave_avx_state_lost>"✔ FP state follows<br/>XCR0 in fxsave mode"]
     platform_native_fs_base_lost_silent>"✔ Lost %fs base can<br/>corrupt silently"]
     platform_guest_reads_patched_code>"⚠ Guests see patches<br/>in their code"]
+    platform_java_threads_since_v080>"⚠ Java threads slower<br/>since v0.8.0"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -212,14 +213,14 @@ flowchart TB
     platform_upx_tool_missed_syscall ~~~ platform_fxsave_avx_state_lost
     platform_upx_tool_missed_syscall ~~~ platform_native_fs_base_lost_silent
     platform_textcache_default_256 ~~~ platform_guest_reads_patched_code
-    platform_fxsave_avx_state_lost ~~~ platform_64k_mapping_conflicts
-    platform_native_fs_base_lost_silent ~~~ platform_hardware_acceleration
-    platform_guest_reads_patched_code ~~~ platform_binary_translation_fallback
+    platform_fxsave_avx_state_lost ~~~ platform_java_threads_since_v080
+    platform_native_fs_base_lost_silent ~~~ platform_64k_mapping_conflicts
+    platform_guest_reads_patched_code ~~~ platform_hardware_acceleration
+    platform_java_threads_since_v080 ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
     platform_binary_translation_fallback ~~~ platform_native_fs_near_veneers
     platform_upx_stub_block_headers ~~~ platform_native_fs_near_veneers
-    platform_fs_unrewritten_sites_silent ~~~ platform_native_fs_near_veneers
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -297,7 +298,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_fs_unrewritten_sites_silent,platform_native_fs_near_veneers finding
+    class platform_guest_reads_patched_code,platform_java_threads_since_v080,platform_fs_unrewritten_sites_silent,platform_native_fs_near_veneers finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -406,6 +407,7 @@ flowchart TB
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-native-fs-near-veneers` | Veneers near each library | defect | windows-ci | next | unrated |  |  | platform-native-fs-base-lost-silent |  |  |  |  |
 | `platform-guest-reads-patched-code` | Guests see patches in their code | defect | windows-ci | next | unrated | 2026-12-16 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/49696742738; https://github.com/lhns/podman-portable/actions/runs/49505499912; https://github.com/lhns/gvisor-windows/actions/runs/49770985363 |
+| `platform-java-threads-since-v080` | Java threads slower since v0.8.0 | defect | windows-ci | in-progress | unrated | 2026-12-17 |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -511,6 +513,7 @@ flowchart TB
 | `platform-fs-unrewritten-sites-silent` | Unrewritten %fs sites can corrupt silently |  |  | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. | Found 2026-12-14 while fixing platform-native-fs-base-lost-silent. Rewrite mode: the stub never writes the CPU base (stubasm Image), so an unrewritten %fs access uses base 0; the platform only catches it when it faults (process_windows.go onException: fsFault, only for rwx, lazy and unsure views, fsrewrite_windows.go fsFault). Unrewritten in both modes: rwx/JIT memory (fsFault rwx), lazy anonymous text (ADR 0053, patch_windows.go "Lazy anonymous text: so is every %fs site"), data-like gaps outside the FDEs (ADR 0042, patch_windows.go dataAround), clsFSBad encodings and sites whose window is taken (fsrewrite_windows.go patchFS: fsBad++ and return, no ud2), and in native mode translated processes (ADR 0049; rewrite mode refuses them). Native mode with ADR 0058 is exposed only after a lost base, rewrite mode on every execution. Next: measure how many such sites real workloads execute (JIT %fs use was zero in Java, results 3r) and decide between ud2/debugger runs for clsFSBad, a guard for rwx and lazy anonymous text, or documenting it. 2026-12-15: Since ADR 0059, JIT code running from a shared mapping (.NET's and BEAM's double-mapped code) runs unpatched, like RWX memory (ADR 0031); in native mode its %fs instructions run as they are, so a lost base reads the bare operand silently. In the rewrite modes they fault and fsFault runs them. |  |  |  |  |
 | `platform-native-fs-near-veneers` | Veneers near each library |  |  | Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x). | Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp's reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc's errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3. |  |  |  |  |
 | `platform-guest-reads-patched-code` | Guests see patches in their code |  |  | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). | High priority. ClickHouse 24.8 hashes its loaded code at start and compares it with the hash stored in the binary: 'Calculated checksum of the executable (01F7...) does not correspond to the reference checksum stored in the executable (032C...)', code 246, 0.4 s after the server starts, in every mode and with any text cache bound (windows-profile 49677559912 and 49696742738 on 1a25e3372e, branch slow-start). podman-portable: clickhouse-select-1 would be PASS after 311 s before ADR 0060 (hard 49373810013) and FAIL after it (49505499912, the ptrace build); ungated, so unseen. Suspected mechanism, to be confirmed by strace: on a mismatch the server calls ptrace(PTRACE_TRACEME) and only warns when it fails (a debugger's breakpoints); since ADR 0060 it succeeds. Workaround for users: skip_binary_checksum_checks. Hiding the patches from the guest's own reads is the open question (options to the owner). 2026-12-16: Mechanism confirmed by strace (windows-profile 49770985363, ClickHouse server, native): with ADR 0060 ptrace(PTRACE_TRACEME) = 0 and the server exits with code 246; on 2d121eaf50 (before ADR 0060) it returns -1 EIO, the server only warns and answers after 99.5 s (cold) and 87.7 s (warm). skip_binary_checksum_checks does not stop the exit (24.8, runs 49706370808 and podman-portable 49708194709). Hiding the patches from the guest's reads needs execute-only memory, which x86 user mode on Windows does not have; the complete options are a code cache at other addresses or a hypervisor platform (owner decision). 2026-12-16: Workaround for users (podman-portable docs/limits.md, docs/seccomp-noptrace.json): refuse ptrace with a seccomp profile in the shared folder; the server then only warns and starts (workloads 49848195148). The engine's text cache grows for its 510 MB binary (ADR 0066). Kept open for a platform project (owner, 2026-12-16). |  |  |  |  |
+| `platform-java-threads-since-v080` | Java threads slower since v0.8.0 |  |  | Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row. | Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. |  |  |  |  |
 
 ### Folded items per node
 

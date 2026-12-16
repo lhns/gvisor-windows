@@ -5708,3 +5708,22 @@
   overview: false
   plain: After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
   notes: 'Seen with the ClickHouse server that exits with code 246 (since ADR 0060 its PTRACE_TRACEME succeeds): podman inspect says running for 600 s after the exit, podman exec fails with ''crun: the container ... is not running'', and podman stop exits 125 with the container left ''stopping'' (podman-portable workloads 49505499912, 49848195148). 2026-12-16: Cause: a thread-group leader traced by its parent that exits while its other threads live notified the parent once, at its exit, when it could not be waited for yet, and not again when its group emptied (Linux does, in release_task); a parent that waits (conmon) never woke. Upstream gVisor kernel code, red on Linux runsc too. Fix: kernel notifyParentGroupEmptyLocked (pkg/sentry/kernel/task_exit.go). Red: guest tracedexit (traced leader exits before its threads; blocking waitpid and waitpid after SIGCHLD) failed on Windows and Linux runsc (49848307541), green 49854431016, ci 49856880077. podman-portable workloads 49856889234 (gvisor_ref traced-leader-exit): ClickHouse''s default container exits 246 and stops cleanly in all three modes; debuggers (strace, gdb) pass.'
+
+- id: platform-java-threads-since-v080
+  title: Java threads slower since v0.8.0
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-17
+  end: ''
+  folded: []
+  overview: false
+  plain: Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row.
+  notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off.'
