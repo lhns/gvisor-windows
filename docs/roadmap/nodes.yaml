@@ -5662,3 +5662,27 @@
   overview: false
   plain: Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder.
   notes: 'Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android''s shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs.'
+
+- id: runsc-container-running-after-exit
+  title: Exited container still shows running
+  track: runsc
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/49696742738
+  - https://github.com/lhns/gvisor-windows/actions/runs/49848307541
+  - https://github.com/lhns/gvisor-windows/actions/runs/49854431016
+  - https://github.com/lhns/gvisor-windows/actions/runs/49856880077
+  - https://github.com/lhns/podman-portable/actions/runs/49856889234
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-16
+  end: 2026-12-16
+  folded: []
+  overview: false
+  plain: After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
+  notes: 'Seen with the ClickHouse server that exits with code 246 (since ADR 0060 its PTRACE_TRACEME succeeds): podman inspect says running for 600 s after the exit, podman exec fails with ''crun: the container ... is not running'', and podman stop exits 125 with the container left ''stopping'' (podman-portable workloads 49505499912, 49848195148). 2026-12-16: Cause: a thread-group leader traced by its parent that exits while its other threads live notified the parent once, at its exit, when it could not be waited for yet, and not again when its group emptied (Linux does, in release_task); a parent that waits (conmon) never woke. Upstream gVisor kernel code, red on Linux runsc too. Fix: kernel notifyParentGroupEmptyLocked (pkg/sentry/kernel/task_exit.go). Red: guest tracedexit (traced leader exits before its threads; blocking waitpid and waitpid after SIGCHLD) failed on Windows and Linux runsc (49848307541), green 49854431016, ci 49856880077. podman-portable workloads 49856889234 (gvisor_ref traced-leader-exit): ClickHouse''s default container exits 246 and stops cleanly in all three modes; debuggers (strace, gdb) pass.'

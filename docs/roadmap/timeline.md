@@ -22,6 +22,7 @@ gantt
     Forward the API to a socket :runsc_forward_to_unix_socket, 2026-12-02, 2026-12-02
     Socket forward lost the end of input :runsc_unix_forward_eof, 2026-12-03, 2026-12-03
     Socket forward slowed every podman run :runsc_unix_forward_serialised, 2026-12-04, 2026-12-05
+    Exited container still shows running :runsc_container_running_after_exit, 2026-12-16, 2026-12-16
     section platform - platform
     Slow first runs after a pull :platform_pg_first_run_after_pull, 2026-11-30, 2026-12-01
     Survey ELF segment alignment :platform_elf_alignment_survey, 2026-11-26, 2026-11-26
