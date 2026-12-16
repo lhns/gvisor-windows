@@ -22,10 +22,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -63,18 +66,88 @@ import (
 // textCacheOn can be turned off (WINSTUB_TEXTCACHE=0) to compare.
 var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 
-// textCacheBytes bounds what the cache keeps (original bytes, sections and
-// deltas); past it, it starts over. A `podman run` in rewrite-fxsave keeps
-// 262 MB, where 128 MB started over about once per run; 384 MB leaves headroom
-// for workloads that patch more (docs/results/3zf-run-hotspot.md, 3g-patch-
-// cache.md). WINSTUB_TEXTCACHE_MB changes it.
-var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 384) << 20
+// textCacheBytes is the bound a cache starts with and returns to: what it keeps
+// (original bytes, sections and deltas) is wiped past it. A `podman run` in
+// rewrite-fxsave keeps 262 MB, where 128 MB started over about once per run; 384 MB
+// leaves headroom for workloads that patch more (docs/results/3zf-run-hotspot.md,
+// 3g-patch-cache.md). WINSTUB_TEXTCACHE_MB changes it and fixes it (textFixed): the
+// bound never grows then (ADR 0066).
+var (
+	textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 384) << 20
+	textFixed      = envInt("WINSTUB_TEXTCACHE_MB", -1) >= 0
 
-// textHashBytes (WINSTUB_TEXTCACHE_HASH_KB, 0 off; an experiment): entries of
-// pieces this large keep the SHA-256 of their original bytes instead of a copy, and
-// a lookup compares hashes. It halves what a huge text (ClickHouse's) costs the
-// cache, for a hash of the piece at each lookup.
-var textHashBytes = envInt("WINSTUB_TEXTCACHE_HASH_KB", 0) << 10
+	// textIdle without a lookup or a store returns a grown cache to its start bound.
+	textIdle = time.Duration(envInt("WINSTUB_TEXTCACHE_IDLE_S", 1800)) * time.Second
+	// textCheckEvery is how often a grown cache checks idleness and memory.
+	textCheckEvery = 30 * time.Second
+	// textTestAvailMB (>= 0) replaces the available memory the checks read.
+	textTestAvailMB = envInt("WINSTUB_TEXTCACHE_TEST_AVAIL_MB", -1)
+)
+
+const (
+	textMinBound  = 384 << 20 // the cap never goes below it
+	textMaxBound  = 1 << 30
+	textLowPct    = 15      // % of physical memory that must stay available
+	textDigestMin = 1 << 20 // pieces this large keep a digest once the cache has grown
+	textChunk     = 1 << 20
+)
+
+// physMem returns the total and the available physical memory (0, 0 if unknown).
+func physMem() (total, avail uint64) {
+	var m struct {
+		length, load                         uint32
+		totalPhys, availPhys, totalPageFile  uint64
+		availPageFile, totalVirtual, availVA uint64
+		availExtendedVirtual                 uint64
+	}
+	m.length = uint32(unsafe.Sizeof(m))
+	if r, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx").Call(uintptr(unsafe.Pointer(&m))); r == 0 {
+		return 0, 0
+	}
+	total, avail = m.totalPhys, m.availPhys
+	if textTestAvailMB >= 0 {
+		avail = uint64(textTestAvailMB) << 20
+	}
+	return total, avail
+}
+
+func lowMem() bool {
+	total, avail := physMem()
+	return total != 0 && avail*100 < total*textLowPct
+}
+
+// chunkedSum is the digest of a large piece: the SHA-256 of the SHA-256 of each
+// 1 MiB chunk (computed on all CPUs) followed by the length.
+func chunkedSum(b []byte) [32]byte {
+	n := (len(b) + textChunk - 1) / textChunk
+	sums := make([][32]byte, n)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for w := min(n, runtime.NumCPU()); w > 0; w-- {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				sums[i] = sha256.Sum256(b[i*textChunk : min(len(b), (i+1)*textChunk)])
+			}
+		}()
+	}
+	wg.Wait()
+	h := sha256.New()
+	for i := range sums {
+		h.Write(sums[i][:])
+	}
+	var l [8]byte
+	binary.LittleEndian.PutUint64(l[:], uint64(len(b)))
+	h.Write(l[:])
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
 
 // lazySum hashes a piece once, when an entry needs it.
 type lazySum struct {
@@ -85,7 +158,7 @@ type lazySum struct {
 func (l *lazySum) of(b []byte) [32]byte {
 	if !l.done {
 		t0 := qpc()
-		l.v, l.done = sha256.Sum256(b), true
+		l.v, l.done = chunkedSum(b), true
 		if profkeys.On { // (the ms column; MB hashed: the count of "(MB) hashed")
 			profkeys.Count("winstub text cache: SHA-256 of a large text", qpc()-t0)
 			profkeys.Count("winstub text cache: SHA-256 of a large text (MB) hashed", int64(len(b)))
@@ -125,6 +198,110 @@ type textCache struct {
 	relocs  atomic.Uint64 // of them relocated (textreloc_windows.go)
 	resets  int           // times the cache started over (diagnostics)
 	areaHit atomic.Uint64 // stub-area bytes hits wrote (tests)
+
+	// The bound (ADR 0066): set from textCacheBytes and textFixed at the first use.
+	inited      bool
+	bound, base int
+	fixed       bool
+	digest      atomic.Bool // pieces of textDigestMin and more keep a digest, not a copy
+	timerOn     bool
+	last        atomic.Int64 // time of the last lookup or store (UnixNano)
+	// The distinct content stored since the last wipe: a statistic, so a 64-bit
+	// fingerprint under a seed of this cache is enough (equality never uses it).
+	seedOnce sync.Once
+	seed     maphash.Seed
+	seen     map[uint64]struct{}
+	distinct int // original bytes of the fingerprints in seen
+}
+
+func (c *textCache) initLocked() {
+	if !c.inited {
+		c.inited, c.bound, c.base, c.fixed = true, textCacheBytes, textCacheBytes, textFixed
+	}
+}
+
+func (c *textCache) touch() { c.last.Store(time.Now().UnixNano()) }
+
+func (c *textCache) fingerprint(b []byte) uint64 {
+	c.seedOnce.Do(func() { c.seed = maphash.MakeSeed() })
+	return maphash.Bytes(c.seed, b)
+}
+
+// dropLocked drops every entry (eviction was evaluated and rejected, results 3zf).
+func (c *textCache) dropLocked() {
+	for _, es := range c.m {
+		for _, x := range es {
+			if x.dropped = true; x.users == 0 {
+				x.release()
+			}
+		}
+	}
+	c.m, c.bytes = nil, 0
+	c.seen, c.distinct = nil, 0
+}
+
+// overflowLocked wipes the cache that is over its bound. If the content stored
+// since the last wipe alone exceeds the bound, the program is too big for it: the
+// bound grows (when memory allows) so that the next run of it fits; content stored
+// again under new histories (.NET) only postpones a wipe and grows nothing.
+func (c *textCache) overflowLocked() {
+	c.resets++
+	if profkeys.On {
+		profkeys.Count("winstub text cache: reset (bytes over the bound)", 0)
+	}
+	if !c.fixed {
+		grew := false
+		if c.distinct > c.bound {
+			if total, avail := physMem(); total != 0 && avail*100 >= total*textLowPct {
+				capB := max(textMinBound, min(textMaxBound, int(total/10)))
+				if nb := min(capB, c.distinct/4*5); nb > c.bound {
+					c.bound, grew = nb, true
+					c.digest.Store(true)
+					if profkeys.On { // (MB in the ms column)
+						profkeys.Count("winstub text cache: grew (MB to)", int64(nb))
+					}
+					if !c.timerOn {
+						c.timerOn = true
+						time.AfterFunc(textCheckEvery, c.tick)
+					}
+				}
+			}
+		}
+		if !grew && c.distinct <= c.bound && profkeys.On {
+			profkeys.Count("winstub text cache: wipe without growth (repeated content)", 0)
+		}
+	}
+	c.dropLocked()
+}
+
+// shrinkLocked wipes a grown cache back to its start bound.
+func (c *textCache) shrinkLocked(why string) {
+	c.dropLocked()
+	c.bound = c.base
+	c.digest.Store(false)
+	if profkeys.On {
+		profkeys.Count("winstub text cache: shrank, "+why, 0)
+	}
+}
+
+// tick checks a grown cache for idleness and memory pressure; a server that
+// makes no lookups must not hold the memory forever, and no store may come to
+// notice.
+func (c *textCache) tick() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.bound > c.base {
+		if time.Since(time.Unix(0, c.last.Load())) >= textIdle {
+			c.shrinkLocked("idle")
+		} else if lowMem() {
+			c.shrinkLocked("low memory")
+		}
+	}
+	if c.bound > c.base {
+		time.AfterFunc(textCheckEvery, c.tick)
+	} else {
+		c.timerOn = false
+	}
 }
 
 // TextCacheStats returns the sizes of the patched-text cache (memdump), "" while
@@ -143,12 +320,13 @@ func TextCacheStats() string {
 	c := &p.texts
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.initLocked()
 	n := 0
 	for _, es := range c.m {
 		n += len(es)
 	}
 	return fmt.Sprintf("%d entries, %d MB of %d, %d resets, %d hits (%d relocated)",
-		n, c.bytes>>20, textCacheBytes>>20, c.resets, c.hits.Load(), c.relocs.Load())
+		n, c.bytes>>20, c.bound>>20, c.resets, c.hits.Load(), c.relocs.Load())
 }
 
 // textKey: the history before, the range relative to the base of its region and
@@ -309,6 +487,7 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64) *t
 	}
 	c := &as.p.texts
 	var sum lazySum
+	c.touch()
 	c.mu.Lock()
 	all := c.m[k]
 	var es []*textEntry
@@ -369,12 +548,19 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	bases := as.basesWith(k, lo)
 	as.bases = bases
 	var sum lazySum
-	if textHashBytes > 0 && len(orig) >= textHashBytes {
+	c := &as.p.texts
+	big := len(orig) >= textDigestMin
+	if big && c.digest.Load() {
 		sum.of(orig) // (outside the cache's lock: a huge text takes a while)
 	}
-	c := &as.p.texts
+	var fp uint64
+	if d != nil {
+		fp = c.fingerprint(orig)
+	}
+	c.touch()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.initLocked()
 	c.serial++
 	// The serial names these bytes: an address space only takes this entry after
 	// comparing them, so equal histories mean equal text.
@@ -405,25 +591,24 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		return
 	}
 	e := &textEntry{key: k, orig: orig, n: len(orig), after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
-	if textHashBytes > 0 && len(orig) >= textHashBytes {
-		e.sum, e.orig, e.size = sum.of(orig), nil, size
+	if big && sum.done && c.digest.Load() { // (entries made before the growth keep their bytes)
+		e.sum, e.orig, e.size = sum.v, nil, size
 	}
-	if c.bytes > textCacheBytes {
-		c.resets++
-		if profkeys.On {
-			profkeys.Count("winstub text cache: reset (bytes over the bound)", 0)
-		}
-		for _, es := range c.m {
-			for _, x := range es {
-				if x.dropped = true; x.users == 0 {
-					x.release()
-				}
-			}
-		}
-		c.m, c.bytes = nil, 0
+	if c.bound > c.base && lowMem() {
+		c.shrinkLocked("low memory")
+	}
+	if c.bytes > c.bound {
+		c.overflowLocked()
 	}
 	if c.m == nil {
 		c.m = map[textKey][]*textEntry{}
+	}
+	if c.seen == nil {
+		c.seen = map[uint64]struct{}{}
+	}
+	if _, ok := c.seen[fp]; !ok {
+		c.seen[fp] = struct{}{}
+		c.distinct += len(orig)
 	}
 	c.m[e.key] = append(c.m[e.key], e)
 	c.bytes += e.size
