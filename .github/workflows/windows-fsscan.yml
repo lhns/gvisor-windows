@@ -73,6 +73,8 @@ jobs:
           docker run --rm -v "$PWD:/out" eclipse-temurin:21-jdk sh -c 'cp -L /lib/x86_64-linux-gnu/libc.so.6 /out/jlibc.so.6; chmod a+r /out/jlibc.so.6'
           ./fsscan -padding jlibc.so.6 ba2 98c 7e3
           ./fsscan -nonenative 7 jlibc.so.6 | grep -E '0xb17e3|0x9f98c|sites without' || true
+          pick() { for f in "$@"; do [ -e "$f" ] && echo "$f"; done; }
+          ./fsscan -nofs jlibc.so.6 fed/* $jvm $(pick /usr/bin/busybox /bin/bash /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /usr/lib/x86_64-linux-gnu/libz.so.1)
           ./fsscan -padding fed/libc.so.6 4c0
           # The hot debugger sites of the JDK image's libc (javaprof, run 49496878315), ud2 put back.
           ./fsscan -plan 410fb60684c0750ceb2b660f1f44000064488b37480fbed0f64456012075043c3a7512410fb646014983c60141c646ff 29551600000f8453010000e8fed4ffff64448923498b074885c00f848e000000a80f0f856e0100004889c2488d70f04c
