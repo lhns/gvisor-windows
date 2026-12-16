@@ -69,7 +69,21 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 				d[r] = want[r] - bases[r]
 			}
 			if why == "" {
+				tr := qpc()
 				n, why = as.relocSnap(snap, d)
+				if profkeys.On && n != nil {
+					// What a relocation moves (the ms column of the record keys counts records).
+					var area int
+					for _, a := range n.area {
+						area += len(a.b)
+					}
+					profkeys.Count("winstub text reloc: relocSnap", qpc()-tr)
+					profkeys.Count("winstub text reloc records: absAt", int64(len(n.absAt))*1e6)
+					profkeys.Count("winstub text reloc records: fsCache", int64(len(n.fsCache))*1e6)
+					profkeys.Count("winstub text reloc records: fsVen", int64(len(n.fsVen))*1e6)
+					profkeys.Count("winstub text reloc records: restartAt", int64(len(n.restartAt))*1e6)
+					profkeys.Count("winstub text reloc records: area KiB", int64(area>>10)*1e6)
+				}
 			}
 		}
 		if n != nil {
@@ -77,7 +91,11 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			if deltaCheck {
 				before = as.fullState()
 			}
+			ta := qpc()
 			err := as.applyDelta(n, e.histAfter, want)
+			if profkeys.On && moved {
+				profkeys.Count("winstub text reloc: applyDelta", qpc()-ta)
+			}
 			if before != nil && err == nil {
 				if why := as.checkDelta(before, n); why != "" {
 					deltaBad.Add(1)
