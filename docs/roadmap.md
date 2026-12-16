@@ -187,7 +187,6 @@ flowchart TB
 | title | status | in plain words |
 |---|---|---|
 | Run a container with runsc | ✔ done · successful | The main goal: gVisor's runtime runs an OCI container on Windows for a standard user, with no admin, VM, WSL or Hyper-V. |
-| Exited container still shows running | ⚠ open | After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails. |
 | Set the TLS register | ✔ done · mixed ⚠ | Check whether a normal Windows program can set the register Linux programs use for thread-local data; without it native execution fails. |
 | Handle 64 KB mapping conflicts | ⏸ parked | When Linux puts two file pieces inside one 64 KB Windows window, the Sentry copies them into one fresh range instead. |
 | Windows platform for the Sentry | ✔ done · successful | gVisor's platform interface implemented for Windows: address spaces, context switches and syscall delivery through stub processes. |
@@ -255,7 +254,6 @@ flowchart TB
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 - `platform-native-fs-near-veneers`: Veneers near each library
 - `platform-guest-reads-patched-code`: Guests see patches in their code
-- `runsc-container-running-after-exit`: Exited container still shows running
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -599,7 +597,7 @@ Generated on 2026-12-16.
 <!-- BEGIN GENERATED: tracks -->
 Each track has its own page with its tree, node table and per-node details.
 
-- [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (10 done, 1 next)
+- [runsc - runsc](roadmap/tracks/runsc.md): 10 nodes (10 done)
 - [platform - platform](roadmap/tracks/platform.md): 100 nodes (81 done, 1 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 32 nodes (27 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)

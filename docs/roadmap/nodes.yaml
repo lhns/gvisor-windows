@@ -5684,23 +5684,3 @@
   overview: false
   plain: 'ClickHouse''s server exits at start on Windows: it hashes its own code in memory, finds the engine''s syscall patches there and stops (code 246).'
   notes: 'High priority. ClickHouse 24.8 hashes its loaded code at start and compares it with the hash stored in the binary: ''Calculated checksum of the executable (01F7...) does not correspond to the reference checksum stored in the executable (032C...)'', code 246, 0.4 s after the server starts, in every mode and with any text cache bound (windows-profile 49677559912 and 49696742738 on 1a25e3372e, branch slow-start). podman-portable: clickhouse-select-1 would be PASS after 311 s before ADR 0060 (hard 49373810013) and FAIL after it (49505499912, the ptrace build); ungated, so unseen. Suspected mechanism, to be confirmed by strace: on a mismatch the server calls ptrace(PTRACE_TRACEME) and only warns when it fails (a debugger''s breakpoints); since ADR 0060 it succeeds. Workaround for users: skip_binary_checksum_checks. Hiding the patches from the guest''s own reads is the open question (options to the owner). 2026-12-16: Mechanism confirmed by strace (windows-profile 49770985363, ClickHouse server, native): with ADR 0060 ptrace(PTRACE_TRACEME) = 0 and the server exits with code 246; on 2d121eaf50 (before ADR 0060) it returns -1 EIO, the server only warns and answers after 99.5 s (cold) and 87.7 s (warm). skip_binary_checksum_checks does not stop the exit (24.8, runs 49706370808 and podman-portable 49708194709). Hiding the patches from the guest''s reads needs execute-only memory, which x86 user mode on Windows does not have; the complete options are a code cache at other addresses or a hypervisor platform (owner decision).'
-
-- id: runsc-container-running-after-exit
-  title: Exited container still shows running
-  track: runsc
-  kind: defect
-  state: next
-  outcome: unrated
-  evidence:
-  - https://github.com/lhns/gvisor-windows/actions/runs/49696742738
-  verdict_quote: ''
-  headline: ''
-  depends_on: []
-  replaced_by: []
-  lane: windows-ci
-  start: 2026-12-16
-  end: ''
-  folded: []
-  overview: false
-  plain: After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
-  notes: 'Seen with the ClickHouse server that exits with code 246 (node platform-guest-reads-patched-code): podman inspect says running exit=0 for 600 s after the exit, podman exec fails with ''crun: the container ... is not running'', and in podman-portable podman stop exits 125 with the container left ''stopping'' (workloads 49505499912, clickhouse-clean-stop). The engine (crun, conmon) or the Sentry''s exit reporting does not reach Podman. Not investigated.'
