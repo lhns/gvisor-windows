@@ -484,19 +484,20 @@ func planFSNearPad(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (
 }
 
 // planFSRelay is planFSNearPad with one hop: the site's 2-byte jmp goes to a hop in
-// a run r1 of at least 4 bytes, `jmp +2; jmp rel8`, whose second jmp goes on to the
+// a run r1 of at least 4 bytes, `jmp <r1 end>; jmp rel8; int3...`, whose second jmp goes on to the
 // jump to the veneer in a run r2 laid out as in planFSNearPad. Whatever enters r1 at
-// its start skips the hop as it skipped the nops. It returns the hop (r1's start + 2),
-// the jump and the end of r2.
-func planFSRelay(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (hop, at, end int, ok bool) {
+// its start skips the hop as it skipped the nops (the jmp goes to r1's end: what is
+// left of a multi-byte nop after the hop is no instruction). It returns the hop
+// (r1's start + 2), r1's end, the jump and the end of r2.
+func planFSRelay(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (hop, end1, at, end int, ok bool) {
 	if x.n < 2 {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, false
 	}
 	best := 1 << 30
 	for _, r1 := range pads {
 		h := r1.off + 2
 		d1 := h - (x.off + 2)
-		if r1.inner || r1.n < 4 || d1 < -128 || d1 > 127 || !free(r1.off, r1.off+4) {
+		if r1.inner || r1.n < 4 || r1.n-2 > 127 || d1 < -128 || d1 > 127 || !free(r1.off, r1.off+r1.n) {
 			continue
 		}
 		for _, r2 := range pads {
@@ -506,7 +507,7 @@ func planFSRelay(pads []padRun, x ins, jlen int, free func(lo, hi int) bool) (ho
 				continue
 			}
 			if c := abs(d1) + abs(d2); c < best {
-				best, hop, at, end, ok = c, h, a, r2.off+r2.n, true
+				best, hop, end1, at, end, ok = c, h, r1.off+r1.n, a, r2.off+r2.n, true
 			}
 		}
 	}

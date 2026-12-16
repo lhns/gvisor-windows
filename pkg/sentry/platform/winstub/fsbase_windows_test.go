@@ -358,7 +358,7 @@ func TestFSRelayTrampoline(t *testing.T) {
 	as := mm.as.(*addressSpace)
 	b, _ := as.readStub(site, 2)
 	p1, _ := as.readStub(r1, 4)
-	if len(b) < 2 || len(p1) < 4 || b[0] != 0xEB || uint64(int64(site)+2+int64(int8(b[1]))) != r1+2 || p1[0] != 0xEB || p1[1] != 2 || p1[2] != 0xEB || uint64(int64(r1)+4+int64(int8(p1[3]))) != r2+2 {
+	if len(b) < 2 || len(p1) < 4 || b[0] != 0xEB || uint64(int64(site)+2+int64(int8(b[1]))) != r1+2 || p1[0] != 0xEB || p1[1] != 4 || p1[2] != 0xEB || uint64(int64(r1)+4+int64(int8(p1[3]))) != r2+2 {
 		t.Fatalf("the load %#x is % x, the short run %#x % x: want a jmp to the hop and a hop to the long run's jump at %#x", site, b, r1, p1, r2+2)
 	}
 	for _, c := range []struct{ start, nr, rdi uint64 }{{toSite, 500, 0x2222}, {live1, 501, 7}, {live2, 502, 9}} {

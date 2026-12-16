@@ -637,17 +637,17 @@ func TestFSPlanRelay(t *testing.T) {
 	if _, _, ok := planFSNearPad(pads, x, 7, free); ok {
 		t.Fatalf("a run in direct reach (the test's layout is wrong)")
 	}
-	hop, at, end, ok := planFSRelay(pads, x, 7, free)
-	if !ok || hop != 400-24 || at != 400-140 || end != 400-132 {
-		t.Fatalf("planFSRelay: %d %d %d %v, want the hop at %d, the jump at %d, the end %d", hop, at, end, ok, 400-24, 400-140, 400-132)
+	hop, end1, at, end, ok := planFSRelay(pads, x, 7, free)
+	if !ok || hop != 400-24 || end1 != 400-20 || at != 400-140 || end != 400-132 {
+		t.Fatalf("planFSRelay: %d %d %d %d %v, want the hop at %d, its run's end %d, the jump at %d, the end %d", hop, end1, at, end, ok, 400-24, 400-20, 400-140, 400-132)
 	}
-	if _, _, _, ok := planFSRelay([]padRun{{off: 400 - 142, n: 10, inner: true}, {off: 400 - 26, n: 6}}, x, 7, free); ok {
+	if _, _, _, _, ok := planFSRelay([]padRun{{off: 400 - 142, n: 10, inner: true}, {off: 400 - 26, n: 6}}, x, 7, free); ok {
 		t.Errorf("a long run with a branch target inside")
 	}
-	if _, _, _, ok := planFSRelay([]padRun{{off: 400 - 142, n: 10}, {off: 400 - 26, n: 3}}, x, 7, free); ok {
+	if _, _, _, _, ok := planFSRelay([]padRun{{off: 400 - 142, n: 10}, {off: 400 - 26, n: 3}}, x, 7, free); ok {
 		t.Errorf("a hop in a 3-byte run")
 	}
-	if _, _, _, ok := planFSRelay([]padRun{{off: 400 - 300, n: 10}, {off: 400 - 26, n: 6}}, x, 7, free); ok {
+	if _, _, _, _, ok := planFSRelay([]padRun{{off: 400 - 300, n: 10}, {off: 400 - 26, n: 6}}, x, 7, free); ok {
 		t.Errorf("a long run out of the hop's reach")
 	}
 }
