@@ -187,7 +187,6 @@ flowchart TB
 | title | status | in plain words |
 |---|---|---|
 | Run a container with runsc | ✔ done · successful | The main goal: gVisor's runtime runs an OCI container on Windows for a standard user, with no admin, VM, WSL or Hyper-V. |
-| Exited container still shows running | ⚠ open | After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails. |
 | Set the TLS register | ✔ done · mixed ⚠ | Check whether a normal Windows program can set the register Linux programs use for thread-local data; without it native execution fails. |
 | Handle 64 KB mapping conflicts | ⏸ parked | When Linux puts two file pieces inside one 64 KB Windows window, the Sentry copies them into one fresh range instead. |
 | Windows platform for the Sentry | ✔ done · successful | gVisor's platform interface implemented for Windows: address spaces, context switches and syscall delivery through stub processes. |
@@ -255,7 +254,6 @@ flowchart TB
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 - `platform-native-fs-near-veneers`: Veneers near each library
 - `platform-guest-reads-patched-code`: Guests see patches in their code
-- `runsc-container-running-after-exit`: Exited container still shows running
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -291,7 +289,7 @@ Generated on 2026-12-16.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 79 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 80 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -375,6 +373,7 @@ Generated on 2026-12-16.
 - `platform-memory-release-test-flaky`: Memory release test reads host commit (✔ fixed). TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
 - `platform-stub-blocked-by-defender`: Defender blocks the stub process (✔ fixed). Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".
 - `platform-native-fs-base-lost-silent`: Lost %fs base can corrupt silently (✔ fixed). High priority: in native mode Windows drops a stub thread's %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently.
+- `runsc-container-running-after-exit`: Exited container still shows running (✔ fixed). After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
 - `sentry-keyring-release`: Free keyrings in the Sentry (✔ done · unrated). The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB (✔ fixed). /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
 
@@ -599,7 +598,7 @@ Generated on 2026-12-16.
 <!-- BEGIN GENERATED: tracks -->
 Each track has its own page with its tree, node table and per-node details.
 
-- [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (10 done, 1 next)
+- [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 100 nodes (81 done, 1 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 32 nodes (27 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)

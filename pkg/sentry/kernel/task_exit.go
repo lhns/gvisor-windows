@@ -842,6 +842,7 @@ func (t *Task) exitNotifyLocked(fromPtraceDetach bool) {
 				// Our fromPtraceDetach doesn't matter here (in Linux terms, this
 				// is via a call to release_task()).
 				t.tg.leader.exitNotifyLocked(false)
+				t.tg.leader.notifyParentGroupEmptyLocked()
 			}
 		} else if tc == 0 {
 			t.tg.pidWithinNS.Store(0)
@@ -1253,6 +1254,31 @@ func (t *Task) waitParentLocked(opts *WaitOptions, parent *Task) (*WaitResult, b
 	}
 
 	return nil, anyWaitableTasks
+}
+
+// notifyParentGroupEmptyLocked notifies the parent of t, a zombie thread group
+// leader whose group just became empty, if t's tracer is in the parent's thread
+// group. exitNotifyLocked notified that parent when t exited, while the group
+// was not empty yet and t could not be waited for, and does not again; Linux
+// notifies the parent a second time in release_task() (do_notify_parent() for a
+// zombie leader of an empty group). Without it a parent that waits (conmon,
+// after PTRACE_TRACEME in its child) never wakes. (gvisor-windows: node
+// runsc-container-running-after-exit, guest test/guests/tracedexit.c.)
+//
+// +checklocks:t.tg.pidns.owner.mu
+func (t *Task) notifyParentGroupEmptyLocked() {
+	if t.exitStateLocked() != TaskExitZombie || t.parent == nil || !t.exitParentNotified || t.exitParentAcked {
+		return
+	}
+	if tracer := t.Tracer(); tracer == nil || tracer.tg != t.parent.tg {
+		return
+	}
+	if t.tg.terminationSignal.IsValid() {
+		t.parent.tg.signalHandlers.mu.Lock()
+		t.parent.tg.leader.sendSignalLocked(t.exitNotificationSignal(t.tg.terminationSignal, t.parent), true /* group */)
+		t.parent.tg.signalHandlers.mu.Unlock()
+	}
+	t.parent.tg.eventQueue.Notify(EventExit | EventChildGroupStop | EventGroupContinue)
 }
 
 // Preconditions: t and target belong to the same TaskSet.
