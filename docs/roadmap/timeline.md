@@ -117,6 +117,7 @@ gantt
     Text cache bound 384 MB by default :platform_textcache_default_256, 2026-12-08, 2026-12-08
     FP state follows XCR0 in fxsave mode :platform_fxsave_avx_state_lost, 2026-12-08, 2026-12-08
     Lost %fs base can corrupt silently :platform_native_fs_base_lost_silent, 2026-12-14, 2026-12-16
+    Java threads slower since v0.8.0 :active, platform_java_threads_since_v080, 2026-12-17, 2026-12-16
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
