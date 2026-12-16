@@ -220,6 +220,8 @@ type textCache struct {
 	// hint is the last grown bound, kept over an idle shrink: the next thrash of
 	// the same program grows to it in one step.
 	hint int
+	// afterIdle: emptied by an idle shrink and not wiped since (regrowLocked).
+	afterIdle bool
 }
 
 func (c *textCache) initLocked() {
@@ -282,7 +284,33 @@ func (c *textCache) overflowLocked() {
 			profkeys.Count("winstub text cache: wipe without growth (repeated content)", 0)
 		}
 	}
+	c.afterIdle = false
 	c.dropLocked()
+}
+
+// regrowLocked raises the bound to the hint, without a wipe, when the cache that an
+// idle shrink emptied fills past its start bound again: the program that grew it is
+// back, and a wipe now would drop what its first run patched (two slow runs instead of
+// one, windows-profile 49885787924). It reports whether it did.
+func (c *textCache) regrowLocked() bool {
+	if c.fixed || !c.afterIdle || c.hint <= c.bound {
+		return false
+	}
+	c.afterIdle = false
+	total, avail := physMem()
+	if total == 0 || avail*100 < total*textLowPct {
+		return false
+	}
+	c.bound = min(c.hint, max(textMinBound, min(textMaxBound, int(total/10))))
+	c.digest.Store(true)
+	if profkeys.On { // (MB in the ms column)
+		profkeys.Count("winstub text cache: grew to the hint after idle (MB to)", int64(c.bound))
+	}
+	if !c.timerOn {
+		c.timerOn = true
+		time.AfterFunc(textCheckEvery, c.tick)
+	}
+	return c.bytes <= c.bound
 }
 
 // shrinkLocked wipes a grown cache back to its start bound.
@@ -290,6 +318,7 @@ func (c *textCache) shrinkLocked(why string) {
 	c.dropLocked()
 	c.bound = c.base
 	c.digest.Store(false)
+	c.afterIdle = why == "idle"
 	if why != "idle" {
 		c.hint = 0 // (memory is short: the next growth is sized by the program again)
 	}
@@ -611,7 +640,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	if c.bound > c.base && lowMem() {
 		c.shrinkLocked("low memory")
 	}
-	if c.bytes > c.bound {
+	if c.bytes > c.bound && !c.regrowLocked() {
 		c.overflowLocked()
 	}
 	if c.m == nil {
