@@ -1,6 +1,6 @@
 # 0065. cpu.stat usage of a capped cgroup comes from host CPU clocks
 
-- Status: Proposed (owner decided to fix node engine-cpu-stat-usage from the clocks of ADR 0064)
+- Status: Accepted (owner, 2026-12-16)
 - Date: 2026-12-15
 - Changes: where `usage_usec`, `user_usec` and `system_usec` of `cpu.stat` come from for the tasks of capped cgroups, on Linux (systrap) and Windows (winstub job objects). The tick-sampled task CPU clocks stay for everything else (`/proc`, `getrusage`, uncapped cgroups).
 

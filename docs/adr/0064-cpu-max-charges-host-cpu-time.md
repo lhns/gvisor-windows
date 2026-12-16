@@ -1,6 +1,6 @@
 # 0064. cpu.max charges host CPU time on systrap: the stubs' and a share of the Sentry's
 
-- Status: Proposed (spike on branch cpu-charge-cputime; owner decided to charge real CPU time)
+- Status: Accepted (owner, 2026-12-16)
 - Date: 2026-12-15
 - Changes: ADR 0061 for capped tasks on systrap (what a task is charged); the throttle, periods and carried debt (ADR 0038) stay. Other platforms, and Windows (job objects), keep ADR 0061.
 
