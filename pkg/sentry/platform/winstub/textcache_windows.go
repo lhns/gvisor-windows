@@ -92,6 +92,8 @@ const (
 	textChunk     = 1 << 20
 )
 
+var pGlobalMemoryStatusEx = k32.NewProc("GlobalMemoryStatusEx")
+
 // physMem returns the total and the available physical memory (0, 0 if unknown).
 func physMem() (total, avail uint64) {
 	var m struct {
@@ -101,7 +103,7 @@ func physMem() (total, avail uint64) {
 		availExtendedVirtual                 uint64
 	}
 	m.length = uint32(unsafe.Sizeof(m))
-	if r, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx").Call(uintptr(unsafe.Pointer(&m))); r == 0 {
+	if r, _, _ := pGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); r == 0 {
 		return 0, 0
 	}
 	total, avail = m.totalPhys, m.availPhys
@@ -211,7 +213,7 @@ type textCache struct {
 	seedOnce sync.Once
 	seed     maphash.Seed
 	seen     map[uint64]struct{}
-	distinct int // original bytes of the fingerprints in seen
+	distinct int // size (as counted against the bound) of the entries with a new fingerprint
 }
 
 func (c *textCache) initLocked() {
@@ -608,7 +610,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	}
 	if _, ok := c.seen[fp]; !ok {
 		c.seen[fp] = struct{}{}
-		c.distinct += len(orig)
+		c.distinct += e.size
 	}
 	c.m[e.key] = append(c.m[e.key], e)
 	c.bytes += e.size

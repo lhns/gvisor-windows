@@ -204,21 +204,25 @@ func thrash(h *harness) {
 func TestTextCacheGrows(t *testing.T) {
 	h := newHarness(t)
 	c := textTest(t, h, testBound, false)
-	thrash(h)
-	if bound, resets, digest := c.state(); bound != bigSize/4*5 || resets != 1 || !digest {
-		t.Fatalf("after a wipe of %d distinct bytes: bound %d, %d wipes, digest mode %v; want %d, 1, true", bigSize, bound, resets, digest, bigSize/4*5)
+	h.store(bigPiece(h, 0))
+	c.mu.Lock()
+	want := c.bytes / 4 * 5 // (the one entry's size, as counted: 1.25 times it)
+	c.mu.Unlock()
+	h.store(bigPiece(h, 1))
+	if bound, resets, digest := c.state(); bound != want || resets != 1 || !digest {
+		t.Fatalf("after a wipe: bound %d, %d wipes, digest mode %v; want %d, 1, true", bound, resets, digest, want)
 	}
 	// The same content again: taken from the cache, no wipe.
 	hits := h.p.texts.hits.Load()
 	h.store(bigPiece(h, 1))
-	if bound, resets, _ := c.state(); bound != bigSize/4*5 || resets != 1 || c.hits.Load() != hits+1 {
+	if bound, resets, _ := c.state(); bound != want || resets != 1 || c.hits.Load() != hits+1 {
 		t.Fatalf("second round: bound %d, %d wipes, %d hits (was %d); want one more hit and no wipe", bound, resets, c.hits.Load(), hits)
 	}
 }
 
 func TestTextCacheNoGrowthOnRepeatedContent(t *testing.T) {
 	h := newHarness(t)
-	c := textTest(t, h, 16<<10, false)
+	c := textTest(t, h, 64<<10, false) // (the filler and one page count once: about 16 KiB of distinct content)
 	page := make([]byte, pageSz)
 	for i := range page {
 		page[i] = 0x90
@@ -233,8 +237,8 @@ func TestTextCacheNoGrowthOnRepeatedContent(t *testing.T) {
 		h.mapAt(mm, textBase, filler, rx)
 		h.mapAt(mm, textBase+uint64(2+2*r)*pageSz, fr, rx)
 	}
-	if bound, resets, digest := c.state(); resets == 0 || bound != 16<<10 || digest {
-		t.Fatalf("repeated content: bound %d, %d wipes, digest mode %v; want 16384, some wipes, false", bound, resets, digest)
+	if bound, resets, digest := c.state(); resets == 0 || bound != 64<<10 || digest {
+		t.Fatalf("repeated content: bound %d, %d wipes, digest mode %v; want 65536, some wipes, false", bound, resets, digest)
 	}
 }
 
