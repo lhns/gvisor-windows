@@ -105,6 +105,7 @@ jobs:
       - name: Linux runsc
         run: |
           CGO_ENABLED=0 go build -p 2 -o runsc-linux ./runsc
+          mkdir -p gvisor-bin && CGO_ENABLED=0 go build -p 2 -o gvisor-bin/gvisor_sentry ./runsc/cmd/sentry   # (the sidecar runsc looks for beside it)
           rc=0
           for g in tracedexit; do
             timeout 120 sudo ./runsc-linux --network=none --platform=systrap do out/$g | tee $g-runsc.txt
