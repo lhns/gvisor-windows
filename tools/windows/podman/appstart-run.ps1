@@ -147,6 +147,13 @@ switch ($Kind) {
     Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
+    # APPSTART_IDLE_S=n (with WINSTUB_TEXTCACHE_IDLE_S below n): the text cache's idle shrink (ADR 0066) shows in the dumps
+    # before and after the wait (bound back to the start value), and the next run patches the binary again.
+    if ($env:APPSTART_IDLE_S) {
+      Start-Sleep -Seconds ([int]$env:APPSTART_IDLE_S); Dump 'idle-waited'
+      $s = Now; P run --rm --entrypoint clickhouse $ch local --query 'SELECT 1' 2>&1 | Out-Null
+      Emit 'local_after_idle_s' $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" }); Dump 'local-after-idle'
+    }
     for ($i = 1; $i -le 2; $i++) {
       $s = Now; P run --rm --entrypoint clickhouse $ch local --query 'SELECT 1' 2>&1 | Out-Null
       Emit "local${i}_s" $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" })
