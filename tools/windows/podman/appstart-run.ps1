@@ -106,11 +106,12 @@ function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Se
   Emit "${step}_app_state" ((P inspect app --format '{{.State.Status}} exit={{.State.ExitCode}}' 2>&1 | Out-String).Trim() -replace '\s+', ' ')
   Dump $step
 }
-# Guest-Ps <step>: the app's processes and threads (name and state) from a sidecar in its pid namespace.
+# Guest-Ps <step>: the app's processes and threads (name and state), by exec in the app (a sidecar cannot join its pid
+# namespace: the engine creates no cgroups).
 function Guest-Ps([string]$step) {
   $ps = 'for p in /proc/[0-9]*; do echo "== ${p#/proc/} $(tr "\0" " " < $p/cmdline | cut -c1-120)"; for t in $p/task/*; do set -- $(cat $t/stat 2>/dev/null); echo "  $(cat $t/comm) $3 utime=${14} stime=${15}"; done; done'
   $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ps))
-  P run --rm --log-driver k8s-file --pid container:app -e "S=$b" $alpine sh -c 'printf %s $S | base64 -d | sh' 2>&1 | Set-Content "$Out\appstart-$Label-$step-ps.txt"
+  P exec -e "S=$b" app sh -c 'printf %s $S | base64 -d | sh' 2>&1 | Set-Content "$Out\appstart-$Label-$step-ps.txt"
 }
 function Stop-App { P rm -f -t 5 poll app 2>&1 | Out-Null }
 
@@ -120,7 +121,14 @@ switch ($Kind) {
     Pull $alpine | Out-Null
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
-    Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server', $ch) -Series -Every 1
+    # CH_SKIP_CHECKSUM=1: the server's check of its loaded code off (skip_binary_checksum_checks): it hashes its text in
+    # memory, which holds the patched syscall sites, and exits with code 246.
+    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server')
+    if ($env:CH_SKIP_CHECKSUM -eq '1') {
+      $x = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<clickhouse><skip_binary_checksum_checks>true</skip_binary_checksum_checks></clickhouse>'))
+      $chArgs += @('-e', "X=$x", '--entrypoint', 'sh', $ch, '-c', 'printf %s $X | base64 -d > /etc/clickhouse-server/config.d/zz-skip-checksum.xml; exec /entrypoint.sh')
+    } else { $chArgs += @($ch) }
+    Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Series -Every 1
     $info = 'nproc; echo threads $(ls /proc/1/task | wc -l); echo maps $(wc -l < /proc/1/maps); ls -l /usr/bin/clickhouse; grep -E ''^(VmSize|VmRSS|Threads)'' /proc/1/status; ps -eo pid,nlwp,time,args'
     P exec app sh -c $info 2>&1 | Tee-Object "$Out\appstart-$Label-cold-proc.txt" | Out-Null
     $t = @(); for ($i = 0; $i -lt 3; $i++) { $s = Now; P exec app clickhouse-client -q 'SELECT 1' 2>&1 | Out-Null; $t += if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { 'fail' } }
@@ -128,7 +136,7 @@ switch ($Kind) {
     Dump 'exec-client'
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log; echo ===== err; tail -n 200 /l/clickhouse-server.err.log' 2>&1 | Set-Content "$Out\appstart-$Label-cold-server.log"
     Stop-App; Dump 'stopped'
-    Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server', $ch) -Every 1
+    Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
     for ($i = 1; $i -le 2; $i++) {
@@ -179,7 +187,7 @@ done
     $since = [DateTimeOffset]::UtcNow.AddSeconds(-1).ToUnixTimeSeconds()
     # In the engine's own root (`runsc run` serves no exec): a privileged container chroots into it, as the healthcheck
     # loop's podman sees it (same storage and run state, same Sentry).
-    $o = P run --rm --privileged --pid host --network host --log-driver k8s-file -v /:/host -e "S=$b64" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
+    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
     $o | Set-Content "$Out\appstart-$Label-guest.txt"
     $byName = [ordered]@{}
     foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
