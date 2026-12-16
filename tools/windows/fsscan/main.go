@@ -110,13 +110,25 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			return
 		}
+		fdeStarts := map[uint64]bool{}
+		if of, err := os.Open(os.Args[2]); err == nil {
+			if st, err := of.Stat(); err == nil {
+				for _, r := range elfdata.FDERanges(of, st.Size()) {
+					fdeStarts[r.Start] = true
+				}
+			}
+			of.Close()
+		}
 		for _, p := range f.Progs {
 			if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
 				continue
 			}
 			b := make([]byte, p.Filesz)
 			if _, err := p.ReadAt(b, 0); err == nil {
-				for _, l := range winstub.FSPaddingNear(b, p.Vaddr, offs) {
+				for _, l := range winstub.FSPaddingNear(b, p.Vaddr, offs, func(off int) bool {
+					_, ok := fdeStarts[p.Off+uint64(off)]
+					return ok
+				}) {
 					fmt.Println(l)
 				}
 			}

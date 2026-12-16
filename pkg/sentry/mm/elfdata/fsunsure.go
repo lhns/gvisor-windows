@@ -466,3 +466,20 @@ func subtract(rs, cov []Range) []Range {
 	}
 	return out
 }
+
+// FDERanges returns the file ranges the FDEs of r's .eh_frame_hdr cover, in its
+// table order (each a function's code), or nil if there is no usable table. For
+// tools (fsscan).
+func FDERanges(r io.ReaderAt, size int64) []Range {
+	f := &file{r: r, size: uint64(size)}
+	if !f.readHeaders() {
+		return nil
+	}
+	for i := range f.segs {
+		if f.segs[i].typ == ptEHFrame && f.segs[i].filesz >= 12 {
+			cov, _ := f.fdeRanges(&f.segs[i], &chunks{f: f, m: map[uint64][]byte{}})
+			return cov
+		}
+	}
+	return nil
+}

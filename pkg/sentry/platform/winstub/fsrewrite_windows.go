@@ -132,6 +132,28 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 				return
 			}
 		}
+		for _, minLen := range lens {
+			if !free(x.off, x.off+x.n) {
+				break
+			}
+			hop, end1, at, end, relay := planFSRelay(pads, x, minLen, free)
+			if !relay || !as.fsNearPad(code, base, win, site.s, at, end, minLen, cl) {
+				continue
+			}
+			// The hop: a jmp over it at the run's start; the site jumps to it, not to the jump.
+			code[hop-2], code[hop-1] = 0xEB, byte(end1-hop)
+			code[hop], code[hop+1] = 0xEB, byte(int8(at-(hop+2)))
+			for i := hop + 2; i < end1; i++ {
+				code[i] = 0xCC
+			}
+			cl.add(hop-2, end1)
+			code[x.off+1] = byte(int8(hop - (x.off + 2)))
+			st.fs++
+			if profkeys.On {
+				profkeys.Count(fmt.Sprintf("winstub %%fs site: veneer, jump of %d bytes in padding nearby, through a hop", minLen), 0)
+			}
+			return
+		}
 	}
 	if profkeys.On {
 		profkeys.Count("winstub %fs site: debugger, "+why, 0)
