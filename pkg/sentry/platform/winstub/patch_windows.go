@@ -342,7 +342,11 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 				st.fsNative++ // (stays native; a window may copy it as it is)
 				continue
 			}
-			as.patchFS(code, base, site, &cl, &st, unsure, scan.pads)
+			pads := scan.pads
+			if u.walked || u.anon {
+				pads = nil // (lazy text: what decodes as padding may be bytes no code reaches, and branches come from pages not seen)
+			}
+			as.patchFS(code, base, site, &cl, &st, unsure, pads)
 			continue
 		}
 		st.syscalls++
