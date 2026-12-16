@@ -16,12 +16,12 @@
 # Lines "APPSTART <label> <name> <values>" go to -Out\appstart-<label>.txt; memdumps to -Out\as-<label>-<nn>-<step>.txt.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
   [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace')][string]$Kind, [Parameter(Mandatory)][string]$Out,
-  [string]$Label = '', [string]$Extra = '', [int]$N = 3)
+  [string]$Label = '', [string]$Extra = '', [int]$N = 3, [string]$RunscExe = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
 if (-not $Label) { $Label = "$Kind-$Mode" }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
-$runsc = "$Root\bin\runsc.exe"
+$runsc = if ($RunscExe.TrimStart('+')) { $RunscExe.TrimStart('+') } else { "$Root\bin\runsc.exe" }   # (+path: another commit's runsc.exe)
 $podman = Find-Podman $Root
 $work = "$Root\std\as-$Label"   # (each session runs as a new standard user, who cannot open an earlier one's store)
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -36,6 +36,9 @@ $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = 
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 $quiet = $true
+# APPSTART_STRACE=a/b: runsc --strace of syscalls a and b (debug logs on); APPSTART_TIMEOUT: the wait for an answer (s).
+if ($env:APPSTART_STRACE) { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=' + ($env:APPSTART_STRACE -replace '/', ','); $quiet = $false }
+$timeout = if ($env:APPSTART_TIMEOUT) { [int]$env:APPSTART_TIMEOUT } else { 600 }
 if ($Kind -eq 'healthtrace') { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=execve,execveat,exit_group,wait4,fsync,fdatasync'; $quiet = $false }
 
 $alpine = 'mirror.gcr.io/library/alpine:3.20'
@@ -87,7 +90,7 @@ function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Se
   $next = 20; $stk = @(30, 90, 300); $tick = 0; $tUp = $null
   while (-not $w.WaitForExit(250)) {
     $el = (Now) - $t0
-    if ($el -gt 600) { break }
+    if ($el -gt $timeout) { break }
     if ((++$tick % 40) -eq 0 -and (P inspect app --format '{{.State.Running}}' 2>&1 | Out-String).Trim() -ne 'true') { Write-Host "${step}: the app stopped"; break }
     if ($Series -and $el -ge $next) { Dump "$step-t$next"; $next += 20 }
     if ($Series -and $stk.Count -gt 0 -and $el -ge $stk[0]) { & $runsc memdump -stacks podman-ci "$Out\as-$Label-$step-t$($stk[0])" 2>&1 | Out-Null; $stk = @($stk | Select-Object -Skip 1) }

@@ -70,6 +70,33 @@ var textCacheOn = os.Getenv("WINSTUB_TEXTCACHE") != "0"
 // cache.md). WINSTUB_TEXTCACHE_MB changes it.
 var textCacheBytes = envInt("WINSTUB_TEXTCACHE_MB", 384) << 20
 
+// textHashBytes (WINSTUB_TEXTCACHE_HASH_KB, 0 off; an experiment): entries of
+// pieces this large keep the SHA-256 of their original bytes instead of a copy, and
+// a lookup compares hashes. It halves what a huge text (ClickHouse's) costs the
+// cache, for a hash of the piece at each lookup.
+var textHashBytes = envInt("WINSTUB_TEXTCACHE_HASH_KB", 0) << 10
+
+// lazySum hashes a piece once, when an entry needs it.
+type lazySum struct {
+	done bool
+	v    [32]byte
+}
+
+func (l *lazySum) of(b []byte) [32]byte {
+	if !l.done {
+		l.v, l.done = sha256.Sum256(b), true
+	}
+	return l.v
+}
+
+// same reports whether content (of e.n bytes) is the text e was patched from.
+func (e *textEntry) same(content []byte, sum *lazySum) bool {
+	if e.orig != nil {
+		return bytes.Equal(content, e.orig)
+	}
+	return sum.of(content) == e.sum
+}
+
 // maxSameBytes bounds the entries with the same bytes under one key (made at
 // other bases, after a refused relocation).
 const maxSameBytes = 4
@@ -140,7 +167,9 @@ func regionOf(a uint64) int {
 // state (after; textStore keeps no entry without one), made at bases.
 type textEntry struct {
 	key       textKey
-	orig      []byte
+	orig      []byte   // nil if hashed (n, sum)
+	n         int      // len of the original bytes
+	sum       [32]byte // their SHA-256 if orig is not kept
 	after     *patchSnap
 	histAfter [32]byte
 	bases     [2]uint64 // of the address space that patched, 0 for a region without text
@@ -274,11 +303,12 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64) *t
 		return nil
 	}
 	c := &as.p.texts
+	var sum lazySum
 	c.mu.Lock()
 	all := c.m[k]
 	var es []*textEntry
 	for _, e := range all {
-		if len(e.orig) == len(content) {
+		if e.n == len(content) {
 			e.users++
 			es = append(es, e)
 		}
@@ -289,7 +319,7 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64) *t
 	})
 	var hit *textEntry
 	for _, e := range es {
-		if hit == nil && bytes.Equal(content, e.orig) {
+		if hit == nil && e.same(content, &sum) {
 			hit = e
 			continue
 		}
@@ -349,8 +379,9 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	// taken (the lookup takes the other), and execs at random bases would add one
 	// each: keep at most maxSameBytes of them.
 	same := 0
+	var sum lazySum
 	for _, x := range c.m[k] {
-		if len(x.orig) == len(orig) && bytes.Equal(x.orig, orig) {
+		if x.n == len(orig) && x.same(orig, &sum) {
 			if x.bases == bases {
 				same = maxSameBytes
 				break
@@ -365,7 +396,10 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		}
 		return
 	}
-	e := &textEntry{key: k, orig: orig, after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
+	e := &textEntry{key: k, orig: orig, n: len(orig), after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
+	if textHashBytes > 0 && len(orig) >= textHashBytes {
+		e.sum, e.orig, e.size = sum.of(orig), nil, size
+	}
 	if c.bytes > textCacheBytes {
 		c.resets++
 		if profkeys.On {
@@ -393,7 +427,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		for _, t := range d.texts {
 			secs += int(t.size)
 		}
-		profkeys.Count("winstub text cache stored (MB): original text", int64(len(orig)))
+		profkeys.Count("winstub text cache stored (MB): original text", int64(len(e.orig)))
 		profkeys.Count("winstub text cache stored (MB): stub area", int64(area))
 		profkeys.Count("winstub text cache stored (MB): text sections", int64(secs))
 		profkeys.Count("winstub text cache stored (MB): all, as counted", int64(e.size))

@@ -16,7 +16,7 @@ on:
       dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox, appcontainer; other values run the text cache on only)', default: 'default'}
       appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
       hotspot_runs: {description: 'hotspot: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/hotspot-run.ps1 (kind strace, cache or phase; K=V: environment of that session), run in this order', default: 'strace:rewrite-fxsave,strace:native,phase:rewrite-fxsave,phase:native,cache:rewrite-fxsave:c128-a,cache:rewrite-fxsave:c2048-a:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c512:WINSTUB_TEXTCACHE_MB=512,cache:rewrite-fxsave:c2048-b:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c128-b,cache:native:n128,cache:native:n2048:WINSTUB_TEXTCACHE_MB=2048'}
-      appstart_runs: {description: 'appstart: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/appstart-run.ps1 (kind clickhouse, dotnet, health or healthtrace; one job per kind of clickhouse, dotnet and health, healthtrace in the health job), run in this order', default: 'clickhouse:native,clickhouse:rewrite,clickhouse:rewrite-fxsave,dotnet:native,dotnet:rewrite,dotnet:rewrite-fxsave,dotnet:native:dotnet-native-r2,dotnet:rewrite:dotnet-rewrite-r2,dotnet:rewrite-fxsave:dotnet-rewrite-fxsave-r2,health:native,health:rewrite,health:rewrite-fxsave,healthtrace:native,healthtrace:rewrite'}
+      appstart_runs: {description: 'appstart: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/appstart-run.ps1 (label@SHA: runsc.exe built from that full commit; kind clickhouse, dotnet, health or healthtrace; one job per kind of clickhouse, dotnet and health, healthtrace in the health job), run in this order', default: 'clickhouse:native,clickhouse:rewrite,clickhouse:rewrite-fxsave,dotnet:native,dotnet:rewrite,dotnet:rewrite-fxsave,dotnet:native:dotnet-native-r2,dotnet:rewrite:dotnet-rewrite-r2,dotnet:rewrite-fxsave:dotnet-rewrite-fxsave-r2,health:native,health:rewrite,health:rewrite-fxsave,healthtrace:native,healthtrace:rewrite'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -1127,6 +1127,19 @@ jobs:
         run: |
           $c = Get-CimInstance Win32_Processor | Select-Object -First 1; "$($c.Name) ($((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors) logical CPUs)" | Set-Content C:\ci\out\cpu-windows.txt
           Get-Content C:\ci\out\cpu-windows.txt
+      # label@SHA: the runsc.exe of another commit, built here (as appspeed's columns).
+      - name: The runsc of other commits
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\refs | Out-Null
+          $shas = '${{ inputs.appstart_runs }}' -split ',' | ForEach-Object { ($_ -split ':')[2] } | Where-Object { $_ -match '@' } | ForEach-Object { ($_ -split '@')[1] } | Sort-Object -Unique
+          foreach ($sha in $shas) {
+            git fetch -q --depth 1 origin $sha; if ($LASTEXITCODE -ne 0) { throw "fetch of $sha failed" }
+            git worktree add -f "C:\ci\src\$sha" $sha; if ($LASTEXITCODE -ne 0) { throw "checkout of $sha failed" }
+            Push-Location "C:\ci\src\$sha"; $env:CGO_ENABLED = '0'
+            go build -p 2 -o "C:\ci\refs\$sha\runsc.exe" ./runsc; $b = $LASTEXITCODE; Pop-Location
+            if ($b -ne 0) { throw "build of $sha failed" }
+          }
       - name: Sessions (standard user)
         shell: pwsh
         run: |
@@ -1135,10 +1148,12 @@ jobs:
             $kind, $mode, $label, $extra = $r -split ':', 4
             if (($kind -replace 'healthtrace', 'health') -ne '${{ matrix.kind }}') { continue }
             if (-not $label) { $label = "$kind-$mode" }
+            $label, $sha = $label -split '@', 2
+            $bin = if ($sha) { "C:\ci\refs\$sha\runsc.exe" } else { '' }
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
-              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\appstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Kind',$kind,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra" `
-              -GrantPath C:\ci\bin,C:\ci\tools,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 3600
+              -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\appstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Kind',$kind,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra",'-RunscExe',"+$bin" `
+              -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\refs,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 3600
             if ($LASTEXITCODE -ne 0) { Write-Host "session ${r}: exit $LASTEXITCODE"; $rc = $LASTEXITCODE }
           }
           exit $rc
