@@ -322,8 +322,9 @@ func TestTextCacheIdle(t *testing.T) {
 			c.mu.Lock()
 			held := c.bytes
 			c.mu.Unlock()
-			if c.digest.Load() || held != 0 {
-				t.Fatalf("shrunk with digest mode %v, %d bytes held; want off, 0", c.digest.Load(), held)
+			// (large entries stay digests after an idle shrink: the hint's program comes back)
+			if !c.digest.Load() || held != 0 {
+				t.Fatalf("shrunk with digest mode %v, %d bytes held; want on, 0", c.digest.Load(), held)
 			}
 			return
 		}
