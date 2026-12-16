@@ -214,6 +214,12 @@ type textCache struct {
 	seed     maphash.Seed
 	seen     map[uint64]struct{}
 	distinct int // size (as counted against the bound) of the entries with a new fingerprint
+	// The same, as the cache will hold them once it has grown: a large entry
+	// that keeps its bytes now holds a digest then.
+	distinctHeld int
+	// hint is the last grown bound, kept over an idle shrink: the next thrash of
+	// the same program grows to it in one step.
+	hint int
 }
 
 func (c *textCache) initLocked() {
@@ -239,7 +245,7 @@ func (c *textCache) dropLocked() {
 		}
 	}
 	c.m, c.bytes = nil, 0
-	c.seen, c.distinct = nil, 0
+	c.seen, c.distinct, c.distinctHeld = nil, 0, 0
 }
 
 // overflowLocked wipes the cache that is over its bound. If the content stored
@@ -256,8 +262,8 @@ func (c *textCache) overflowLocked() {
 		if c.distinct > c.bound {
 			if total, avail := physMem(); total != 0 && avail*100 >= total*textLowPct {
 				capB := max(textMinBound, min(textMaxBound, int(total/10)))
-				if nb := min(capB, c.distinct/4*5); nb > c.bound {
-					c.bound, grew = nb, true
+				if nb := min(capB, max(c.distinctHeld/4*5, c.hint)); nb > c.bound {
+					c.bound, c.hint, grew = nb, nb, true
 					c.digest.Store(true)
 					if profkeys.On { // (MB in the ms column)
 						profkeys.Count("winstub text cache: grew (MB to)", int64(nb))
@@ -281,6 +287,9 @@ func (c *textCache) shrinkLocked(why string) {
 	c.dropLocked()
 	c.bound = c.base
 	c.digest.Store(false)
+	if why != "idle" {
+		c.hint = 0 // (memory is short: the next growth is sized by the program again)
+	}
 	if profkeys.On {
 		profkeys.Count("winstub text cache: shrank, "+why, 0)
 	}
@@ -611,6 +620,10 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	if _, ok := c.seen[fp]; !ok {
 		c.seen[fp] = struct{}{}
 		c.distinct += e.size
+		c.distinctHeld += e.size
+		if e.orig != nil && big {
+			c.distinctHeld -= len(orig)
+		}
 	}
 	c.m[e.key] = append(c.m[e.key], e)
 	c.bytes += e.size

@@ -206,7 +206,7 @@ func TestTextCacheGrows(t *testing.T) {
 	c := textTest(t, h, testBound, false)
 	h.store(bigPiece(h, 0))
 	c.mu.Lock()
-	want := c.bytes / 4 * 5 // (the one entry's size, as counted: 1.25 times it)
+	want := (c.bytes - bigSize) / 4 * 5 // (the entry holds a digest once grown: its size without the bytes, 1.25 times)
 	c.mu.Unlock()
 	h.store(bigPiece(h, 1))
 	if bound, resets, digest := c.state(); bound != want || resets != 1 || !digest {
@@ -239,6 +239,37 @@ func TestTextCacheNoGrowthOnRepeatedContent(t *testing.T) {
 	}
 	if bound, resets, digest := c.state(); resets == 0 || bound != 64<<10 || digest {
 		t.Fatalf("repeated content: bound %d, %d wipes, digest mode %v; want 65536, some wipes, false", bound, resets, digest)
+	}
+}
+
+// An idle shrink keeps the last grown bound as a hint: the next thrash grows to it
+// in one step. A shrink in low memory forgets it.
+func TestTextCacheRegrowthHint(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	thrash(h)
+	grown, _, _ := c.state()
+	c.mu.Lock()
+	hint := c.hint
+	c.shrinkLocked("idle")
+	kept := c.hint
+	c.hint = 2 * grown // (as if a bigger program had grown it before)
+	c.mu.Unlock()
+	if hint != grown || kept != grown {
+		t.Fatalf("hint %d, %d after an idle shrink; want the grown bound %d", hint, kept, grown)
+	}
+	h.store(bigPiece(h, 2))
+	h.store(bigPiece(h, 3))
+	if bound, _, digest := c.state(); bound != 2*grown || !digest {
+		t.Fatalf("regrowth: bound %d, digest mode %v; want the hint %d, true", bound, digest, 2*grown)
+	}
+	textTestAvailMB = 1
+	h.store(bigPiece(h, 4))
+	c.mu.Lock()
+	hint = c.hint
+	c.mu.Unlock()
+	if bound, _, _ := c.state(); bound != testBound || hint != 0 {
+		t.Fatalf("after a shrink in low memory: bound %d, hint %d; want %d, 0", bound, hint, testBound)
 	}
 }
 
