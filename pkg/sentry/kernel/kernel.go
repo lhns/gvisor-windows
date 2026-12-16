@@ -265,6 +265,10 @@ type Kernel struct {
 	// +checkatomic
 	cpuThrottled atomicbitops.Int32 `state:"nosave"`
 
+	// cpuSentryStats are diagnostics of how the ticker split the Sentry's
+	// CPU time (ADR 0064), in nanoseconds; see CPUSentryStats.
+	cpuSentryStats [4]atomicbitops.Int64 `state:"nosave"`
+
 	// cpuPolicyGen counts the changes of cgroup CPU policies (CPU groups and
 	// cpuset masks). It is zero until the first one; tasks apply their
 	// cgroup's policy when it differs from the generation they saw.

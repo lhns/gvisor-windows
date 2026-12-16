@@ -217,8 +217,6 @@ flowchart TB
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu. |
 | Audit shared pages as hostile input | ○ next | We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted. |
-| Guests see a fixed 2 GB | ⚠ open | /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small. |
-| Free keyrings in the Sentry | ○ next | The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux. |
 | Android binder in the Sentry | ⏸ parked | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
@@ -253,8 +251,6 @@ flowchart TB
 - `net-publish-host-ip-warning`: Warn about an ignored -p address
 - `platform-stub-recycle-cost`: Measure stub recycling cost
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
-- `sentry-meminfo-windows`: Guests see a fixed 2 GB
-- `sentry-keyring-release`: Free keyrings in the Sentry
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 - `platform-native-fs-near-veneers`: Veneers near each library
@@ -295,7 +291,7 @@ Generated on 2026-12-16.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 77 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 79 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -379,6 +375,8 @@ Generated on 2026-12-16.
 - `platform-memory-release-test-flaky`: Memory release test reads host commit (✔ fixed). TestMemoryRelease failed once because it reads the system-wide commit charge, which other processes on the runner move; make it measure the engine's own memory.
 - `platform-stub-blocked-by-defender`: Defender blocks the stub process (✔ fixed). Since 2026-11-29 01:00 Microsoft Defender on the development VM flags the stub executable runsc starts (Behavior:Win32/DefenseEvasion.A!ml) and blocks it, so no engine starts there, v0.4.0 included; runsc reported this as "out of memory".
 - `platform-native-fs-base-lost-silent`: Lost %fs base can corrupt silently (✔ fixed). High priority: in native mode Windows drops a stub thread's %fs base to 0 on plain context switches, and a guest %fs access then goes to its bare operand address; when that address is mapped the guest reads or writes the wrong memory with no fault, so data can be corrupted silently.
+- `sentry-keyring-release`: Free keyrings in the Sentry (✔ done · unrated). The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
+- `sentry-meminfo-windows`: Guests see a fixed 2 GB (✔ fixed). /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
 
 </details>
 
@@ -603,7 +601,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (10 done, 1 next)
 - [platform - platform](roadmap/tracks/platform.md): 100 nodes (81 done, 1 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 32 nodes (25 done, 4 next, 3 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 32 nodes (27 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)

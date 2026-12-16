@@ -112,6 +112,39 @@ type Key struct {
 	//
 	// +checkatomic
 	perms atomicbitops.Uint64 `state:".(KeyPermissions)"`
+
+	// set is the KeySet this key was added to. A task can retain a session key
+	// across a user-namespace switch, so the releasing task's namespace is not
+	// necessarily the key's. It is immutable.
+	set *KeySet
+
+	// userKeyring is true for the per-user keyrings made by
+	// FindOrAddUserKeyring. Linux keeps those for the user's lifetime, so they
+	// are never removed by garbage collection. It is immutable.
+	userKeyring bool
+
+	// refs is the number of tasks holding this key as their session keyring.
+	// Keys cannot be linked into other keyrings in this Sentry, so tasks are
+	// the only holders. Like Linux's garbage collection of unreferenced
+	// keyrings, the key is removed from set when refs drops to zero.
+	refs atomicbitops.Int32
+}
+
+// IncRef takes a reference for a task that uses k as its session keyring.
+func (k *Key) IncRef() {
+	k.refs.Add(1)
+}
+
+// DecRef drops a reference taken with IncRef (or the one returned by
+// KeySet.Add). When the last reference is dropped, a non-user keyring is
+// removed from its KeySet.
+//
+// Callers may hold Task.mu; this only takes the key set's mutex, which is
+// ordered after Task.mu.
+func (k *Key) DecRef() {
+	if k.refs.Add(-1) == 0 && !k.userKeyring && k.set != nil {
+		k.set.remove(k)
+	}
 }
 
 // savePerms is invoked by stateify.
@@ -381,7 +414,22 @@ func getNewID() (KeySerial, error) {
 	return KeySerial(newID), nil
 }
 
-// Add adds a new Key to the KeySet, owned by the effective IDs of creds.
+// remove removes k from the set unless it was referenced again after its
+// count reached zero.
+//
+// +checklocksexclude:s.mu
+func (s *KeySet) remove(k *Key) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Joiners take their reference while holding s.mu (see
+	// Task.JoinSessionKeyring), so a count read here is stable.
+	if k.refs.Load() == 0 && s.keys[k.ID] == k {
+		delete(s.keys, k.ID)
+	}
+}
+
+// Add adds a new Key to the KeySet, owned by the effective IDs of creds. The
+// caller holds the initial reference on the returned key.
 //
 // +checklocksexclude:s.mu
 func (s *KeySet) Add(description string, creds *Credentials, perms KeyPermissions, keySizeLimit int) (*Key, error) {
@@ -403,7 +451,11 @@ func (s *KeySet) FindOrAddUserKeyring(description string, kuid KUID, perms KeyPe
 			return k, nil
 		}
 	}
-	return s.addLocked(description, kuid, NoID, perms, keySizeLimit)
+	k, err := s.addLocked(description, kuid, NoID, perms, keySizeLimit)
+	if k != nil {
+		k.userKeyring = true
+	}
+	return k, err
 }
 
 // addLocked adds a new Key to the KeySet.
@@ -435,6 +487,8 @@ func (s *KeySet) addLocked(description string, kuid KUID, kgid KGID, perms KeyPe
 		kuid:        kuid,
 		kgid:        kgid,
 		perms:       atomicbitops.FromUint64(uint64(perms)),
+		set:         s,
+		refs:        atomicbitops.FromInt32(1),
 	}
 	s.keys[newID] = k
 	return k, nil

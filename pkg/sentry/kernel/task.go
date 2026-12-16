@@ -138,6 +138,40 @@ type Task struct {
 	// gostate is owned by the task goroutine.
 	gostate atomicbitops.Uint64
 
+	// The time the task goroutine runs (TaskGoroutineRunningSys or
+	// RunningApp), in gohacks.Nanotime units, for cpu.max (ADR 0061).
+	// runSince is when the current stretch began, 0 while the task is
+	// blocked or stopped; runTotal sums the finished stretches. Both are
+	// written by the task goroutine only. runCharged is how much of it the
+	// CPU clock ticker charged to the task's cpu cgroup; only the ticker
+	// touches it.
+	runSince   atomicbitops.Int64 `state:"nosave"`
+	runTotal   atomicbitops.Int64 `state:"nosave"`
+	runCharged int64              `state:"nosave"`
+	// cpuCapped is whether the ticker measured the task with host CPU clocks
+	// at the last tick it ran (ADR 0064, 0065), so its tick samples are not
+	// its cgroup's usage; only the ticker touches it.
+	cpuCapped bool `state:"nosave"`
+	// sentryEntries counts the task's returns from application code to the
+	// Sentry (system calls, faults, signals, interrupts); the Sentry's CPU
+	// time is split over tasks by it (ADR 0064). Written by the task
+	// goroutine only; entriesCharged is how many the ticker has used.
+	sentryEntries  atomicbitops.Uint64 `state:"nosave"`
+	entriesCharged uint64              `state:"nosave"`
+	// The Sentry time of a random sample of the task's entries
+	// (task_entrysample.go): the number of samples, their sum and a moving
+	// average, in nanoseconds; written by the task goroutine only.
+	entrySamples   atomicbitops.Uint64 `state:"nosave"`
+	entrySampleSum atomicbitops.Uint64 `state:"nosave"`
+	entryEstimate  atomicbitops.Uint64 `state:"nosave"`
+	// The task goroutine's sampling state: the PRNG, the entries to skip
+	// before the next sample, and the sample in progress.
+	entryRand       uint64 `state:"nosave"`
+	entrySkip       int64  `state:"nosave"`
+	entrySampling   bool   `state:"nosave"`
+	entrySampleRun  int64  `state:"nosave"`
+	entrySampleOver int64  `state:"nosave"`
+
 	// appCPUClock approximates the amount of time the task goroutine has spent
 	// in TaskGoroutineRunningApp.
 	appCPUClock ktime.SyntheticClock

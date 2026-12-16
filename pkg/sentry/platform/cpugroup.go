@@ -14,7 +14,10 @@
 
 package platform
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // CPUGroups is an optional interface of a Platform that can enforce CPU limits
 // on the host processes that run application code (on winstub: Windows job
@@ -40,6 +43,15 @@ type CPUGroup interface {
 	Close()
 }
 
+// CPUGroupClock is an optional interface of a CPUGroup that can tell the host
+// CPU time of its processes (ADR 0065).
+type CPUGroupClock interface {
+	// TakeCPUTime returns the host CPU time used by the group's processes,
+	// terminated ones included, since the previous call (since the group was
+	// created for the first).
+	TakeCPUTime() (time.Duration, error)
+}
+
 // CPUGroupAddressSpace is an optional interface of an AddressSpace of a
 // Platform that implements CPUGroups.
 type CPUGroupAddressSpace interface {
@@ -55,6 +67,22 @@ type CPUGroupAddressSpace interface {
 // ErrCPUGroupJoined is returned by CPUGroupAddressSpace.JoinCPUGroup if the
 // address space is already in another group.
 var ErrCPUGroupJoined = errors.New("address space is in another CPU group")
+
+// SentryCPUClockOf returns p's Sentry CPU clock, looking through wrappers such
+// as the address space pool.
+func SentryCPUClockOf(p Platform) (SentryCPUClock, bool) {
+	for p != nil {
+		if c, ok := p.(SentryCPUClock); ok {
+			return c, true
+		}
+		w, ok := p.(interface{ Unwrap() Platform })
+		if !ok {
+			return nil, false
+		}
+		p = w.Unwrap()
+	}
+	return nil, false
+}
 
 // CPUGroupsOf returns p's CPU groups, looking through wrappers such as the
 // address space pool.

@@ -125,11 +125,14 @@ func (b *latencyBuckets) reset() {
 // stub->sentry context switches.
 // For the stub->sentry context switch, the final timestamp is taken by this
 // function.
+// It returns the sum of both, the time the switch spent outside application
+// code (ADR 0064).
+//
 // Preconditions:
 //   - ctx.isAcked() is true.
 //
 //go:nosplit
-func (sc *sharedContext) recordLatency() {
+func (sc *sharedContext) recordLatency() cpuTicks {
 	// Record stub->sentry latency.
 	sentryBoundLatency := sc.getStateChangedTimeDiff()
 	if sentryBoundLatency != 0 {
@@ -143,6 +146,7 @@ func (sc *sharedContext) recordLatency() {
 	}
 
 	updateDebugMetrics(stubBoundLatency, sentryBoundLatency)
+	return stubBoundLatency + sentryBoundLatency
 }
 
 // When a measurement period ends, the latencies are used to determine the fast
