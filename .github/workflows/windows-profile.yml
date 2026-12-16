@@ -1162,7 +1162,10 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          & { foreach ($p in Get-ChildItem C:\ci\out\cpu-*.pprof) { "===== $($p.Name)"; go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50; "===== $($p.Name) (cum)"; go tool pprof -top -cum -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50 } } *> C:\ci\out\pprof.txt
+          & { foreach ($p in Get-ChildItem C:\ci\out\cpu-*.pprof) { "===== $($p.Name)"; go tool pprof -top -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50; "===== $($p.Name) (cum)"; go tool pprof -top -cum -nodecount=40 C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 50
+            # (on Windows a thread parked in a Win32 call is sampled as runtime.cgocall: without those, what runs)
+            "===== $($p.Name) (without cgocall)"; go tool pprof -top -nodecount=50 -ignore='runtime.cgocall|runtime.asmcgocall|syscall.SyscallN' C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 60
+            "===== $($p.Name) (without cgocall, cum)"; go tool pprof -top -cum -nodecount=50 -ignore='runtime.cgocall|runtime.asmcgocall|syscall.SyscallN' C:\ci\bin\runsc.exe $p.FullName 2>&1 | Select-Object -First 60 } } *> C:\ci\out\pprof.txt
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()

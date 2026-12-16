@@ -84,8 +84,8 @@ function Pull([string]$img) {
 function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Series, [string]$Every = '0.2') {
   P rm -f app poll 2>&1 | Out-Null
   $t0 = Now
-  P run -d --name app --log-driver k8s-file @runArgs 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Emit "${step}_run_to_up_s" 'fail(run)'; return }
+  $ro = P run -d --name app --log-driver k8s-file @runArgs 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { Emit "${step}_run_to_up_s" "fail(run: $($ro.Trim() -replace '\s+', ' '))"; return }
   $sh = 'until wget -q -T 2 -O /dev/null ''{URL}''; do sleep {EVERY}; done; echo UP'.Replace('{URL}', $poll).Replace('{EVERY}', $Every)
   P run -d --name poll --log-driver k8s-file --network container:app $alpine sh -c $sh 2>&1 | Out-Null
   $w = Start-Process -FilePath $podman -ArgumentList '--url', $url, 'wait', 'poll' -PassThru -NoNewWindow -RedirectStandardOutput "$Out\wait-$Label-$step.txt"
@@ -131,8 +131,9 @@ switch ($Kind) {
     # debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run 49706370808).
     $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
     if ($env:CH_NOPTRACE -eq '1') {
-      '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$Out\noptrace-$Label.json"
-      $chArgs += @('--security-opt', "seccomp=$Out\noptrace-$Label.json")
+      # (the engine opens the profile: it goes into the store folder, /var/lib/containers in the engine)
+      '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$work\storage\noptrace.json"
+      $chArgs += @('--security-opt', 'seccomp=/var/lib/containers/noptrace.json')
     }
     $chArgs += @($ch)
     Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Series -Every 1
