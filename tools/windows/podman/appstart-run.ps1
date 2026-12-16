@@ -38,6 +38,8 @@ foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -spli
 $quiet = $true
 # APPSTART_STRACE=a/b: runsc --strace of syscalls a and b (debug logs on); APPSTART_TIMEOUT: the wait for an answer (s).
 if ($env:APPSTART_STRACE) { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=' + ($env:APPSTART_STRACE -replace '/', ','); $quiet = $false }
+# APPSTART_CTR_ENV=K=V/K=V: environment of the app's container (ClickHouse, .NET).
+$ctrEnv = @(($env:APPSTART_CTR_ENV -split '/' | Where-Object { $_ }) | ForEach-Object { '-e', $_ })
 $timeout = if ($env:APPSTART_TIMEOUT) { [int]$env:APPSTART_TIMEOUT } else { 600 }
 if ($Kind -eq 'healthtrace') { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=execve,execveat,exit_group,wait4,fsync,fdatasync'; $quiet = $false }
 
@@ -124,13 +126,15 @@ switch ($Kind) {
     Pull $alpine | Out-Null
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
-    # CH_SKIP_CHECKSUM=1: the server's check of its loaded code off (skip_binary_checksum_checks): it hashes its text in
-    # memory, which holds the patched syscall sites, and exits with code 246.
-    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server')
-    if ($env:CH_SKIP_CHECKSUM -eq '1') {
-      $x = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<clickhouse><skip_binary_checksum_checks>true</skip_binary_checksum_checks></clickhouse>'))
-      $chArgs += @('-e', "X=$x", '--entrypoint', 'sh', $ch, '-c', 'printf %s $X | base64 -d > /etc/clickhouse-server/config.d/zz-skip-checksum.xml; exec /entrypoint.sh')
-    } else { $chArgs += @($ch) }
+    # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
+    # sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails (it then takes the change for a
+    # debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run 49706370808).
+    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
+    if ($env:CH_NOPTRACE -eq '1') {
+      '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$Out\noptrace-$Label.json"
+      $chArgs += @('--security-opt', "seccomp=$Out\noptrace-$Label.json")
+    }
+    $chArgs += @($ch)
     Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Series -Every 1
     $info = 'nproc; echo threads $(ls /proc/1/task | wc -l); echo maps $(wc -l < /proc/1/maps); ls -l /usr/bin/clickhouse; grep -E ''^(VmSize|VmRSS|Threads)'' /proc/1/status; ps -eo pid,nlwp,time,args'
     P exec app sh -c $info 2>&1 | Tee-Object "$Out\appstart-$Label-cold-proc.txt" | Out-Null
@@ -152,7 +156,7 @@ switch ($Kind) {
     if (-not (Pull $dn)) { break }
     Pull $alpine | Out-Null
     Dump 'pulled'
-    for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' @($dn); Stop-App; Dump "stopped$i" }
+    for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "stopped$i" }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
   }

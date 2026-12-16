@@ -39,14 +39,15 @@ stop_app
 start_app ch-warm 'http://127.0.0.1:8123/?query=SELECT%201' --ulimit nofile=262144:262144 "$ch"; stop_app
 for i in 1 2; do s=$(now); $P run --rm --entrypoint clickhouse "$ch" local --query 'SELECT 1' >/dev/null 2>&1 </dev/null; emit "ch_local${i}_s" "$(sub "$(now)" "$s")"; done
 # How much of ClickHouse's text a started server touches (the size of lazy per-page patching): Rss of the executable's
-# r-x mapping on the runner's own Docker, default config (its checksum check reads the whole text) and with the check off.
-x=$(printf '<clickhouse><skip_binary_checksum_checks>true</skip_binary_checksum_checks></clickhouse>' | base64 -w0)
-for v in default skip; do
+# r-x mapping on the runner's own Docker: the server (its integrity check reads the whole text, so this is all of it) and
+# clickhouse local in a 5 s query (no check: about what one process runs).
+for v in server local; do
   docker rm -f chstock >/dev/null 2>&1
-  if [ $v = skip ]; then docker run -d --name chstock -e X=$x --entrypoint sh "$ch" -c 'printf %s $X | base64 -d > /etc/clickhouse-server/config.d/zz.xml; exec /entrypoint.sh' >/dev/null
-  else docker run -d --name chstock "$ch" >/dev/null; fi
-  for _ in $(seq 1 60); do docker exec chstock clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
-  docker exec chstock clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 && sleep 5
+  if [ $v = local ]; then docker run -d --name chstock --entrypoint clickhouse "$ch" local --query 'SELECT sleep(3), sleep(2)' >/dev/null; sleep 3
+  else docker run -d --name chstock "$ch" >/dev/null
+    for _ in $(seq 1 60); do docker exec chstock clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+    sleep 5
+  fi
   docker exec chstock sh -c 'for p in /proc/[0-9]*; do awk -v p=${p#/proc/} -v c="$(tr "\0" " " < $p/cmdline | cut -c1-60)" '"'"'/^[0-9a-f]+-[0-9a-f]+ r-xp .*\/usr\/bin\/clickhouse/ { r = $1; m = 1 } m && /^Rss:/ { print "pid " p " [" c "] text " r ", rss " $2 " kB"; m = 0 }'"'"' $p/smaps 2>/dev/null; done' >"$out/appstart-$label-ch-text-$v.txt" 2>&1
   emit "ch_stock_text_rss_$v" "$(tr '\n' ';' <"$out/appstart-$label-ch-text-$v.txt")"
   docker rm -f chstock >/dev/null 2>&1
