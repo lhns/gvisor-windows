@@ -210,6 +210,14 @@ func (as *addressSpace) textKeyFor(lo, hi uint64) textKey {
 		base = lo // (the first text of the region: textStore sets it)
 	}
 	if regionOf(hi-1) != r || r == 0 && !nearAll(lo, hi) || r == 1 && !farAll(lo, hi) {
+		if profkeys.On {
+			// (a pinned history holds absolute addresses: an exec that lands elsewhere misses from here on)
+			why := "a piece across the regions"
+			if regionOf(hi-1) == r {
+				why = [2]string{"a low piece out of rel32 reach of the stub area", "a high piece within rel32 reach of the stub area"}[r]
+			}
+			profkeys.Count("winstub text history: bases pinned, "+why+sizeClass(lo, hi), 0)
+		}
 		b := as.bases
 		b[r] = base
 		as.pinBases(b)
