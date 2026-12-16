@@ -258,6 +258,9 @@ func TestTextCacheRegrowthHint(t *testing.T) {
 	if hint != grown || kept != grown {
 		t.Fatalf("hint %d, %d after an idle shrink; want the grown bound %d", hint, kept, grown)
 	}
+	if !c.digest.Load() {
+		t.Fatalf("digest mode off after an idle shrink with a hint; want on")
+	}
 	_, wipes, _ := c.state()
 	h.store(bigPiece(h, 2))
 	h.store(bigPiece(h, 3))

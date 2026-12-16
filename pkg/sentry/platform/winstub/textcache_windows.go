@@ -317,7 +317,10 @@ func (c *textCache) regrowLocked() bool {
 func (c *textCache) shrinkLocked(why string) {
 	c.dropLocked()
 	c.bound = c.base
-	c.digest.Store(false)
+	// After an idle shrink large entries stay digests: the program that grew the cache is
+	// likely to come back, and its first run must fit the hint without a wipe (with its
+	// original bytes kept it did not: windows-profile 49909871242).
+	c.digest.Store(why == "idle" && c.hint > 0)
 	c.afterIdle = why == "idle"
 	if why != "idle" {
 		c.hint = 0 // (memory is short: the next growth is sized by the program again)
