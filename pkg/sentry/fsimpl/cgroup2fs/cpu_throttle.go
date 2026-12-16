@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
 // On a platform with CPU groups a cgroup with a CPU group is limited by the
@@ -26,8 +27,9 @@ import (
 // remains for the other platforms (and for a cgroup whose group could not be
 // created).
 //
-// cpu.max is enforced by accounting. The CPU clock ticker (Kernel.runCPUClockTicker)
-// charges each tick it accounts to a task to the task's cpu cgroup and its
+// cpu.max is enforced by accounting. The CPU clock ticker (Kernel.chargeCPU)
+// charges what each task used since the previous tick (host CPU time on
+// systrap, ADR 0064; run time elsewhere, ADR 0061) to the task's cpu cgroup and its
 // ancestors through cgroup.ChargeCPU. A controller whose charge in the current
 // period reaches the quota is throttled: the ticker preempts its running tasks
 // and tasks about to return to application code wait on its channel
@@ -143,6 +145,38 @@ func (c *cgroup) ChargeCPU(d time.Duration) bool {
 		}
 	}
 	return throttled
+}
+
+// CPUCharging implements kernel.Cgroup2.CPUCharging.
+func (c *cgroup) CPUCharging() (throttle bool, group platform.CPUGroup) {
+	for cc := cpuOf(c); cc != nil && !throttle; cc = cc.parent {
+		throttle = cc.maxUSec.Load() != math.MaxInt64 && cc.c.cpuGrp.Load() == nil
+	}
+	for cur := c; cur != nil; cur = cur.parent {
+		if g := cur.cpuGrp.Load(); g != nil {
+			return throttle, g.g
+		}
+	}
+	return throttle, nil
+}
+
+// NoteCPUCharge implements kernel.Cgroup2.NoteCPUCharge. It counts in c's
+// domain, the closest controller, where the task's tick samples are.
+func (c *cgroup) NoteCPUCharge(app, sentry, wall time.Duration, errs int64) {
+	if cc := cpuOf(c); cc != nil {
+		cc.host.user.Add(int64(app))
+		cc.host.sys.Add(int64(sentry))
+		cc.host.wall.Add(int64(wall))
+		cc.host.clockErrs.Add(errs)
+	}
+}
+
+// ExcludeCPUSample implements kernel.Cgroup2.ExcludeCPUSample.
+func (c *cgroup) ExcludeCPUSample(user, sys time.Duration) {
+	if cc := cpuOf(c); cc != nil {
+		cc.host.exclUser.Add(int64(user))
+		cc.host.exclSys.Add(int64(sys))
+	}
 }
 
 // CPUThrottle implements kernel.Cgroup2.CPUThrottle.

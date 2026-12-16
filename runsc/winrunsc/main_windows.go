@@ -322,6 +322,7 @@ func newInstance(id, bundle string, terminal bool) (ret *instance, code int) {
 		GoferMountConfs:  mountConfs,
 		GoferFDs:         goferFDs,
 		NumCPU:           runtime.NumCPU(),
+		TotalMem:         hostPhysicalMemory(),
 	})
 	if err != nil {
 		return nil, fatalf("creating the sandbox: %v", err)

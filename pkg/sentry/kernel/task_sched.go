@@ -23,6 +23,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/gohacks"
 	"gvisor.dev/gvisor/pkg/sentry/hostcpu"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/sched"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
@@ -109,6 +110,10 @@ func (t *Task) accountTaskGoroutineEnter(state TaskGoroutineState) {
 	t.setGostate(state)
 	if state != TaskGoroutineRunningApp {
 		// Task is blocking/stopping.
+		if since := t.runSince.RacyLoad(); since != 0 {
+			t.runTotal.Add(gohacks.Nanotime() - since)
+			t.runSince.Store(0)
+		}
 		t.k.decRunningTasks()
 	}
 	if state == TaskGoroutineBlockedUninterruptible {
@@ -124,6 +129,7 @@ func (t *Task) accountTaskGoroutineEnter(state TaskGoroutineState) {
 func (t *Task) accountTaskGoroutineLeave(state TaskGoroutineState) {
 	if state != TaskGoroutineRunningApp {
 		// Task is unblocking/continuing.
+		t.runSince.Store(gohacks.Nanotime())
 		t.k.incRunningTasks()
 	}
 	if state == TaskGoroutineBlockedUninterruptible {
@@ -234,28 +240,29 @@ func (k *Kernel) runCPUClockTicker() {
 	var (
 		allTasks []*Task
 		incTasks = make([]*Task, k.applicationCores)
+		charger  cpuCharger
 	)
 	concurrencyCount := k.ConcurrencyCount()
-	// lastTick is the wall time of the previous tick. cpu.max charges the time
-	// that really passed, not linux.ClockTick: timers fire late (Windows) and a
-	// fixed charge would under-count.
-	lastTick := time.Now()
 
 	for {
 		// Stop CPU clocks while nothing is running.
 		if k.runningTasks.Load() == 0 {
 			k.runningTasksMu.Lock()
+			stopped := false
 			if k.runningTasks.Load() == 0 {
 				k.cpuClockTickerRunning = false
 				k.cpuClockTickerStopCond.Broadcast()
 				k.runningTasksCond.Wait()
+				stopped = true
 				// k.cpuClockTickerRunning was set to true by our waker
 				// (Kernel.incRunningTasks()). For reasons described there, we must
 				// process at least one CPU clock tick between calls to
 				// k.runningTasksCond.Wait().
 			}
 			k.runningTasksMu.Unlock()
-			lastTick = time.Now().Add(-linux.ClockTick)
+			if stopped {
+				charger.resume(k)
+			}
 		}
 
 		// Wait for the next CPU clock tick.
@@ -268,9 +275,6 @@ func (k *Kernel) runCPUClockTicker() {
 
 		// Advance the "kernel CPU clock".
 		k.cpuClock.Add(linux.ClockTick.Nanoseconds())
-		tickNow := time.Now()
-		tickElapsed := min(max(tickNow.Sub(lastTick), time.Millisecond), 10*linux.ClockTick)
-		lastTick = tickNow
 
 		// Advance CPU clocks. gVisor generally has no knowledge of when sentry
 		// or application code is actually running on a CPU (due to Go and/or
@@ -292,6 +296,11 @@ func (k *Kernel) runCPUClockTicker() {
 		allTasks = k.tasks.Root.TasksAppend(allTasks)
 		runningTasks := 0
 		runningAppTasks := 0
+		// cpu.max charges each task what it used since the last tick
+		// (ADR 0061, 0064), not a whole tick per running task: that
+		// overcharged the tasks that had just woken, so a capped container
+		// got 60 to 80 % of its cap.
+		k.chargeCPU(&charger, allTasks, gohacks.Nanotime())
 		for _, t := range allTasks {
 			state := t.TaskGoroutineState()
 			if state == TaskGoroutineRunningApp {
@@ -323,7 +332,20 @@ func (k *Kernel) runCPUClockTicker() {
 		// below and feed the kernel-wide CPU time accumulators.
 		var userTickInc, userSysTickInc int64
 		for _, t := range incTasks[:numIncTasks] {
-			switch t.TaskGoroutineState() {
+			state := t.TaskGoroutineState()
+			if t.cpuCapped {
+				// Its cpu.stat usage is measured with host clocks
+				// (chargeCPU), not by this sample.
+				if cg := t.Cgroup2(); cg != nil {
+					switch state {
+					case TaskGoroutineRunningApp:
+						cg.ExcludeCPUSample(linux.ClockTick, 0)
+					case TaskGoroutineRunningSys:
+						cg.ExcludeCPUSample(0, linux.ClockTick)
+					}
+				}
+			}
+			switch state {
 			case TaskGoroutineRunningApp:
 				t.appCPUClock.Add(linux.ClockTick)
 				t.tg.appCPUClockLast.Store(t)
@@ -338,10 +360,6 @@ func (k *Kernel) runCPUClockTicker() {
 				t.tg.appSysCPUClockLast.Store(t)
 				t.tg.appSysCPUClock.Add(linux.ClockTick)
 				userSysTickInc++
-			}
-			// Count the tick against the task's cpu cgroup (cpu.max).
-			if cg := t.Cgroup2(); cg != nil {
-				cg.ChargeCPU(tickElapsed)
 			}
 		}
 		if k.cpuThrottled.Load() != 0 {

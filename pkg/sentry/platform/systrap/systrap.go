@@ -327,6 +327,7 @@ func New(opts platform.Options) (*Systrap, error) {
 		// the current architecture. Must happen before stubInit(), which
 		// copies deepSleepTimeout into the stub.
 		initSleepTimeouts()
+		initTicksToNs()
 
 		// Initialize the stub.
 		stubInit()

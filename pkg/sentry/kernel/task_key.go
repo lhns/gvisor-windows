@@ -35,8 +35,25 @@ func (t *Task) joinNewSessionKeyringLocked(newKeyDesc string, newKeyPerms auth.K
 		return nil, err
 	}
 	t.Debugf("Joining newly-created session keyring with ID %d, permissions %v", sessionKeyring.ID, newKeyPerms)
-	t.sessionKeyring = sessionKeyring
+	// Add returned the key with the reference for t.
+	t.setSessionKeyringLocked(sessionKeyring)
 	return sessionKeyring, nil
+}
+
+// setSessionKeyringLocked makes key (whose reference the caller already took
+// for t) the task's session keyring and drops the reference on the previous
+// one. The previous key's set mutex is taken under t.mu, which matches the
+// order of Task.mu before KeySet.mu.
+//
+// Preconditions: t.mu is held.
+//
+// +checklocks:t.mu
+func (t *Task) setSessionKeyringLocked(key *auth.Key) {
+	old := t.sessionKeyring
+	t.sessionKeyring = key
+	if old != nil {
+		old.DecRef()
+	}
 }
 
 // JoinSessionKeyring causes the task to join a keyring with the given
@@ -54,6 +71,9 @@ func (t *Task) JoinSessionKeyring(keyDesc *string) (*auth.Key, error) {
 	if keyDesc != nil {
 		creds.UserNamespace.Keys.ForEach(func(k *auth.Key) bool {
 			if k.Description == *keyDesc && creds.HasKeyPermission(k, possessed, auth.KeySearch) {
+				// Take the reference under the set's lock so that a concurrent
+				// DecRef to zero cannot remove k after we found it.
+				k.IncRef()
 				sessionKeyring = k
 				return true
 			}
@@ -61,7 +81,7 @@ func (t *Task) JoinSessionKeyring(keyDesc *string) (*auth.Key, error) {
 		})
 		if sessionKeyring != nil {
 			t.Debugf("Joining existing session keyring with ID %d", sessionKeyring.ID)
-			t.sessionKeyring = sessionKeyring
+			t.setSessionKeyringLocked(sessionKeyring)
 			return sessionKeyring, nil
 		}
 		newKeyDesc = *keyDesc

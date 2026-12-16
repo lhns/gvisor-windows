@@ -266,6 +266,9 @@ func (k *Key) StateFields() []string {
 		"kuid",
 		"kgid",
 		"perms",
+		"set",
+		"userKeyring",
+		"refs",
 	}
 }
 
@@ -281,6 +284,9 @@ func (k *Key) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveUint32(2, (*uint32)(&k.kuid))
 	stateSinkObject.SaveUint32(3, (*uint32)(&k.kgid))
 	stateSinkObject.SaveValue(4, permsValue)
+	stateSinkObject.Save(5, &k.set)
+	stateSinkObject.SaveBool(6, &k.userKeyring)
+	stateSinkObject.Save(7, &k.refs)
 }
 
 func (k *Key) afterLoad(context.Context) {}
@@ -292,6 +298,9 @@ func (k *Key) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.LoadUint32(2, (*uint32)(&k.kuid))
 	stateSourceObject.LoadUint32(3, (*uint32)(&k.kgid))
 	stateSourceObject.LoadValueTo(4, (*KeyPermissions)(nil), k)
+	stateSourceObject.Load(5, &k.set)
+	stateSourceObject.LoadBool(6, &k.userKeyring)
+	stateSourceObject.Load(7, &k.refs)
 }
 
 // +checklocksignore

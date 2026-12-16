@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -61,8 +62,42 @@ type cpuJob struct {
 
 	mu       sync.Mutex
 	closed   bool
-	rateSet  bool // rate control was enabled once
-	affinity bool // an affinity was set
+	rateSet  bool          // rate control was enabled once
+	affinity bool          // an affinity was set
+	taken    time.Duration // CPU time returned by TakeCPUTime so far
+}
+
+// jobBasicAccounting is JOBOBJECT_BASIC_ACCOUNTING_INFORMATION; the times are
+// in 100 ns units and include the job's terminated processes.
+type jobBasicAccounting struct {
+	totalUserTime             int64
+	totalKernelTime           int64
+	thisPeriodTotalUserTime   int64
+	thisPeriodTotalKernelTime int64
+	totalPageFaultCount       uint32
+	totalProcesses            uint32
+	activeProcesses           uint32
+	totalTerminatedProcesses  uint32
+}
+
+var _ platform.CPUGroupClock = (*cpuJob)(nil)
+
+// TakeCPUTime implements platform.CPUGroupClock: the user and kernel time of
+// the job's stub processes (ADR 0065).
+func (j *cpuJob) TakeCPUTime() (time.Duration, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.closed {
+		return 0, fmt.Errorf("CPU group closed")
+	}
+	var info jobBasicAccounting
+	if err := windows.QueryInformationJobObject(j.h, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+		return 0, fmt.Errorf("QueryInformationJobObject(basic accounting): %w", err)
+	}
+	total := time.Duration(info.totalUserTime+info.totalKernelTime) * 100
+	d := max(total-j.taken, 0)
+	j.taken = max(total, j.taken)
+	return d, nil
 }
 
 var _ platform.CPUGroups = (*Platform)(nil)
