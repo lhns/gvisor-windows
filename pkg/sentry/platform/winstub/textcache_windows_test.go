@@ -18,7 +18,10 @@ package winstub
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"testing"
+	"time"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -122,8 +125,9 @@ func TestTextCacheBytes(t *testing.T) {
 		t.Fatalf("the cache counts %d bytes for %d texts of a page, want %d to %d", got, n, 2*n*pageSz, limit)
 	}
 	// After a reset the entries made again count their sections again.
-	defer func(b int) { textCacheBytes = b }(textCacheBytes)
-	textCacheBytes = 0
+	c.mu.Lock()
+	c.bound, c.fixed = 0, true
+	c.mu.Unlock()
 	mm := h.newMM()
 	for i := 0; i < n; i++ {
 		b := make([]byte, pageSz)
@@ -138,5 +142,249 @@ func TestTextCacheBytes(t *testing.T) {
 	c.mu.Unlock()
 	if resets == 0 || got < 2*pageSz {
 		t.Fatalf("after %d resets the cache counts %d bytes for its last entry, want at least %d", resets, got, 2*pageSz)
+	}
+}
+
+// The tests of the adaptive bound (ADR 0066) use pieces of 1 MiB (the size from
+// which a grown cache keeps a digest) and a start bound of 512 KiB: two of them
+// exceed it, and one alone is more than it.
+const (
+	testBound = 512 << 10
+	bigSize   = 1 << 20
+)
+
+// textTest sets the start bound of h's cache, with plenty of available memory and
+// the timing knobs restored at the end.
+func textTest(t *testing.T, h *harness, bound int, fixed bool) *textCache {
+	t.Helper()
+	idle, every, avail := textIdle, textCheckEvery, textTestAvailMB
+	t.Cleanup(func() { textIdle, textCheckEvery, textTestAvailMB = idle, every, avail })
+	textTestAvailMB = 1 << 20
+	c := &h.p.texts
+	c.mu.Lock()
+	c.initLocked()
+	c.bound, c.base, c.fixed = bound, bound, fixed
+	c.mu.Unlock()
+	return c
+}
+
+// bigBytes makes a text of bigSize bytes, other bytes for each i, with the byte at
+// change (if >= 0) altered.
+func bigBytes(i, change int) []byte {
+	b := bytes.Repeat([]byte{0x90}, bigSize)
+	copy(b, []byte{0xb8, byte(i), byte(i >> 8), 0, 0, 0x0f, 0x05})
+	if change >= 0 {
+		b[change]++
+	}
+	return b
+}
+
+func bigPiece(h *harness, i int) memmap.FileRange {
+	return h.pages(bigBytes(i, -1), bigSize/pageSz)
+}
+
+// store maps fr in a new address space (a patch, or a hit of the cache).
+func (h *harness) store(fr memmap.FileRange) {
+	h.t.Helper()
+	h.mapAt(h.newMM(), textBase, fr, rx)
+}
+
+func (c *textCache) state() (bound, resets int, digest bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bound, c.resets, c.digest.Load()
+}
+
+// thrash stores two distinct texts of bigSize: the second makes the first wipe.
+func thrash(h *harness) {
+	h.store(bigPiece(h, 0))
+	h.store(bigPiece(h, 1))
+}
+
+func TestTextCacheGrows(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	h.store(bigPiece(h, 0))
+	c.mu.Lock()
+	want := max((c.bytes-bigSize)/4*5, testBound/2*3) // (the entry holds a digest once grown: its size without the bytes, 1.25 times; at least 1.5 times the bound)
+	c.mu.Unlock()
+	h.store(bigPiece(h, 1))
+	if bound, resets, digest := c.state(); bound != want || resets != 1 || !digest {
+		t.Fatalf("after a wipe: bound %d, %d wipes, digest mode %v; want %d, 1, true", bound, resets, digest, want)
+	}
+	// The same content again: taken from the cache, no wipe.
+	hits := h.p.texts.hits.Load()
+	h.store(bigPiece(h, 1))
+	if bound, resets, _ := c.state(); bound != want || resets != 1 || c.hits.Load() != hits+1 {
+		t.Fatalf("second round: bound %d, %d wipes, %d hits (was %d); want one more hit and no wipe", bound, resets, c.hits.Load(), hits)
+	}
+}
+
+func TestTextCacheNoGrowthOnRepeatedContent(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, 64<<10, false) // (the filler and one page count once: about 16 KiB of distinct content)
+	page := make([]byte, pageSz)
+	for i := range page {
+		page[i] = 0x90
+	}
+	copy(page, []byte{0xb8, 7, 0, 0, 0, 0x0f, 0x05})
+	fr := h.pages(page, 1)
+	// A filler (a hit after the first round) keeps the history; the same page at
+	// another range is a new key each time: the same bytes under new histories.
+	filler := h.pages(append([]byte{0xb8, 9, 0, 0, 0, 0x0f, 0x05}, bytes.Repeat([]byte{0x90}, pageSz-7)...), 1)
+	for r := 0; r < 12; r++ {
+		mm := h.newMM()
+		h.mapAt(mm, textBase, filler, rx)
+		h.mapAt(mm, textBase+uint64(2+2*r)*pageSz, fr, rx)
+	}
+	if bound, resets, digest := c.state(); resets == 0 || bound != 64<<10 || digest {
+		t.Fatalf("repeated content: bound %d, %d wipes, digest mode %v; want 65536, some wipes, false", bound, resets, digest)
+	}
+}
+
+// An idle shrink keeps the last grown bound as a hint: the next thrash grows to it
+// in one step. A shrink in low memory forgets it.
+func TestTextCacheRegrowthHint(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	thrash(h)
+	grown, _, _ := c.state()
+	c.mu.Lock()
+	hint := c.hint
+	c.shrinkLocked("idle")
+	kept := c.hint
+	c.hint = 2 * grown // (as if a bigger program had grown it before)
+	c.mu.Unlock()
+	if hint != grown || kept != grown {
+		t.Fatalf("hint %d, %d after an idle shrink; want the grown bound %d", hint, kept, grown)
+	}
+	if !c.digest.Load() {
+		t.Fatalf("digest mode off after an idle shrink with a hint; want on")
+	}
+	_, wipes, _ := c.state()
+	h.store(bigPiece(h, 2))
+	h.store(bigPiece(h, 3))
+	if bound, w, digest := c.state(); bound != 2*grown || !digest || w != wipes {
+		t.Fatalf("regrowth: bound %d, digest mode %v, %d wipes (was %d); want the hint %d, true, no wipe", bound, digest, w, wipes, 2*grown)
+	}
+	textTestAvailMB = 1
+	h.store(bigPiece(h, 4))
+	c.mu.Lock()
+	hint = c.hint
+	c.mu.Unlock()
+	if bound, _, _ := c.state(); bound != testBound || hint != 0 {
+		t.Fatalf("after a shrink in low memory: bound %d, hint %d; want %d, 0", bound, hint, testBound)
+	}
+}
+
+func TestTextCacheOverride(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, true)
+	thrash(h)
+	if bound, resets, digest := c.state(); bound != testBound || resets != 1 || digest {
+		t.Fatalf("fixed bound: bound %d, %d wipes, digest mode %v; want %d, 1, false", bound, resets, digest, testBound)
+	}
+}
+
+func TestTextCacheLowMemory(t *testing.T) {
+	// Low available memory: no growth.
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	textTestAvailMB = 1
+	thrash(h)
+	if bound, resets, digest := c.state(); bound != testBound || resets != 1 || digest {
+		t.Fatalf("low memory: bound %d, %d wipes, digest mode %v; want %d, 1, false", bound, resets, digest, testBound)
+	}
+	// A grown cache shrinks at its next store when memory runs low.
+	h = newHarness(t)
+	c = textTest(t, h, testBound, false)
+	thrash(h)
+	if bound, _, _ := c.state(); bound <= testBound {
+		t.Fatalf("no growth to shrink from (bound %d)", bound)
+	}
+	textTestAvailMB = 1
+	h.store(bigPiece(h, 2))
+	if bound, _, digest := c.state(); bound != testBound || digest {
+		t.Fatalf("after a store in low memory: bound %d, digest mode %v; want %d, false", bound, digest, testBound)
+	}
+}
+
+func TestTextCacheIdle(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	textIdle, textCheckEvery = 300*time.Millisecond, 50*time.Millisecond
+	thrash(h)
+	if bound, _, _ := c.state(); bound <= testBound {
+		t.Fatalf("no growth to shrink from (bound %d)", bound)
+	}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if bound, _, _ := c.state(); bound == testBound {
+			c.mu.Lock()
+			held := c.bytes
+			c.mu.Unlock()
+			// (large entries stay digests after an idle shrink: the hint's program comes back)
+			if !c.digest.Load() || held != 0 {
+				t.Fatalf("shrunk with digest mode %v, %d bytes held; want on, 0", c.digest.Load(), held)
+			}
+			return
+		}
+	}
+	t.Fatalf("the grown cache did not shrink after the idle period")
+}
+
+func TestTextCacheDigest(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, testBound, false)
+	thrash(h) // (digest mode on; the entry of the second text kept its bytes)
+	h.store(bigPiece(h, 2))
+	want := chunkedSum(bigBytes(2, -1))
+	kept, digested := 0, 0
+	c.mu.Lock()
+	for _, es := range c.m {
+		for _, e := range es {
+			if e.orig != nil {
+				kept++
+			} else if e.n == bigSize && e.sum == want {
+				digested++
+			}
+		}
+	}
+	c.mu.Unlock()
+	if digested != 1 {
+		t.Fatalf("%d digested entries of the third text (and %d with bytes), want 1", digested, kept)
+	}
+	// The same bytes hit, one changed byte does not.
+	hits := c.hits.Load()
+	h.store(bigPiece(h, 2))
+	if n := c.hits.Load(); n != hits+1 {
+		t.Fatalf("the same bytes: %d hits, want %d", n, hits+1)
+	}
+	h.store(h.pages(bigBytes(2, bigSize/2), bigSize/pageSz))
+	if n := c.hits.Load(); n != hits+1 {
+		t.Fatalf("one byte changed: %d hits, want %d (a miss)", n, hits+1)
+	}
+}
+
+func TestTextCacheChunkedSum(t *testing.T) {
+	b := make([]byte, 2*textChunk+12345)
+	for i := range b {
+		b[i] = byte(i * 7)
+	}
+	var want [32]byte
+	h := sha256.New()
+	for lo := 0; lo < len(b); lo += textChunk {
+		s := sha256.Sum256(b[lo:min(len(b), lo+textChunk)])
+		h.Write(s[:])
+	}
+	var l [8]byte
+	binary.LittleEndian.PutUint64(l[:], uint64(len(b)))
+	h.Write(l[:])
+	h.Sum(want[:0])
+	if got := chunkedSum(b); got != want {
+		t.Fatalf("chunkedSum = %x, want %x", got, want)
+	}
+	b[textChunk+5]++
+	if got := chunkedSum(b); got == want {
+		t.Fatalf("one changed byte leaves the digest unchanged")
 	}
 }

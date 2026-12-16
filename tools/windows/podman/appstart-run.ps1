@@ -1,0 +1,227 @@
+# Where slow app starts and healthcheck probes spend their time (podman-portable nodes engine-win-clickhouse-slow-start,
+# engine-win-dotnet-slow-start, engine-win-healthcheck-probe-cost), as the standard CI user. One engine session per call,
+# with GVISOR_PROFSTATS, RUNSC_MEM_DUMP and RUNSC_CPUPROFILE on; a memdump after each step gives the step's counters
+# (cumulative, so tools/windows/bench/appstart-table.py takes differences).
+#  -Kind clickhouse: clickhouse-server started twice (cold, then with the text cache warm), each time to its first answer
+#    to SELECT 1 over HTTP; memdumps every 20 s of the cold start and two -stacks dumps; then the server's threads, maps
+#    and log, `podman exec clickhouse-client` timed (what the podman-portable workload polls with), `clickhouse local` twice.
+#  -Kind dotnet: the ASP.NET sample started -N times to its first HTTP 200 (the first cold), then once with W^X off.
+#  -Kind health: an alpine container with a healthcheck and no timer. -N each of podman version, inspect, exec true and
+#    healthcheck run through the API; then in the engine (runsc exec, timed in the guest with $EPOCHREALTIME) the probe
+#    of podman-portable's healthcheck loop (podman inspect + podman healthcheck run) and its parts, with the events.
+#  -Kind healthtrace: the in-guest probe 3 times under runsc --strace (execve, exit_group, wait4, syncs), debug logs on.
+# Readiness is polled from a sidecar alpine container in the app's network namespace (the harness publishes no ports);
+# it prints its date when the app first answers. Times: run_to_up = from the host's `podman run -d` to that answer,
+# start_to_up = from the container's StartedAt.
+# Lines "APPSTART <label> <name> <values>" go to -Out\appstart-<label>.txt; memdumps to -Out\as-<label>-<nn>-<step>.txt.
+param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
+  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace')][string]$Kind, [Parameter(Mandatory)][string]$Out,
+  [string]$Label = '', [string]$Extra = '', [int]$N = 3, [string]$RunscExe = '')
+$ErrorActionPreference = 'Continue'
+. "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
+if (-not $Label) { $Label = "$Kind-$Mode" }
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+$runsc = if ($RunscExe.TrimStart('+')) { $RunscExe.TrimStart('+') } else { "$Root\bin\runsc.exe" }   # (+path: another commit's runsc.exe)
+$podman = Find-Podman $Root
+$work = "$Root\std\as-$Label"   # (each session runs as a new standard user, who cannot open an earlier one's store)
+New-Item -ItemType Directory -Force $Out | Out-Null
+Remove-Item "$work\logs" -Recurse -Force -ErrorAction SilentlyContinue
+$res = "$Out\appstart-$Label.txt"
+$inv = [cultureinfo]::InvariantCulture
+function Emit([string]$name, $v) { "APPSTART $Label $name $v" | Tee-Object -Append $res }
+function F($x) { ([double]$x).ToString('F3', $inv) }
+function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
+Set-Leg $Mode
+$env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof"
+$env:RUNSC_EXTRA_FLAGS = ''
+foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
+$quiet = $true
+# APPSTART_STRACE=a/b: runsc --strace of syscalls a and b (debug logs on); APPSTART_TIMEOUT: the wait for an answer (s).
+if ($env:APPSTART_STRACE) { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=' + ($env:APPSTART_STRACE -replace '/', ','); $quiet = $false }
+# APPSTART_CTR_ENV=K=V/K=V: environment of the app's container (ClickHouse, .NET).
+$ctrEnv = @(($env:APPSTART_CTR_ENV -split '/' | Where-Object { $_ }) | ForEach-Object { '-e', $_ })
+$timeout = if ($env:APPSTART_TIMEOUT) { [int]$env:APPSTART_TIMEOUT } else { 600 }
+if ($Kind -eq 'healthtrace') { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=execve,execveat,exit_group,wait4,fsync,fdatasync'; $quiet = $false }
+
+$alpine = 'mirror.gcr.io/library/alpine:3.20'
+$ch = 'docker.io/clickhouse/clickhouse-server:24.8.14.39@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b'
+$dn = 'mcr.microsoft.com/dotnet/samples:aspnetapp@sha256:2b829a1c64032e17d0fd4ba55d18d0553b7a1e0d0b740f1aa2df8d3021008db6'
+
+$sw = [Diagnostics.Stopwatch]::StartNew()
+try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
+Emit 'engine_start_s' (F $sw.Elapsed.TotalSeconds)
+$url = Engine-Url $work
+function P { & $podman --url $url @args }
+
+# Sentry and stub CPU, every 2 s: runsc.exe and the winstub-*.exe processes alive at that moment (user and kernel seconds).
+$cpuFile = "$Out\appstart-$Label.cpu"
+$sampler = Start-ThreadJob -ArgumentList $cpuFile -ScriptBlock {
+  param($f)
+  while ($true) {
+    $r = Get-Process runsc -ErrorAction SilentlyContinue; $s = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'winstub-*' })
+    $ru = ($r | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $rk = ($r | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
+    $su = ($s | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $sk = ($s | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
+    $th = ($s | Measure-Object -Sum { $_.Threads.Count }).Sum
+    "CPU {0:F1} runsc_user {1:F2} runsc_kernel {2:F2} stubs {3} stub_threads {4} stubs_user {5:F2} stubs_kernel {6:F2}" -f ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0), $ru, $rk, $s.Count, $th, $su, $sk | Add-Content $f
+    Start-Sleep -Seconds 2
+  }
+}
+
+$dumpN = 0
+function Dump([string]$step) {
+  $script:dumpN++
+  "MARK $(F (Now)) $('{0:D2}' -f $script:dumpN) $step" | Add-Content "$Out\as-$Label.marks"
+  & $runsc memdump podman-ci ("$Out\as-$Label-{0:D2}-$step" -f $script:dumpN) 2>&1 | ForEach-Object { Write-Host "memdump: $_" }
+}
+function Pull([string]$img) {
+  $t = Now; P pull -q $img 2>&1 | Out-Null; $rc = $LASTEXITCODE
+  Emit "pull_s" "$(F ((Now) - $t)) rc=$rc $img"
+  return $rc -eq 0
+}
+
+# Start-App <step> <poll url> <run args...>: runs the app detached, a sidecar polling <poll url> in its network namespace,
+# waits for the sidecar's UP (at most 600 s), memdumps (-Series: every 20 s, -stacks at 30 and 90 s), emits the times.
+function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Series, [string]$Every = '0.2') {
+  P rm -f app poll 2>&1 | Out-Null
+  $t0 = Now
+  $ro = P run -d --name app --log-driver k8s-file @runArgs 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { Emit "${step}_run_to_up_s" "fail(run: $($ro.Trim() -replace '\s+', ' '))"; return }
+  $sh = 'until wget -q -T 2 -O /dev/null ''{URL}''; do sleep {EVERY}; done; echo UP'.Replace('{URL}', $poll).Replace('{EVERY}', $Every)
+  P run -d --name poll --log-driver k8s-file --network container:app $alpine sh -c $sh 2>&1 | Out-Null
+  $w = Start-Process -FilePath $podman -ArgumentList '--url', $url, 'wait', 'poll' -PassThru -NoNewWindow -RedirectStandardOutput "$Out\wait-$Label-$step.txt"
+  $next = 20; $stk = @(30, 90, 300); $tick = 0; $tUp = $null
+  while (-not $w.WaitForExit(250)) {
+    $el = (Now) - $t0
+    if ($el -gt $timeout) { break }
+    if ((++$tick % 40) -eq 0 -and (P inspect app --format '{{.State.Running}}' 2>&1 | Out-String).Trim() -ne 'true') { Write-Host "${step}: the app stopped"; break }
+    if ($Series -and $el -ge $next) { Dump "$step-t$next"; $next += 20 }
+    if ($Series -and $stk.Count -gt 0 -and $el -ge $stk[0]) { & $runsc memdump -stacks podman-ci "$Out\as-$Label-$step-t$($stk[0])" 2>&1 | Out-Null; $stk = @($stk | Select-Object -Skip 1) }
+  }
+  if ($w.HasExited) { $tUp = Now }   # (the sidecar exits at the first answer; busybox date has no %N, so the host times it)
+  $log = (P logs poll 2>&1 | Out-String)
+  $up = if ($tUp -and $log -match '(?m)^UP') { $tUp } else { $null }
+  $sa = (P inspect app --format '{{.State.StartedAt.UnixNano}}' 2>&1 | Out-String).Trim()
+  if ($null -eq $up) { Emit "${step}_run_to_up_s" "fail(no answer in $(F ((Now) - $t0)) s; poll [$($log.Trim() -replace '\s+', ' ')])" }
+  else {
+    Emit "${step}_run_to_up_s" (F ($up - $t0))
+    if ($sa -match '^\d+$') { Emit "${step}_start_to_up_s" (F ($up - [double]$sa / 1e9)) }
+  }
+  if ($Series) { Guest-Ps $step }
+  P logs app 2>&1 | Set-Content "$Out\appstart-$Label-$step-app.log"
+  Emit "${step}_app_state" ((P inspect app --format '{{.State.Status}} exit={{.State.ExitCode}}' 2>&1 | Out-String).Trim() -replace '\s+', ' ')
+  Dump $step
+}
+# Guest-Ps <step>: the app's processes and threads (name and state), by exec in the app (a sidecar cannot join its pid
+# namespace: the engine creates no cgroups).
+function Guest-Ps([string]$step) {
+  $ps = 'for p in /proc/[0-9]*; do echo "== ${p#/proc/} $(tr "\0" " " < $p/cmdline | cut -c1-120)"; for t in $p/task/*; do set -- $(cat $t/stat 2>/dev/null); echo "  $(cat $t/comm) $3 utime=${14} stime=${15}"; done; done'
+  $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ps))
+  P exec -e "S=$b" app sh -c 'printf %s $S | base64 -d | sh' 2>&1 | Set-Content "$Out\appstart-$Label-$step-ps.txt"
+}
+function Stop-App { P rm -f -t 5 poll app 2>&1 | Out-Null }
+
+switch ($Kind) {
+  'clickhouse' {
+    if (-not (Pull $ch)) { break }
+    Pull $alpine | Out-Null
+    P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
+    Dump 'pulled'
+    # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
+    # sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails (it then takes the change for a
+    # debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run 49706370808).
+    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
+    if ($env:CH_NOPTRACE -eq '1') {
+      # (the engine opens the profile: it goes into the store folder, /var/lib/containers in the engine)
+      '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$work\storage\noptrace.json"
+      $chArgs += @('--security-opt', 'seccomp=/var/lib/containers/noptrace.json')
+    }
+    $chArgs += @($ch)
+    Start-App 'cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Series -Every 1
+    $info = 'nproc; echo threads $(ls /proc/1/task | wc -l); echo maps $(wc -l < /proc/1/maps); ls -l /usr/bin/clickhouse; grep -E ''^(VmSize|VmRSS|Threads)'' /proc/1/status; ps -eo pid,nlwp,time,args'
+    P exec app sh -c $info 2>&1 | Tee-Object "$Out\appstart-$Label-cold-proc.txt" | Out-Null
+    $t = @(); for ($i = 0; $i -lt 3; $i++) { $s = Now; P exec app clickhouse-client -q 'SELECT 1' 2>&1 | Out-Null; $t += if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { 'fail' } }
+    Emit 'exec_client_s' ($t -join ' ')
+    Dump 'exec-client'
+    P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log; echo ===== err; tail -n 200 /l/clickhouse-server.err.log' 2>&1 | Set-Content "$Out\appstart-$Label-cold-server.log"
+    Stop-App; Dump 'stopped'
+    # APPSTART_MIX_DOTNET=n: n starts of the .NET sample between ClickHouse's cold and warm starts, one engine (ADR 0066's
+    # mixed case: .NET's never-reused entries must not grow the cache, nor wipe ClickHouse's after its growth).
+    if ($env:APPSTART_MIX_DOTNET -and (Pull $dn)) {
+      for ($i = 1; $i -le [int]$env:APPSTART_MIX_DOTNET; $i++) { Start-App "dn$i" 'http://127.0.0.1:8080/' @($dn); Stop-App; Dump "dn-stopped$i" }
+    }
+    Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
+    P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
+    Stop-App; Dump 'stopped2'
+    # APPSTART_IDLE_S=n (with WINSTUB_TEXTCACHE_IDLE_S below n): the text cache's idle shrink (ADR 0066) shows in the dumps
+    # before and after the wait (bound back to the start value), and the next run patches the binary again.
+    if ($env:APPSTART_IDLE_S) {
+      Start-Sleep -Seconds ([int]$env:APPSTART_IDLE_S); Dump 'idle-waited'
+      $s = Now; P run --rm --entrypoint clickhouse $ch local --query 'SELECT 1' 2>&1 | Out-Null
+      Emit 'local_after_idle_s' $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" }); Dump 'local-after-idle'
+    }
+    for ($i = 1; $i -le 2; $i++) {
+      $s = Now; P run --rm --entrypoint clickhouse $ch local --query 'SELECT 1' 2>&1 | Out-Null
+      Emit "local${i}_s" $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" })
+      Dump "local$i"
+    }
+  }
+  'dotnet' {
+    if (-not (Pull $dn)) { break }
+    Pull $alpine | Out-Null
+    Dump 'pulled'
+    for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "stopped$i" }
+    Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
+    P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
+  }
+  { $_ -in 'health', 'healthtrace' } {
+    if (-not (Pull $alpine)) { break }
+    P rm -f hc 2>&1 | Out-Null
+    P run -d --name hc --log-driver k8s-file --health-cmd 'true' --health-interval disable $alpine sleep 1000000 2>&1 | Out-Null
+    # (warm-up: the first podman call of each kind after the start patches the binaries)
+    P healthcheck run hc 2>&1 | Out-Null
+    Dump 'ready'
+    # The probe as podman-portable's engine/healthcheck-loop.sh runs it, and its parts, timed in the guest.
+    $g = @'
+n=$1; c=$2
+st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>&1; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; }
+for ((i = 0; i < n; i++)); do
+  st true /bin/true
+  st podman-version podman --version
+  st inspect podman inspect --format '{{.State.Running}}' "$c"
+  st hcrun podman healthcheck run "$c"
+  a=${EPOCHREALTIME/./}; podman inspect --format '{{.State.Running}}' "$c" >/dev/null 2>&1; podman healthcheck run "$c" >/dev/null 2>&1; b=${EPOCHREALTIME/./}
+  echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=0"
+  [ "$3" = gap ] && sleep 3
+done
+'@
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($g -replace "`r`n", "`n")))
+    $gn = if ($Kind -eq 'healthtrace') { 3 } else { 10 }
+    $gap = if ($Kind -eq 'healthtrace') { 'gap' } else { 'nogap' }
+    if ($Kind -eq 'health') {
+      foreach ($c in @(@('version', 'version'), @('inspect', 'inspect', 'hc'), @('exec', 'exec', 'hc', 'true'), @('hcrun', 'healthcheck', 'run', 'hc'))) {
+        $a = $c[1..($c.Count - 1)]; $t = @(); for ($i = 0; $i -lt $N; $i++) { $s = Now; P @a 2>&1 | Out-Null; $t += if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { 'fail' } }
+        Emit "api_$($c[0])_s" ($t -join ' ')
+      }
+      Dump 'api'
+    }
+    $since = [DateTimeOffset]::UtcNow.AddSeconds(-1).ToUnixTimeSeconds()
+    # In the engine's own root (`runsc run` serves no exec): a privileged container chroots into it, as the healthcheck
+    # loop's podman sees it (same storage and run state, same Sentry).
+    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
+    $o | Set-Content "$Out\appstart-$Label-guest.txt"
+    $byName = [ordered]@{}
+    foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
+    foreach ($k in $byName.Keys) { Emit "guest_${k}_s" (($byName[$k] | Where-Object { $_ }) -join ' ') }
+    Dump 'guest'
+    Start-Sleep -Seconds 2
+    P events --stream=false --since $since --format '{{.TimeNano}} {{.Type}} {{.Status}} {{.Name}}' 2>&1 | Set-Content "$Out\appstart-$Label-events.txt"
+    P rm -f -t 0 hc 2>&1 | Out-Null
+  }
+}
+Stop-Job $sampler -ErrorAction SilentlyContinue; Remove-Job $sampler -Force -ErrorAction SilentlyContinue
+& "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci | Out-Null
+New-Item -ItemType Directory -Force "$Out\logs-$Label" | Out-Null
+Copy-Item "$work\logs\*" "$Out\logs-$Label\" -Recurse -ErrorAction SilentlyContinue
+Get-ChildItem "$work\logs\engine-*.err" -ErrorAction SilentlyContinue | ForEach-Object { Select-String -Path $_.FullName -Pattern '^PROFSTATS' | ForEach-Object { $_.Line } } |
+  Set-Content "$Out\as-$Label-99-final.txt"
+exit 0

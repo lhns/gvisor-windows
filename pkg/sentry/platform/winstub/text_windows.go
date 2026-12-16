@@ -152,6 +152,10 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			why = "winstub text: patched, cache off"
 		}
 		profkeys.Count(why+sizeClass(lo, hi), qpc()-t0)
+		if st.imm+st.reloc+st.ud2+st.fs+st.fsUD2 == 0 {
+			// (nothing rewritten: a patch that would not depend on the patch state)
+			profkeys.Count(why+" with no site rewritten"+sizeClass(lo, hi), 0)
+		}
 	}
 	if traceOn {
 		Trace("text %#x-%#x: patch %.3fms (scan %.3fms) section and cache %.3fms %+v", lo, hi, float64(t2-t1)/1e6, float64(as.lastScanNS)/1e6, float64(qpc()-t2)/1e6, st)
