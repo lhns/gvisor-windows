@@ -206,7 +206,7 @@ func TestTextCacheGrows(t *testing.T) {
 	c := textTest(t, h, testBound, false)
 	h.store(bigPiece(h, 0))
 	c.mu.Lock()
-	want := (c.bytes - bigSize) / 4 * 5 // (the entry holds a digest once grown: its size without the bytes, 1.25 times)
+	want := max((c.bytes-bigSize)/4*5, testBound/2*3) // (the entry holds a digest once grown: its size without the bytes, 1.25 times; at least 1.5 times the bound)
 	c.mu.Unlock()
 	h.store(bigPiece(h, 1))
 	if bound, resets, digest := c.state(); bound != want || resets != 1 || !digest {

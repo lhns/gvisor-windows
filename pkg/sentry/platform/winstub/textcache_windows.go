@@ -262,7 +262,10 @@ func (c *textCache) overflowLocked() {
 		if c.distinct > c.bound {
 			if total, avail := physMem(); total != 0 && avail*100 >= total*textLowPct {
 				capB := max(textMinBound, min(textMaxBound, int(total/10)))
-				if nb := min(capB, max(c.distinctHeld/4*5, c.hint)); nb > c.bound {
+				// At least 1.5 times the bound: the content counted at this wipe is only what came before the
+				// overflow, and 1.25 times it held ClickHouse with a second wipe (443 MB for 419 to 433 MB held,
+				// windows-profile 49878704371).
+				if nb := min(capB, max(c.distinctHeld/4*5, c.bound/2*3, c.hint)); nb > c.bound {
 					c.bound, c.hint, grew = nb, nb, true
 					c.digest.Store(true)
 					if profkeys.On { // (MB in the ms column)
