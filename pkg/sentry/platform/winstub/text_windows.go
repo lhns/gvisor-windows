@@ -58,6 +58,8 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		snap, bases := e.after, e.bases
 		as.p.texts.mu.Unlock()
 		n, why, moved := snap, "", bases != want
+		var err error
+		taken := false // the cached patch is part of as now (err apart)
 		if moved {
 			// Made at other places: move it there (textreloc_windows.go).
 			var d [2]uint64
@@ -68,31 +70,57 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 				}
 				d[r] = want[r] - bases[r]
 			}
-			if why == "" {
+			if why == "" && textCacheOn {
+				// Moved while applied; the tests check that against the moved copy.
+				var nOld *patchSnap
+				var whyOld string
+				var before *fullState
+				if deltaCheck {
+					nOld, whyOld = as.relocSnap(snap, d)
+					before = as.fullState()
+				}
+				tr := qpc()
+				taken, why, err = as.relocApply(snap, d, e.histAfter, want)
+				if profkeys.On && taken {
+					// What a relocation moves (the ms column of the record keys counts records).
+					var area int
+					for _, a := range snap.area {
+						area += len(a.b)
+					}
+					profkeys.Count("winstub text reloc: relocApply", qpc()-tr)
+					profkeys.Count("winstub text reloc records: absAt", int64(len(snap.absAt))*1e6)
+					profkeys.Count("winstub text reloc records: fsCache", int64(len(snap.fsCache))*1e6)
+					profkeys.Count("winstub text reloc records: fsVen", int64(len(snap.fsVen))*1e6)
+					profkeys.Count("winstub text reloc records: restartAt", int64(len(snap.restartAt))*1e6)
+					profkeys.Count("winstub text reloc records: area KiB", int64(area>>10)*1e6)
+				}
+				if deltaCheck {
+					if (nOld != nil) != taken || nOld == nil && whyOld != why {
+						deltaBad.Add(1)
+						debugf("relocation applied differs from relocSnap: applied %v (%q), relocSnap %v (%q)", taken, why, nOld != nil, whyOld)
+					} else if nOld != nil && err == nil {
+						if why := as.checkDelta(before, nOld); why != "" {
+							deltaBad.Add(1)
+							debugf("text delta applied differs from the full comparison: %s", why)
+						}
+					}
+				}
+			} else if why == "" {
 				tr := qpc()
 				n, why = as.relocSnap(snap, d)
 				if profkeys.On && n != nil {
-					// What a relocation moves (the ms column of the record keys counts records).
-					var area int
-					for _, a := range n.area {
-						area += len(a.b)
-					}
 					profkeys.Count("winstub text reloc: relocSnap", qpc()-tr)
-					profkeys.Count("winstub text reloc records: absAt", int64(len(n.absAt))*1e6)
-					profkeys.Count("winstub text reloc records: fsCache", int64(len(n.fsCache))*1e6)
-					profkeys.Count("winstub text reloc records: fsVen", int64(len(n.fsVen))*1e6)
-					profkeys.Count("winstub text reloc records: restartAt", int64(len(n.restartAt))*1e6)
-					profkeys.Count("winstub text reloc records: area KiB", int64(area>>10)*1e6)
 				}
 			}
 		}
-		if n != nil {
+		if !taken && n != nil {
 			var before *fullState
 			if deltaCheck {
 				before = as.fullState()
 			}
 			ta := qpc()
-			err := as.applyDelta(n, e.histAfter, want)
+			err = as.applyDelta(n, e.histAfter, want)
+			taken = true
 			if profkeys.On && moved {
 				profkeys.Count("winstub text reloc: applyDelta", qpc()-ta)
 			}
@@ -102,6 +130,8 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 					debugf("text delta applied differs from the full comparison: %s", why)
 				}
 			}
+		}
+		if taken {
 			if buf != nil {
 				textBufs.Put(buf)
 			}

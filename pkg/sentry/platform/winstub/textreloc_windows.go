@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"unsafe"
 
@@ -44,6 +45,12 @@ import (
 // low region must be within reach of the stub area (5-byte jumps) and every piece of
 // the high region out of it (7-byte jumps), before and after; otherwise the piece is
 // patched as usual.
+//
+// The relocation is applied in one pass (relocApply): the moved keys go straight
+// into the maps of the address space and the address fields are fixed in its stub
+// area, so no moved copy of the delta (a library carries thousands of %fs veneer
+// records) is built. relocSnap, which builds that copy, remains for the check
+// (deltaCheck verifies relocApply against it) and the tests.
 
 // bigText is the size from which the counters count a piece as large (relocating
 // once copied the whole state, so only large pieces were relocated; results 3g).
@@ -312,6 +319,318 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (n *patchSnap, why 
 		n.texts[i] = t
 	}
 	return n, ""
+}
+
+// fsRaw returns the n bytes of the stub area (or the big area) at va, for a change
+// in place that no journal records (relocApply runs with no journal).
+func (as *addressSpace) fsRaw(va uint64, n int) []byte {
+	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
+		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
+	}
+	return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+}
+
+// moveInto sets dst[ra(k)] = v for every entry of src.
+func moveInto[V any](dst, src map[uint64]V, ra func(uint64) uint64) {
+	for k, v := range src {
+		dst[ra(k)] = v
+	}
+}
+
+// relocApply does what relocSnap(s, d) followed by applyDelta of the result does,
+// without building the moved copy of s: the maps of as get the moved keys directly
+// and the address fields are fixed in the stub area after the pieces are written.
+// Every check that can refuse (the reasons of relocSnap) comes before anything of
+// as changes (but the shared veneers it holds, given up again on a refusal); a
+// refusal returns why, and the caller patches the text as usual. applied is
+// true once the checks passed, err apart (as is then abandoned, as in applyDelta).
+// The caller holds as.mu.
+func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte, bases [2]uint64) (applied bool, why string, err error) {
+	if s.inPlace {
+		return false, "text patched again in place", nil
+	}
+	for _, t := range s.texts {
+		r := regionOf(t.lo)
+		if d[r] == 0 {
+			continue
+		}
+		ok := false
+		if r == 0 {
+			ok = nearAll(t.lo, t.hi) && nearAll(t.lo+d[r], t.hi+d[r])
+		} else {
+			ok = farAll(t.lo, t.hi) && farAll(t.lo+d[r], t.hi+d[r])
+		}
+		if !ok {
+			return false, "reach of the stub area differs", nil
+		}
+	}
+
+	// The checks. Shared veneers move to the address the platform has for the new site.
+	type move struct{ lo, hi, to uint64 }
+	var moves []move
+	var held []*sharedVen // (given up again if the relocation is refused)
+	defer func() {
+		if why != "" {
+			for _, v := range held {
+				as.unholdVeneer(v)
+			}
+		}
+	}()
+	shared := slices.Clone(s.shared)
+	for i, sh := range shared {
+		dd := d[regionOf(sh.w0)]
+		if dd == 0 {
+			continue
+		}
+		v, isNew := as.sharedVeneerHeld(sh.w0+dd, sh.window, sh.vlen)
+		if v == nil {
+			return false, "shared veneer area full", nil
+		}
+		if isNew {
+			held = append(held, v)
+		}
+		moves = append(moves, move{sh.va, sh.va + sh.vlen, v.va})
+		shared[i].w0, shared[i].va, shared[i].v = sh.w0+dd, v.va, v
+	}
+	slices.SortStableFunc(moves, func(x, y move) int { return cmpU64(x.lo, y.lo) })
+	ra := func(a uint64) uint64 {
+		if isStub(a) {
+			i, _ := slices.BinarySearchFunc(moves, a+1, func(m move, t uint64) int { return cmpU64(m.lo, t) })
+			if i > 0 && a < moves[i-1].hi {
+				m := moves[i-1]
+				return a - m.lo + m.to
+			}
+			return a
+		}
+		return a + d[regionOf(a)]
+	}
+	for i := range shared {
+		shared[i].post = ra(shared[i].post)
+	}
+
+	// The pieces by their address before any moves (s.area is sorted: endJournal).
+	inArea := func(at uint64, size int) bool {
+		i, _ := slices.BinarySearchFunc(s.area, at+1, func(p areaPiece, t uint64) int { return cmpU64(p.addr, t) })
+		return i > 0 && at+uint64(size) <= s.area[i-1].addr+uint64(len(s.area[i-1].b))
+	}
+	for _, a := range s.absAt {
+		if d[a.region] != 0 && !inArea(a.at, 8) {
+			return false, "guest address outside the stub area kept", nil
+		}
+	}
+	// A moved veneer may land where another one of the state was (two sites with
+	// the same bytes the region's delta apart): find every piece before moving any.
+	type pieceKey struct{ addr, n uint64 }
+	pieces := map[pieceKey][]int{}
+	for j, a := range s.area {
+		k := pieceKey{a.addr, uint64(len(a.b))}
+		pieces[k] = append(pieces[k], j)
+	}
+	idx := make([]int, len(s.shared))
+	newAddr := make([]uint64, len(s.area)) // where each piece is written
+	for j, a := range s.area {
+		newAddr[j] = a.addr
+	}
+	for i, sh := range s.shared {
+		idx[i] = -1
+		if d[regionOf(sh.w0)] == 0 {
+			continue
+		}
+		k := pieceKey{sh.va, sh.vlen}
+		if l := pieces[k]; len(l) > 0 {
+			idx[i], pieces[k] = l[0], l[1:]
+		} else {
+			return false, "shared veneer outside the stub area kept", nil
+		}
+	}
+	for i, j := range idx {
+		if j >= 0 {
+			newAddr[j] = shared[i].va
+		}
+	}
+	for i, sh := range s.shared {
+		if idx[i] >= 0 && sh.slot != 0 && !inArea(sh.slot, 8) {
+			return false, "trap table outside the stub area kept", nil
+		}
+	}
+
+	// The text: moved views, and the rel32 fields set again in a copy (see relocSnap).
+	relAt := make([]relRec, len(s.relAt))
+	for i, r := range s.relAt {
+		relAt[i] = relRec{ra(r.at), ra(r.target)}
+	}
+	goneRel := make([]uint64, len(s.goneRel))
+	for i, a := range s.goneRel {
+		goneRel[i] = ra(a)
+	}
+	var gone map[uint64]bool
+	texts := make([]textView, len(s.texts))
+	for i, t := range s.texts {
+		dd := d[regionOf(t.lo)]
+		t.lo, t.hi = t.lo+dd, t.hi+dd
+		if dd != 0 {
+			t.delta = dd
+			rels := relAt
+			if v := as.findView(t.lo); v != nil && v.isText() || as.findView(t.hi-1) != nil {
+				if gone == nil {
+					gone = setOf(goneRel)
+				}
+				rels = slices.Clone(relAt)
+				for _, r := range as.relAt {
+					if !gone[r.at] {
+						rels = append(rels, r)
+					}
+				}
+			}
+			for _, r := range rels {
+				if r.at >= t.lo && r.at+4 <= t.hi {
+					v := int64(r.target) - int64(r.at+4)
+					if v != int64(int32(v)) {
+						return false, "rel32 out of reach", nil
+					}
+					t.fix = append(t.fix, relFix{t.off + r.at - t.lo, int32(v)})
+				}
+			}
+			if t.fix == nil {
+				t.delta = 0 // (the same bytes: the section itself)
+			}
+		}
+		texts[i] = t
+	}
+
+	// The effects (as applyDelta). The stub area: the pieces as they were made, the
+	// moved veneers at their new addresses, then the guest addresses moved in place
+	// (and the shared veneers' own addresses and the pointers to them).
+	moved := make([]areaPiece, len(s.area))
+	for j, a := range s.area {
+		moved[j] = areaPiece{newAddr[j], a.b}
+	}
+	err = as.applyArea(&patchSnap{gcommit: s.gcommit, area: moved})
+	if err == nil {
+		for _, a := range s.absAt {
+			if dd := d[a.region]; dd != 0 {
+				b := as.fsRaw(ra(a.at), 8)
+				binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)+dd)
+			}
+		}
+		for i, sh := range s.shared {
+			if idx[i] < 0 {
+				continue
+			}
+			to := shared[i].va
+			b := as.fsRaw(shared[i].post, 8)
+			binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)-sh.va+to)
+			if sh.slot != 0 {
+				binary.LittleEndian.PutUint64(as.fsRaw(ra(sh.slot), 8), to)
+			}
+		}
+		if hitFault == "area" {
+			err = errors.New("injected fault (area)")
+		}
+	}
+	if err != nil {
+		return true, "", as.abandon(err)
+	}
+	for _, a := range moved {
+		as.p.texts.areaHit.Add(uint64(len(a.b)))
+	}
+	for _, t := range texts {
+		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
+			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
+			continue // the same section already (or the same relocated copy of it)
+		}
+		err := as.replaceText(t)
+		if err == nil && hitFault == "text" {
+			err = errors.New("injected fault (text)")
+		}
+		if err != nil {
+			return true, "", as.abandon(err)
+		}
+	}
+	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
+	for m, keys := range s.gone {
+		for _, k := range keys {
+			k = ra(k)
+			switch m {
+			case mSite:
+				delete(as.siteCache, k)
+			case mRestart:
+				delete(as.restartAt, k)
+			case mUD2:
+				delete(as.ud2Sites, k)
+			case mTailExact:
+				delete(as.tailExact, k)
+			case mFSUD2:
+				delete(as.fsUD2, k)
+			case mFSSplit:
+				delete(as.fsSplit, k)
+			case mTails:
+				delete(as.tails, k)
+			case mHeads:
+				delete(as.heads, k)
+			case mTextData:
+				delete(as.textData, k)
+			case mFSWhy:
+				delete(as.fsWhy, k)
+			case mEdges:
+				delete(as.edges, k)
+			}
+		}
+	}
+	for _, k := range s.goneFS {
+		delete(as.fsCache, fsKey{ra(k.addr), k.h})
+	}
+	moveInto(as.siteCache, s.siteCache, ra)
+	for k, v := range s.restartAt {
+		as.restartAt[ra(k)] = ra(v)
+	}
+	moveInto(as.ud2Sites, s.ud2Sites, ra)
+	moveInto(as.tailExact, s.tailExact, ra)
+	for k, v := range s.fsCache {
+		as.fsCache[fsKey{ra(k.addr), k.h}] = v
+	}
+	moveInto(as.fsUD2, s.fsUD2, ra)
+	moveInto(as.fsSplit, s.fsSplit, ra)
+	moveInto(as.tails, s.tails, ra)
+	moveInto(as.heads, s.heads, ra)
+	moveInto(as.textData, s.textData, ra)
+	moveInto(as.fsWhy, s.fsWhy, ra)
+	moveInto(as.edges, s.edges, ra)
+	if len(s.fsVen) > 0 {
+		// Both sorted by address (only w0 moves, not lo): merge.
+		m := make([]*fsVenInfo, 0, len(as.fsVen)+len(s.fsVen))
+		i := 0
+		for _, vi := range s.fsVen {
+			for i < len(as.fsVen) && as.fsVen[i].lo <= vi.lo {
+				m = append(m, as.fsVen[i])
+				i++
+			}
+			c := *vi
+			c.w0 = ra(c.w0)
+			m = append(m, &c)
+		}
+		as.fsVen = append(m, as.fsVen[i:]...)
+	}
+	as.absAt = slices.Grow(as.absAt, len(s.absAt))
+	for _, a := range s.absAt {
+		as.absAt = append(as.absAt, absRec{ra(a.at), a.region})
+	}
+	if len(goneRel) > 0 {
+		g := setOf(goneRel)
+		as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return g[r.at] })
+	}
+	as.relAt = append(as.relAt, relAt...)
+	if len(s.goneShared) > 0 {
+		g := make(map[uint64]bool, len(s.goneShared))
+		for _, w := range s.goneShared {
+			g[w+d[regionOf(w)]] = true
+		}
+		as.shared = slices.DeleteFunc(as.shared, func(r sharedRec) bool { return g[r.w0] })
+	}
+	as.shared = append(as.shared, shared...)
+	as.holdVeneers(shared)
+	as.hist, as.bases, as.histNew = histAfter, bases, false
+	return true, "", nil
 }
 
 func rekey[V any](m map[uint64]V, ra func(uint64) uint64) map[uint64]V {
