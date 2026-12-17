@@ -151,6 +151,12 @@ func chunkedSum(b []byte) [32]byte {
 	return out
 }
 
+// seenSums: the digests made so far (profiling only, GVISOR_PROFSTATS).
+var seenSums struct {
+	sync.Mutex
+	m map[[32]byte]struct{}
+}
+
 // lazySum hashes a piece once, when an entry needs it.
 type lazySum struct {
 	done bool
@@ -164,6 +170,17 @@ func (l *lazySum) of(b []byte) [32]byte {
 		if profkeys.On { // (the ms column; MB hashed: the count of "(MB) hashed")
 			profkeys.Count("winstub text cache: SHA-256 of a large text", qpc()-t0)
 			profkeys.Count("winstub text cache: SHA-256 of a large text (MB) hashed", int64(len(b)))
+			// (the digest memo's upper bound: the same bytes digested before in this engine)
+			seenSums.Lock()
+			if _, ok := seenSums.m[l.v]; ok {
+				profkeys.Count("winstub text cache: SHA-256 of bytes digested before (MB)", int64(len(b)))
+			} else {
+				if seenSums.m == nil {
+					seenSums.m = map[[32]byte]struct{}{}
+				}
+				seenSums.m[l.v] = struct{}{}
+			}
+			seenSums.Unlock()
 		}
 	}
 	return l.v

@@ -32,6 +32,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -936,5 +937,8 @@ func (i *inode) Evict(ctx context.Context, er pgalloc.EvictableRange) {
 		}
 		i.cache.Drop(mgapMR, mf)
 		i.dirty.KeepClean(mgapMR)
+		if profkeys.On { // (bytes in the ms column, as MB; a digest memo of these pages would die here)
+			profkeys.Count("gofer page cache: evicted (MB)", int64(mgapMR.Length()))
+		}
 	}
 }
