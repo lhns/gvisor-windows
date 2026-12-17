@@ -38,6 +38,12 @@ foreach ($a in $apps) {
   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Lf "$repo\tools\windows\bench\apps\lib.sh") + (Lf "$repo\tools\windows\bench\apps\$($a.Sc).sh")))
   for ($i = 1; $i -le 3; $i++) {
     $ex = $a.Extra; $fl = $a.Sc -eq 'fsync'; if ($fl) { Win-Flush }; $t = Get-Date
+    # APPSPEED_JAVA (a diagnosis of the Java rows): x512 pins the heap at -Xmx512m (what 2 GB MemTotal gave), serial512 also the
+    # serial collector; the value is a keyword because K=V of appspeed_runs cannot hold ':' or '+'.
+    if ($a.Sc -eq 'java' -and $env:APPSPEED_JAVA) {
+      $jo = @{ x512 = '-Xmx512m'; serial512 = '-XX:+UseSerialGC -Xmx512m' }[$env:APPSPEED_JAVA]
+      if ($jo) { $ex = @($ex) + @('-e', "JAVA_TOOL_OPTIONS=$jo") }
+    }
     $o = & $podman --url $url run --rm @ex -e "APP_SH=$b64" $a.Img sh -c 'printf %s $APP_SH | base64 -d | sh' 2>&1
     Add "$($a.Sc)_wall" (((Get-Date) - $t).TotalSeconds.ToString('F2', [cultureinfo]::InvariantCulture))
     foreach ($l in $o) { if ("$l" -match '^RESULT (\S+) (\S+)$') { Add $Matches[1] $Matches[2] } else { Write-Host "[$($a.Sc)] $l" } }

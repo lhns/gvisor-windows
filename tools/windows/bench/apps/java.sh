@@ -17,6 +17,8 @@ JAVA
 echo "DIAG libjli sha256 $(sha256sum /opt/java/openjdk/lib/libjli.so 2>&1)"
 echo "DIAG java -version: $(java -version 2>&1 | head -n 3 | tr '\n' '|')"
 echo "DIAG javac -version: $(javac -version 2>&1 | head -n 3 | tr '\n' '|')"
+echo "DIAG jvm flags: $(java -XX:+PrintFlagsFinal -version 2>/dev/null | grep -E ' (UseSerialGC|UseG1GC|UseParallelGC|MaxHeapSize|InitialHeapSize|ParallelGCThreads|ConcGCThreads|ActiveProcessorCount|G1HeapRegionSize) ' | awk '{print $2"="$4}' | tr '\n' ' ')"
+echo "DIAG meminfo: $(grep -E '^(MemTotal|MemAvailable)' /proc/meminfo | tr -s ' \n' ' ')"
 timeit java_version timeout -s KILL 180 java -version
 timeit javac timeout -s KILL 400 javac -d /tmp/j /tmp/j/B.java
 timeit java_run timeout -s KILL 400 java -cp /tmp/j B
