@@ -5628,21 +5628,23 @@
   title: Veneers near each library
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/49877530164
+  - https://github.com/lhns/gvisor-windows/actions/runs/49942889719
   verdict_quote: ''
   headline: ''
   depends_on:
   - platform-native-fs-base-lost-silent
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-17
+  end: 2026-12-17
   folded: []
   overview: false
   plain: 'Native mode with ADR 0058 runs the JDK image''s glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java''s 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).'
-  notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc''s errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3.'
+  notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc''s errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3. 2026-12-17: Closed 2026-12-17: the done-criterion that is a veneer cost is met. The relay (planFSRelay) takes 0xba2 out of the debugger (javaprof threads: about 520 to 47 debugger runs), native threads is level with rewrite; the one-pass relocation (relocApply) cuts relocation per hotspot session from 1926 to 1621 ms (1400 to 1225 with veneers off) and runsc private from 612 to 576 MB, podman run level with veneers off. The rest of the threads row is not a veneer cost: the bisect (49924414144) puts it at the parity merge, known against platform-java-threads-since-v080. Merge gate 49942889719 PASS (threads 1.273x known), count=10 49942882816, dotnet+rabbitmq native 49942896251, windows-platform 49932495262, ci 49932501942.'
 
 - id: sentry-binder
   title: Android binder in the Sentry

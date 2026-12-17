@@ -209,7 +209,6 @@ flowchart TB
 | Recycle stubs only within a container | ⛔ blocked | A stub is reused only for processes of the same container, so one container cannot leave threads or patches in a stub that another container then gets. |
 | UPX's block headers mark its compressed bytes as data | ⏸ parked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
 | Unrewritten %fs sites can corrupt silently | ⚠ open | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. |
-| Veneers near each library | ⚠ open | Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x). |
 | Guests see patches in their code | ⚠ open | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). |
 | Java threads slower since v0.8.0 | ⚠ open | Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -253,7 +252,6 @@ flowchart TB
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
-- `platform-native-fs-near-veneers`: Veneers near each library
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 <!-- END GENERATED: ready-now -->
 
@@ -290,7 +288,7 @@ Generated on 2026-12-17.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 80 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 81 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -377,6 +375,7 @@ Generated on 2026-12-17.
 - `runsc-container-running-after-exit`: Exited container still shows running (✔ fixed). After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
 - `sentry-keyring-release`: Free keyrings in the Sentry (✔ done · unrated). The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux.
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB (✔ fixed). /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
+- `platform-native-fs-near-veneers`: Veneers near each library (✔ fixed). Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).
 
 </details>
 
@@ -600,7 +599,7 @@ Generated on 2026-12-17.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 101 nodes (81 done, 2 in progress, 5 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 101 nodes (82 done, 2 in progress, 4 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 32 nodes (27 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
