@@ -49,7 +49,7 @@ func contentState(t *testing.T, m memmap.Mappable) (id, gen uint64, ok bool) {
 	return id, gen, ok
 }
 
-func TestContentIdentityGofer(t *testing.T) {
+func TestVFSContentIdentityGofer(t *testing.T) {
 	e := newEnv(t, HostFolderOptions{})
 	const pages = 3
 	e.write("/f", strings.Repeat("a", pages*hostarch.PageSize), 0o644)
@@ -167,8 +167,8 @@ func TestContentIdentityGofer(t *testing.T) {
 }
 
 // The overlay maps through its own dentry: it reports the wrapped file's identity,
-// and once copy-up switched to the upper file the generation is not ok.
-func TestContentIdentityOverlayCopyUp(t *testing.T) {
+// and a dentry copied up while mapped reports none from then on.
+func TestVFSContentIdentityOverlayCopyUp(t *testing.T) {
 	e := newEnv(t, HostFolderOptions{})
 	e.v.MustRegisterFilesystemType(overlay.Name, &overlay.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{})
 	for _, d := range []string{"/lower", "/upper"} {
@@ -225,7 +225,7 @@ func TestContentIdentityOverlayCopyUp(t *testing.T) {
 	if _, ok := gen(); ok {
 		t.Errorf("generation of the lower file's identity is still ok after the copy-up")
 	}
-	if id2, _ := ci.ContentID(); id2 == id || id2 == 0 {
-		t.Errorf("after the copy-up the identity is %d (was %d), want the upper file's own", id2, id)
+	if id2, _ := ci.ContentID(); id2 != 0 {
+		t.Errorf("after a copy-up while mapped the identity is %d, want none", id2)
 	}
 }

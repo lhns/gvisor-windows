@@ -679,6 +679,18 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64, sr
 	return hit
 }
 
+// hasDigestEntry says whether an entry of n bytes under k holds a digest, not its bytes.
+func (c *textCache) hasDigestEntry(k textKey, n int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, x := range c.m[k] {
+		if x.n == n && x.orig == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // done ends the use of an entry textLookup returned.
 func (c *textCache) done(e *textEntry) {
 	c.mu.Lock()
@@ -704,9 +716,13 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	c := &as.p.texts
 	sum := lazySum{src: src, c: c}
 	big := len(orig) >= textDigestMin
-	if big && c.digest.Load() {
+	if big && (c.digest.Load() || c.hasDigestEntry(k, len(orig))) {
 		sum.of(orig) // (outside the cache's lock: a huge text takes a while)
 	}
+	// Under the lock the digest is only compared, never made through the memo: its
+	// generation reader must not run there (ADR 0066). An entry that appeared since
+	// the check above is hashed in place, as before the memo.
+	sum.src = nil
 	var fp uint64
 	if d != nil {
 		fp = c.fingerprint(orig)

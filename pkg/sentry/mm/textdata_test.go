@@ -17,7 +17,9 @@ package mm
 import (
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
 // TestExecRoute: the route of each kind of mapping. A translated address space
@@ -54,6 +56,87 @@ func TestExecRoute(t *testing.T) {
 	} {
 		if got := execRouteOf(c.exec, c.translated, c.trText, c.anon, c.shared, c.td); got != c.want {
 			t.Errorf("%s: execRouteOf = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// recordingAS is an address space that records what mapFileLocked hands to the
+// platform.
+type recordingAS struct {
+	platform.AddressSpace
+	texts []platform.TextSource
+	plain int
+}
+
+func (r *recordingAS) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
+	r.texts = append(r.texts, src)
+	return nil
+}
+
+func (r *recordingAS) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
+	r.plain++
+	return nil
+}
+
+type fakeTextFile struct{ memmap.File }
+
+type fakeContent struct{ id uint64 }
+
+func (c fakeContent) ContentID() (uint64, func() (uint64, bool)) {
+	return c.id, func() (uint64, bool) { return 2, true }
+}
+
+// TestMapFileTextSource (ADR 0066): the source goes to the platform per pma segment,
+// only for file-owned pages. A copy-on-write break keeps the pma's text data and
+// content (it only sets private), so the private pages in the middle of a text range
+// must carry none, and the file-owned pieces around them each carry their own offset.
+func TestMapFileTextSource(t *testing.T) {
+	var mm MemoryManager
+	as := &recordingAS{}
+	mm.as = as
+	td := &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 0x5000, End: 0x5100}}}
+	file := &fakeTextFile{}
+	owned := func(textOff uint64) pma {
+		return pma{file: file, off: 0, translatePerms: hostarch.AnyAccess, effectivePerms: hostarch.ReadExecute, maxPerms: hostarch.AnyAccess,
+			textData: td, textOff: textOff, content: fakeContent{7}}
+	}
+	// The range 0x10000-0x1c000 of one vma: file-owned, private (after a write: it
+	// stays one pma with the vma's text data and content), file-owned again.
+	a, b, c := owned(0x5000), owned(0x9000), owned(0xd000)
+	b.private, b.file = true, nil
+	pmas := []struct {
+		ar hostarch.AddrRange
+		p  pma
+	}{
+		{hostarch.AddrRange{Start: 0x10000, End: 0x14000}, a},
+		{hostarch.AddrRange{Start: 0x14000, End: 0x18000}, b},
+		{hostarch.AddrRange{Start: 0x18000, End: 0x1c000}, c},
+	}
+	gap := mm.pmas.FirstGap()
+	for _, x := range pmas {
+		seg := mm.pmas.Insert(gap, x.ar, x.p)
+		gap = seg.NextGap()
+	}
+	rx := hostarch.ReadExecute
+	for _, x := range pmas {
+		pseg := mm.pmas.FindSegment(x.ar.Start)
+		if err := mm.mapFileLocked(pseg, x.ar, rx, false); err != nil {
+			t.Fatalf("mapFileLocked: %v", err)
+		}
+	}
+	// A part of a pma: the offset is that of its first byte.
+	sub := hostarch.AddrRange{Start: 0x11000, End: 0x13000}
+	if err := mm.mapFileLocked(mm.pmas.FindSegment(sub.Start), sub, rx, false); err != nil {
+		t.Fatalf("mapFileLocked: %v", err)
+	}
+	want := []platform.TextSource{{ID: 7, Off: 0x5000}, {}, {ID: 7, Off: 0xd000}, {ID: 7, Off: 0x6000}}
+	if len(as.texts) != len(want) {
+		t.Fatalf("%d MapFileText calls (%d MapFile), want %d", len(as.texts), as.plain, len(want))
+	}
+	for i, w := range want {
+		g := as.texts[i]
+		if g.ID != w.ID || g.Off != w.Off || (w.ID != 0) != (g.Gen != nil) {
+			t.Errorf("call %d: source (id %d, off %#x, gen %v), want (id %d, off %#x)", i, g.ID, g.Off, g.Gen != nil, w.ID, w.Off)
 		}
 	}
 }

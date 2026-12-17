@@ -542,9 +542,12 @@ func (d *dentry) Translate(ctx context.Context, required, optional memmap.Mappab
 }
 
 // ContentID implements memmap.ContentIdentity (ADR 0066) with the identity of the
-// current layer's Mappable. The generation is not ok once copy-up has switched
-// d to another Mappable: the copy is another file.
+// current layer's Mappable. A dentry copied up while mapped reports none from
+// then on (noContentID), and a generation read earlier is not ok after it.
 func (d *dentry) ContentID() (uint64, func() (uint64, bool)) {
+	if d.noContentID.Load() != 0 {
+		return 0, nil
+	}
 	dataIdx := d.dataLockIndex()
 	d.dataMu.NestedRLock(dataIdx)
 	wm := d.wrappedMappable
@@ -561,7 +564,7 @@ func (d *dentry) ContentID() (uint64, func() (uint64, bool)) {
 		d.dataMu.NestedRLock(dataIdx)
 		same := d.wrappedMappable == wm
 		d.dataMu.NestedRUnlock(dataIdx)
-		if !same {
+		if !same || d.noContentID.Load() != 0 {
 			return 0, false
 		}
 		return gen()
