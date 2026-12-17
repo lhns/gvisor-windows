@@ -466,6 +466,10 @@ type pma struct {
 	textData *memmap.TextData `state:"nosave"`
 	textOff  uint64           `state:"nosave"`
 
+	// gvisor-windows: content is the vma's Mappable if it names its file content
+	// (ADR 0066), set with textData.
+	content memmap.ContentIdentity `state:"nosave"`
+
 	// gvisor-windows: anon is true if the pma holds the private memory of a vma
 	// without a Mappable (anonymous memory, heap, stack), not a copy of a file's.
 	// The platform patches anonymous code lazily (platform.LazyTextMapper).

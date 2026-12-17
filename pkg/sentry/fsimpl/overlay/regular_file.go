@@ -541,6 +541,33 @@ func (d *dentry) Translate(ctx context.Context, required, optional memmap.Mappab
 	return d.wrappedMappable.Translate(ctx, required, optional, at)
 }
 
+// ContentID implements memmap.ContentIdentity (ADR 0066) with the identity of the
+// current layer's Mappable. The generation is not ok once copy-up has switched
+// d to another Mappable: the copy is another file.
+func (d *dentry) ContentID() (uint64, func() (uint64, bool)) {
+	dataIdx := d.dataLockIndex()
+	d.dataMu.NestedRLock(dataIdx)
+	wm := d.wrappedMappable
+	d.dataMu.NestedRUnlock(dataIdx)
+	ci, ok := wm.(memmap.ContentIdentity)
+	if !ok {
+		return 0, nil
+	}
+	id, gen := ci.ContentID()
+	if id == 0 || gen == nil {
+		return 0, nil
+	}
+	return id, func() (uint64, bool) {
+		d.dataMu.NestedRLock(dataIdx)
+		same := d.wrappedMappable == wm
+		d.dataMu.NestedRUnlock(dataIdx)
+		if !same {
+			return 0, false
+		}
+		return gen()
+	}
+}
+
 // InvalidateUnsavable implements memmap.Mappable.InvalidateUnsavable.
 func (d *dentry) InvalidateUnsavable(ctx context.Context) error {
 	mapsIdx := d.mapsLockIndex()

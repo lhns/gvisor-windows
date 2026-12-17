@@ -520,7 +520,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false, platform.TextSource{})
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -528,13 +528,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true, platform.TextSource{})
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool, src platform.TextSource) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -614,6 +614,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 
 	var content []byte
 	var buf *[]byte // (content of text, back to textBufs if the cache has its patch)
+	var tsrc *textSrc
 	if !isSec && !isText {
 		var err error
 		if walk != nil {
@@ -624,6 +625,12 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	} else if isText {
 		// Read before as.mu, which Switch takes on every syscall return: the pages
 		// of a cold file fault in here.
+		// The generation first: a change after it shows in the generation read after
+		// the hash (ADR 0066). The whole call is the piece, so Off is the piece's.
+		if src.ID != 0 && src.Gen != nil {
+			g1, ok1 := src.Gen()
+			tsrc = &textSrc{id: src.ID, off: src.Off, gen: src.Gen, g1: g1, ok1: ok1}
+		}
 		buf, _ = textBufs.Get().(*[]byte)
 		if buf == nil || uint64(cap(*buf)) < fr.Length() {
 			b := make([]byte, fr.Length())
@@ -656,7 +663,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return nil
 	}
 	if isText {
-		return as.mapText(lo, hi, content, buf, data, unsure, tls, nil, nil)
+		return as.mapText(lo, hi, content, buf, data, unsure, tls, nil, nil, tsrc)
 	}
 	// Anonymous memory to be patched lazily (lazy): the shared memory, read-only.
 	// Execute with write (a JIT's code cache): the shared memory, writable and

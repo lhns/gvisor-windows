@@ -248,7 +248,9 @@ func (fs *filesystem) hostChange(ctx context.Context, ch winhost.Change) {
 				in := child.inode
 				in.dataMu.Lock()
 				if in.dirty.IsEmpty() {
+					in.contentBegin() // (ADR 0066)
 					in.cache.DropAll(fs.mf)
+					in.contentEnd()
 					if profkeys.On { // (a digest memo of its pages would die here)
 						profkeys.Count("gofer page cache: dropped, host change", 0)
 					}
@@ -732,7 +734,9 @@ func (fs *filesystem) dropAllCaches(ctx context.Context) {
 		if fs.opts.interop != InteropModeShared && in.isRegularFile() {
 			in.dataMu.Lock()
 			if in.dirty.IsEmpty() {
+				in.contentBegin() // (ADR 0066)
 				in.cache.DropAll(fs.mf)
+				in.contentEnd()
 				if profkeys.On {
 					profkeys.Count("gofer page cache: dropped, all caches", 0)
 				}

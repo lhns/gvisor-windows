@@ -157,33 +157,120 @@ var seenSums struct {
 	m map[[32]byte]struct{}
 }
 
-// lazySum hashes a piece once, when an entry needs it.
+// lazySum hashes a piece once, when an entry needs it. With src (a piece that
+// came from a file the Sentry owns) the digest is memoized (ADR 0066).
 type lazySum struct {
 	done bool
 	v    [32]byte
+	src  *textSrc
+	c    *textCache
 }
 
 func (l *lazySum) of(b []byte) [32]byte {
 	if !l.done {
-		t0 := qpc()
-		l.v, l.done = chunkedSum(b), true
-		if profkeys.On { // (the ms column; MB hashed: the count of "(MB) hashed")
-			profkeys.Count("winstub text cache: SHA-256 of a large text", qpc()-t0)
-			profkeys.Count("winstub text cache: SHA-256 of a large text (MB) hashed", int64(len(b)))
-			// (the digest memo's upper bound: the same bytes digested before in this engine)
-			seenSums.Lock()
-			if _, ok := seenSums.m[l.v]; ok {
-				profkeys.Count("winstub text cache: SHA-256 of bytes digested before (MB)", int64(len(b)))
-			} else {
-				if seenSums.m == nil {
-					seenSums.m = map[[32]byte]struct{}{}
-				}
-				seenSums.m[l.v] = struct{}{}
-			}
-			seenSums.Unlock()
+		if l.src != nil {
+			l.v = l.c.memoSum(l.src, b)
+		} else {
+			l.v = hashLarge(b)
 		}
+		l.done = true
 	}
 	return l.v
+}
+
+// hashLarge is chunkedSum with the profiling counters.
+func hashLarge(b []byte) [32]byte {
+	t0 := qpc()
+	v := chunkedSum(b)
+	if profkeys.On { // (the ms column; MB hashed: the count of "(MB) hashed")
+		profkeys.Count("winstub text cache: SHA-256 of a large text", qpc()-t0)
+		profkeys.Count("winstub text cache: SHA-256 of a large text (MB) hashed", int64(len(b)))
+		// (the digest memo's upper bound: the same bytes digested before in this engine)
+		seenSums.Lock()
+		if _, ok := seenSums.m[v]; ok {
+			profkeys.Count("winstub text cache: SHA-256 of bytes digested before (MB)", int64(len(b)))
+		} else {
+			if seenSums.m == nil {
+				seenSums.m = map[[32]byte]struct{}{}
+			}
+			seenSums.m[v] = struct{}{}
+		}
+		seenSums.Unlock()
+	}
+	return v
+}
+
+// The digest memo (ADR 0066): the digest of a piece of text is computed once per
+// unchanged source. The key is the file's content ID (never reused), its content
+// generation, and the piece's offset in the file and length. A digest is stored
+// only if the generation was ok and the same before the content was read and after
+// it was hashed, so the digest is that of the content at that generation.
+
+// textSrc is where a piece's bytes came from (platform.TextSource), with the
+// generation read before the bytes were.
+type textSrc struct {
+	id, off uint64
+	gen     func() (uint64, bool)
+	g1      uint64
+	ok1     bool
+}
+
+type memoKey struct{ id, gen, off, n uint64 }
+
+// textMemoMax bounds the memo; it starts over when full.
+const textMemoMax = 4096
+
+type textMemo struct {
+	mu sync.Mutex // a leaf: taken under textCache.mu, never around it
+	m  map[memoKey][32]byte
+}
+
+func (t *textMemo) get(k memoKey) ([32]byte, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v, ok := t.m[k]
+	return v, ok
+}
+
+func (t *textMemo) put(k memoKey, v [32]byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m == nil || len(t.m) >= textMemoMax {
+		t.m = make(map[memoKey][32]byte)
+	}
+	t.m[k] = v
+}
+
+func (t *textMemo) clear() {
+	t.mu.Lock()
+	t.m = nil
+	t.mu.Unlock()
+}
+
+// memoSum is the digest of b, the content of the piece src names.
+func (c *textCache) memoSum(src *textSrc, b []byte) [32]byte {
+	count := func(what string) {
+		if profkeys.On { // (MB in the ms column)
+			profkeys.Count("winstub text cache: digest memo "+what+" (MB)", int64(len(b)))
+		}
+	}
+	if !src.ok1 {
+		count("refused")
+		return hashLarge(b)
+	}
+	k := memoKey{src.id, src.g1, src.off, uint64(len(b))}
+	if v, ok := c.memo.get(k); ok {
+		count("hit")
+		return v
+	}
+	v := hashLarge(b)
+	if g2, ok2 := src.gen(); ok2 && g2 == src.g1 {
+		c.memo.put(k, v)
+		count("miss")
+	} else {
+		count("refused")
+	}
+	return v
 }
 
 // same reports whether content (of e.n bytes) is the text e was patched from.
@@ -217,6 +304,8 @@ type textCache struct {
 	relocs  atomic.Uint64 // of them relocated (textreloc_windows.go)
 	resets  int           // times the cache started over (diagnostics)
 	areaHit atomic.Uint64 // stub-area bytes hits wrote (tests)
+
+	memo textMemo // digests of unchanged file content (ADR 0066)
 
 	// The bound (ADR 0066): set from textCacheBytes and textFixed at the first use.
 	inited      bool
@@ -265,6 +354,7 @@ func (c *textCache) dropLocked() {
 	}
 	c.m, c.bytes = nil, 0
 	c.seen, c.distinct, c.distinctHeld = nil, 0, 0
+	c.memo.clear()
 }
 
 // overflowLocked wipes the cache that is over its bound. If the content stored
@@ -544,12 +634,12 @@ var textBufs sync.Pool
 // textLookup returns the cached patch of the text content under k, or nil: of
 // the entries with these bytes, one made at bases want if there is one (no
 // relocation). The caller holds as.mu.
-func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64) *textEntry {
+func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64, src *textSrc) *textEntry {
 	if !textCacheOn || !as.histOK {
 		return nil
 	}
 	c := &as.p.texts
-	var sum lazySum
+	sum := lazySum{src: src, c: c}
 	c.touch()
 	c.mu.Lock()
 	all := c.m[k]
@@ -601,7 +691,7 @@ func (c *textCache) done(e *textEntry) {
 // under k (textKeyFor before the patch) at [lo,hi), with its delta d (nil if it
 // could not be described) of size bytes, and moves the history of as past it. The
 // caller holds as.mu.
-func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSnap, size int) {
+func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSnap, size int, src *textSrc) {
 	if !textCacheOn || !as.histOK {
 		if d != nil {
 			d.release()
@@ -610,8 +700,8 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	}
 	bases := as.basesWith(k, lo)
 	as.bases = bases
-	var sum lazySum
 	c := &as.p.texts
+	sum := lazySum{src: src, c: c}
 	big := len(orig) >= textDigestMin
 	if big && c.digest.Load() {
 		sum.of(orig) // (outside the cache's lock: a huge text takes a while)

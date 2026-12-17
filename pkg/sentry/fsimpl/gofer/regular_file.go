@@ -336,9 +336,11 @@ func (fd *regularFileFD) writeCache(ctx context.Context, d *dentry, offset int64
 	var freed []memmap.FileRange
 
 	d.inode.dataMu.Lock()
+	d.inode.contentBegin() // (ADR 0066)
 	d.inode.cache.RemoveRangeWith(mr, func(cseg fsutil.FileRangeIterator) {
 		freed = append(freed, memmap.FileRange{cseg.Value(), cseg.Value() + cseg.Range().Length()})
 	})
+	d.inode.contentEnd()
 	d.inode.dataMu.Unlock()
 
 	// Invalidate mappings of removed pages.
@@ -548,6 +550,8 @@ func (rw *dentryReadWriter) WriteFromBlocks(srcs safemem.BlockSeq) (uint64, erro
 		done   uint64
 		retErr error
 	)
+	// The copies into cached pages below change the content (ADR 0066).
+	rw.d.inode.contentBegin()
 	seg, gap := rw.d.inode.cache.Find(rw.off)
 	for rw.off < end {
 		mr := memmap.MappableRange{rw.off, end}
@@ -602,6 +606,7 @@ exitLoop:
 		// The remote file's size will implicitly be extended to the correct
 		// value when we write back to it.
 	}
+	rw.d.inode.contentEnd()
 	// If InteropModeWritethrough is in effect, flush written data back to the
 	// remote filesystem.
 	if rw.d.inode.fs.opts.interop == InteropModeWritethrough && done != 0 {
@@ -741,6 +746,9 @@ func (d *dentry) AddMapping(ctx context.Context, ms memmap.MappingSpace, ar host
 	d.inode.mapsMu.Lock()
 	defer d.inode.mapsMu.Unlock()
 	mapped := d.inode.mappings.AddMapping(ms, ar, offset, writable)
+	if writable {
+		d.inode.writableMappingAdded() // (ADR 0066)
+	}
 	if d.inode.fs.mayCachePagesInMemoryFile() {
 		// d.Evict() will refuse to evict memory-mapped pages, so tell the
 		// MemoryFile to not bother trying.
@@ -758,6 +766,9 @@ func (d *dentry) RemoveMapping(ctx context.Context, ms memmap.MappingSpace, ar h
 	d.inode.mapsMu.Lock()
 	defer d.inode.mapsMu.Unlock()
 	unmapped := d.inode.mappings.RemoveMapping(ms, ar, offset, writable)
+	if writable {
+		d.inode.writableMappingRemoved() // (ADR 0066)
+	}
 	if d.inode.fs.mayCachePagesInMemoryFile() {
 		// Pages that are no longer referenced by any application memory
 		// mappings are now considered unused; allow MemoryFile to evict them
@@ -835,6 +846,10 @@ func (d *dentry) Translate(ctx context.Context, required, optional memmap.Mappab
 
 	var ts []memmap.Translation
 	var translatedEnd uint64
+	if at.Write {
+		d.inode.contentBegin() // (ADR 0066: the guest may write through the translation)
+		defer d.inode.contentEnd()
+	}
 	for seg := d.inode.cache.FindSegment(required.Start); seg.Ok() && seg.Start() < required.End; seg, _ = seg.NextNonEmpty() {
 		segMR := seg.Range().Intersect(optional)
 		// TODO(jamieliu): Make Translations writable even if writability is
@@ -899,6 +914,8 @@ func (d *dentry) InvalidateUnsavable(ctx context.Context) error {
 	h := d.inode.writeHandle()
 	d.inode.dataMu.Lock()
 	defer d.inode.dataMu.Unlock()
+	d.inode.contentBegin() // (ADR 0066)
+	defer d.inode.contentEnd()
 	if err := fsutil.SyncDirtyAll(ctx, &d.inode.cache, &d.inode.dirty, d.inode.size.Load(), mf, h.writeFromBlocksAt); err != nil {
 		return err
 	}
@@ -923,6 +940,8 @@ func (i *inode) Evict(ctx context.Context, er pgalloc.EvictableRange) {
 	h := i.writeHandle()
 	i.dataMu.Lock()
 	defer i.dataMu.Unlock()
+	i.contentBegin() // (ADR 0066)
+	defer i.contentEnd()
 
 	// Only allow pages that are no longer memory-mapped to be evicted.
 	for mgap := i.mappings.LowerBoundGap(mr.Start); mgap.Ok() && mgap.Start() < mr.End; mgap = mgap.NextGap() {

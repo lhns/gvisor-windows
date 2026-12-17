@@ -327,6 +327,21 @@ type TextData struct {
 	Lazy bool
 }
 
+// ContentIdentity is implemented by a Mappable whose file-owned pages keep their
+// content while a generation does not change (gvisor-windows, ADR 0066: the
+// patched-text cache memoizes the digest of a piece of such a file).
+type ContentIdentity interface {
+	// ContentID returns a 64-bit number that names this file's content for as long
+	// as the process lives and is never reused (0: no identity), and gen, which
+	// returns the current content generation. ok is false while the content is
+	// changing or may change without the Sentry (a writable shared mapping), and
+	// when the Sentry does not own the content. Equal generations read with ok
+	// true before and after reading the pages mean the pages did not change in
+	// between. gen may be called at any time, with locks held; it takes none that
+	// a Mappable method holds across a call into the platform.
+	ContentID() (id uint64, gen func() (uint64, bool))
+}
+
 // MMapOpts specifies a request to create a memory mapping.
 type MMapOpts struct {
 	// Length is the length of the mapping.

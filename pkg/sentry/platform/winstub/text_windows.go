@@ -31,8 +31,9 @@ import (
 // buffer if it came from textBufs. reach (not nil) makes it a piece of lazy file
 // text: the runs of reached instructions, relative to lo (walk.go). starts (not nil)
 // makes it a piece of lazy anonymous text: the known instruction starts, relative
-// to lo (where it was first fetched).
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64) error {
+// to lo (where it was first fetched). src (not nil) says the content is the file's
+// bytes at a generation (ADR 0066), for the memo of the digest.
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64, src *textSrc) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
@@ -49,7 +50,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 	if as.hasTracerBytes(lo, content) {
 		as.histOK = false // a tracer's bytes: patched here, never from or into the cache
 	} else {
-		e = as.textLookup(k, content, want)
+		e = as.textLookup(k, content, want, src)
 	}
 	refused := ""
 	if e != nil {
@@ -139,7 +140,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		if d == nil && profkeys.On {
 			profkeys.Count("winstub text: no delta kept, "+why, 0)
 		}
-		as.textStore(k, lo, orig, d, size)
+		as.textStore(k, lo, orig, d, size, src)
 	}
 	if err != nil {
 		return err

@@ -204,6 +204,16 @@ func execRouteOf(exec, translated, translatorText, anon, shared bool, td *memmap
 	return routeMapFile
 }
 
+// contentOf returns v's Mappable as a memmap.ContentIdentity, for a vma that has
+// text data (the only one that reaches MapFileText).
+func contentOf(v *vma) memmap.ContentIdentity {
+	if v.textData == nil {
+		return nil
+	}
+	c, _ := v.mappable.(memmap.ContentIdentity)
+	return c
+}
+
 // mapFileLocked maps the part ar of the pma at pseg into mm.as, by the route of
 // execRouteOf when the address space takes it, else with MapFile.
 //
@@ -248,8 +258,15 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 					tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
 				}
 			}
-			if data != nil || unsure != nil || tls != nil {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls)
+			// The pages of a file-owned pma are the file's content (ADR 0066).
+			var src platform.TextSource
+			if !pma.private && pma.content != nil {
+				if id, gen := pma.content.ContentID(); id != 0 && gen != nil {
+					src = platform.TextSource{ID: id, Gen: gen, Off: lo}
+				}
+			}
+			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls, src)
 			}
 		}
 	}

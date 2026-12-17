@@ -465,8 +465,20 @@ type AddressSpace interface {
 // instruction is not to be rewritten: the bytes no unwind information covers.
 // tlsSlots (sorted) are the addresses of GOT slots, not necessarily inside the
 // mapping, that hold a static TLS offset (memmap.TextData.TLSSlots).
+//
+// src names the file content of the mapping when its pages belong to the file
+// (ADR 0066); the zero value is none.
 type TextDataMapper interface {
-	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr) error
+	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src TextSource) error
+}
+
+// TextSource says where the bytes of a MapFileText call come from (ADR 0066): the
+// file content ID (memmap.ContentIdentity), its generation reader, and Off, the
+// offset in the file of the call's first byte. ID 0 means the source is unknown.
+type TextSource struct {
+	ID  uint64
+	Gen func() (uint64, bool)
+	Off uint64
 }
 
 // LazyTextMapper is implemented by an AddressSpace that patches code lazily, a
