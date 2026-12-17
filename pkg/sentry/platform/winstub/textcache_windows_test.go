@@ -401,7 +401,7 @@ func TestTextCacheDigestMemo(t *testing.T) {
 	gen, ok := uint64(2<<32), true
 	src := func(off uint64) *textSrc {
 		g, o := gen, ok // (read before the content, as mapFile does)
-		return &textSrc{id: 7, off: off, gen: func() (uint64, bool) { return gen, ok }, g1: g, ok1: o}
+		return &textSrc{id: 7, off: off, gen: func() (uint64, bool) { return gen, ok }, g1: g, ok1: o, stable: o}
 	}
 	sum := func(s *textSrc, content []byte) [32]byte {
 		l := lazySum{src: s, c: &c}
@@ -431,6 +431,13 @@ func TestTextCacheDigestMemo(t *testing.T) {
 	s.gen = func() (uint64, bool) { return s.g1 + 1<<32, true }
 	if got := sum(s, a); got != da {
 		t.Errorf("refused digest is wrong")
+	}
+	// A generation that changed between g1 and the read of the bytes: no hit, the
+	// bytes are hashed (the memo holds db for this key, from the changed generation).
+	s = src(0)
+	s.stable = false
+	if got := sum(s, a); got != da {
+		t.Errorf("a source that changed while its bytes were read took the memo")
 	}
 	// Not ok: computed, never looked up or stored.
 	ok = false

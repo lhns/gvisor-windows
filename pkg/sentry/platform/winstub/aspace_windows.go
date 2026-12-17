@@ -640,6 +640,12 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		if content, err = read((*buf)[:fr.Length()]); err != nil {
 			return err
 		}
+		// The generation after the last read of the bytes: the memo is used only if
+		// nothing changed between the two reads (ADR 0066).
+		if tsrc != nil {
+			g2, ok2 := tsrc.gen()
+			tsrc.stable = tsrc.ok1 && ok2 && g2 == tsrc.g1
+		}
 	}
 
 	as.mu.Lock()

@@ -213,6 +213,7 @@ type textSrc struct {
 	gen     func() (uint64, bool)
 	g1      uint64
 	ok1     bool
+	stable  bool // ok and the same generation after the bytes were read as before
 }
 
 type memoKey struct{ id, gen, off, n uint64 }
@@ -254,7 +255,7 @@ func (c *textCache) memoSum(src *textSrc, b []byte) [32]byte {
 			profkeys.Count("winstub text cache: digest memo "+what+" (MB)", int64(len(b)))
 		}
 	}
-	if !src.ok1 {
+	if !src.stable {
 		count("refused")
 		return hashLarge(b)
 	}
