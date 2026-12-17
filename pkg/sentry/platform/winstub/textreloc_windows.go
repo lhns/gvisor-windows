@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Relocating a cached patch state (ADR 0024, docs/results/1t-pie-cache.md).
@@ -346,6 +347,19 @@ func moveInto[V any](dst, src map[uint64]V, ra func(uint64) uint64) {
 // true once the checks passed, err apart (as is then abandoned, as in applyDelta).
 // The caller holds as.mu.
 func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte, bases [2]uint64) (applied bool, why string, err error) {
+	var t0, t1, t2, t3 int64
+	if profkeys.On {
+		t0 = qpc()
+		defer func() {
+			if applied && err == nil {
+				t4 := qpc()
+				profkeys.Count("winstub text reloc part: checks and moved records", t1-t0)
+				profkeys.Count("winstub text reloc part: stub area and guest addresses", t2-t1)
+				profkeys.Count("winstub text reloc part: text views", t3-t2)
+				profkeys.Count("winstub text reloc part: maps and lists", t4-t3)
+			}
+		}()
+	}
 	if s.inPlace {
 		return false, "text patched again in place", nil
 	}
@@ -501,6 +515,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	// The effects (as applyDelta). The stub area: the pieces as they were made, the
 	// moved veneers at their new addresses, then the guest addresses moved in place
 	// (and the shared veneers' own addresses and the pointers to them).
+	if profkeys.On {
+		t1 = qpc()
+	}
 	moved := make([]areaPiece, len(s.area))
 	for j, a := range s.area {
 		moved[j] = areaPiece{newAddr[j], a.b}
@@ -534,6 +551,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	for _, a := range moved {
 		as.p.texts.areaHit.Add(uint64(len(a.b)))
 	}
+	if profkeys.On {
+		t2 = qpc()
+	}
 	for _, t := range texts {
 		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
 			(v.priv.id == t.id || t.fix != nil && v.priv.srcID == t.id && v.priv.srcDelta == t.delta) {
@@ -546,6 +566,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 		if err != nil {
 			return true, "", as.abandon(err)
 		}
+	}
+	if profkeys.On {
+		t3 = qpc()
 	}
 	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
 	for m, keys := range s.gone {
