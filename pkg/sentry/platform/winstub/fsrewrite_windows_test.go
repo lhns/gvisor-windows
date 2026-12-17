@@ -428,21 +428,32 @@ func TestFSSpeed(t *testing.T) {
 	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 	c := h.p.NewContext(pkgcontext.Background())
 	defer c.Release()
-	run := func(name string, at uint64, code []byte) time.Duration {
+	run := func(name string, at uint64, code []byte, rdx uint64) time.Duration {
 		h.mapAt(mm, at, h.pages(code, 1), rx)
 		ac := newAC(at+64, 0)
 		r := &ac.StateData().Regs
-		r.Fs_base, r.Rdx = tlsBase, tlsBase
+		r.Fs_base, r.Rdx = tlsBase, rdx
 		start := time.Now()
 		if nr := h.syscall(c, mm, ac); nr != 500 {
 			t.Fatalf("%s: syscall %d", name, nr)
 		}
 		return time.Since(start)
 	}
-	plain := run("plain", base, build(0x48, 0x8b, 0x42, 0x28))                        // mov 0x28(%rdx),%rax
-	fs := run("fs", base+0x10000, build(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0)) // mov %fs:0x28,%rax
-	t.Logf("FSSPEED rewrite=%v plain %.2f ns/iter, %%fs %.2f ns/iter", h.p.fsRewrite,
-		float64(plain.Nanoseconds())/iters, float64(fs.Nanoseconds())/iters)
+	ns := func(d time.Duration) float64 { return float64(d.Nanoseconds()) / iters }
+	plain := run("plain", base, build(0x48, 0x8b, 0x42, 0x28), tlsBase)                        // mov 0x28(%rdx),%rax
+	fs := run("fs", base+0x10000, build(0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0), tlsBase) // mov %fs:0x28,%rax
+	t.Logf("FSSPEED rewrite=%v plain %.2f ns/iter, %%fs %.2f ns/iter", h.p.fsRewrite, ns(plain), ns(fs))
+	// A register operand: a veneer in both modes since ADR 0058; in native mode also
+	// without veneers (as before ADR 0058), for the cost of a veneer run.
+	reg := run("fs reg", base+0x20000, build(0x64, 0x48, 0x8b, 0x02), 0x28) // mov %fs:(%rdx),%rax
+	line := fmt.Sprintf("FSSPEED rewrite=%v %%fs:(%%rdx) through its veneer %.2f ns/iter", h.p.fsRewrite, ns(reg))
+	if !h.p.fsRewrite {
+		h.p.fsVeneers = false
+		direct := run("fs reg direct", base+0x30000, build(0x64, 0x48, 0x8b, 0x02), 0x28)
+		h.p.fsVeneers = true
+		line += fmt.Sprintf(", direct %.2f ns/iter: a veneer run costs %.2f ns", ns(direct), ns(reg)-ns(direct))
+	}
+	t.Log(line)
 }
 
 // TestAVX512State checks that zmm registers (the low and the high half of the

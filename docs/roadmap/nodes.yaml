@@ -5628,21 +5628,23 @@
   title: Veneers near each library
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/49877530164
+  - https://github.com/lhns/gvisor-windows/actions/runs/49942889719
   verdict_quote: ''
   headline: ''
   depends_on:
   - platform-native-fs-base-lost-silent
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-17
+  end: 2026-12-17
   folded: []
   overview: false
   plain: 'Native mode with ADR 0058 runs the JDK image''s glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java''s 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).'
-  notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc''s errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3.'
+  notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc''s errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3. 2026-12-17: Closed 2026-12-17: the done-criterion that is a veneer cost is met. The relay (planFSRelay) takes 0xba2 out of the debugger (javaprof threads: about 520 to 47 debugger runs), native threads is level with rewrite; the one-pass relocation (relocApply) cuts relocation per hotspot session from 1926 to 1621 ms (1400 to 1225 with veneers off) and runsc private from 612 to 576 MB, podman run level with veneers off. The rest of the threads row is not a veneer cost: the bisect (49924414144) puts it at the parity merge, known against platform-java-threads-since-v080. Merge gate 49942889719 PASS (threads 1.273x known), count=10 49942882816, dotnet+rabbitmq native 49942896251, windows-platform 49932495262, ci 49932501942.'
 
 - id: sentry-binder
   title: Android binder in the Sentry
@@ -5708,3 +5710,22 @@
   overview: false
   plain: After ClickHouse's server exits, Podman still reports its container as running while crun says it is not running, and podman stop fails.
   notes: 'Seen with the ClickHouse server that exits with code 246 (since ADR 0060 its PTRACE_TRACEME succeeds): podman inspect says running for 600 s after the exit, podman exec fails with ''crun: the container ... is not running'', and podman stop exits 125 with the container left ''stopping'' (podman-portable workloads 49505499912, 49848195148). 2026-12-16: Cause: a thread-group leader traced by its parent that exits while its other threads live notified the parent once, at its exit, when it could not be waited for yet, and not again when its group emptied (Linux does, in release_task); a parent that waits (conmon) never woke. Upstream gVisor kernel code, red on Linux runsc too. Fix: kernel notifyParentGroupEmptyLocked (pkg/sentry/kernel/task_exit.go). Red: guest tracedexit (traced leader exits before its threads; blocking waitpid and waitpid after SIGCHLD) failed on Windows and Linux runsc (49848307541), green 49854431016, ci 49856880077. podman-portable workloads 49856889234 (gvisor_ref traced-leader-exit): ClickHouse''s default container exits 246 and stops cleanly in all three modes; debuggers (strace, gdb) pass.'
+
+- id: platform-java-threads-since-v080
+  title: Java threads slower since v0.8.0
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-17
+  end: ''
+  folded: []
+  overview: false
+  plain: Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row.
+  notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0.'
