@@ -98,10 +98,10 @@ MERGE_ROWS = [
 # Known slowdowns (owner decisions): (key, mode) -> (node, ceiling). Within its bound the row passes as usual; above it,
 # up to the ceiling, it is shown as known against the open node and does not fail the gate; above the ceiling it fails.
 KNOWN = {
-    # ADR 0058 (owner, 2026-12-15): native rewrites the %fs sites a lost base would not fault on; glibc's errno store
-    # at page offset 0xba2 of the JDK image's libc has no window and runs in the debugger. Interleaved A/B 49587886685:
-    # 1.14-1.35x of v0.8.0 (earlier code 1.23-1.46x, 49575600530).
-    ("java_threads", "native"): ("platform-native-fs-near-veneers", 1.40),
+    # Native Java threads since v0.8.0 (owner accepted up to 1.40, 2026-12-15): the bisect (49924414144) puts the step at
+    # the parity-defects merge 8c17d0e85a, about +15 % with the %fs veneers off; the %fs veneers are level with rewrite
+    # since the relay (platform-native-fs-near-veneers).
+    ("java_threads", "native"): ("platform-java-threads-since-v080", 1.40),
 }
 OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
        "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}

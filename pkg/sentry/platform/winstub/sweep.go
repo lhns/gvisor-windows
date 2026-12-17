@@ -17,6 +17,7 @@
 package winstub
 
 import (
+	"bytes"
 	"runtime"
 	"sort"
 	"sync"
@@ -323,7 +324,10 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 			r.pairs++
 		}
 	}
-	if wantFS == fsNone && r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) {
+	if r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) &&
+		(wantFS == fsNone || bytes.IndexByte(code, 0x64) < 0) {
+		// (No %fs prefix byte means no %fs instruction. This skips little whole
+		// text, measured none of a library, but lazily patched pages, 5-19%.)
 		r.end15 = from
 		return r
 	}

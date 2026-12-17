@@ -38,6 +38,7 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
 	"encoding/binary"
 	"encoding/hex"
@@ -74,6 +75,41 @@ func main() {
 			if err := none(f, minLen, os.Args[1] == "-nonenative"); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
 			}
+		}
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "-nofs" {
+		// -nofs FILE...: how much text the sound pre-filter would skip (no 0x64 byte and
+		// no 0f 05 pair): per executable segment and per 4 KiB page (lazy text).
+		for _, path := range os.Args[2:] {
+			f, err := elf.Open(path)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+			segs, segSkip, pages, pageSkip := 0, 0, 0, 0
+			skip := func(b []byte) bool { return bytes.IndexByte(b, 0x64) < 0 && !bytes.Contains(b, []byte{0x0f, 0x05}) }
+			for _, p := range f.Progs {
+				if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+					continue
+				}
+				b := make([]byte, p.Filesz)
+				if _, err := p.ReadAt(b, 0); err != nil {
+					continue
+				}
+				segs++
+				if skip(b) {
+					segSkip++
+				}
+				for o := 0; o < len(b); o += 4096 {
+					pages++
+					if skip(b[o:min(len(b), o+4096)]) {
+						pageSkip++
+					}
+				}
+			}
+			f.Close()
+			fmt.Printf("NOFS %s: %d of %d segments, %d of %d pages would be skipped\n", path, segSkip, segs, pageSkip, pages)
 		}
 		return
 	}
