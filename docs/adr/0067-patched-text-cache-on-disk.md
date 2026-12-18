@@ -1,6 +1,6 @@
 # 0067. The patched-text cache is kept on disk across engine starts
 
-- Status: Proposed (owner direction 2026-12-18: persist the patch cache, with integrity)
+- Status: Accepted (owner, 2026-12-18)
 - Date: 2026-12-18
 - Changes: the patched-text cache (ADR 0034, 0066) is no longer lost at an engine stop: its entries are written to a folder of the engine's instance and read back at the next start.
 
