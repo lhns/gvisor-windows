@@ -4972,7 +4972,7 @@
   folded: []
   overview: false
   plain: Judge a merge by its speed against the last release's engine built in the same job on the same runner, not by raw factors against a Linux runner whose CPU differs; a run on a too-slow runner is VOID and is rerun.
-  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on. 2026-12-15: The gate can pass a regression on the threads row (java_threads, bound 1.25) by luck: on branch native-fs-guarantee the gate passed at 1.232x (49502246207) and failed at 1.408x (49562265548) on near-identical code, while an interleaved java-only A/B with 2 reps per column (49575600530) put the same code at 1.23 to 1.46x of v0.8.0. Three medians per column are too few for that row''s noise; a merge decision on it needs an interleaved A/B with 3 or more reps.'
+  notes: 'Owner decision 2026-12-07 (ADR 0052): releases keep the raw limits (gate release); merges compare base-MODE@baseline-ref (v0.7.0, a85a9d5d9) with MODE, median of 3, VOID when the native CPU-loop ratio is above 1.5. Bounds from 20 same-code pairs, max(1.10, 1 + 2 x worst), above 1.5 reported only. Results 3za''s regression passed every wall-row bound, so host-overhead rows (wall less the steps timed inside) were added: python_ovh 1.25 and pgsteady_ovh 1.35 catch it at 1.65-2.40x, and every same-code pair passes. Demo: 47859932395 VOID (1.89x runner), rerun 47878818749 PASS (1.02x, 0 FAIL). Run 47836437244 also showed that Node takes no lazy text faults (no lazy-fault PROFSTATS key; lazy within node_loop''s bound of eager), so a certain-edges prefetch is not justified by Node. 2026-12-07: merged into windows; merges are judged by the merge gate from here on. 2026-12-15: The gate can pass a regression on the threads row (java_threads, bound 1.25) by luck: on branch native-fs-guarantee the gate passed at 1.232x (49502246207) and failed at 1.408x (49562265548) on near-identical code, while an interleaved java-only A/B with 2 reps per column (49575600530) put the same code at 1.23 to 1.46x of v0.8.0. Three medians per column are too few for that row''s noise; a merge decision on it needs an interleaved A/B with 3 or more reps. 2026-12-18: 2026-12-18: the native java_threads row is marked known up to 1.40 against this node in stage2-check.py (KNOWN): a noisy row on CI runners (+-15 % within a runner); a real regression below 1.40 is caught by an interleaved A/B with 3 or more reps, not by one gate run.'
 - id: platform-fs-return-window-flaky
   title: Rare fault-window test failure
   track: platform
@@ -5715,20 +5715,23 @@
   title: Java threads slower since v0.8.0
   track: platform
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/49952630968
+  - https://github.com/lhns/gvisor-windows/actions/runs/49952847948
+  - https://github.com/lhns/gvisor-windows/actions/runs/49942974894
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: 2026-12-17
-  end: ''
+  end: 2026-12-18
   folded: []
   overview: false
   plain: Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row.
-  notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0.'
+  notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0. 2026-12-18: Closed 2026-12-18: no step. The parity worker''s larger A/Bs (two runners, 5 reps each) put the parity merge at 0.90 and 1.04 of the commit before it (49952630968, 49952847948; earlier 49942974894: 0.85); the bisect''s +15 % (49924414144) was runner noise (+-15 % within a runner). The threads row stays known in the merge gate up to 1.40, now against ops-merge-speed-gate (noisy row, judged by an interleaved A/B with 3 or more reps).'
 
 - id: sentry-abs-sleep-wakes-early
   title: Absolute sleep wakes up early

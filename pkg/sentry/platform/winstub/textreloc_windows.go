@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Relocating a cached patch state (ADR 0024, docs/results/1t-pie-cache.md).
@@ -324,10 +325,13 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (n *patchSnap, why 
 // fsRaw returns the n bytes of the stub area (or the big area) at va, for a change
 // in place that no journal records (relocApply runs with no journal).
 func (as *addressSpace) fsRaw(va uint64, n int) []byte {
-	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
+	if as.fbigView != nil && va >= stubasm.FSBig && va+uint64(n) <= as.gcommit {
 		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
 	}
-	return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi {
+		return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+	}
+	return nil // (outside the views: a broken invariant, refused, never a stray write)
 }
 
 // moveInto sets dst[ra(k)] = v for every entry of src.
@@ -346,6 +350,19 @@ func moveInto[V any](dst, src map[uint64]V, ra func(uint64) uint64) {
 // true once the checks passed, err apart (as is then abandoned, as in applyDelta).
 // The caller holds as.mu.
 func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte, bases [2]uint64) (applied bool, why string, err error) {
+	var t0, t1, t2, t3 int64
+	if profkeys.On {
+		t0 = qpc()
+		defer func() {
+			if applied && err == nil {
+				t4 := qpc()
+				profkeys.Count("winstub text reloc part: checks and moved records", t1-t0)
+				profkeys.Count("winstub text reloc part: stub area and guest addresses", t2-t1)
+				profkeys.Count("winstub text reloc part: text views", t3-t2)
+				profkeys.Count("winstub text reloc part: maps and lists", t4-t3)
+			}
+		}()
+	}
 	if s.inPlace {
 		return false, "text patched again in place", nil
 	}
@@ -408,16 +425,15 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 		shared[i].post = ra(shared[i].post)
 	}
 
-	// The pieces by their address before any moves (s.area is sorted: endJournal).
-	inArea := func(at uint64, size int) bool {
-		i, _ := slices.BinarySearchFunc(s.area, at+1, func(p areaPiece, t uint64) int { return cmpU64(p.addr, t) })
-		return i > 0 && at+uint64(size) <= s.area[i-1].addr+uint64(len(s.area[i-1].b))
-	}
-	for _, a := range s.absAt {
-		if d[a.region] != 0 && !inArea(a.at, 8) {
-			return false, "guest address outside the stub area kept", nil
-		}
-	}
+	// relocSnap's check of every absAt field against the pieces is not repeated: the
+	// invariant is that a stored delta's absAt fields (and its shared veneers' slots
+	// and continuation fields) lie inside its own pieces (endJournal stores no delta
+	// otherwise, and a stored delta is never changed: the cache's grow, shrink, wipe
+	// and digest mode touch the original bytes and drop whole entries), and that
+	// relocation moves each field by the offset of the piece it lies in (newAddr and
+	// ra come from the same moves, one piece per move). fsRaw refuses anything outside
+	// the stub views, so a broken invariant abandons the patch instead of writing
+	// elsewhere.
 	// A moved veneer may land where another one of the state was (two sites with
 	// the same bytes the region's delta apart): find every piece before moving any.
 	type pieceKey struct{ addr, n uint64 }
@@ -446,11 +462,6 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	for i, j := range idx {
 		if j >= 0 {
 			newAddr[j] = shared[i].va
-		}
-	}
-	for i, sh := range s.shared {
-		if idx[i] >= 0 && sh.slot != 0 && !inArea(sh.slot, 8) {
-			return false, "trap table outside the stub area kept", nil
 		}
 	}
 
@@ -501,27 +512,43 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	// The effects (as applyDelta). The stub area: the pieces as they were made, the
 	// moved veneers at their new addresses, then the guest addresses moved in place
 	// (and the shared veneers' own addresses and the pointers to them).
+	if profkeys.On {
+		t1 = qpc()
+	}
 	moved := make([]areaPiece, len(s.area))
 	for j, a := range s.area {
 		moved[j] = areaPiece{newAddr[j], a.b}
 	}
 	err = as.applyArea(&patchSnap{gcommit: s.gcommit, area: moved})
 	if err == nil {
+	fields:
 		for _, a := range s.absAt {
 			if dd := d[a.region]; dd != 0 {
 				b := as.fsRaw(ra(a.at), 8)
+				if b == nil {
+					err = errors.New("an address field outside the stub area")
+					break fields
+				}
 				binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)+dd)
 			}
 		}
 		for i, sh := range s.shared {
-			if idx[i] < 0 {
+			if err != nil || idx[i] < 0 {
 				continue
 			}
 			to := shared[i].va
 			b := as.fsRaw(shared[i].post, 8)
-			binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)-sh.va+to)
+			var slot []byte
 			if sh.slot != 0 {
-				binary.LittleEndian.PutUint64(as.fsRaw(ra(sh.slot), 8), to)
+				slot = as.fsRaw(ra(sh.slot), 8)
+			}
+			if b == nil || sh.slot != 0 && slot == nil {
+				err = errors.New("a shared veneer's field outside the stub area")
+				continue
+			}
+			binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)-sh.va+to)
+			if slot != nil {
+				binary.LittleEndian.PutUint64(slot, to)
 			}
 		}
 		if hitFault == "area" {
@@ -533,6 +560,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	}
 	for _, a := range moved {
 		as.p.texts.areaHit.Add(uint64(len(a.b)))
+	}
+	if profkeys.On {
+		t2 = qpc()
 	}
 	for _, t := range texts {
 		if v := as.findView(t.lo); v != nil && v.lo == t.lo && v.hi == t.hi && v.priv != nil &&
@@ -546,6 +576,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 		if err != nil {
 			return true, "", as.abandon(err)
 		}
+	}
+	if profkeys.On {
+		t3 = qpc()
 	}
 	as.nsites, as.vcur, as.fcur, as.ftop, as.gcur, as.pins = s.nsites, s.vcur, s.fcur, s.ftop, s.gcur, s.pins
 	for m, keys := range s.gone {
@@ -610,10 +643,6 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 			m = append(m, &c)
 		}
 		as.fsVen = append(m, as.fsVen[i:]...)
-	}
-	as.absAt = slices.Grow(as.absAt, len(s.absAt))
-	for _, a := range s.absAt {
-		as.absAt = append(as.absAt, absRec{ra(a.at), a.region})
 	}
 	if len(goneRel) > 0 {
 		g := setOf(goneRel)
