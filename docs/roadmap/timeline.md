@@ -151,7 +151,7 @@ gantt
     Audit shared pages as hostile input :sentry_shared_pages_hostile_audit, 2026-12-08, 2026-12-18
     Guests see a fixed 2 GB :sentry_meminfo_windows, 2026-12-08, 2026-12-16
     Free keyrings in the Sentry :sentry_keyring_release, 2026-12-08, 2026-12-16
-    Absolute sleep wakes up early :sentry_abs_sleep_wakes_early, 2026-12-18, 2026-12-18
+    Absolute sleep looked early (test) :sentry_abs_sleep_wakes_early, 2026-12-18, 2026-12-18
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26

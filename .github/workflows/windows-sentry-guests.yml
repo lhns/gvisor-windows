@@ -59,6 +59,7 @@ jobs:
           # The ptrace guest's expectations hold on Linux itself.
           out/ptrace | tee ptrace-linux.txt; grep -qx 'ptrace ok' ptrace-linux.txt
           out/tracedexit | tee tracedexit-linux.txt; grep -qx 'tracedexit ok' tracedexit-linux.txt
+          out/earlywake | tee earlywake-linux.txt; grep -qx 'earlywake ok' earlywake-linux.txt
           # A UPX-packed static program (UPX 4.2.4): a file without sections or .eh_frame_hdr (lazy, ADR 0047), whose stub copies its own code.
           curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
           ./upx-4.2.4-amd64_linux/upx -q -o out/hello_upx out/hello_glibc
@@ -109,7 +110,7 @@ jobs:
           wget -q https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/gvisor.tar.bz2 && mkdir x && tar -xjf gvisor.tar.bz2 -C x
           cp -r x/gvisor-bin . && CGO_ENABLED=0 go build -p 2 -o gvisor-bin/gvisor_sentry ./runsc/cmd/sentry && ls gvisor-bin
           rc=0
-          for g in tracedexit; do
+          for g in tracedexit earlywake; do
             timeout 120 sudo ./runsc-linux --network=none --platform=systrap do out/$g | tee $g-runsc.txt
             grep -qx "$g ok" $g-runsc.txt || { echo "::error::$g failed under Linux runsc"; rc=1; }
           done
@@ -154,6 +155,7 @@ jobs:
             # gdb's and strace's ptrace calls: breakpoints on patched sites, single steps, syscall stops.
             @{n='ptrace'; out="ptrace ok${nl}"; code=0},
             @{n='tracedexit'; out="tracedexit ok${nl}"; code=0},
+            @{n='earlywake'; out="earlywake ok${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
             @{n='mntattr'; out="mntattr ok${nl}"; code=0},
             @{n='hello_go'; out="hello from go${nl}"; code=0},

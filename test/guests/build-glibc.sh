@@ -30,6 +30,8 @@ gcc -static -no-pie -O1 -o $O/fork_glibc $G/fork.c
 gcc -static -no-pie -O1 -o $O/ptrace $G/ptrace.c
 # A traced leader that exits before its threads, reaped by its parent (runsc-container-running-after-exit).
 gcc -static -no-pie -O1 -pthread -o $O/tracedexit $G/tracedexit.c
+# Absolute sleeps and timers never wake before their deadline (sentry-abs-sleep-wakes-early).
+gcc -static -no-pie -O1 -o $O/earlywake $G/earlywake.c
 gcc -static -no-pie -O1 -o $O/keys $G/keys.c
 gcc -static -no-pie -O1 -o $O/mntattr $G/mntattr.c
 gcc -static -no-pie -O1 -o $O/jit_glibc $G/jit.c
