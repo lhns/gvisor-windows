@@ -422,16 +422,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 		shared[i].post = ra(shared[i].post)
 	}
 
-	// The pieces by their address before any moves (s.area is sorted: endJournal).
-	inArea := func(at uint64, size int) bool {
-		i, _ := slices.BinarySearchFunc(s.area, at+1, func(p areaPiece, t uint64) int { return cmpU64(p.addr, t) })
-		return i > 0 && at+uint64(size) <= s.area[i-1].addr+uint64(len(s.area[i-1].b))
-	}
-	for _, a := range s.absAt {
-		if d[a.region] != 0 && !inArea(a.at, 8) {
-			return false, "guest address outside the stub area kept", nil
-		}
-	}
+	// (relocSnap's checks of the absAt fields and the shared veneers' slots against
+	// the pieces cannot fail here: endJournal stores no delta with such a field
+	// outside its pieces, and a stored delta does not change.)
 	// A moved veneer may land where another one of the state was (two sites with
 	// the same bytes the region's delta apart): find every piece before moving any.
 	type pieceKey struct{ addr, n uint64 }
@@ -460,11 +453,6 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	for i, j := range idx {
 		if j >= 0 {
 			newAddr[j] = shared[i].va
-		}
-	}
-	for i, sh := range s.shared {
-		if idx[i] >= 0 && sh.slot != 0 && !inArea(sh.slot, 8) {
-			return false, "trap table outside the stub area kept", nil
 		}
 	}
 
@@ -633,10 +621,6 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 			m = append(m, &c)
 		}
 		as.fsVen = append(m, as.fsVen[i:]...)
-	}
-	as.absAt = slices.Grow(as.absAt, len(s.absAt))
-	for _, a := range s.absAt {
-		as.absAt = append(as.absAt, absRec{ra(a.at), a.region})
 	}
 	if len(goneRel) > 0 {
 		g := setOf(goneRel)

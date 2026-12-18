@@ -159,7 +159,10 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, fsWhy: map[uint64]string{}, edges: map[uint64]edge{},
 		inPlace: j.inPlace, veneers: &as.p.veneers,
 	}
+	// as.absAt holds only what this patch recorded: nothing reads the fields of earlier
+	// patches (the cached deltas keep theirs, and the stub area holds the values).
 	s.absAt = slices.Clone(as.absAt[j.absLen:])
+	as.absAt = as.absAt[:j.absLen]
 	nr := nAdded(len(as.relAt), j.relLen, len(j.relGone))
 	ns := nAdded(len(as.shared), j.shLen, len(j.shGone))
 	if nr < 0 || ns < 0 || nr > len(as.relAt) || ns > len(as.shared) {
@@ -508,7 +511,6 @@ func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]ui
 		}
 		as.fsVen = append(m, as.fsVen[i:]...)
 	}
-	as.absAt = append(as.absAt, s.absAt...)
 	if len(s.goneRel) > 0 {
 		gone := setOf(s.goneRel)
 		as.relAt = slices.DeleteFunc(as.relAt, func(r relRec) bool { return gone[r.at] })
@@ -643,9 +645,6 @@ func (as *addressSpace) checkDelta(b *fullState, d *patchSnap) string {
 	rel := slices.DeleteFunc(slices.Clone(b.s.relAt), func(r relRec) bool { return slices.Contains(d.goneRel, r.at) })
 	if !slices.Equal(append(rel, d.relAt...), as.relAt) {
 		return "relAt differs"
-	}
-	if !slices.Equal(append(slices.Clone(b.s.absAt), d.absAt...), as.absAt) {
-		return "absAt differs"
 	}
 	sh := slices.DeleteFunc(slices.Clone(b.s.shared), func(r sharedRec) bool { return slices.Contains(d.goneShared, r.w0) })
 	sh = append(sh, d.shared...)
