@@ -181,10 +181,10 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 			})
 			fault := func(p int, at hostarch.AccessType) {
 				ar := hostarch.AddrRange{Start: vmaAR.Start + hostarch.Addr(p*page), End: vmaAR.Start + hostarch.Addr((p+1)*page)}
-				pseg, _, err := mm.getPMAsInternalLocked(ctx, vseg, ar, at, false, false)
-				if err != nil {
+				if _, _, err := mm.getPMAsInternalLocked(ctx, vseg, ar, at, false, false); err != nil {
 					t.Fatalf("getPMAs %v: %v", ar, err)
 				}
+				pseg := mm.pmas.FindSegment(ar.Start) // (the iterator returned may be invalidated)
 				if err := mm.mapASLocked(ctx, pseg, ar, memmap.PlatformEffectDefault); err != nil {
 					t.Fatalf("mapAS %v: %v", ar, err)
 				}
