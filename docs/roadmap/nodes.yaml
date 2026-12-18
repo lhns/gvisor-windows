@@ -5780,13 +5780,17 @@
   title: Patched-text cache on disk
   track: platform
   kind: feature
-  state: in-progress
+  state: done
   outcome: unrated
   evidence:
   - docs/adr/0067-patched-text-cache-on-disk.md
   - https://github.com/lhns/gvisor-windows/actions/runs/50312783007
   - https://github.com/lhns/gvisor-windows/actions/runs/50319125877
   - https://github.com/lhns/gvisor-windows/actions/runs/50325215416
+  - https://github.com/lhns/gvisor-windows/actions/runs/50341458209
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359149310
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359171156
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359063776
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -5794,11 +5798,11 @@
   replaced_by: []
   lane: windows-ci
   start: 2026-12-18
-  end: ''
+  end: 2026-12-18
   folded: []
   overview: false
   plain: The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again.
-  notes: 'ADR 0067, accepted by the owner 2026-12-18. Branch patchcache-disk. Engine restart about 1 s faster (4.6 vs 5.5 s); index load 7 to 11 ms; Defender about 0.05 s CPU per session; appmem lower with the cache on (start 180 to 190 MB working set vs 270 to 414); merge gate 44 PASS 0 FAIL (50300104723). The ClickHouse restart gain depends on where a history chain breaks: a lazy piece''s end differs between starts (fault order), so the chain misses from there (trace 50325215416); the fix is platform-lazy-piece-ends.'
+  notes: 'ADR 0067, accepted by the owner 2026-12-18. Branch patchcache-disk. Engine restart about 1 s faster (4.6 vs 5.5 s); index load 7 to 11 ms; Defender about 0.05 s CPU per session; appmem lower with the cache on (start 180 to 190 MB working set vs 270 to 414); merge gate 44 PASS 0 FAIL (50300104723). The ClickHouse restart gain depends on where a history chain breaks: a lazy piece''s end differs between starts (fault order), so the chain misses from there (trace 50325215416); the fix is platform-lazy-piece-ends. 2026-12-18: Merged into windows 2026-12-18 (head 23fd10f8ce). Engine restart 4.4-4.7 s vs 5.1 s; ClickHouse restart 7.8-8.8 s (as warm) when no piece boundary differs before the main text, else about 27 s as without the cache (windows-profile 50341458209, 50359149310); the 290 MB main-text entry is written and hit. Memory at or below memory-only once text buffers over 8 MB are not pooled (appmem on: start 149-152 MB private vs 231-232; idle 357-367 vs 451-463). Defender about 0.03 s CPU per session. Streamed record I/O, run-time eviction of least-recently-used segments, queue bound 128 MB (one oversized entry at a time). Gates: windows-platform 50359063776, ci 50359171156 (directfs-user rerun green; the content-identity flake is fixed on content-id-evict), merge gate 50300104723 (44 PASS 0 FAIL, default path unchanged).'
 
 - id: platform-lazy-piece-ends
   title: Same text pieces every start
