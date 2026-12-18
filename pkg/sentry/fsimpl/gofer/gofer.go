@@ -908,8 +908,10 @@ func (fs *filesystem) Release(ctx context.Context) {
 			// TODO(jamieliu): Do we need to flushf/fsync d?
 		}
 		// Discard cached pages.
+		d.inode.contentBegin() // (ADR 0066)
 		d.inode.cache.DropAll(mf)
 		d.inode.dirty.RemoveAllAndAccount()
+		d.inode.contentEnd()
 		d.inode.dataMu.Unlock()
 		// Close host FDs if they exist.
 		d.inode.closeHostFDs()
@@ -1114,6 +1116,15 @@ type inode struct {
 
 	dataMu sync.RWMutex `state:"nosave"`
 
+	// gvisor-windows, ADR 0066 (content_identity.go): contentID names the content
+	// of a regular file with Sentry-owned data (0: not given yet), contentGen is
+	// its generation, writableMapped is 1 while a writable mapping exists
+	// (protected by mapsMu). None is saved: they only serve the platform's digest
+	// memo, which a restored process starts without.
+	contentID      atomicbitops.Uint64 `state:"nosave"`
+	contentGen     atomicbitops.Uint64 `state:"nosave"`
+	writableMapped atomicbitops.Uint32 `state:"nosave"`
+
 	// If this inode represents a regular file that is client-cached, cache
 	// maps offsets into the cached file to offsets into
 	// filesystem.mfp.MemoryFile() that store the file's data. cache is
@@ -1250,8 +1261,10 @@ func (i *inode) destroy(ctx context.Context, d *dentry) {
 	// Discard cached data.
 	if !i.cache.IsEmpty() {
 		mf.MarkAllUnevictable(i)
+		i.contentBegin() // (ADR 0066)
 		i.cache.DropAll(mf)
 		i.dirty.RemoveAllAndAccount()
+		i.contentEnd()
 	}
 
 	i.dataMu.Unlock()
@@ -1872,6 +1885,11 @@ func (i *inode) updateSizeLocked(newSize uint64) {
 // +checklocksrelease:i.dataMu
 func (i *inode) updateSizeAndUnlockDataMuLocked(newSize uint64) {
 	oldSize := i.size.RacyLoad()
+	if newSize != oldSize {
+		// The size bounds the cached content (ADR 0066).
+		i.contentBegin()
+		defer i.contentEnd()
+	}
 	i.size.Store(newSize)
 	// i.dataMu must be unlocked to lock i.mapsMu and invalidate mappings
 	// below. This allows concurrent calls to Read/Translate/etc. These

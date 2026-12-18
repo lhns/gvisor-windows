@@ -5729,3 +5729,23 @@
   overview: false
   plain: Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row.
   notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0.'
+
+- id: sentry-abs-sleep-wakes-early
+  title: Absolute sleep wakes up early
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/50201360167
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-18
+  end: ''
+  folded: []
+  overview: false
+  plain: A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return.
+  notes: 'Guest test/guests/clocks.c (sentry-guests / run, ci 50201360167, job 154824523432, leg rewrite-fxsave, digest-memo 958f4adea5): ''clock_nanosleep abs MONOTONIC +30ms: 26.28 ms outside [29, 130]'' (the deadline is taken before t0, so the sleep ended ~3.7 ms early by CLOCK_MONOTONIC). The other three legs passed in that run, and a read-only scan of the sentry-guests logs of the last 40 ci runs found no other early clock failure, so it is rare. The test already allows the absolute timerfd 4 ms early (clocks.c:291), which suggests a known lead of absolute timers on Windows. Not investigated: how the Sentry arms an absolute MONOTONIC timer on Windows (host timer resolution, the calibrated clock''s offset between the Sentry and the guest''s vDSO). 2026-12-18: The test''s 4 ms early tolerance for an absolute timerfd (test/guests/clocks.c:291, ''within(..., 30 - 4, ...)'') hides the same defect: the fix should remove it, so both absolute sleeps and timers are held to their deadline.'

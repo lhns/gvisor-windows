@@ -913,6 +913,13 @@ type dentry struct {
 	wrappedMappable memmap.Mappable
 	isMappable      atomicbitops.Uint32
 
+	// noContentID is 1 once the dentry was copied up while it was mapped: from then
+	// on it reports no content identity (ADR 0066). Between the switch of
+	// wrappedMappable and the invalidation of the lower mappings, a pma may still
+	// hold the lower file's pages under the upper file's identity. Set before the
+	// switch; never cleared. Not saved: the memo is not.
+	noContentID atomicbitops.Uint32 `state:"nosave"`
+
 	locks vfs.FileLocks
 
 	// writeCount tracks write access to the file represented by this dentry,

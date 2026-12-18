@@ -24,6 +24,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 )
 
 // Data in text (ADR 0029). An ELF file built with old toolchains has its headers,
@@ -80,16 +81,16 @@ var fsUnsureOn = os.Getenv("WINSTUB_FDERULE") != "0"
 var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
 
 // MapFileText implements platform.TextDataMapper.MapFileText.
-func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr) error {
+func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure, tlsSlots, false, false, false)
+	return as.mapFile(addr, f, fr, at, precommit, data, unsure, tlsSlots, false, false, false, src)
 }
 
 // MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
 func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit, file bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{})
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.

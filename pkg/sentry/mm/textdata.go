@@ -204,6 +204,35 @@ func execRouteOf(exec, translated, translatorText, anon, shared bool, td *memmap
 	return routeMapFile
 }
 
+// contentOf returns v's Mappable as a memmap.ContentIdentity, for an executable vma
+// (a file's text without data ranges, a modern toolchain's, takes MapFile's route
+// too, and is the biggest: ClickHouse's own). Data mappings keep merging as before.
+func contentOf(v *vma) memmap.ContentIdentity {
+	if !v.effectivePerms.Execute {
+		return nil
+	}
+	c, _ := v.mappable.(memmap.ContentIdentity)
+	return c
+}
+
+// textSourceOf says where the bytes of the part ar of the pma at pseg come from
+// (ADR 0066): the file's content, for a file-owned pma only. A copy-on-write break
+// keeps the pma's content (it only sets private), so private pages are excluded
+// here. And only pages of the Sentry's memory file: a host-backed translation
+// (gofer's mmapFile) would hold pages the Sentry does not own. Built per call, from
+// the pma segment.
+func (mm *MemoryManager) textSourceOf(pseg pmaIterator, ar hostarch.AddrRange) platform.TextSource {
+	pma := pseg.ValuePtr()
+	if pma.private || pma.content == nil || pma.file != memmap.File(mm.mf) {
+		return platform.TextSource{}
+	}
+	id, gen := pma.content.ContentID()
+	if id == 0 || gen == nil {
+		return platform.TextSource{}
+	}
+	return platform.TextSource{ID: id, Gen: gen, Off: pma.textOff + uint64(ar.Start-pseg.Start())}
+}
+
 // mapFileLocked maps the part ar of the pma at pseg into mm.as, by the route of
 // execRouteOf when the address space takes it, else with MapFile.
 //
@@ -248,8 +277,19 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 					tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
 				}
 			}
-			if data != nil || unsure != nil || tls != nil {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls)
+			// The pages of a file-owned pma are the file's content (ADR 0066).
+			src := mm.textSourceOf(pseg, ar)
+			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls, src)
+			}
+		}
+	}
+	// Executable file text with no data ranges (no TextData) is patched by MapFile,
+	// the same as MapFileText with none; the latter carries the source (ADR 0066).
+	if perms.Execute && pma.content != nil {
+		if tm, ok := mm.as.(platform.TextDataMapper); ok {
+			if src := mm.textSourceOf(pseg, ar); src.ID != 0 {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, nil, nil, nil, src)
 			}
 		}
 	}
