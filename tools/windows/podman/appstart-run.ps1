@@ -56,16 +56,16 @@ $url = Engine-Url $work
 function P { & $podman --url $script:url @args }
 # A first `podman run` of a small container, timed (what the engine patches for any run).
 function Time-Run([string]$name) { $s = Now; P run --rm $alpine true 2>&1 | Out-Null; Emit $name $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" }) }
-# APPSTART_RESTART=1: the engine stopped and started again in the session (the memory text cache gone; with
+# APPSTART_RESTART=n: n times the engine stopped and started again in the session (the memory text cache gone; with
 # APPSTART_DISKCACHE=1 the cache on disk kept, ADR 0067), its start and a first run timed.
-function Restart-Engine {
+function Restart-Engine([string]$r = 'restart') {
   & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci | Out-Null
   $sw = [Diagnostics.Stopwatch]::StartNew()
   try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine restart failed: $_"; exit 1 }
-  Emit 'engine_restart_s' (F $sw.Elapsed.TotalSeconds)
+  Emit "engine_${r}_s" (F $sw.Elapsed.TotalSeconds)
   $script:url = Engine-Url $work
-  Dump 'restarted'
-  Time-Run 'restart_run_alpine_s'; Dump 'restart-run'
+  Dump "${r}ed"
+  Time-Run "${r}_run_alpine_s"; Dump "$r-run"
 }
 
 # Sentry and stub CPU, every 2 s: runsc.exe and the winstub-*.exe processes alive at that moment (user and kernel seconds).
@@ -170,11 +170,12 @@ switch ($Kind) {
     Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
-    # APPSTART_RESTART=1: the engine restarted (memory cache gone, disk cache kept, ADR 0067), then the server again.
-    if ($env:APPSTART_RESTART -eq '1') {
-      Restart-Engine
-      Start-App 'restart-cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
-      Stop-App; Dump 'restart-stopped'
+    # APPSTART_RESTART=n: the engine restarted (memory cache gone, disk cache kept, ADR 0067), then the server again; n times.
+    for ($i = 1; $i -le [int]$env:APPSTART_RESTART; $i++) {
+      $r = if ($i -eq 1) { 'restart' } else { "restart$i" }
+      Restart-Engine $r
+      Start-App "$r-cold" 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
+      Stop-App; Dump "$r-stopped"
     }
     # APPSTART_IDLE_S=n (with WINSTUB_TEXTCACHE_IDLE_S below n): the text cache's idle shrink (ADR 0066) shows in the dumps
     # before and after the wait (bound back to the start value), and the next run patches the binary again.
@@ -195,7 +196,10 @@ switch ($Kind) {
     Dump 'pulled'
     Time-Run 'run_alpine_s'
     for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "stopped$i" }
-    if ($env:APPSTART_RESTART -eq '1') { Restart-Engine; Start-App 'restart-start' 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump 'restart-stopped' }
+    for ($i = 1; $i -le [int]$env:APPSTART_RESTART; $i++) {
+      $r = if ($i -eq 1) { 'restart' } else { "restart$i" }
+      Restart-Engine $r; Start-App "$r-start" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "$r-stopped"
+    }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
   }

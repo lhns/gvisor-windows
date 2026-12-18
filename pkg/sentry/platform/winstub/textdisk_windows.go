@@ -53,13 +53,14 @@ import (
 // torn record is skipped and counted, and the text is patched as without the cache.
 
 const (
-	diskFmt      = 1
-	diskKeyFile  = "key.bin"
-	diskLogFile  = "index.log"
-	diskSegMax   = 64 << 20
-	diskQueueMax = 4096 // (a cold start of a large program stores hundreds of entries in a burst: a skipped one breaks the history chain of every later lookup of that program at the next start)
-	diskMaxBody  = 1 << 31
-	diskUseEvery = 60 // seconds between two logged uses of a segment
+	diskFmt        = 1
+	diskKeyFile    = "key.bin"
+	diskLogFile    = "index.log"
+	diskSegMax     = 64 << 20
+	diskQueueBytes = 128 << 20 // entries queued for the writer, by their size: a queued entry is pinned, also after the memory cache let it go
+	diskQueueMax   = 4096      // (a cold start of a large program stores hundreds of entries in a burst: a skipped one breaks the history chain of every later lookup of that program at the next start)
+	diskMaxBody    = 1 << 31
+	diskUseEvery   = 60 // seconds between two logged uses of a segment
 )
 
 // diskMinFree is the free space kept when no mount tells the space reserve (ADR 0044).
@@ -151,6 +152,7 @@ type diskCache struct {
 
 	// Counters (tests; the profkeys carry them in a run).
 	hits, misses, writes, drops atomic.Uint64
+	queued                      atomic.Int64 // bytes of the entries in the queue (diskQueueBytes)
 	refused                     [nRefuse]atomic.Uint64
 	bytesWritten, bytesRead     atomic.Uint64
 	loadNS                      int64 // time to load the index at start
@@ -762,9 +764,19 @@ func (d *diskCache) offer(c *textCache, e *textEntry) {
 		c.done(e)
 		return
 	}
+	if d.queued.Add(int64(e.size)) > diskQueueBytes {
+		d.queued.Add(-int64(e.size))
+		d.drops.Add(1)
+		if profkeys.On {
+			profkeys.Count("winstub text disk: write dropped, queue bytes", 0)
+		}
+		c.done(e)
+		return
+	}
 	select {
 	case d.q <- diskJob{e: e, c: c, meta: meta}:
 	default:
+		d.queued.Add(-int64(e.size))
 		d.drops.Add(1)
 		if profkeys.On {
 			profkeys.Count("winstub text disk: write dropped, queue full", 0)
@@ -917,6 +929,7 @@ func (d *diskCache) known(k textKey, n int, sum [32]byte, bases [2]uint64) bool 
 func (d *diskCache) write(j diskJob) {
 	e := j.e
 	defer j.c.done(e)
+	defer d.queued.Add(-int64(e.size))
 	if d.off.Load() {
 		return
 	}

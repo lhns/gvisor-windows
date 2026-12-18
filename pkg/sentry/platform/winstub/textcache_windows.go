@@ -699,7 +699,11 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64, sr
 		if hit != nil {
 			res = from
 		}
-		log.Printf("histtrace as=%p lookup r%d %#x-%#x n %d data %x hist %x: %s", as, k.region, k.lo, k.hi, len(content), sha256.Sum256([]byte(k.data)), k.hist[:8], res)
+		var id, off uint64
+		if src != nil {
+			id, off = src.id, src.off
+		}
+		log.Printf("histtrace as=%p lookup r%d %#x-%#x n %d data %x hist %x file %#x off %#x: %s", as, k.region, k.lo, k.hi, len(content), sha256.Sum256([]byte(k.data)), k.hist[:8], id, off, res)
 	}
 	es = all // (for the counters)
 	if hit == nil && profkeys.On {
