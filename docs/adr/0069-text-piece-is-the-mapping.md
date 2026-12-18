@@ -1,4 +1,4 @@
-# 0068. A text piece is its whole mapping
+# 0069. A text piece is its whole mapping
 
 - Status: Proposed
 - Date: 2026-12-18
