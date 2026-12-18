@@ -139,6 +139,7 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 	fetch, read := hostarch.Execute, hostarch.Read
 	for _, c := range []struct {
 		name    string
+		noData  bool                   // file text without text data, with a content identity
 		cached  []memmap.MappableRange // segments in the cache before the mapping is used
 		touches []struct {
 			page int
@@ -157,6 +158,10 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 			page int
 			at   hostarch.AccessType
 		}{{0, fetch}}},
+		{name: "no text data, a cache cut by earlier reads", noData: true, cached: []memmap.MappableRange{{Start: 2 * page, End: 6 * page}}, touches: []struct {
+			page int
+			at   hostarch.AccessType
+		}{{5, read}, {0, fetch}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pieceTB = t
@@ -173,6 +178,9 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 			mm.as, mm.mf, mm.p = as, mf, piecePlatform{}
 			ctx := context.Background()
 			td := &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 12 * page, End: 12*page + 16}}}
+			if c.noData {
+				td = nil
+			}
 			mm.activeMu.Lock()
 			defer mm.activeMu.Unlock()
 			vseg := mm.vmas.Insert(mm.vmas.FindGap(vmaAR.Start), vmaAR, vma{

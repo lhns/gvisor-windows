@@ -21,6 +21,8 @@ import (
 	"container/list"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
+	"slices"
+	"sort"
 	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -315,11 +317,14 @@ func (mm *MemoryManager) textMemberPerms(pma *pma) (hostarch.AccessType, bool) {
 	if pma.needCOW {
 		perms.Write = false
 	}
-	if pma.textData == nil || !perms.Execute || perms.Write {
+	if !perms.Execute || perms.Write {
 		return perms, false
 	}
 	shared := !pma.private && !pma.needCOW && pma.file == memmap.File(mm.mf)
-	return perms, execRouteOf(true, mm.translated, pma.translatorText, pma.anon, shared, pma.textData) == routeText
+	route := execRouteOf(true, mm.translated, pma.translatorText, pma.anon, shared, pma.textData)
+	// File text without text data takes MapFile's route but is patched the same way
+	// and carries its source (ADR 0066): it is a piece too.
+	return perms, route == routeText || (route == routeMapFile && pma.content != nil)
 }
 
 // textNeighbors says whether the pma at prev, which ends where next starts, and
@@ -390,7 +395,11 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 		src = mm.textSourceOf(first, first.Range())
 	}
 	pma := first.ValuePtr()
-	data, unsure, tls := textArgs(piece, pma.textData, pma.textOff)
+	var data, unsure []hostarch.AddrRange
+	var tls []hostarch.Addr
+	if pma.textData != nil {
+		data, unsure, tls = textArgs(piece, pma.textData, pma.textOff)
+	}
 	mm.textPieces.add(piece)
 	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {
 		mm.textPieces.remove(piece)
@@ -402,13 +411,20 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 // textPieceVMA says whether faults in vma are mapped as a text piece: its vma is
 // the piece, so the pmas of all of it are wanted before any of it is mapped.
 func (mm *MemoryManager) textPieceVMA(vma *vma) bool {
-	if mm.as == nil || vma.mappable == nil || vma.textData == nil || vma.effectivePerms.Write {
+	if mm.as == nil || vma.mappable == nil || vma.effectivePerms.Write {
 		return false
 	}
 	if _, ok := mm.as.(platform.TextDataMapper); !ok {
 		return false
 	}
-	return execRouteOf(vma.effectivePerms.Execute, mm.translated, vma.translatorText, false, !vma.private, vma.textData) == routeText
+	switch execRouteOf(vma.effectivePerms.Execute, mm.translated, vma.translatorText, false, !vma.private, vma.textData) {
+	case routeText:
+		return true
+	case routeMapFile:
+		// File text without text data, if the file names its content (as the pmas' content).
+		return contentOf(vma) != nil
+	}
+	return false
 }
 
 // getPMAsForMapLocked is getPMAsLocked for a caller that maps the pmas into mm.as
@@ -439,22 +455,31 @@ func (mm *MemoryManager) getPMAsForMapLocked(ctx context.Context, vseg vmaIterat
 // textPieces are the ranges of the text pieces mapped into an address space.
 type textPieces struct {
 	mu sync.Mutex
-	rs []hostarch.AddrRange // disjoint
+	rs []hostarch.AddrRange // sorted by start, disjoint
+}
+
+// overlapping returns the indexes [i, j) of the pieces that overlap ar.
+func (t *textPieces) overlapping(ar hostarch.AddrRange) (i, j int) {
+	i = sort.Search(len(t.rs), func(k int) bool { return t.rs[k].End > ar.Start })
+	for j = i; j < len(t.rs) && t.rs[j].Start < ar.End; j++ {
+	}
+	return i, j
 }
 
 // add records the piece ar, replacing what it overlaps (the platform does).
 func (t *textPieces) add(ar hostarch.AddrRange) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.removeLocked(ar)
-	t.rs = append(t.rs, ar)
+	i, j := t.overlapping(ar)
+	t.rs = slices.Replace(t.rs, i, j, ar)
 }
 
 // remove forgets the pieces ar overlaps.
 func (t *textPieces) remove(ar hostarch.AddrRange) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.removeLocked(ar)
+	i, j := t.overlapping(ar)
+	t.rs = slices.Delete(t.rs, i, j)
 }
 
 // widen returns ar extended to the whole of each piece it overlaps, and forgets
@@ -462,25 +487,11 @@ func (t *textPieces) remove(ar hostarch.AddrRange) {
 func (t *textPieces) widen(ar hostarch.AddrRange) hostarch.AddrRange {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := ar
-	keep := t.rs[:0]
-	for _, r := range t.rs {
-		if r.Overlaps(ar) {
-			out.Start, out.End = min(out.Start, r.Start), max(out.End, r.End)
-		} else {
-			keep = append(keep, r)
-		}
+	i, j := t.overlapping(ar)
+	if i == j {
+		return ar
 	}
-	t.rs = keep
+	out := hostarch.AddrRange{Start: min(ar.Start, t.rs[i].Start), End: max(ar.End, t.rs[j-1].End)}
+	t.rs = slices.Delete(t.rs, i, j)
 	return out
-}
-
-func (t *textPieces) removeLocked(ar hostarch.AddrRange) {
-	keep := t.rs[:0]
-	for _, r := range t.rs {
-		if !r.Overlaps(ar) {
-			keep = append(keep, r)
-		}
-	}
-	t.rs = keep
 }
