@@ -166,6 +166,26 @@ func (d *diskCache) refuse(why int, ref *diskRef) {
 	}
 }
 
+// stats is the memdump's part for the cache on disk ("" if none).
+func (d *diskCache) stats() string {
+	if d == nil {
+		return ""
+	}
+	d.mu.Lock()
+	n, total := 0, d.total
+	for _, l := range d.idx {
+		n += len(l)
+	}
+	d.mu.Unlock()
+	refused := uint64(0)
+	for i := range d.refused {
+		refused += d.refused[i].Load()
+	}
+	return fmt.Sprintf("; disk: off %v, index load %.1f ms, %d entries, %d MB, %d hits, %d misses, %d refused, %d writes, %d drops, %d MB written, %d MB read",
+		d.off.Load(), float64(d.loadNS)/1e6, n, total>>20, d.hits.Load(), d.misses.Load(), refused,
+		d.writes.Load(), d.drops.Load(), d.bytesWritten.Load()>>20, d.bytesRead.Load()>>20)
+}
+
 // disable turns the cache off for the rest of the run (it logs the first reason).
 func (d *diskCache) disable(why string) {
 	d.off.Store(true)

@@ -32,6 +32,8 @@ function Emit([string]$name, $v) { "APPSTART $Label $name $v" | Tee-Object -Appe
 function F($x) { ([double]$x).ToString('F3', $inv) }
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
 Set-Leg $Mode
+# APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
+if ($env:APPSTART_DISKCACHE -eq '1') { $env:WINSTUB_TEXTCACHE_DIR = "$env:LOCALAPPDATA\gvisor-windows\patchcache\$Label"; Write-Host "disk cache $env:WINSTUB_TEXTCACHE_DIR" }
 $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof"
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
@@ -51,7 +53,20 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 Emit 'engine_start_s' (F $sw.Elapsed.TotalSeconds)
 $url = Engine-Url $work
-function P { & $podman --url $url @args }
+function P { & $podman --url $script:url @args }
+# A first `podman run` of a small container, timed (what the engine patches for any run).
+function Time-Run([string]$name) { $s = Now; P run --rm $alpine true 2>&1 | Out-Null; Emit $name $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" }) }
+# APPSTART_RESTART=1: the engine stopped and started again in the session (the memory text cache gone; with
+# APPSTART_DISKCACHE=1 the cache on disk kept, ADR 0067), its start and a first run timed.
+function Restart-Engine {
+  & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci | Out-Null
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine restart failed: $_"; exit 1 }
+  Emit 'engine_restart_s' (F $sw.Elapsed.TotalSeconds)
+  $script:url = Engine-Url $work
+  Dump 'restarted'
+  Time-Run 'restart_run_alpine_s'; Dump 'restart-run'
+}
 
 # Sentry and stub CPU, every 2 s: runsc.exe and the winstub-*.exe processes alive at that moment (user and kernel seconds).
 $cpuFile = "$Out\appstart-$Label.cpu"
@@ -62,7 +77,9 @@ $sampler = Start-ThreadJob -ArgumentList $cpuFile -ScriptBlock {
     $ru = ($r | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $rk = ($r | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
     $su = ($s | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $sk = ($s | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
     $th = ($s | Measure-Object -Sum { $_.Threads.Count }).Sum
-    "CPU {0:F1} runsc_user {1:F2} runsc_kernel {2:F2} stubs {3} stub_threads {4} stubs_user {5:F2} stubs_kernel {6:F2}" -f ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0), $ru, $rk, $s.Count, $th, $su, $sk | Add-Content $f
+    # Defender's scanner (ADR 0067: written segments get scanned); 0 if this user cannot see the process.
+    $mp = (Get-Process MsMpEng -ErrorAction SilentlyContinue | Measure-Object -Sum { $_.TotalProcessorTime.TotalSeconds }).Sum
+    "CPU {0:F1} runsc_user {1:F2} runsc_kernel {2:F2} stubs {3} stub_threads {4} stubs_user {5:F2} stubs_kernel {6:F2} msmpeng {7:F2}" -f ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0), $ru, $rk, $s.Count, $th, $su, $sk, $mp | Add-Content $f
     Start-Sleep -Seconds 2
   }
 }
@@ -126,6 +143,7 @@ switch ($Kind) {
   'clickhouse' {
     if (-not (Pull $ch)) { break }
     Pull $alpine | Out-Null
+    Time-Run 'run_alpine_s'
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
     # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
@@ -154,6 +172,12 @@ switch ($Kind) {
     Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
+    # APPSTART_RESTART=1: the engine restarted (memory cache gone, disk cache kept, ADR 0067), then the server again.
+    if ($env:APPSTART_RESTART -eq '1') {
+      Restart-Engine
+      Start-App 'restart-cold' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
+      Stop-App; Dump 'restart-stopped'
+    }
     # APPSTART_IDLE_S=n (with WINSTUB_TEXTCACHE_IDLE_S below n): the text cache's idle shrink (ADR 0066) shows in the dumps
     # before and after the wait (bound back to the start value), and the next run patches the binary again.
     if ($env:APPSTART_IDLE_S) {
@@ -171,7 +195,9 @@ switch ($Kind) {
     if (-not (Pull $dn)) { break }
     Pull $alpine | Out-Null
     Dump 'pulled'
+    Time-Run 'run_alpine_s'
     for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "stopped$i" }
+    if ($env:APPSTART_RESTART -eq '1') { Restart-Engine; Start-App 'restart-start' 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump 'restart-stopped' }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
   }

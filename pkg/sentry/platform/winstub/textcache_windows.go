@@ -490,8 +490,8 @@ func TextCacheStats() string {
 	for _, es := range c.m {
 		n += len(es)
 	}
-	return fmt.Sprintf("%d entries, %d MB of %d, %d resets, %d hits (%d relocated)",
-		n, c.bytes>>20, c.bound>>20, c.resets, c.hits.Load(), c.relocs.Load())
+	return fmt.Sprintf("%d entries, %d MB of %d, %d resets, %d hits (%d relocated)%s",
+		n, c.bytes>>20, c.bound>>20, c.resets, c.hits.Load(), c.relocs.Load(), c.disk.stats())
 }
 
 // textKey: the history before, the range relative to the base of its region and
