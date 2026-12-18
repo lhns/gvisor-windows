@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"hash"
 )
 
 // The encoding of a patched-text entry for the cache on disk (ADR 0067).
@@ -414,8 +415,61 @@ func (s *patchSnap) sectionBytes() (n uint64) {
 // the sections, finds the shared veneers in reg (nil: not looked for) and holds them;
 // the entry is complete or nothing is left behind. why names the failure.
 func decodeEntry(body []byte, reg *veneerRegistry) (e *textEntry, why string) {
-	if len(body) < diskMetaHead || body[0] != diskCodecVersion {
+	e, total, rest, why := parseMeta(body)
+	if e == nil {
+		return nil, why
+	}
+	if uint64(len(rest)) != total {
 		return nil, "parse"
+	}
+	s := e.after
+	for i := range s.texts {
+		t := &s.texts[i]
+		h, err := createSection(rest[:t.size])
+		if err != nil {
+			e.closeSections(i)
+			return nil, "section"
+		}
+		t.sec, t.id = h, privIDs.Add(1)
+		rest = rest[t.size:]
+	}
+	if why := e.holdVeneers(reg); why != "" {
+		e.closeSections(len(s.texts))
+		return nil, why
+	}
+	return e, ""
+}
+
+// closeSections closes the handles of the first n sections.
+func (e *textEntry) closeSections(n int) {
+	for _, u := range e.after.texts[:n] {
+		pCloseHandle.Call(u.sec)
+	}
+}
+
+// holdVeneers finds the shared veneers of the entry in reg (nil: not looked for) and
+// holds them; why is "veneer" if one is not there as the entry has it.
+func (e *textEntry) holdVeneers(reg *veneerRegistry) string {
+	s := e.after
+	s.veneers = reg
+	if reg == nil {
+		return ""
+	}
+	for i := range s.shared {
+		sh := &s.shared[i]
+		if sh.v = reg.find(sh.w0, sh.window, sh.va, sh.vlen); sh.v == nil {
+			return "veneer"
+		}
+	}
+	reg.holdSnap(s.shared)
+	return ""
+}
+
+// parseMeta parses a body up to its sections: no section exists and no veneer is
+// held. total is the size of the sections and rest what follows the meta in body.
+func parseMeta(body []byte) (e *textEntry, total uint64, rest []byte, why string) {
+	if len(body) < diskMetaHead || body[0] != diskCodecVersion {
+		return nil, 0, nil, "parse"
 	}
 	d := &dec{b: body[diskMetaHead:]}
 	e = &textEntry{fromDisk: true}
@@ -425,7 +479,7 @@ func decodeEntry(body []byte, reg *veneerRegistry) (e *textEntry, why string) {
 	e.bases = [2]uint64{d.uv(), d.uv()}
 	e.size = int(d.uv())
 	e.serial = serial{d.uv(), d.uv()}
-	s := &patchSnap{veneers: reg}
+	s := &patchSnap{}
 	e.after = s
 	s.nsites = int(d.uv())
 	s.vcur, s.fcur, s.ftop, s.gcur, s.gcommit = d.uv(), d.uv(), d.uv(), d.uv(), d.uv()
@@ -468,7 +522,6 @@ func decodeEntry(body []byte, reg *veneerRegistry) (e *textEntry, why string) {
 			s.area[i] = areaPiece{d.uv(), d.bytes()}
 		}
 	}
-	var total uint64
 	if n := d.count(4); n > 0 {
 		s.texts = make([]textView, n)
 		for i := range s.texts {
@@ -501,46 +554,76 @@ func decodeEntry(body []byte, reg *veneerRegistry) (e *textEntry, why string) {
 	s.goneRel = d.u64s()
 	s.goneShared = d.u64s()
 	s.inPlace = d.bl()
-	if d.err != nil || uint64(len(d.b)) != total {
-		return nil, "parse"
+	if d.err != nil {
+		return nil, 0, nil, "parse"
 	}
 	for _, a := range s.absAt {
 		if a.region < 0 || a.region > 1 {
-			return nil, "parse"
+			return nil, 0, nil, "parse"
 		}
 	}
 	for _, sh := range s.shared {
 		if sh.vlen == 0 || sh.post < sh.va || sh.post+8 > sh.va+sh.vlen {
-			return nil, "parse"
+			return nil, 0, nil, "parse"
 		}
 	}
-	// The sections.
-	rest := d.b
-	for i := range s.texts {
-		t := &s.texts[i]
-		h, err := createSection(rest[:t.size])
-		if err != nil {
-			for _, u := range s.texts[:i] {
-				pCloseHandle.Call(u.sec)
-			}
-			return nil, "section"
-		}
-		t.sec, t.id = h, privIDs.Add(1)
-		rest = rest[t.size:]
+	return e, total, d.b, ""
+}
+
+// bodyHash computes bodyDigest of a body of known length from pieces of it.
+type bodyHash struct {
+	big   bool
+	flat  hash.Hash
+	chunk hash.Hash
+	outer hash.Hash
+	fill  int
+	total uint64
+}
+
+func newBodyHash(total uint64) *bodyHash {
+	if total < textChunk {
+		return &bodyHash{flat: sha256.New(), total: total}
 	}
-	if reg != nil {
-		for i := range s.shared {
-			sh := &s.shared[i]
-			if sh.v = reg.find(sh.w0, sh.window, sh.va, sh.vlen); sh.v == nil {
-				for _, u := range s.texts {
-					pCloseHandle.Call(u.sec)
-				}
-				return nil, "veneer"
-			}
-		}
-		reg.holdSnap(s.shared)
+	return &bodyHash{big: true, chunk: sha256.New(), outer: sha256.New(), total: total}
+}
+
+func (h *bodyHash) Write(p []byte) {
+	if !h.big {
+		h.flat.Write(p)
+		return
 	}
-	return e, ""
+	for len(p) > 0 {
+		k := min(len(p), textChunk-h.fill)
+		h.chunk.Write(p[:k])
+		h.fill += k
+		p = p[k:]
+		if h.fill == textChunk {
+			h.endChunk()
+		}
+	}
+}
+
+func (h *bodyHash) endChunk() {
+	var sum [32]byte
+	h.outer.Write(h.chunk.Sum(sum[:0]))
+	h.chunk.Reset()
+	h.fill = 0
+}
+
+// Sum is the digest once all of the body was written (as bodyDigest, chunkedSum for a large one).
+func (h *bodyHash) Sum() (out [32]byte) {
+	if !h.big {
+		h.flat.Sum(out[:0])
+		return
+	}
+	if h.fill > 0 {
+		h.endChunk()
+	}
+	var l [8]byte
+	binary.LittleEndian.PutUint64(l[:], h.total)
+	h.outer.Write(l[:])
+	h.outer.Sum(out[:0])
+	return
 }
 
 // bodyDigest is the digest of a body that the MAC covers: the chunked SHA-256 of ADR

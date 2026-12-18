@@ -53,15 +53,18 @@ import (
 // torn record is skipped and counted, and the text is patched as without the cache.
 
 const (
-	diskFmt        = 1
-	diskKeyFile    = "key.bin"
-	diskLogFile    = "index.log"
-	diskSegMax     = 64 << 20
-	diskQueueBytes = 128 << 20 // entries queued for the writer, by their size: a queued entry is pinned, also after the memory cache let it go
-	diskQueueMax   = 4096      // (a cold start of a large program stores hundreds of entries in a burst: a skipped one breaks the history chain of every later lookup of that program at the next start)
-	diskMaxBody    = 1 << 31
-	diskUseEvery   = 60 // seconds between two logged uses of a segment
+	diskFmt      = 1
+	diskKeyFile  = "key.bin"
+	diskLogFile  = "index.log"
+	diskSegMax   = 64 << 20
+	diskQueueMax = 4096 // (a cold start of a large program stores hundreds of entries in a burst: a skipped one breaks the history chain of every later lookup of that program at the next start)
+	diskMaxBody  = 1 << 31
+	diskUseEvery = 60 // seconds between two logged uses of a segment
 )
+
+// diskQueueBytes bounds the entries queued for the writer, by their size: a queued entry is
+// pinned, also after the memory cache let it go. An entry over it is taken when the queue is empty.
+var diskQueueBytes int64 = 128 << 20
 
 // diskMinFree is the free space kept when no mount tells the space reserve (ADR 0044).
 var diskMinFree uint64 = 512 << 20
@@ -99,6 +102,7 @@ type diskRef struct {
 	off, length uint64
 	last        int64
 	slots       []uint32
+	secs        uint64 // bytes of the text sections in the record's body (0: not known, the whole record is read)
 }
 
 type diskSeg struct {
@@ -333,10 +337,14 @@ func (d *diskCache) mac(kind byte, a, b []byte) [32]byte {
 
 // entryMAC is the MAC of an entry record: the key bytes and the digest of the body.
 func (d *diskCache) entryMAC(keyb, body []byte) [32]byte {
-	dg := bodyDigest(body)
+	return d.entryMACDigest(keyb, bodyDigest(body), uint64(len(body)))
+}
+
+// entryMACDigest is entryMAC of a body that has the digest dg and n bytes.
+func (d *diskCache) entryMACDigest(keyb []byte, dg [32]byte, n uint64) [32]byte {
 	var tail [40]byte
 	copy(tail[:], dg[:])
-	binary.LittleEndian.PutUint64(tail[32:], uint64(len(body)))
+	binary.LittleEndian.PutUint64(tail[32:], n)
 	return d.mac('E', keyb, tail[:])
 }
 
@@ -406,6 +414,7 @@ func entryRec(r *diskRef) []byte {
 	for _, s := range r.slots {
 		w.uv(uint64(s))
 	}
+	w.uv(r.secs) // (an older log has none: 0)
 	return w.b
 }
 
@@ -588,6 +597,9 @@ func (d *diskCache) parseLog(b []byte) (entries []*diskRef, slots []veneerSlot, 
 				}
 				ref.slots = append(ref.slots, uint32(id))
 			}
+			if r.err == nil && len(r.b) > 0 {
+				ref.secs = r.uv()
+			}
 			if r.err == nil && kok {
 				entries = append(entries, ref)
 				at[loc{ref.seg, ref.off}] = ref
@@ -764,7 +776,9 @@ func (d *diskCache) offer(c *textCache, e *textEntry) {
 		c.done(e)
 		return
 	}
-	if d.queued.Add(int64(e.size)) > diskQueueBytes {
+	// An entry larger than the bound is taken when nothing else is queued: at most one such
+	// entry is pinned at a time (ClickHouse's main text is one piece of 290 MB).
+	if prev := d.queued.Add(int64(e.size)) - int64(e.size); prev != 0 && prev+int64(e.size) > diskQueueBytes {
 		d.queued.Add(-int64(e.size))
 		d.drops.Add(1)
 		if profkeys.On {
@@ -950,45 +964,31 @@ func (d *diskCache) write(j diskJob) {
 		d.drop("too large")
 		return
 	}
-	// The record: header, key, body, MAC.
-	rec := make([]byte, 8+len(keyb)+int(bodyLen)+32)
-	binary.LittleEndian.PutUint32(rec, uint32(len(keyb)))
-	binary.LittleEndian.PutUint32(rec[4:], uint32(bodyLen))
-	copy(rec[8:], keyb)
-	body := rec[8+len(keyb) : 8+len(keyb)+int(bodyLen)]
-	copy(body, j.meta)
-	copy(body[diskSumOff:], sum[:])
-	at := body[len(j.meta):]
-	for _, t := range e.after.texts {
-		if err := readSection(t.sec, at[:t.size]); err != nil {
-			d.drop("section unreadable")
-			return
-		}
-		at = at[t.size:]
-	}
-	m := d.entryMAC(keyb, body)
-	copy(rec[len(rec)-32:], m[:])
-
+	recLen := 8 + len(keyb) + int(bodyLen) + 32
 	d.mu.Lock()
-	over := d.total+int64(len(rec)) > d.bound
+	over := d.total+int64(recLen) > d.bound
 	d.mu.Unlock()
 	switch {
-	case over:
+	case int64(recLen) > d.bound:
 		d.drop("size bound")
 		return
-	case !d.spaceOK(len(rec)):
+	case over && !d.evictFor(int64(recLen)):
+		d.drop("size bound")
+		return
+	case !d.spaceOK(recLen):
 		d.drop("disk space")
 		return
 	}
 	t0 := qpc()
-	f, seg, err := d.segment(len(rec))
+	f, seg, err := d.segment(recLen)
 	if err != nil {
 		d.drop("cannot create a segment: " + err.Error())
 		return
 	}
 	off := seg.size
-	if n, err := f.Write(rec); err != nil || n != len(rec) {
-		// A torn record stays in the file; the next one goes to a new segment.
+	copy(j.meta[diskSumOff:], sum[:])
+	if err := d.writeRecord(f, e, keyb, j.meta, bodyLen); err != nil {
+		// A torn record stays in the file (its MAC fails); the next one goes to a new segment.
 		d.cur.Close()
 		d.cur, d.curSeg = nil, nil
 		d.drop("write failed")
@@ -996,17 +996,17 @@ func (d *diskCache) write(j diskJob) {
 	}
 	if profkeys.On {
 		profkeys.Count("winstub text disk: segment write", qpc()-t0)
-		profkeys.Count("winstub text disk: written (MB)", int64(len(rec)))
+		profkeys.Count("winstub text disk: written (MB)", int64(recLen))
 	}
-	d.bytesWritten.Add(uint64(len(rec)))
+	d.bytesWritten.Add(uint64(recLen))
 	d.writes.Add(1)
 	now := time.Now().Unix()
-	ref := &diskRef{key: e.key, n: e.n, sum: sum, bases: e.bases, size: e.size, seg: seg.id, off: uint64(off), length: uint64(len(rec)), last: now}
+	ref := &diskRef{key: e.key, n: e.n, sum: sum, bases: e.bases, size: e.size, secs: secs, seg: seg.id, off: uint64(off), length: uint64(recLen), last: now}
 	d.mu.Lock()
-	seg.size += int64(len(rec))
+	seg.size += int64(recLen)
 	seg.n++
 	seg.last, seg.logged = now, now
-	d.total += int64(len(rec))
+	d.total += int64(recLen)
 	var fresh []veneerSlot
 	for _, sh := range e.after.shared {
 		s := veneerSlot{key: veneerKey{addr: sh.w0, hash: sha256.Sum256(sh.window)}, va: sh.va, vlen: sh.vlen}
@@ -1033,6 +1033,121 @@ func (d *diskCache) write(j diskJob) {
 			d.disable("the index cannot be written")
 		}
 	}
+}
+
+// writeRecord appends the record of e to f without building it in memory: the header,
+// the key and the meta, then each section from a view of it in chunks, then the MAC
+// over the digest computed on the way (the layout and the MAC are those of a record
+// made whole).
+func (d *diskCache) writeRecord(f *os.File, e *textEntry, keyb, meta []byte, bodyLen uint64) error {
+	hdr := make([]byte, 8+len(keyb))
+	binary.LittleEndian.PutUint32(hdr, uint32(len(keyb)))
+	binary.LittleEndian.PutUint32(hdr[4:], uint32(bodyLen))
+	copy(hdr[8:], keyb)
+	if _, err := f.Write(hdr); err != nil {
+		return err
+	}
+	bh := newBodyHash(bodyLen)
+	bh.Write(meta)
+	if _, err := f.Write(meta); err != nil {
+		return err
+	}
+	for _, t := range e.after.texts {
+		v, err := call(pMapViewOfFile, t.sec, fileMapRead, 0, 0, 0)
+		if err != nil {
+			return err
+		}
+		b := unsafe.Slice((*byte)(ptr(v)), t.size)
+		for len(b) > 0 {
+			c := b[:min(len(b), textChunk)]
+			bh.Write(c)
+			if _, err := f.Write(c); err != nil {
+				pUnmapViewOfFile.Call(v)
+				return err
+			}
+			b = b[len(c):]
+		}
+		pUnmapViewOfFile.Call(v)
+	}
+	m := d.entryMACDigest(keyb, bh.Sum(), bodyLen)
+	_, err := f.Write(m[:])
+	return err
+}
+
+// evictFor drops whole segments, the one unused the longest first (as at start) and
+// never the one being written, until n more bytes fit the bound. It reports whether
+// they do. The entries leave the index (later lookups miss; one that was reading the
+// segment meanwhile ends as an unreadable file), and each is logged as dropped, so
+// that no start brings a removed segment back.
+func (d *diskCache) evictFor(n int64) bool {
+	d.mu.Lock()
+	var order []*diskSeg
+	for _, s := range d.segs {
+		if s != d.curSeg {
+			order = append(order, s)
+		}
+	}
+	slices.SortFunc(order, func(a, b *diskSeg) int {
+		if c := cmpU64(uint64(a.last), uint64(b.last)); c != 0 {
+			return c
+		}
+		return cmpU64(uint64(a.id), uint64(b.id))
+	})
+	gone := map[uint32]bool{}
+	var files []string
+	for _, s := range order {
+		if d.total+n <= d.bound {
+			break
+		}
+		gone[s.id] = true
+		d.total -= s.size
+		if s.rf != nil {
+			s.rf.Close()
+		}
+		delete(d.segs, s.id)
+		files = append(files, filepath.Join(d.dir, fmt.Sprintf("seg-%05d.bin", s.id)))
+	}
+	var dropped []*diskRef
+	if len(gone) > 0 {
+		for k, l := range d.idx {
+			keep := l[:0]
+			for _, r := range l {
+				if gone[r.seg] {
+					dropped = append(dropped, r)
+				} else {
+					keep = append(keep, r)
+				}
+			}
+			if len(keep) == 0 {
+				delete(d.idx, k)
+			} else {
+				d.idx[k] = keep
+			}
+		}
+	}
+	fits := d.total+n <= d.bound
+	d.mu.Unlock()
+	for _, f := range files {
+		os.Remove(f) // (if a reader holds it: an orphan, removed at the next start)
+	}
+	if d.ilog != nil && len(dropped) > 0 {
+		var out []byte
+		for _, r := range dropped {
+			w := &enc{}
+			w.uv(uint64(r.seg))
+			w.uv(r.off)
+			out = d.appendIRec(out, irecDrop, w.b)
+		}
+		if _, err := d.ilog.Write(out); err != nil {
+			d.ilog.Close()
+			d.ilog = nil
+			d.disable("the index cannot be written")
+		}
+	}
+	if profkeys.On && len(files) > 0 {
+		profkeys.Count("winstub text disk: segments dropped at run time (size bound)", int64(len(files)))
+	}
+	return fits
 }
 
 // segment returns the segment file to append n bytes to (a new one if the current is
@@ -1157,12 +1272,117 @@ func (d *diskCache) touchSeg(id uint32) {
 	}
 }
 
-// load reads, checks and parses the entry ref names, for the lookup of keyb.
+// load reads and checks the entry ref names, for the lookup of keyb.
+//
+// The key and the meta are read into the heap and parsed (nothing is created from
+// them yet: they are not trusted); each text section is then created, empty, and filled
+// from the file in chunks while the record's digest is computed. Only when the MAC over
+// the whole record has passed, and the key is the one looked up, are the veneers held
+// and the entry returned: until then the sections are held by this function alone (no
+// address space maps them, nothing relocates or inserts them), and every failure
+// closes them. A record whose meta does not parse, or that the index does not describe,
+// is read whole (loadWhole), which tells a damaged record from a bad one.
 func (d *diskCache) load(ref *diskRef, keyb []byte) (*textEntry, int) {
 	f := d.segFile(ref.seg)
 	if f == nil {
 		return nil, refRead
 	}
+	unreadable := func() (*textEntry, int) {
+		d.mu.Lock()
+		if s := d.segs[ref.seg]; s != nil {
+			s.bad = true
+		}
+		d.mu.Unlock()
+		return nil, refRead
+	}
+	if ref.secs == 0 {
+		return d.loadWhole(f, ref, keyb)
+	}
+	var hdr [8]byte
+	if _, err := f.ReadAt(hdr[:], int64(ref.off)); err != nil {
+		return unreadable()
+	}
+	kl, bl := uint64(binary.LittleEndian.Uint32(hdr[:])), uint64(binary.LittleEndian.Uint32(hdr[4:]))
+	if 8+kl+bl+32 != ref.length || bl < ref.secs || bl-ref.secs > 1<<30 || kl > 1<<20 {
+		return d.loadWhole(f, ref, keyb)
+	}
+	metaLen := bl - ref.secs
+	head := make([]byte, kl+metaLen)
+	if _, err := f.ReadAt(head, int64(ref.off)+8); err != nil {
+		return unreadable()
+	}
+	rk, meta := head[:kl], head[kl:]
+	e, total, rest, _ := parseMeta(meta)
+	if e == nil || len(rest) != 0 || total != ref.secs {
+		return d.loadWhole(f, ref, keyb)
+	}
+	bh := newBodyHash(bl)
+	bh.Write(meta)
+	pos := int64(ref.off) + 8 + int64(kl+metaLen)
+	texts := e.after.texts
+	for i := range texts {
+		t := &texts[i]
+		h, view, err := createEmptySection(t.size)
+		if err != nil {
+			e.closeSections(i)
+			return nil, refSection
+		}
+		b := unsafe.Slice((*byte)(ptr(view)), t.size)
+		for len(b) > 0 {
+			c := b[:min(len(b), textChunk)]
+			if _, err := f.ReadAt(c, pos); err != nil {
+				pUnmapViewOfFile.Call(view)
+				pCloseHandle.Call(h)
+				e.closeSections(i)
+				return unreadable()
+			}
+			bh.Write(c)
+			pos += int64(len(c))
+			b = b[len(c):]
+		}
+		pUnmapViewOfFile.Call(view)
+		t.sec, t.id = h, privIDs.Add(1)
+	}
+	var mac [32]byte
+	if _, err := f.ReadAt(mac[:], pos); err != nil {
+		e.closeSections(len(texts))
+		return unreadable()
+	}
+	d.bytesRead.Add(ref.length)
+	if profkeys.On {
+		profkeys.Count("winstub text disk: read (MB)", int64(ref.length))
+	}
+	if want := d.entryMACDigest(rk, bh.Sum(), bl); !hmac.Equal(want[:], mac[:]) {
+		e.closeSections(len(texts))
+		return nil, refMAC
+	}
+	if !slices.Equal(rk, keyb) {
+		e.closeSections(len(texts))
+		return nil, refKey
+	}
+	if why := e.holdVeneers(&d.p.veneers); why != "" {
+		e.closeSections(len(texts))
+		return nil, refVeneer
+	}
+	return e, -1
+}
+
+// createEmptySection creates a section of n bytes and maps it for writing; the caller
+// unmaps the view.
+func createEmptySection(n uint64) (h, view uintptr, err error) {
+	h, err = call(pCreateMapping, ^uintptr(0), 0, pageExecRW, uintptr(n>>32), uintptr(n&0xFFFFFFFF), 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	if view, err = call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0); err != nil {
+		pCloseHandle.Call(h)
+		return 0, 0, err
+	}
+	return h, view, nil
+}
+
+// loadWhole reads the whole record into the heap, checks it, then parses it.
+func (d *diskCache) loadWhole(f *os.File, ref *diskRef, keyb []byte) (*textEntry, int) {
 	buf := make([]byte, ref.length)
 	if _, err := f.ReadAt(buf, int64(ref.off)); err != nil {
 		d.mu.Lock()

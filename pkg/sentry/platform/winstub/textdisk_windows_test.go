@@ -27,6 +27,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
@@ -666,5 +667,240 @@ func TestDiskQueueNeverBlocks(t *testing.T) {
 	}
 	if d.drops.Load() != 1 || e1.users != 1 || e2.users != 0 {
 		t.Errorf("drops %d, users %d and %d; want 1, 1 and 0", d.drops.Load(), e1.users, e2.users)
+	}
+}
+
+func mkEntry(size int) *textEntry {
+	return &textEntry{users: 1, size: size, after: &patchSnap{
+		siteCache: map[uint64]siteInfo{}, restartAt: map[uint64]uint64{}, ud2Sites: map[uint64]bool{}, tailExact: map[uint64]bool{},
+		fsCache: map[fsKey]uint64{}, fsUD2: map[uint64][]byte{}, fsSplit: map[uint64][]byte{}, tails: map[uint64][]byte{},
+		heads: map[uint64][]byte{}, textData: map[uint64]textInfo{}, fsWhy: map[uint64]string{}, edges: map[uint64]edge{},
+	}}
+}
+
+// TestDiskOversizedEntry: an entry larger than the queue's byte bound is taken when
+// nothing else is queued, and dropped (counted) when something is.
+func TestDiskOversizedEntry(t *testing.T) {
+	old := diskQueueBytes
+	diskQueueBytes = 100
+	t.Cleanup(func() { diskQueueBytes = old })
+	d := &diskCache{q: make(chan diskJob, 8)}
+	c := &textCache{}
+	e1, e2, e3 := mkEntry(1000), mkEntry(10), mkEntry(1000)
+	d.offer(c, e1)
+	if len(d.q) != 1 || e1.users != 1 {
+		t.Fatalf("an oversized entry with an empty queue: %d queued, users %d", len(d.q), e1.users)
+	}
+	d.offer(c, e2)
+	if len(d.q) != 1 || e2.users != 0 || d.drops.Load() != 1 {
+		t.Errorf("an entry behind an oversized one: %d queued, users %d, %d drops", len(d.q), e2.users, d.drops.Load())
+	}
+	d.offer(c, e3)
+	if len(d.q) != 1 || e3.users != 0 || d.drops.Load() != 2 {
+		t.Errorf("a second oversized entry: %d queued, users %d, %d drops", len(d.q), e3.users, d.drops.Load())
+	}
+	d.queued.Add(-1000) // (the writer is done with e1)
+	<-d.q
+	e3.users = 1
+	d.offer(c, e3)
+	if len(d.q) != 1 || e3.users != 1 {
+		t.Errorf("an oversized entry with the queue empty again: %d queued, users %d", len(d.q), e3.users)
+	}
+}
+
+// bigProgram maps n pieces of 1 MiB (a section of 1 MiB each, so a record is over the
+// size that the MAC digests in chunks).
+func bigProgram(h *harness, n int) (*testMM, []uint64) {
+	mm := h.newMM()
+	var at []uint64
+	for i := 0; i < n; i++ {
+		lo := 0x1000_0000 + uint64(i)*0x200000
+		h.mapAt(mm, lo, h.pages(bigBytes(i+1, -1), bigSize/pageSz), rx)
+		at = append(at, lo)
+	}
+	return mm, at
+}
+
+func readBig(t *testing.T, mm *testMM, at []uint64) [][]byte {
+	t.Helper()
+	var out [][]byte
+	for _, lo := range at {
+		b, ok := mm.as.(*addressSpace).readStub(lo, bigSize)
+		if !ok {
+			t.Fatalf("cannot read %#x", lo)
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func storeBig(t *testing.T, dir string, n int) [][]byte {
+	t.Helper()
+	h := diskHarness(t, dir)
+	d := h.p.texts.disk
+	if d == nil {
+		t.Fatalf("the text cache on disk is off")
+	}
+	mm, at := bigProgram(h, n)
+	d.flush(60 * time.Second)
+	if d.writes.Load() != uint64(n) {
+		t.Fatalf("%d entries written, want %d (%d dropped)", d.writes.Load(), n, d.drops.Load())
+	}
+	got := readBig(t, mm, at)
+	d.close()
+	return got
+}
+
+// TestDiskLargeRoundTrip: records with megabytes of section bytes are written and
+// loaded in chunks, the sections hold the patched text, and a record made so has the
+// layout and the MAC of one made whole.
+func TestDiskLargeRoundTrip(t *testing.T) {
+	dir := diskDir(t)
+	const n = 3
+	want := storeBig(t, dir, n)
+	h := diskHarness(t, dir)
+	d := h.p.texts.disk
+	mm, at := bigProgram(h, n)
+	if d.hits.Load() != n {
+		t.Fatalf("%d disk hits, want %d", d.hits.Load(), n)
+	}
+	noRefusals(t, d)
+	for i, b := range readBig(t, mm, at) {
+		if !bytes.Equal(b, want[i]) {
+			t.Errorf("piece %d differs after the round trip", i)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "seg-00001.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for off := 0; off < len(b); {
+		kl, bl := int(binary.LittleEndian.Uint32(b[off:])), int(binary.LittleEndian.Uint32(b[off+4:]))
+		end := off + 8 + kl + bl + 32
+		rk, body, mac := b[off+8:off+8+kl], b[off+8+kl:off+8+kl+bl], b[end-32:end]
+		if bl < textChunk {
+			t.Errorf("a record of %d bytes is not over the chunk size", bl)
+		}
+		if want := d.entryMAC(rk, body); !bytes.Equal(want[:], mac) {
+			t.Errorf("the record at %d does not have the MAC of a record made whole", off)
+		}
+		off = end
+	}
+}
+
+var pGetProcessHandleCount = k32.NewProc("GetProcessHandleCount")
+
+func handleCount() uint32 {
+	var n uint32
+	cur, _ := windows.GetCurrentProcess()
+	pGetProcessHandleCount.Call(uintptr(cur), uintptr(unsafe.Pointer(&n)))
+	return n
+}
+
+// TestDiskTamperedEnd: one byte changed at the very end of a large record (the last
+// bytes of its last section) is found only by the MAC over the whole record; the
+// entry is refused, none is inserted and the sections made while reading are released.
+func TestDiskTamperedEnd(t *testing.T) {
+	dir := diskDir(t)
+	const n = 3
+	storeBig(t, dir, n)
+	path := filepath.Join(dir, "seg-00001.bin")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := 8 + int(binary.LittleEndian.Uint32(b)) + int(binary.LittleEndian.Uint32(b[4:])) + 32
+	b[end-33] ^= 0x01 // (the last byte of the body)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := diskHarness(t, dir)
+	d := h.p.texts.disk
+	var ref *diskRef
+	for _, rs := range d.idx {
+		for _, r := range rs {
+			if r.seg == 1 && r.off == 0 {
+				ref = r
+			}
+		}
+	}
+	if ref == nil || ref.secs == 0 {
+		t.Fatalf("the first record is not in the index with its section size")
+	}
+	before := handleCount()
+	const tries = 20
+	for i := 0; i < tries; i++ {
+		if e, why := d.load(ref, encodeKey(ref.key)); e != nil || why != refMAC {
+			t.Fatalf("a record changed in its last byte: %v, %v; want a MAC refusal", e, why)
+		}
+	}
+	if grew := int(handleCount()) - int(before); grew > tries/2 {
+		t.Errorf("%d handles more after %d refused loads: the sections were not released", grew, tries)
+	}
+	bigProgram(h, n)
+	if d.hits.Load() != 0 || d.refused[refMAC].Load() != 1 {
+		t.Errorf("%d hits, %d refused by MAC", d.hits.Load(), d.refused[refMAC].Load())
+	}
+	h.p.texts.mu.Lock()
+	for _, es := range h.p.texts.m {
+		for _, e := range es {
+			if e.fromDisk {
+				t.Errorf("an entry from the disk was inserted")
+			}
+		}
+	}
+	h.p.texts.mu.Unlock()
+}
+
+// TestDiskEvictsAtRunTime: a folder near its bound takes a new entry by dropping the
+// segment unused the longest; its entries miss afterwards, also after a restart (the
+// drops are logged in the index).
+func TestDiskEvictsAtRunTime(t *testing.T) {
+	dir := diskDir(t)
+	const n = 16
+	storeProgram(t, dir, 1, n)
+	storeProgram(t, dir, 100, n)
+	size := func(name string) int64 {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	s1, s2 := size("seg-00001.bin"), size("seg-00002.bin")
+	mb := (s1 + s2 + 1<<20 - 1) >> 20
+	if mb<<20 >= s1+s2+s1 {
+		t.Skipf("segments of %d and %d bytes: no whole-MB bound fits two and not three", s1, s2)
+	}
+	t.Setenv("WINSTUB_TEXTCACHE_DISK_MB", fmt.Sprint(mb))
+	h := diskHarness(t, dir)
+	d := h.p.texts.disk
+	diskProgram(h, 200, n)
+	d.flush(30 * time.Second)
+	if d.writes.Load() != n || d.drops.Load() != 0 {
+		t.Fatalf("%d written, %d dropped; want %d and 0", d.writes.Load(), d.drops.Load(), n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "seg-00001.bin")); err == nil {
+		t.Errorf("the segment unused the longest was not removed")
+	}
+	diskProgram(h, 1, n)
+	if d.hits.Load() != 0 {
+		t.Errorf("%d hits in an evicted segment", d.hits.Load())
+	}
+	diskProgram(h, 100, n)
+	if d.hits.Load() != n {
+		t.Errorf("%d hits in the kept segment, want %d", d.hits.Load(), n)
+	}
+	d.close()
+
+	h2 := diskHarness(t, dir)
+	d2 := h2.p.texts.disk
+	diskProgram(h2, 1, n)
+	if d2.hits.Load() != 0 || d2.refused[refRead].Load() != 0 {
+		t.Errorf("after a restart: %d hits, %d unreadable (an evicted segment came back)", d2.hits.Load(), d2.refused[refRead].Load())
+	}
+	diskProgram(h2, 200, n)
+	if d2.hits.Load() != n {
+		t.Errorf("after a restart: %d hits in the new segment, want %d", d2.hits.Load(), n)
 	}
 }
