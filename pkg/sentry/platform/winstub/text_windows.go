@@ -49,7 +49,12 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 	var e *textEntry
 	if as.hasTracerBytes(lo, content) {
 		as.histOK = false // a tracer's bytes: patched here, never from or into the cache
-	} else {
+	} else if !rel.walked {
+		// A page patched by the flow is neither looked up nor stored: its patch depends
+		// on what the walk reached and on the order a threaded start faults its pages in,
+		// which no later start repeats (about 2,000 entries per .NET start never hit,
+		// 30 MB, which wiped the cache: windows-profile 50219625857). The history still
+		// moves on past it below.
 		e = as.textLookup(k, content, want, src)
 	}
 	refused := ""
@@ -157,7 +162,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			profkeys.Count("winstub text: relocation refused, "+why, 0)
 		}
 	}
-	journal := textCacheOn && as.histOK
+	journal := textCacheOn && as.histOK && !rel.walked
 	var orig []byte
 	if journal {
 		orig = append([]byte(nil), content...)
@@ -189,6 +194,8 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			profkeys.Count("winstub text: no delta kept, "+why, 0)
 		}
 		as.textStore(k, lo, orig, d, size, src)
+	} else if textCacheOn && as.histOK && rel.walked && err == nil {
+		as.textStore(k, lo, nil, nil, 0, nil) // (the history moves on with a fresh serial; nothing stored)
 	}
 	if err != nil {
 		return err
@@ -197,6 +204,8 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		why := "winstub text: patched, first time"
 		if refused != "" {
 			why = "winstub text: patched, relocation refused"
+		} else if rel.walked {
+			why = "winstub text: patched by the flow, not stored"
 		} else if !journal {
 			why = "winstub text: patched, cache off"
 		}

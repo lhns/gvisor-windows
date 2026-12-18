@@ -79,7 +79,7 @@ func (as *addressSpace) breakpoints() drSet {
 // stopped (at a debug event, suspended, or not started).
 func writeBreakpoints(h uintptr, want drSet) bool {
 	c := newCtxBuf()
-	if !c.get(h, ctxDebugRegs) {
+	if !c.get(h, ctxDebugRegs, "debug registers") {
 		return false
 	}
 	var dr7 uint64
@@ -91,7 +91,7 @@ func writeBreakpoints(h uintptr, want drSet) bool {
 	}
 	*c.u64(ctxDr6Off) = 0
 	*c.u64(ctxDr7Off) = dr7
-	return c.set(h)
+	return c.set(h, "debug registers")
 }
 
 // drApply tells the thread t, stopped at a debug event, of the current breakpoints,
@@ -180,6 +180,6 @@ func (as *addressSpace) drHit(t *thread, ctx *ctxBuf, rip uint64) bool {
 		t.drHave = want
 	}
 	*(*uint32)(ptr(ctx.base() + ctxEFlagsOff)) |= eflagsRF
-	ctx.set(t.hThread)
+	ctx.set(t.hThread, "dr hit")
 	return true
 }

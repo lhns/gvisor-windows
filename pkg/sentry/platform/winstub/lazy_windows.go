@@ -95,6 +95,13 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
 	}
+	if profkeys.On {
+		var below []byte
+		if lo >= 14 {
+			below, _ = as.readStub(lo-14, 14)
+		}
+		countLazyNeed("anonymous", content, below)
+	}
 	// A failure leaves the page unmapped: the thread faults again, now as for any
 	// address that is not mapped, and the Sentry maps it.
 	if err := as.mapText(lo, lo+page, content, nil, nil, nil, nil, nil, as.lazyEntry(addr, rip, lo, content), nil); err != nil {
@@ -106,6 +113,26 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 		profkeys.Count("winstub text: lazy page patched at its first fetch", qpc()-t0)
 	}
 	return true
+}
+
+// countLazyNeed counts, for the measurement of how many lazily patched pages need
+// no patch at all, whether the page has a byte that could start a patched site:
+// the rule of the pre-filter in scanTextWant (no 0f 05 pair, last byte not 0f, no
+// 64), extended over both page edges. below is the 14 bytes before the page (nil
+// if unreadable): a 0f there with 05 first in the page makes a pair, and a 64
+// there is a %fs prefix of an instruction that can run into the page (the reach
+// of 14 bytes of text_windows.go).
+func countLazyNeed(kind string, page, below []byte) {
+	verdict := "has a candidate"
+	switch {
+	case bytes.IndexByte(page, 0x64) >= 0 || page[len(page)-1] == 0x0F || bytes.Contains(page, []byte{0x0F, 0x05}):
+	case len(below) < 14:
+		verdict = "unknown neighbour"
+	case bytes.IndexByte(below, 0x64) >= 0 || (below[13] == 0x0F && page[0] == 0x05):
+	default:
+		verdict = "no candidate byte (would need no patch)"
+	}
+	profkeys.Count("winstub lazy page: "+verdict+", "+kind+" text", 0)
 }
 
 // lazyEntry returns the instruction start that the first fetch of the lazy page at
@@ -195,6 +222,13 @@ func (as *addressSpace) patchWalked(d *walkText, lo, addr, rip uint64) bool {
 func (as *addressSpace) walkPage(d *walkText, a uint64) error {
 	off := int(a - d.lo)
 	content := bytes.Clone(d.orig[off : off+lazyPage])
+	if profkeys.On {
+		var below []byte
+		if off >= 14 {
+			below = d.orig[off-14 : off]
+		}
+		countLazyNeed("file", content, below)
+	}
 	if err := as.removeRange(a, a+lazyPage); err != nil {
 		return err
 	}
