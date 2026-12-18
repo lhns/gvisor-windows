@@ -533,7 +533,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false, platform.TextSource{})
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false, platform.TextSource{}, nil)
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -541,13 +541,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true, platform.TextSource{})
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true, platform.TextSource{}, nil)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool, src platform.TextSource) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool, src platform.TextSource, parts []platform.TextPart) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -581,9 +581,27 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	if !isSec && prot&protW != 0 {
 		return errNoSection
 	}
+	// A text piece (MapFileText) is several parts, each at its offset in the buffer
+	// (ADR 0069); it is read and patched whole, so it must be text, not a section.
+	if len(parts) > 1 && (!isText || lazy) {
+		return errNoSection
+	}
 	read := func(content []byte) ([]byte, error) {
 		if content == nil {
 			content = make([]byte, fr.Length())
+		}
+		if len(parts) > 1 {
+			for _, p := range parts {
+				bs, err := p.File.MapInternal(p.FR, hostarch.Read)
+				if err != nil {
+					return nil, err
+				}
+				dst := content[uint64(p.AR.Start)-lo : uint64(p.AR.End)-lo]
+				if _, err := safemem.CopySeq(safemem.BlockSeqOf(safemem.BlockFromSafeSlice(dst)), bs); err != nil {
+					return nil, err
+				}
+			}
+			return content, nil
 		}
 		bs, err := f.MapInternal(fr, hostarch.Read)
 		if err != nil {

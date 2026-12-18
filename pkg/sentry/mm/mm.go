@@ -186,6 +186,11 @@ type MemoryManager struct {
 	// +checklocks:activeMu
 	translator fileKey `state:"nosave"`
 
+	// gvisor-windows (ADR 0069): textPieces are the text pieces mapped into as, so
+	// that unmapping any part of one unmaps it whole. It has its own lock: pieces
+	// are mapped with activeMu held for reading.
+	textPieces textPieces `state:"nosave"`
+
 	// as is the platform.AddressSpace that pmas are mapped into. as is immutable
 	// until users becomes 0, at which point as becomes nil. Reads with a live
 	// user reference need no lock. activeMu serializes teardown and invalidation

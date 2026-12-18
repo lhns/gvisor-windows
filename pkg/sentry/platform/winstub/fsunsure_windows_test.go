@@ -128,7 +128,7 @@ func (u unsurePage) mapUnsure(h *harness, mm *testMM, with bool) []byte {
 	if with {
 		unsure = []hostarch.AddrRange{{Start: textBase + unsureLo, End: textBase + unsureHi}}
 	}
-	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(u.page, 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
+	if err := mapText(mm.as.(*addressSpace), textBase, h.mf, h.pages(u.page, 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
 		h.t.Fatalf("MapFileText: %v", err)
 	}
 	b, ok := mm.as.(*addressSpace).readStub(textBase, pageSz)
@@ -213,7 +213,7 @@ func TestFSUnsureSeams(t *testing.T) {
 		for p := 2; p >= 0; p-- {
 			lo, hi := max(0x100, p*pageSz), min(0x2f00, (p+1)*pageSz)
 			unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
-			if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
+			if err := mapText(mm.as.(*addressSpace), hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
 				t.Fatalf("MapFileText(page %d): %v", p, err)
 			}
 			check(mm, p*pageSz, fmt.Sprintf("space %d after mapping page %d", i, p))
@@ -246,7 +246,7 @@ func TestFSUnsureFault(t *testing.T) {
 	mm := h.newMM()
 	h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 	unsure := []hostarch.AddrRange{{Start: textBase + pageSz + 0x100, End: textBase + pageSz + 0x800}}
-	if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
+	if err := mapText(mm.as.(*addressSpace), textBase, h.mf, fr, rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
 		t.Fatalf("MapFileText: %v", err)
 	}
 	run := func(what string) {
@@ -332,7 +332,7 @@ func TestFSUnsureResync(t *testing.T) {
 		mm := h.newMM()
 		h.mapAt(mm, tlsBase, h.pages(tlsData(), 1), rw)
 		as := mm.as.(*addressSpace)
-		if err := as.MapFileText(textBase, h.mf, h.pages(page, 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
+		if err := mapText(as, textBase, h.mf, h.pages(page, 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
 			t.Fatalf("MapFileText: %v", err)
 		}
 		b, ok := as.readStub(textBase, pageSz)
@@ -434,7 +434,7 @@ func TestFSUnsurePieceEdge(t *testing.T) {
 			for _, p := range order {
 				lo, hi := max(peLo, p*pageSz), min(peHi, (p+1)*pageSz)
 				unsure := []hostarch.AddrRange{{Start: hostarch.Addr(textBase + lo), End: hostarch.Addr(textBase + hi)}}
-				if err := as.MapFileText(hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
+				if err := mapText(as, hostarch.Addr(textBase+p*pageSz), h.mf, h.pages(text[p*pageSz:(p+1)*pageSz], 1), rx, false, nil, unsure, nil, platform.TextSource{}); err != nil {
 					t.Fatalf("MapFileText(page %d): %v", p, err)
 				}
 				mapped = append(mapped, p)

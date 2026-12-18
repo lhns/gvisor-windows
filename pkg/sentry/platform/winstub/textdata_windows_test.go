@@ -55,7 +55,7 @@ func TestTextData(t *testing.T) {
 		t.Helper()
 		var err error
 		if withData {
-			err = mm.as.(*addressSpace).MapFileText(textBase, h.mf, fr, rx, false, []hostarch.AddrRange{{Start: textBase, End: textBase + 0x100}}, nil, nil, platform.TextSource{})
+			err = mapText(mm.as.(*addressSpace), textBase, h.mf, fr, rx, false, []hostarch.AddrRange{{Start: textBase, End: textBase + 0x100}}, nil, nil, platform.TextSource{})
 		} else {
 			err = mm.as.MapFile(textBase, h.mf, fr, rx, false)
 		}
@@ -142,7 +142,7 @@ func TestTextDataSeams(t *testing.T) {
 	}
 	mapUpper := func(mm *testMM, fr memmap.FileRange, at uint64, d []hostarch.AddrRange) {
 		t.Helper()
-		if err := mm.as.(*addressSpace).MapFileText(hostarch.Addr(at), h.mf, fr, rx, false, d, nil, nil, platform.TextSource{}); err != nil {
+		if err := mapText(mm.as.(*addressSpace), hostarch.Addr(at), h.mf, fr, rx, false, d, nil, nil, platform.TextSource{}); err != nil {
 			t.Fatalf("MapFileText: %v", err)
 		}
 	}
@@ -180,4 +180,10 @@ func TestTextDataSeams(t *testing.T) {
 		}
 		t.Logf("TEXTDATA 4 MiB mapped as data %v: %v", asData, time.Since(t0))
 	}
+}
+
+// mapText maps the file range fr at addr as a text piece of one part.
+func mapText(as *addressSpace, addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, src platform.TextSource) error {
+	part := platform.TextPart{AR: hostarch.AddrRange{Start: addr, End: addr + hostarch.Addr(fr.Length())}, File: f, FR: fr}
+	return as.MapFileText(addr, []platform.TextPart{part}, at, precommit, data, unsure, tls, src)
 }

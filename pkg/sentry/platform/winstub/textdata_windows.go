@@ -18,6 +18,8 @@ package winstub
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -81,16 +83,29 @@ var fsUnsureOn = os.Getenv("WINSTUB_FDERULE") != "0"
 var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
 
 // MapFileText implements platform.TextDataMapper.MapFileText.
-func (as *addressSpace) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
+func (as *addressSpace) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
 	if !fsUnsureOn {
 		unsure = nil
 	}
-	return as.mapFile(addr, f, fr, at, precommit, data, unsure, tlsSlots, false, false, false, src)
+	if len(parts) == 0 {
+		return errors.New("winstub: MapFileText without parts")
+	}
+	// The parts are adjacent, from addr (ADR 0069). The piece's length is what the
+	// content buffer holds; fr stands for it in mapFile.
+	at0 := addr
+	for _, p := range parts {
+		if p.AR.Start != at0 || p.AR.End <= p.AR.Start || p.FR.Length() != uint64(p.AR.Length()) {
+			return fmt.Errorf("winstub: MapFileText part %v of %v is not the next %#x bytes", p.AR, p.FR, p.FR.Length())
+		}
+		at0 = p.AR.End
+	}
+	fr := memmap.FileRange{Start: parts[0].FR.Start, End: parts[0].FR.Start + uint64(at0-addr)}
+	return as.mapFile(addr, parts[0].File, fr, at, precommit, data, unsure, tlsSlots, false, false, false, src, parts)
 }
 
 // MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
 func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit, file bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{})
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{}, nil)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.

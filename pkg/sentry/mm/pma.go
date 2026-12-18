@@ -16,6 +16,7 @@ package mm
 
 import (
 	"fmt"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"sync"
 	"sync/atomic"
 
@@ -361,6 +362,9 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					pstart = pmaIterator{} // iterators invalidated
 				} else {
 					// Other mappings get pmas by translating.
+					if profkeys.On && vma.realPerms.Execute && !at.Execute && vma.textData != nil {
+						profkeys.Count("mm text pieces: a pma of code made for a non-fetch access", 0)
+					}
 					optMR := vseg.mappableRangeOf(optAR)
 					reqAR := optAR.Intersect(ar)
 					reqMR := vseg.mappableRangeOf(reqAR)

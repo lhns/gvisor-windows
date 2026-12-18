@@ -106,13 +106,13 @@ flowchart TB
     platform_native_fs_near_veneers>"✔ Veneers near each<br/>library"]
     platform_java_threads_since_v080>"✔ Java threads slower<br/>since v0.8.0"]
     platform_patch_cache_disk["✔ Patched-text cache<br/>on disk"]
+    platform_lazy_piece_ends>"✔ Same text pieces<br/>every start"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_upx_stub_block_headers["⏸ UPX's block headers<br/>mark its compressed<br/>bytes as data"]
     platform_fs_unrewritten_sites_silent>"⚠ Unrewritten %fs<br/>sites can corrupt<br/>silently"]
     platform_large_relocation_cost>"⚠ Re-placing large<br/>patched pieces is slow"]
-    platform_lazy_piece_ends>"⚠ Same text pieces<br/>every start"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -219,14 +219,17 @@ flowchart TB
     platform_fxsave_avx_state_lost ~~~ platform_native_fs_near_veneers
     platform_native_fs_base_lost_silent ~~~ platform_java_threads_since_v080
     platform_guest_reads_patched_code ~~~ platform_patch_cache_disk
-    platform_native_fs_near_veneers ~~~ platform_64k_mapping_conflicts
-    platform_java_threads_since_v080 ~~~ platform_hardware_acceleration
-    platform_patch_cache_disk ~~~ platform_binary_translation_fallback
+    platform_native_fs_near_veneers ~~~ platform_patch_cache_disk
+    platform_java_threads_since_v080 ~~~ platform_patch_cache_disk
+    platform_patch_cache_disk ~~~ platform_lazy_piece_ends
+    platform_patch_cache_disk ~~~ platform_64k_mapping_conflicts
+    platform_patch_cache_disk ~~~ platform_hardware_acceleration
+    platform_lazy_piece_ends ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
     platform_binary_translation_fallback ~~~ platform_large_relocation_cost
-    platform_upx_stub_block_headers ~~~ platform_lazy_piece_ends
-    platform_fs_unrewritten_sites_silent ~~~ platform_lazy_piece_ends
+    platform_upx_stub_block_headers ~~~ platform_large_relocation_cost
+    platform_fs_unrewritten_sites_silent ~~~ platform_large_relocation_cost
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -277,12 +280,12 @@ flowchart TB
     platform_native_fs_base_lost_silent -.-> platform_fs_unrewritten_sites_silent
     platform_native_fs_base_lost_silent --> platform_native_fs_near_veneers
     platform_engine_start_patch_cache --> platform_patch_cache_disk
+    platform_patch_cache_disk --> platform_lazy_piece_ends
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     platform_cheap_text_relocation --> platform_large_relocation_cost
-    platform_patch_cache_disk --> platform_lazy_piece_ends
-    linkStyle 114,115,150,161 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 117,118,153,164 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -297,7 +300,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_stub_blocked_by_defender,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment,platform_memory_release_test_flaky,platform_fs_return_window_flaky,platform_upx_tool_missed_syscall,platform_fxsave_avx_state_lost,platform_native_fs_base_lost_silent,platform_native_fs_near_veneers,platform_java_threads_since_v080 succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_stub_blocked_by_defender,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment,platform_memory_release_test_flaky,platform_fs_return_window_flaky,platform_upx_tool_missed_syscall,platform_fxsave_avx_state_lost,platform_native_fs_base_lost_silent,platform_native_fs_near_veneers,platform_java_threads_since_v080,platform_lazy_piece_ends succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode,platform_textcache_bound mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair,platform_textcache_default_256,platform_patch_cache_disk unrated
@@ -307,7 +310,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost,platform_lazy_piece_ends finding
+    class platform_guest_reads_patched_code,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -419,7 +422,7 @@ flowchart TB
 | `platform-java-threads-since-v080` | Java threads slower since v0.8.0 | defect | windows-ci | done | unrated | 2026-12-17 | 2026-12-18 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/49952630968; https://github.com/lhns/gvisor-windows/actions/runs/49952847948; https://github.com/lhns/gvisor-windows/actions/runs/49942974894 |
 | `platform-large-relocation-cost` | Re-placing large patched pieces is slow | defect | windows-ci | next | unrated |  |  | platform-cheap-text-relocation |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416 |
 | `platform-patch-cache-disk` | Patched-text cache on disk | feature | windows-ci | done | unrated | 2026-12-18 | 2026-12-18 | platform-engine-start-patch-cache |  |  |  | docs/adr/0067-patched-text-cache-on-disk.md; https://github.com/lhns/gvisor-windows/actions/runs/50312783007; https://github.com/lhns/gvisor-windows/actions/runs/50319125877; https://github.com/lhns/gvisor-windows/actions/runs/50325215416; https://github.com/lhns/gvisor-windows/actions/runs/50341458209; https://github.com/lhns/gvisor-windows/actions/runs/50359149310; https://github.com/lhns/gvisor-windows/actions/runs/50359171156; https://github.com/lhns/gvisor-windows/actions/runs/50359063776 |
-| `platform-lazy-piece-ends` | Same text pieces every start | defect | windows-ci | next | unrated |  |  | platform-patch-cache-disk |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416 |
+| `platform-lazy-piece-ends` | Same text pieces every start | defect | windows-ci | done | unrated | 2026-12-19 | 2026-12-19 | platform-patch-cache-disk |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416; docs/adr/0069-text-piece-is-the-mapping.md; https://github.com/lhns/gvisor-windows/actions/runs/50397948040; https://github.com/lhns/gvisor-windows/actions/runs/50399441148; https://github.com/lhns/gvisor-windows/actions/runs/50398924294 |
 
 ### Details per node
 
@@ -528,7 +531,7 @@ flowchart TB
 | `platform-java-threads-since-v080` | Java threads slower since v0.8.0 |  |  | Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row. | Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0. 2026-12-18: Closed 2026-12-18: no step. The parity worker's larger A/Bs (two runners, 5 reps each) put the parity merge at 0.90 and 1.04 of the commit before it (49952630968, 49952847948; earlier 49942974894: 0.85); the bisect's +15 % (49924414144) was runner noise (+-15 % within a runner). The threads row stays known in the merge gate up to 1.40, now against ops-merge-speed-gate (noisy row, judged by an interleaved A/B with 3 or more reps). |  |  |  |  |
 | `platform-large-relocation-cost` | Re-placing large patched pieces is slow |  |  | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. | ClickHouse rewrite, windows-profile 50325215416: warm run 818 large relocations, about 24 ms each; restart cold start 814, about 20 ms each (relocated patch, 64 KiB and up). Now the main warm and restart cost. To be routed to the %fs worker. |  |  |  |  |
 | `platform-patch-cache-disk` | Patched-text cache on disk |  |  | The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again. | ADR 0067, accepted by the owner 2026-12-18. Branch patchcache-disk. Engine restart about 1 s faster (4.6 vs 5.5 s); index load 7 to 11 ms; Defender about 0.05 s CPU per session; appmem lower with the cache on (start 180 to 190 MB working set vs 270 to 414); merge gate 44 PASS 0 FAIL (50300104723). The ClickHouse restart gain depends on where a history chain breaks: a lazy piece's end differs between starts (fault order), so the chain misses from there (trace 50325215416); the fix is platform-lazy-piece-ends. 2026-12-18: Merged into windows 2026-12-18 (head 23fd10f8ce). Engine restart 4.4-4.7 s vs 5.1 s; ClickHouse restart 7.8-8.8 s (as warm) when no piece boundary differs before the main text, else about 27 s as without the cache (windows-profile 50341458209, 50359149310); the 290 MB main-text entry is written and hit. Memory at or below memory-only once text buffers over 8 MB are not pooled (appmem on: start 149-152 MB private vs 231-232; idle 357-367 vs 451-463). Defender about 0.03 s CPU per session. Streamed record I/O, run-time eviction of least-recently-used segments, queue bound 128 MB (one oversized entry at a time). Gates: windows-platform 50359063776, ci 50359171156 (directfs-user rerun green; the content-identity flake is fixed on content-id-evict), merge gate 50300104723 (44 PASS 0 FAIL, default path unchanged). |  |  |  |  |
-| `platform-lazy-piece-ends` | Same text pieces every start |  |  | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. | Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache's segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). |  |  |  |  |
+| `platform-lazy-piece-ends` | Same text pieces every start |  |  | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. | Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache's segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148. |  |  |  |  |
 
 ### Folded items per node
 
