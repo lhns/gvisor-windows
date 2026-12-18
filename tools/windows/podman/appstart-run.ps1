@@ -32,11 +32,11 @@ function Emit([string]$name, $v) { "APPSTART $Label $name $v" | Tee-Object -Appe
 function F($x) { ([double]$x).ToString('F3', $inv) }
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
 Set-Leg $Mode
-# APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
-if ($env:APPSTART_DISKCACHE -eq '1') { $env:WINSTUB_TEXTCACHE_DIR = "$env:LOCALAPPDATA\gvisor-windows\patchcache\$Label"; Write-Host "disk cache $env:WINSTUB_TEXTCACHE_DIR" }
 $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof"
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
+# APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
+if ($env:APPSTART_DISKCACHE -eq '1') { $env:WINSTUB_TEXTCACHE_DIR = "$env:LOCALAPPDATA\gvisor-windows\patchcache\$Label"; Write-Host "disk cache $env:WINSTUB_TEXTCACHE_DIR" }
 $quiet = $true
 # APPSTART_STRACE=a/b: runsc --strace of syscalls a and b (debug logs on); APPSTART_TIMEOUT: the wait for an answer (s).
 if ($env:APPSTART_STRACE) { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=' + ($env:APPSTART_STRACE -replace '/', ','); $quiet = $false }
@@ -77,9 +77,7 @@ $sampler = Start-ThreadJob -ArgumentList $cpuFile -ScriptBlock {
     $ru = ($r | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $rk = ($r | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
     $su = ($s | Measure-Object -Sum { $_.UserProcessorTime.TotalSeconds }).Sum; $sk = ($s | Measure-Object -Sum { $_.PrivilegedProcessorTime.TotalSeconds }).Sum
     $th = ($s | Measure-Object -Sum { $_.Threads.Count }).Sum
-    # Defender's scanner (ADR 0067: written segments get scanned); 0 if this user cannot see the process.
-    $mp = (Get-Process MsMpEng -ErrorAction SilentlyContinue | Measure-Object -Sum { $_.TotalProcessorTime.TotalSeconds }).Sum
-    "CPU {0:F1} runsc_user {1:F2} runsc_kernel {2:F2} stubs {3} stub_threads {4} stubs_user {5:F2} stubs_kernel {6:F2} msmpeng {7:F2}" -f ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0), $ru, $rk, $s.Count, $th, $su, $sk, $mp | Add-Content $f
+    "CPU {0:F1} runsc_user {1:F2} runsc_kernel {2:F2} stubs {3} stub_threads {4} stubs_user {5:F2} stubs_kernel {6:F2}" -f ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0), $ru, $rk, $s.Count, $th, $su, $sk | Add-Content $f
     Start-Sleep -Seconds 2
   }
 }
