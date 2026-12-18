@@ -610,8 +610,15 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 			}
 		}
 	}
-	for _, k := range s.goneFS {
-		delete(as.fsCache, fsKey{ra(k.addr), k.h})
+	if len(s.goneFS) > 0 {
+		fsc := as.fsCacheMap()
+		for _, k := range s.goneFS {
+			delete(fsc, fsKey{ra(k.addr), k.h})
+		}
+	}
+	var m0, m1, m2 int64
+	if profkeys.On {
+		m0 = qpc()
 	}
 	moveInto(as.siteCache, s.siteCache, ra)
 	for k, v := range s.restartAt {
@@ -619,8 +626,19 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	}
 	moveInto(as.ud2Sites, s.ud2Sites, ra)
 	moveInto(as.tailExact, s.tailExact, ra)
-	for k, v := range s.fsCache {
-		as.fsCache[fsKey{ra(k.addr), k.h}] = v
+	if profkeys.On {
+		m1 = qpc()
+		profkeys.Count("winstub text reloc maps: siteCache restartAt ud2Sites tailExact", m1-m0)
+	}
+	if len(s.fsCache) > 0 {
+		as.fsPending = append(as.fsPending, fsPend{s.fsCache, d})
+		if !fsCacheLazy {
+			as.fsCacheMap()
+		}
+	}
+	if profkeys.On {
+		m2 = qpc()
+		profkeys.Count("winstub text reloc maps: fsCache", m2-m1)
 	}
 	moveInto(as.fsUD2, s.fsUD2, ra)
 	moveInto(as.fsSplit, s.fsSplit, ra)
@@ -629,6 +647,10 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	moveInto(as.textData, s.textData, ra)
 	moveInto(as.fsWhy, s.fsWhy, ra)
 	moveInto(as.edges, s.edges, ra)
+	if profkeys.On {
+		m1 = qpc()
+		profkeys.Count("winstub text reloc maps: fsUD2 fsSplit tails heads textData fsWhy edges", m1-m2)
+	}
 	if len(s.fsVen) > 0 {
 		// Both sorted by address (only w0 moves, not lo): merge.
 		m := make([]*fsVenInfo, 0, len(as.fsVen)+len(s.fsVen))
@@ -643,6 +665,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 			m = append(m, &c)
 		}
 		as.fsVen = append(m, as.fsVen[i:]...)
+	}
+	if profkeys.On {
+		profkeys.Count("winstub text reloc maps: fsVen", qpc()-m1)
 	}
 	if len(goneRel) > 0 {
 		g := setOf(goneRel)
@@ -697,4 +722,38 @@ func fixedCopy(t textView) (*privSection, error) {
 		binary.LittleEndian.PutUint32(b[f.off:], uint32(f.v))
 	}
 	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta}, nil
+}
+
+// fsCacheLazy defers inserting a reused delta's fsCache entries until something
+// reads them (=0: insert at once, to compare).
+var fsCacheLazy = envOn("WINSTUB_FSCACHE_LAZY", true)
+
+// fsPend is a stored delta's fsCache map waiting to be inserted into as.fsCache, every
+// key's addr moved by d[regionOf(addr)] (all zero when the delta is applied in place).
+// The keys are text addresses, which relocation moves by exactly that (not stub addresses).
+type fsPend struct {
+	m map[fsKey]uint64
+	d [2]uint64
+}
+
+// fsCacheMap returns as.fsCache with the pending maps inserted, in order. Every reader
+// and deleter of as.fsCache goes through it. The caller holds as.mu.
+func (as *addressSpace) fsCacheMap() map[fsKey]uint64 {
+	if len(as.fsPending) == 0 {
+		return as.fsCache
+	}
+	var t0 int64
+	if profkeys.On {
+		t0 = qpc()
+	}
+	for _, p := range as.fsPending {
+		for k, v := range p.m {
+			as.fsCache[fsKey{k.addr + p.d[regionOf(k.addr)], k.h}] = v
+		}
+	}
+	as.fsPending = nil
+	if profkeys.On {
+		profkeys.Count("winstub fs cache: pending filled", qpc()-t0)
+	}
+	return as.fsCache
 }

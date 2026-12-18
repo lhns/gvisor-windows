@@ -103,7 +103,7 @@ func stateOf(t *testing.T, mm *testMM, pieces ...uint64) patchState {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	s := patchState{nsites: as.nsites, vcur: as.vcur, fcur: as.fcur, ftop: as.ftop, gcur: as.gcur, pins: as.pins,
-		siteCache: as.siteCache, restartAt: as.restartAt, ud2Sites: as.ud2Sites, fsCache: as.fsCache,
+		siteCache: as.siteCache, restartAt: as.restartAt, ud2Sites: as.ud2Sites, fsCache: as.fsCacheMap(),
 		fsUD2: as.fsUD2, tails: as.tails, heads: as.heads, edges: as.edges,
 		relAt: slices.Clone(as.relAt), absAt: slices.Clone(as.absAt)}
 	for _, lo := range pieces {
@@ -161,6 +161,13 @@ func TestTextRelocate(t *testing.T) {
 	if n := h.p.texts.relocs.Load() - relocs; n != 2 {
 		t.Fatalf("%d pieces relocated, want 2", n)
 	}
+	// The cached %fs entries wait unmoved until something reads them.
+	mas := moved.as.(*addressSpace)
+	mas.mu.Lock()
+	if n := len(mas.fsPending); fsCacheLazy && h.p.fsVeneers && n == 0 {
+		t.Errorf("no pending %%fs cache entries after a relocation")
+	}
+	mas.mu.Unlock()
 	textCacheOn = false
 	fresh := h.newMM()
 	place(fresh, lo1, hi1)
