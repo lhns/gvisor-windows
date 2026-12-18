@@ -73,6 +73,9 @@ func TestRecycle(t *testing.T) {
 			t.Errorf("view %#x-%#x left", v.lo, v.hi)
 		}
 	}
+	if len(as2.fsPending) != 0 || len(as2.fsCache) != 0 {
+		t.Errorf("%%fs cache left: %d pending, %d entries", len(as2.fsPending), len(as2.fsCache))
+	}
 	if as2.nsites != 0 || len(as2.restartAt) != 0 || as2.hist != ([32]byte{}) {
 		t.Errorf("patch state left: %d sites, %d restart entries", as2.nsites, len(as2.restartAt))
 	}

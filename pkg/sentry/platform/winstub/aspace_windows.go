@@ -150,6 +150,10 @@ type addressSpace struct {
 	fcur      uint64 // next free address in the %fs veneer area
 	ftop      uint64 // end of the free space shared by syscall veneers (up from vcur) and overflowing %fs veneers (down)
 	fsCache   map[fsKey]uint64
+	// fsPending: stored deltas' fsCache maps not yet in fsCache (see fsCacheMap). A stored
+	// delta is never changed (see the invariant comment in relocApply), so referencing its
+	// map is safe; the maps stay alive until filled or the address space is recycled.
+	fsPending []fsPend
 	fsVen     []*fsVenInfo
 	fsUD2     map[uint64][]byte
 	fsSplit   map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address

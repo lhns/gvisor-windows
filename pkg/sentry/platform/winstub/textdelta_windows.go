@@ -244,8 +244,12 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		}
 	}
 	fsGone := map[fsKey]bool{}
+	fsc := as.fsCacheMap()
 	for _, k := range j.fsKeys {
-		if v, ok := as.fsCache[k]; ok {
+		if isStub(k.addr) {
+			return nil, 0, "an %fs cache key in the stub area" // (fsPending moves keys by region, not like stub addresses)
+		}
+		if v, ok := fsc[k]; ok {
 			s.fsCache[k] = v
 		} else if !fsGone[k] {
 			fsGone[k] = true
@@ -486,14 +490,22 @@ func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]ui
 			}
 		}
 	}
-	for _, k := range s.goneFS {
-		delete(as.fsCache, k)
+	if len(s.goneFS) > 0 {
+		fsc := as.fsCacheMap()
+		for _, k := range s.goneFS {
+			delete(fsc, k)
+		}
 	}
 	maps.Copy(as.siteCache, s.siteCache)
 	maps.Copy(as.restartAt, s.restartAt)
 	maps.Copy(as.ud2Sites, s.ud2Sites)
 	maps.Copy(as.tailExact, s.tailExact)
-	maps.Copy(as.fsCache, s.fsCache)
+	if len(s.fsCache) > 0 {
+		as.fsPending = append(as.fsPending, fsPend{s.fsCache, [2]uint64{}})
+		if !fsCacheLazy {
+			as.fsCacheMap()
+		}
+	}
 	maps.Copy(as.fsUD2, s.fsUD2)
 	maps.Copy(as.fsSplit, s.fsSplit)
 	maps.Copy(as.tails, s.tails)
@@ -557,7 +569,7 @@ type fullState struct {
 func (as *addressSpace) fullState() *fullState {
 	f := &fullState{s: &patchSnap{
 		siteCache: maps.Clone(as.siteCache), restartAt: maps.Clone(as.restartAt), ud2Sites: maps.Clone(as.ud2Sites),
-		tailExact: maps.Clone(as.tailExact), fsCache: maps.Clone(as.fsCache), fsUD2: maps.Clone(as.fsUD2), fsSplit: maps.Clone(as.fsSplit),
+		tailExact: maps.Clone(as.tailExact), fsCache: maps.Clone(as.fsCacheMap()), fsUD2: maps.Clone(as.fsUD2), fsSplit: maps.Clone(as.fsSplit),
 		tails: maps.Clone(as.tails), heads: maps.Clone(as.heads), fsWhy: maps.Clone(as.fsWhy), edges: maps.Clone(as.edges),
 		textData: maps.Clone(as.textData), absAt: slices.Clone(as.absAt), relAt: slices.Clone(as.relAt), shared: slices.Clone(as.shared),
 		fsVen: slices.Clone(as.fsVen),
