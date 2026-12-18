@@ -228,3 +228,6 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 		})
 	}
 }
+
+// Unmap does nothing: a copy-on-write break unmaps what it breaks.
+func (r *pieceAS) Unmap(addr hostarch.Addr, length uint64) {}
