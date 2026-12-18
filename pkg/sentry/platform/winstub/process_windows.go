@@ -194,22 +194,22 @@ func (as *addressSpace) allocThread() (*thread, uint64, error) {
 			// thread was waiting.
 			t.parked, t.lastKind, t.req, t.dyn = false, reqNone, request{}, nil
 			*t.u32(stubasm.PgCtlSlp) = 0
-			pResetEvent.Call(t.evReq)
+			wcall(pResetEvent, t.evReq)
 			return t, as.gen.Load(), nil
 		}
 		// (Cannot happen: nothing answers an idle thread.) It is ended and its slot
 		// is not used again: until it is gone it could take the next wake-up.
 		t.lost = true
 		as.nTermFallback.Add(1)
-		pTerminateThread.Call(t.hThread, 0)
+		wcall(pTerminateThread, t.hThread, 0)
 		t = nil
 	}
 	t.started, t.parked, t.lastKind = false, false, reqSyscall
 	t.req = request{}
 	*t.u32(0), *t.u32(stubasm.PgStubSlp), *t.u32(stubasm.PgCtlSlp), *t.u32(stubasm.PgMode) = 0, 0, 0, 0
 	*t.u32(stubasm.PgRunning) = 0
-	pResetEvent.Call(t.evReq) // no stale signal from the previous thread of the slot
-	pResetEvent.Call(t.evReply)
+	wcall(pResetEvent, t.evReq) // no stale signal from the previous thread of the slot
+	wcall(pResetEvent, t.evReply)
 	return t, as.gen.Load(), nil
 }
 
@@ -240,26 +240,26 @@ func (as *addressSpace) freeThread(t *thread, gen uint64) {
 			*t.u32(stubasm.PgMode) = 2
 			atomic.StoreUint32(t.u32(0), 2)
 			if atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 {
-				pSetEvent.Call(t.evReply)
+				wcall(pSetEvent, t.evReply)
 			}
-			if r, _, _ := pWaitSingle.Call(h, 2000); r != 0 {
-				pTerminateThread.Call(h, 0)
+			if r, _, _ := wcall(pWaitSingle, h, 2000); r != 0 {
+				wcall(pTerminateThread, h, 0)
 			}
 		} else {
 			as.nTermFallback.Add(1)
-			pTerminateThread.Call(h, 0)
+			wcall(pTerminateThread, h, 0)
 		}
 		// TerminateThread is asynchronous. Until the thread is gone it may still
 		// be waiting on the slot's reply event, and would take the wake-up meant
 		// for the next thread of the slot. (Not under tmu: the thread's exit
 		// waits for the debugger loop to continue its EXIT_THREAD event, and the
 		// loop takes tmu.)
-		pWaitSingle.Call(h, 5000)
+		wcall(pWaitSingle, h, 5000)
 	}
 	as.tmu.Lock()
 	defer as.tmu.Unlock()
 	if t.hThread != 0 {
-		pCloseHandle.Call(t.hThread)
+		wcall(pCloseHandle, t.hThread)
 		t.hThread = 0
 	}
 	delete(as.byTid, t.tid)
@@ -311,7 +311,7 @@ func (as *addressSpace) createThread(t *thread) error {
 	as.byTid[tid] = t
 	as.tmu.Unlock()
 	t.started = true
-	if r, _, e := pResumeThread.Call(h); int32(r) == -1 {
+	if r, _, e := wcall(pResumeThread, h); int32(r) == -1 {
 		return fmt.Errorf("ResumeThread: %v", e)
 	}
 	Trace("thread %d started (tid %d)", t.idx, tid)
@@ -372,7 +372,7 @@ func (as *addressSpace) start() error {
 	as.h, as.hMain, as.wpid = pi.Process, pi.Thread, pi.ProcessId
 	fail := func(err error) error {
 		code := exitCodeOf(as.h) // 0x103: still running
-		pTerminateProcess.Call(as.h, 1)
+		wcall(pTerminateProcess, as.h, 1)
 		return fmt.Errorf("%w (stub exit %#x)", err, code)
 	}
 	as.mu.Lock()
@@ -465,7 +465,7 @@ func (as *addressSpace) start() error {
 	*t.u32(0) = 1
 	t.hThread, t.tid, t.started = as.hMain, pi.ThreadId, true
 	as.byTid[pi.ThreadId] = t
-	if r, _, e := pResumeThread.Call(as.hMain); int32(r) == -1 {
+	if r, _, e := wcall(pResumeThread, as.hMain); int32(r) == -1 {
 		return fail(fmt.Errorf("ResumeThread: %v", e))
 	}
 	Trace("start: main thread resumed")
@@ -491,13 +491,13 @@ func (as *addressSpace) debugLoop() {
 		// the exit event ever arriving (a dump of a hung fork+exec loop showed an
 		// exiting task stuck in Release waiting for this goroutine, which sat in an
 		// unbounded WaitForDebugEvent).
-		if r, _, e := pWaitDebugEvent.Call(ev.base(), 100); r == 0 {
+		if r, _, e := wcall(pWaitDebugEvent, ev.base(), 100); r == 0 {
 			if en, ok := e.(syscall.Errno); ok && (en == 121 || en == 0 || en == 258 || en == 1460) { // a timeout (ERROR_SEM_TIMEOUT)
 				if as.released.Load() {
 					as.markDead()
 					return
 				}
-				if w, _, _ := pWaitSingle.Call(as.h, 0); w == 0 { // the process is gone
+				if w, _, _ := wcall(pWaitSingle, as.h, 0); w == 0 { // the process is gone
 					as.markDead()
 					return
 				}
@@ -531,7 +531,7 @@ func (as *addressSpace) debugLoop() {
 			status = as.onException(ev, ctx, &seenBP)
 		case 3, 6: // CREATE_PROCESS, LOAD_DLL: close the file handle
 			if h := uintptr(ev.u64(16)); h != 0 {
-				pCloseHandle.Call(h)
+				wcall(pCloseHandle, h)
 			}
 		case 4: // EXIT_THREAD
 			as.tmu.Lock()
@@ -543,7 +543,7 @@ func (as *addressSpace) debugLoop() {
 		if as.p.preRepair && !exited {
 			as.preRepairOthers()
 		}
-		cr, _, ce := pContinueDebug.Call(uintptr(ev.pid()), uintptr(ev.tid()), uintptr(status))
+		cr, _, ce := wcall(pContinueDebug, uintptr(ev.pid()), uintptr(ev.tid()), uintptr(status))
 		if profkeys.On {
 			profkeys.Count("winstub event: "+as.evClass, qpc()-tEv)
 		}
@@ -555,7 +555,7 @@ func (as *addressSpace) debugLoop() {
 			// for good: end this address space (the tasks using it fail) rather
 			// than hang.
 			debugf("ContinueDebugEvent for event %d tid %d failed: %v; ending the stub", ev.code(), ev.tid(), ce)
-			pTerminateProcess.Call(as.h, 1)
+			wcall(pTerminateProcess, as.h, 1)
 			as.markDead()
 			return
 		}
@@ -786,7 +786,7 @@ func (as *addressSpace) tripped(t *thread) {
 		log.Printf("winstub: TRIPWIRE: bytes at %#x-32: % x", addr, b)
 	}
 	as.markDead()
-	pTerminateProcess.Call(as.h, 1)
+	wcall(pTerminateProcess, as.h, 1)
 }
 
 func (as *addressSpace) readStub(a uint64, n int) ([]byte, bool) {
@@ -998,12 +998,12 @@ func (as *addressSpace) interrupt(t *thread) bool {
 		return true
 	}
 	t.mu.Unlock()
-	if r, _, _ := pSuspendThread.Call(t.hThread); int32(r) == -1 {
+	if r, _, _ := wcall(pSuspendThread, t.hThread); int32(r) == -1 {
 		return false
 	}
 	ctx := newCtxBuf()
 	if !ctx.get(t.hThread, ctxControlInt) {
-		pResumeThread.Call(t.hThread)
+		wcall(pResumeThread, t.hThread)
 		return false
 	}
 	rip := *ctx.u64(ctxRipOff)
@@ -1021,11 +1021,11 @@ func (as *addressSpace) interrupt(t *thread) bool {
 		}
 	}
 	if inStub || inRepair || inJump || rip < stubasm.AreaLo {
-		pResumeThread.Call(t.hThread)
+		wcall(pResumeThread, t.hThread)
 		return false
 	}
 	as.park(t, ctx, request{kind: reqInterrupt})
-	pResumeThread.Call(t.hThread)
+	wcall(pResumeThread, t.hThread)
 	return true
 }
 

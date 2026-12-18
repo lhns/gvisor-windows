@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 var (
@@ -100,7 +101,7 @@ func debugf(format string, a ...any) {
 //
 //go:uintptrescapes
 func call(p *windows.LazyProc, a ...uintptr) (uintptr, error) {
-	r, _, e := p.Call(a...)
+	r, _, e := wcall(p, a...)
 	if r == 0 {
 		return 0, e
 	}
@@ -127,7 +128,7 @@ func queryUsed(h uintptr, lo, hi uint64) []rng {
 	addr := lo
 	for addr < hi {
 		var m mbi
-		r, _, _ := pVirtualQueryEx.Call(h, uintptr(addr), uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
+		r, _, _ := wcall(pVirtualQueryEx, h, uintptr(addr), uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 		if r == 0 {
 			break
 		}
@@ -211,12 +212,12 @@ func (c *ctxBuf) u64(off uintptr) *uint64 { return (*uint64)(ptr(c.base() + off)
 
 func (c *ctxBuf) get(h uintptr, flags uint32) bool {
 	*(*uint32)(ptr(c.base() + ctxFlagsOff)) = flags
-	r, _, _ := pGetCtx.Call(h, c.base())
+	r, _, _ := wcall(pGetCtx, h, c.base())
 	return r != 0
 }
 
 func (c *ctxBuf) set(h uintptr) bool {
-	r, _, _ := pSetCtx.Call(h, c.base())
+	r, _, _ := wcall(pSetCtx, h, c.base())
 	return r != 0
 }
 
@@ -232,14 +233,14 @@ func (e *debugEvent) code() uint32           { return e.u32(0) }
 func (e *debugEvent) pid() uint32            { return e.u32(4) }
 func (e *debugEvent) tid() uint32            { return e.u32(8) }
 func newEvent() uintptr {
-	h, _, _ := pCreateEventW.Call(0, 0, 0, 0) // auto-reset, not signalled
+	h, _, _ := wcall(pCreateEventW, 0, 0, 0, 0) // auto-reset, not signalled
 	return h
 }
 
 // dupInto duplicates one of our handles into another process.
 func dupInto(proc, h uintptr) uintptr {
 	var d uintptr
-	pDuplicateHandle.Call(^uintptr(0), h, proc, uintptr(unsafe.Pointer(&d)), 0, 0, 2)
+	wcall(pDuplicateHandle, ^uintptr(0), h, proc, uintptr(unsafe.Pointer(&d)), 0, 0, 2)
 	return d
 }
 
@@ -254,3 +255,25 @@ var pNtTerminateThread = ntd.NewProc("NtTerminateThread")
 var pNtSetInfoProcess = ntd.NewProc("NtSetInformationProcess")
 
 var pQueryThreadCycle = k32.NewProc("QueryThreadCycleTime")
+
+// wcall is LazyProc.Call; with GVISOR_PROFSTATS it also counts, per procedure, the
+// wall time and the calling thread's CPU cycles (user and kernel, QueryThreadCycleTime)
+// in the call: where the Sentry's CPU goes inside Windows (a goroutine keeps its
+// thread for the call).
+//
+//go:uintptrescapes
+func wcall(p *windows.LazyProc, a ...uintptr) (uintptr, uintptr, error) {
+	if !profkeys.On {
+		return p.Call(a...)
+	}
+	const self = ^uintptr(1) // GetCurrentThread()
+	var c0, c1 uint64
+	pQueryThreadCycle.Call(self, uintptr(unsafe.Pointer(&c0)))
+	t0 := qpc()
+	r1, r2, e := p.Call(a...)
+	t := qpc() - t0
+	pQueryThreadCycle.Call(self, uintptr(unsafe.Pointer(&c1)))
+	profkeys.Count("winstub call wall: "+p.Name, t)
+	profkeys.Count("winstub call cpu (Mcycles in the ms column): "+p.Name, int64(c1-c0))
+	return r1, r2, e
+}

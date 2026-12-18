@@ -235,7 +235,7 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 		t.nSet.Add(1)
 		// The stub's spin ended before we answered: it sleeps on the event.
 		c.releaseToken(t.as.p)
-		if r, _, e := pSetEvent.Call(t.evReply); r == 0 {
+		if r, _, e := wcall(pSetEvent, t.evReply); r == 0 {
 			t.nSetFail.Add(1)
 			t.lastSetErr.Store(uint32(e.(syscall.Errno)))
 		}
@@ -302,7 +302,7 @@ func (c *winContext) wait(t *thread) (request, error) {
 			continue
 		}
 		slept = true
-		pWaitSingle.Call(t.evReq, infinite)
+		wcall(pWaitSingle, t.evReq, infinite)
 		atomic.StoreUint32(sleep, 0)
 	}
 	t.mu.Lock()
@@ -326,7 +326,7 @@ func (c *winContext) Interrupt() { c.intr.NotifyInterrupt() }
 func (c *winContext) NotifyInterrupt() {
 	c.intrPending.Store(true)
 	if t := c.cur.Load(); t != nil {
-		pSetEvent.Call(t.evReq)
+		wcall(pSetEvent, t.evReq)
 	}
 }
 

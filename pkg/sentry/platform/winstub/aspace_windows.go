@@ -471,7 +471,7 @@ func (as *addressSpace) unrefPriv(p *privSection) {
 }
 
 func (as *addressSpace) closePriv(p *privSection) {
-	pCloseHandle.Call(p.h)
+	wcall(pCloseHandle, p.h)
 	for i, q := range as.privs {
 		if q == p {
 			as.privs = append(as.privs[:i], as.privs[i+1:]...)
@@ -492,11 +492,11 @@ func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
 	}
 	b, err := call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0)
 	if err != nil {
-		pCloseHandle.Call(h)
+		wcall(pCloseHandle, h)
 		return nil, fmt.Errorf("MapViewOfFile: %w", err)
 	}
 	copy(unsafe.Slice((*byte)(ptr(b)), n), content)
-	pUnmapViewOfFile.Call(b)
+	wcall(pUnmapViewOfFile, b)
 	p := &privSection{h: h, refs: 1, size: n, id: privIDs.Add(1)}
 	as.privs = append(as.privs, p)
 	return p, nil
@@ -753,7 +753,7 @@ func (as *addressSpace) kill() {
 	Trace("as: release")
 	unregisterAS(as)
 	as.markDead()
-	pTerminateProcess.Call(as.h, 0)
+	wcall(pTerminateProcess, as.h, 0)
 	// The debugger goroutine ends within a poll interval of the release. If it
 	// does not (a stub stuck in the kernel that cannot be terminated, or a debug
 	// event that is never delivered), the address space is abandoned: the process,
@@ -770,29 +770,29 @@ func (as *addressSpace) kill() {
 	as.tmu.Lock()
 	for _, t := range as.slots {
 		if t != nil {
-			pCloseHandle.Call(t.evReq)
-			pCloseHandle.Call(t.evReply)
+			wcall(pCloseHandle, t.evReq)
+			wcall(pCloseHandle, t.evReply)
 			if t.hThread != 0 && t.idx != 0 {
-				pCloseHandle.Call(t.hThread)
+				wcall(pCloseHandle, t.hThread)
 				t.hThread = 0 // a later freeThread must not close it again: the value may be reused
 			}
 		}
 	}
 	as.tmu.Unlock()
 	for _, p := range as.privs {
-		pCloseHandle.Call(p.h)
+		wcall(pCloseHandle, p.h)
 	}
 	as.privs = nil
-	pUnmapViewOfFile.Call(uintptr(as.areaView))
-	pUnmapViewOfFile.Call(uintptr(as.ctlView))
+	wcall(pUnmapViewOfFile, uintptr(as.areaView))
+	wcall(pUnmapViewOfFile, uintptr(as.ctlView))
 	if as.fbigView != nil {
-		pUnmapViewOfFile.Call(uintptr(as.fbigView))
-		pCloseHandle.Call(as.fbigSec)
+		wcall(pUnmapViewOfFile, uintptr(as.fbigView))
+		wcall(pCloseHandle, as.fbigSec)
 	}
-	pCloseHandle.Call(as.areaSec)
-	pCloseHandle.Call(as.ctlSec)
-	pCloseHandle.Call(as.hMain)
-	pCloseHandle.Call(as.h)
+	wcall(pCloseHandle, as.areaSec)
+	wcall(pCloseHandle, as.ctlSec)
+	wcall(pCloseHandle, as.hMain)
+	wcall(pCloseHandle, as.h)
 }
 
 // markDead wakes everything waiting on the stub.
@@ -801,7 +801,7 @@ func (as *addressSpace) markDead() {
 	as.tmu.Lock()
 	for _, t := range as.slots {
 		if t != nil {
-			pSetEvent.Call(t.evReq)
+			wcall(pSetEvent, t.evReq)
 		}
 	}
 	as.tmu.Unlock()

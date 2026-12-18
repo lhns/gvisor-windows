@@ -67,7 +67,7 @@ func randomPackageSid() (*windows.SID, error) {
 // lowBoxToken is NtCreateLowBoxToken(base, sid, no capabilities, no handles).
 func lowBoxToken(base windows.Token, sid *windows.SID) (windows.Token, error) {
 	var t windows.Token
-	r, _, _ := pNtCreateLowBoxToken.Call(uintptr(unsafe.Pointer(&t)), uintptr(base), tokenAllAccess, 0,
+	r, _, _ := wcall(pNtCreateLowBoxToken, uintptr(unsafe.Pointer(&t)), uintptr(base), tokenAllAccess, 0,
 		uintptr(unsafe.Pointer(sid)), 0, 0, 0, 0)
 	if r != 0 {
 		return 0, fmt.Errorf("NtCreateLowBoxToken: %#x", r)

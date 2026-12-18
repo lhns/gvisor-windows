@@ -145,11 +145,11 @@ func (as *addressSpace) drSyncStopped(t *thread, want drSet) {
 	if t.hThread == 0 || t.drHave == want {
 		return
 	}
-	if r, _, _ := pSuspendThread.Call(t.hThread); int32(r) == -1 {
+	if r, _, _ := wcall(pSuspendThread, t.hThread); int32(r) == -1 {
 		return
 	}
 	ok := writeBreakpoints(t.hThread, want)
-	pResumeThread.Call(t.hThread)
+	wcall(pResumeThread, t.hThread)
 	if ok {
 		t.drHave = want
 	}

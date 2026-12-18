@@ -189,7 +189,7 @@ func restrict(base windows.Token, disable, restrictSids []windows.SIDAndAttribut
 		rp = &restrictSids[0]
 	}
 	var nt windows.Token
-	r, _, e := pCreateRestrictedToken.Call(uintptr(base), disableMaxPrivilege, uintptr(len(disable)), uintptr(unsafe.Pointer(dp)),
+	r, _, e := wcall(pCreateRestrictedToken, uintptr(base), disableMaxPrivilege, uintptr(len(disable)), uintptr(unsafe.Pointer(dp)),
 		0, 0, uintptr(len(restrictSids)), uintptr(unsafe.Pointer(rp)), uintptr(unsafe.Pointer(&nt)))
 	if r == 0 {
 		return 0, fmt.Errorf("CreateRestrictedToken: %w", e)
@@ -518,9 +518,9 @@ func (sb *sandbox) create(stubPath string) (pi stubProc, err error) {
 	}
 	Trace("sandbox %s: init %.3fms, tokens %.3fms, creation %.3fms", sb.variant, float64(t1-t0)/1e6, float64(t2-t1)/1e6, float64(qpc()-t2)/1e6)
 	terminate := func(e error) (stubProc, error) {
-		pTerminateProcess.Call(pi.Process, 1)
-		pCloseHandle.Call(pi.Thread)
-		pCloseHandle.Call(pi.Process)
+		wcall(pTerminateProcess, pi.Process, 1)
+		wcall(pCloseHandle, pi.Thread)
+		wcall(pCloseHandle, pi.Process)
 		return fail(e)
 	}
 	jobNote := ""

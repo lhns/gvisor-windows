@@ -652,18 +652,18 @@ func fixedCopy(t textView) (*privSection, error) {
 	}
 	dst, err := call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0)
 	if err != nil {
-		pCloseHandle.Call(h)
+		wcall(pCloseHandle, h)
 		return nil, err
 	}
-	defer pUnmapViewOfFile.Call(dst)
+	defer wcall(pUnmapViewOfFile, dst)
 	src, err := call(pMapViewOfFile, t.sec, fileMapRead, 0, 0, 0)
 	if err != nil {
-		pCloseHandle.Call(h)
+		wcall(pCloseHandle, h)
 		return nil, err
 	}
 	b := unsafe.Slice((*byte)(ptr(dst)), t.size)
 	copy(b, unsafe.Slice((*byte)(ptr(src)), t.size))
-	pUnmapViewOfFile.Call(src)
+	wcall(pUnmapViewOfFile, src)
 	for _, f := range t.fix {
 		binary.LittleEndian.PutUint32(b[f.off:], uint32(f.v))
 	}

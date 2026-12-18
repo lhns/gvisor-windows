@@ -538,7 +538,7 @@ func (as *addressSpace) abandon(err error) error {
 	debugf("text cache: applying a patch failed (%v): the address space is ended", err)
 	as.histOK = false
 	as.markDead()
-	pTerminateProcess.Call(as.h, 1)
+	wcall(pTerminateProcess, as.h, 1)
 	return err
 }
 

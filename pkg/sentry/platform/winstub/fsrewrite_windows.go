@@ -481,7 +481,7 @@ func (as *addressSpace) readTebSlot(t *thread, off uint32) (uint64, bool) {
 	if t.teb == 0 {
 		var tbi [6]uintptr // ExitStatus, TebBaseAddress, ClientId (2), AffinityMask, Priority|BasePriority
 		var n uint32
-		if r, _, _ := pNtQueryInformationThread.Call(t.hThread, 0, uintptr(unsafe.Pointer(&tbi[0])), unsafe.Sizeof(tbi), uintptr(unsafe.Pointer(&n))); r != 0 {
+		if r, _, _ := wcall(pNtQueryInformationThread, t.hThread, 0, uintptr(unsafe.Pointer(&tbi[0])), unsafe.Sizeof(tbi), uintptr(unsafe.Pointer(&n))); r != 0 {
 			return 0, false
 		}
 		t.teb = uint64(tbi[1])

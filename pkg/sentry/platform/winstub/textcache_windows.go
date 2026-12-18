@@ -103,7 +103,7 @@ func physMem() (total, avail uint64) {
 		availExtendedVirtual                 uint64
 	}
 	m.length = uint32(unsafe.Sizeof(m))
-	if r, _, _ := pGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); r == 0 {
+	if r, _, _ := wcall(pGlobalMemoryStatusEx, uintptr(unsafe.Pointer(&m))); r == 0 {
 		return 0, 0
 	}
 	total, avail = m.totalPhys, m.availPhys
@@ -808,7 +808,7 @@ func (e *textEntry) release() { e.after.release() }
 
 func (s *patchSnap) release() {
 	for _, t := range s.texts {
-		pCloseHandle.Call(t.sec)
+		wcall(pCloseHandle, t.sec)
 	}
 	if s.veneers != nil {
 		s.veneers.releaseSnap(s.shared)
@@ -917,18 +917,18 @@ func (as *addressSpace) ownPriv(v *view) error {
 	}
 	dst, err := call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0)
 	if err != nil {
-		pCloseHandle.Call(h)
+		wcall(pCloseHandle, h)
 		return err
 	}
 	src, err := call(pMapViewOfFile, old.h, fileMapRead, 0, 0, 0)
 	if err != nil {
-		pUnmapViewOfFile.Call(dst)
-		pCloseHandle.Call(h)
+		wcall(pUnmapViewOfFile, dst)
+		wcall(pCloseHandle, h)
 		return err
 	}
 	copy(unsafe.Slice((*byte)(ptr(dst)), old.size), unsafe.Slice((*byte)(ptr(src)), old.size))
-	pUnmapViewOfFile.Call(src)
-	pUnmapViewOfFile.Call(dst)
+	wcall(pUnmapViewOfFile, src)
+	wcall(pUnmapViewOfFile, dst)
 	p := &privSection{h: h, size: old.size, id: privIDs.Add(1)}
 	as.privs = append(as.privs, p)
 	for _, w := range as.views {

@@ -141,7 +141,7 @@ func (as *addressSpace) reset() string {
 	}
 	as.views = sys
 	for _, p := range as.privs {
-		pCloseHandle.Call(p.h)
+		wcall(pCloseHandle, p.h)
 	}
 	as.privs = nil
 	n := newAddressSpace(as.p)
@@ -181,7 +181,7 @@ func queryCommitted(h uintptr, lo, hi uint64) []rng {
 	var out []rng
 	for addr := lo; addr < hi; {
 		var m mbi
-		if r, _, _ := pVirtualQueryEx.Call(h, uintptr(addr), uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m)); r == 0 {
+		if r, _, _ := wcall(pVirtualQueryEx, h, uintptr(addr), uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m)); r == 0 {
 			break
 		}
 		end := uint64(m.Base) + uint64(m.Size)

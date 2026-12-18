@@ -90,14 +90,14 @@ func DumpState(w io.Writer) {
 			var rip uint64
 			var code uint32
 			prevSuspend := int64(-1)
-			pGetExitCode.Call(t.hThread, uintptr(unsafe.Pointer(&code)))
-			if r, _, _ := pSuspendThread.Call(t.hThread); int32(r) != -1 {
+			wcall(pGetExitCode, t.hThread, uintptr(unsafe.Pointer(&code)))
+			if r, _, _ := wcall(pSuspendThread, t.hThread); int32(r) != -1 {
 				prevSuspend = int64(r)
 				ctx := newCtxBuf()
 				if ctx.get(t.hThread, ctxControl) {
 					rip = *ctx.u64(ctxRipOff)
 				}
-				pResumeThread.Call(t.hThread)
+				wcall(pResumeThread, t.hThread)
 			}
 			fmt.Fprintf(w, "  thread %d tid %d: state %d ctlSleep %d stubSleep %d mode %d parked %v lastKind %d req %+v spins %d rip %#x (%s) exit %d suspendcount %d cycles300ms %d replies %d setevents %d (failed %d, error %d) stubwaits %d\n",
 				i, t.tid, t.state(), *t.u32(stubasm.PgCtlSlp), *t.u32(stubasm.PgStubSlp), *t.u32(stubasm.PgMode), t.parked, t.lastKind, t.req, *t.u64(stubasm.PgSpins), rip, ntdllSymbol(rip), code, prevSuspend, c1[t]-c0[t], t.nReply.Load(), t.nSet.Load(), t.nSetFail.Load(), t.lastSetErr.Load(), *t.u32(stubasm.PgWaits))

@@ -525,7 +525,7 @@ func (as *addressSpace) fixHead(a uint64) bool {
 			dst[i] = buf[i]
 		}
 	}
-	pUnmapViewOfFile.Call(m)
+	wcall(pUnmapViewOfFile, m)
 	return true
 }
 
@@ -542,7 +542,7 @@ func (as *addressSpace) writeText(v *view, addr uint64, b []byte) error {
 		return err
 	}
 	copy(unsafe.Slice((*byte)(ptr(m+uintptr(off-base))), len(b)), b)
-	pUnmapViewOfFile.Call(m)
+	wcall(pUnmapViewOfFile, m)
 	return nil
 }
 

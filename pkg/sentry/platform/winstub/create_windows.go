@@ -73,7 +73,7 @@ func newUnicodeString(s string) (*unicodeString, error) {
 		return nil, err
 	}
 	u := new(unicodeString)
-	pRtlInitUnicodeString.Call(uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(p)))
+	wcall(pRtlInitUnicodeString, uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(p)))
 	return u, nil
 }
 
@@ -120,10 +120,10 @@ var stubReserve = [1]psMemoryReserve{
 // debugger of the stub (the debug loop).
 func createStubReserved(path, cwd string, extra []psAttribute) (stubProc, error) {
 	var pi stubProc
-	if r, _, _ := pDbgUiConnectToDbg.Call(); r != 0 {
+	if r, _, _ := wcall(pDbgUiConnectToDbg, ); r != 0 {
 		return pi, fmt.Errorf("DbgUiConnectToDbg: %#x", r)
 	}
-	dbg, _, _ := pDbgUiGetThreadDebug.Call()
+	dbg, _, _ := wcall(pDbgUiGetThreadDebug, )
 	if dbg == 0 {
 		return pi, fmt.Errorf("DbgUiGetThreadDebugObject: no debug object")
 	}
@@ -147,10 +147,10 @@ func createStubReserved(path, cwd string, extra []psAttribute) (stubProc, error)
 	}
 	var params uintptr
 	const normalized = 1 // RTL_USER_PROC_PARAMS_NORMALIZED
-	if r, _, _ := pRtlCreateProcParamsEx.Call(uintptr(unsafe.Pointer(&params)), uintptr(unsafe.Pointer(img)), 0, uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(cmd)), 0, 0, 0, 0, 0, normalized); r != 0 {
+	if r, _, _ := wcall(pRtlCreateProcParamsEx, uintptr(unsafe.Pointer(&params)), uintptr(unsafe.Pointer(img)), 0, uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(cmd)), 0, 0, 0, 0, 0, normalized); r != 0 {
 		return pi, fmt.Errorf("RtlCreateProcessParametersEx: %#x", r)
 	}
-	defer pRtlDestroyProcParams.Call(params)
+	defer wcall(pRtlDestroyProcParams, params)
 	var createInfo [psCreateInfoSize / 8]uint64
 	createInfo[0] = psCreateInfoSize
 	a := append([]psAttribute{
@@ -165,7 +165,7 @@ func createStubReserved(path, cwd string, extra []psAttribute) (stubProc, error)
 		copy(attrs[1+4*i:], []uintptr{x.attribute, x.size, x.value, x.retLen})
 	}
 	var hp, ht uintptr
-	r, _, _ := pNtCreateUserProcess.Call(uintptr(unsafe.Pointer(&hp)), uintptr(unsafe.Pointer(&ht)), processAllAccess, threadAllAccess, 0, 0,
+	r, _, _ := wcall(pNtCreateUserProcess, uintptr(unsafe.Pointer(&hp)), uintptr(unsafe.Pointer(&ht)), processAllAccess, threadAllAccess, 0, 0,
 		processCreateNoDebugInherit, threadCreateSuspended, params, uintptr(unsafe.Pointer(&createInfo[0])), uintptr(unsafe.Pointer(&attrs[0])))
 	runtime.KeepAlive(img)
 	runtime.KeepAlive(cmd)
@@ -179,19 +179,19 @@ func createStubReserved(path, cwd string, extra []psAttribute) (stubProc, error)
 		// SuccessState: the image file and section handles (offsets 24, 32).
 		for _, h := range createInfo[3:5] {
 			if h != 0 {
-				pCloseHandle.Call(uintptr(h))
+				wcall(pCloseHandle, uintptr(h))
 			}
 		}
 	}
 	for _, res := range stubReserve {
-		if ok, _, err := pVirtualFreeEx.Call(hp, res.addr, 0, memRelease); ok == 0 {
-			pTerminateProcess.Call(hp, 1)
-			pCloseHandle.Call(hp)
-			pCloseHandle.Call(ht)
+		if ok, _, err := wcall(pVirtualFreeEx, hp, res.addr, 0, memRelease); ok == 0 {
+			wcall(pTerminateProcess, hp, 1)
+			wcall(pCloseHandle, hp)
+			wcall(pCloseHandle, ht)
 			return pi, fmt.Errorf("releasing the reservation at %#x: %v", res.addr, err)
 		}
 	}
-	pid, _, _ := pGetProcessID.Call(hp)
-	tid, _, _ := pGetThreadID.Call(ht)
+	pid, _, _ := wcall(pGetProcessID, hp)
+	tid, _, _ := wcall(pGetThreadID, ht)
 	return stubProc{hp, ht, uint32(pid), uint32(tid)}, nil
 }
