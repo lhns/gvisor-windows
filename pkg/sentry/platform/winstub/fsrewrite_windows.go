@@ -198,7 +198,8 @@ func (as *addressSpace) fsWindowAt(code []byte, base uint64, win []ins, a, b, s,
 	w0 := base + uint64(w0off)
 	wlen := int(v.winLen)
 	key := fsKey{addr: w0, h: sha256.Sum256(code[w0off : w0off+wlen])}
-	slot, cached := as.fsCache[key]
+	fsc := as.fsCacheMap()
+	slot, cached := fsc[key]
 	if cached && !pinFits(slot, pins) {
 		cached = false // (a slot of the same window made without pins: patched again with them)
 	}
@@ -241,7 +242,7 @@ func (as *addressSpace) fsWindowAt(code []byte, base uint64, win []ins, a, b, s,
 		for _, o := range v.abs {
 			as.absAt = append(as.absAt, absRec{entry + uint64(o), regionOf(w0)})
 		}
-		as.fsCache[key] = slot
+		fsc[key] = slot
 		if as.jr != nil {
 			as.jr.fsKeys = append(as.jr.fsKeys, key)
 		}
