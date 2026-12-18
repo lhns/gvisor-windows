@@ -519,13 +519,15 @@ func TestDiskBound(t *testing.T) {
 		t.Fatalf("after the bound: segments %v, want the later one only", got)
 	}
 	d := h.p.texts.disk
-	diskProgram(h, 1, n)
-	if d.hits.Load() != 0 {
-		t.Errorf("%d hits in the dropped segment", d.hits.Load())
-	}
+	// The kept segment first: program 1 stores its entries, which make the run-time
+	// eviction drop a segment that is not in use (this one, if it were looked up later).
 	diskProgram(h, 100, n)
 	if d.hits.Load() != n {
 		t.Errorf("%d hits in the kept segment, want %d", d.hits.Load(), n)
+	}
+	diskProgram(h, 1, n)
+	if d.hits.Load() != n {
+		t.Errorf("%d hits in the dropped segment", d.hits.Load()-n)
 	}
 }
 
@@ -883,9 +885,19 @@ func TestDiskEvictsAtRunTime(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "seg-00001.bin")); err == nil {
 		t.Errorf("the segment unused the longest was not removed")
 	}
-	diskProgram(h, 1, n)
-	if d.hits.Load() != 0 {
-		t.Errorf("%d hits in an evicted segment", d.hits.Load())
+	// (Looking program 1 up would patch and store it again, which is a new write.)
+	evicted := func(d *diskCache) bool {
+		for _, rs := range d.idx {
+			for _, r := range rs {
+				if r.seg == 1 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if !evicted(d) {
+		t.Errorf("entries of the evicted segment are still in the index")
 	}
 	diskProgram(h, 100, n)
 	if d.hits.Load() != n {
@@ -895,12 +907,16 @@ func TestDiskEvictsAtRunTime(t *testing.T) {
 
 	h2 := diskHarness(t, dir)
 	d2 := h2.p.texts.disk
-	diskProgram(h2, 1, n)
-	if d2.hits.Load() != 0 || d2.refused[refRead].Load() != 0 {
-		t.Errorf("after a restart: %d hits, %d unreadable (an evicted segment came back)", d2.hits.Load(), d2.refused[refRead].Load())
+	if !evicted(d2) {
+		t.Errorf("after a restart: an evicted segment came back in the index")
 	}
+	diskProgram(h2, 100, n)
 	diskProgram(h2, 200, n)
-	if d2.hits.Load() != n {
-		t.Errorf("after a restart: %d hits in the new segment, want %d", d2.hits.Load(), n)
+	if d2.hits.Load() != 2*n {
+		t.Errorf("after a restart: %d hits, want %d", d2.hits.Load(), 2*n)
+	}
+	diskProgram(h2, 1, n)
+	if d2.hits.Load() != 2*n || d2.refused[refRead].Load() != 0 {
+		t.Errorf("after a restart: %d hits, %d unreadable (an evicted segment came back)", d2.hits.Load(), d2.refused[refRead].Load())
 	}
 }
