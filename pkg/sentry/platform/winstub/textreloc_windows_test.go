@@ -246,7 +246,7 @@ func compareStates(t *testing.T, got, want patchState) {
 		{"siteCache", got.siteCache, want.siteCache}, {"restartAt", got.restartAt, want.restartAt},
 		{"ud2Sites", got.ud2Sites, want.ud2Sites}, {"fsCache", got.fsCache, want.fsCache}, {"fsUD2", got.fsUD2, want.fsUD2},
 		{"tails", got.tails, want.tails}, {"heads", got.heads, want.heads}, {"edges", got.edges, want.edges},
-		{"fsVen", got.fsVen, want.fsVen}, {"relAt", got.relAt, want.relAt}, {"absAt", got.absAt, want.absAt},
+		{"fsVen", got.fsVen, want.fsVen}, {"relAt", got.relAt, want.relAt}, // (absAt: not kept after a patch; the area bytes hold the fields)
 		{"shared", got.shared, want.shared},
 	} {
 		if !reflect.DeepEqual(c.g, c.w) && !(reflect.ValueOf(c.g).Len() == 0 && reflect.ValueOf(c.w).Len() == 0) {

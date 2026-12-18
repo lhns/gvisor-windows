@@ -309,6 +309,9 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		if sh.slot != 0 && !inArea(sh.slot, 8) {
 			return nil, 0, "a shared veneer's slot not written"
 		}
+		if sh.post < sh.va || sh.post+8 > sh.va+sh.vlen {
+			return nil, 0, "a shared veneer's continuation outside it"
+		}
 	}
 	for _, r := range s.relAt {
 		if inOld(r.target, 1) {

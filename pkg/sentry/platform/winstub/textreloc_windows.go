@@ -325,10 +325,13 @@ func (as *addressSpace) relocSnap(s *patchSnap, d [2]uint64) (n *patchSnap, why 
 // fsRaw returns the n bytes of the stub area (or the big area) at va, for a change
 // in place that no journal records (relocApply runs with no journal).
 func (as *addressSpace) fsRaw(va uint64, n int) []byte {
-	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
+	if as.fbigView != nil && va >= stubasm.FSBig && va+uint64(n) <= as.gcommit {
 		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
 	}
-	return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi {
+		return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+	}
+	return nil // (outside the views: a broken invariant, refused, never a stray write)
 }
 
 // moveInto sets dst[ra(k)] = v for every entry of src.
@@ -422,9 +425,15 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 		shared[i].post = ra(shared[i].post)
 	}
 
-	// (relocSnap's checks of the absAt fields and the shared veneers' slots against
-	// the pieces cannot fail here: endJournal stores no delta with such a field
-	// outside its pieces, and a stored delta does not change.)
+	// relocSnap's check of every absAt field against the pieces is not repeated: the
+	// invariant is that a stored delta's absAt fields (and its shared veneers' slots
+	// and continuation fields) lie inside its own pieces (endJournal stores no delta
+	// otherwise, and a stored delta is never changed: the cache's grow, shrink, wipe
+	// and digest mode touch the original bytes and drop whole entries), and that
+	// relocation moves each field by the offset of the piece it lies in (newAddr and
+	// ra come from the same moves, one piece per move). fsRaw refuses anything outside
+	// the stub views, so a broken invariant abandons the patch instead of writing
+	// elsewhere.
 	// A moved veneer may land where another one of the state was (two sites with
 	// the same bytes the region's delta apart): find every piece before moving any.
 	type pieceKey struct{ addr, n uint64 }
@@ -512,21 +521,34 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	}
 	err = as.applyArea(&patchSnap{gcommit: s.gcommit, area: moved})
 	if err == nil {
+	fields:
 		for _, a := range s.absAt {
 			if dd := d[a.region]; dd != 0 {
 				b := as.fsRaw(ra(a.at), 8)
+				if b == nil {
+					err = errors.New("an address field outside the stub area")
+					break fields
+				}
 				binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)+dd)
 			}
 		}
 		for i, sh := range s.shared {
-			if idx[i] < 0 {
+			if err != nil || idx[i] < 0 {
 				continue
 			}
 			to := shared[i].va
 			b := as.fsRaw(shared[i].post, 8)
-			binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)-sh.va+to)
+			var slot []byte
 			if sh.slot != 0 {
-				binary.LittleEndian.PutUint64(as.fsRaw(ra(sh.slot), 8), to)
+				slot = as.fsRaw(ra(sh.slot), 8)
+			}
+			if b == nil || sh.slot != 0 && slot == nil {
+				err = errors.New("a shared veneer's field outside the stub area")
+				continue
+			}
+			binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)-sh.va+to)
+			if slot != nil {
+				binary.LittleEndian.PutUint64(slot, to)
 			}
 		}
 		if hitFault == "area" {
