@@ -613,14 +613,26 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	for _, k := range s.goneFS {
 		delete(as.fsCache, fsKey{ra(k.addr), k.h})
 	}
+	var m0, m1, m2 int64
+	if profkeys.On {
+		m0 = qpc()
+	}
 	moveInto(as.siteCache, s.siteCache, ra)
 	for k, v := range s.restartAt {
 		as.restartAt[ra(k)] = ra(v)
 	}
 	moveInto(as.ud2Sites, s.ud2Sites, ra)
 	moveInto(as.tailExact, s.tailExact, ra)
+	if profkeys.On {
+		m1 = qpc()
+		profkeys.Count("winstub text reloc maps: siteCache restartAt ud2Sites tailExact", m1-m0)
+	}
 	for k, v := range s.fsCache {
 		as.fsCache[fsKey{ra(k.addr), k.h}] = v
+	}
+	if profkeys.On {
+		m2 = qpc()
+		profkeys.Count("winstub text reloc maps: fsCache", m2-m1)
 	}
 	moveInto(as.fsUD2, s.fsUD2, ra)
 	moveInto(as.fsSplit, s.fsSplit, ra)
@@ -629,6 +641,10 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	moveInto(as.textData, s.textData, ra)
 	moveInto(as.fsWhy, s.fsWhy, ra)
 	moveInto(as.edges, s.edges, ra)
+	if profkeys.On {
+		m1 = qpc()
+		profkeys.Count("winstub text reloc maps: fsUD2 fsSplit tails heads textData fsWhy edges", m1-m2)
+	}
 	if len(s.fsVen) > 0 {
 		// Both sorted by address (only w0 moves, not lo): merge.
 		m := make([]*fsVenInfo, 0, len(as.fsVen)+len(s.fsVen))
@@ -643,6 +659,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 			m = append(m, &c)
 		}
 		as.fsVen = append(m, as.fsVen[i:]...)
+	}
+	if profkeys.On {
+		profkeys.Count("winstub text reloc maps: fsVen", qpc()-m1)
 	}
 	if len(goneRel) > 0 {
 		g := setOf(goneRel)
