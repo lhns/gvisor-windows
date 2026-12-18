@@ -175,7 +175,7 @@ func TestVFSContentIdentityGofer(t *testing.T) {
 // The overlay maps through its own dentry: it reports the wrapped file's identity,
 // and a dentry copied up while mapped reports none from then on.
 func TestVFSContentIdentityOverlayCopyUp(t *testing.T) {
-	e := newEnv(t, HostFolderOptions{})
+	e := newEnv(t, HostFolderOptions{Exclusive: true}) // (the default shared mode turns the identity off)
 	e.v.MustRegisterFilesystemType(overlay.Name, &overlay.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{})
 	for _, d := range []string{"/lower", "/upper"} {
 		e.must("mkdir "+d, e.v.MkdirAt(e.ctx, e.creds, e.pop(d), &vfs.MkdirOptions{Mode: 0o755}))
