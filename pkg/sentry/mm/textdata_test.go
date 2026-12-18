@@ -17,9 +17,12 @@ package mm
 import (
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/usage"
 )
 
 // TestExecRoute: the route of each kind of mapping. A translated address space
@@ -78,8 +81,6 @@ func (r *recordingAS) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileR
 	return nil
 }
 
-type fakeTextFile struct{ memmap.File }
-
 type fakeContent struct{ id uint64 }
 
 func (c fakeContent) ContentID() (uint64, func() (uint64, bool)) {
@@ -97,10 +98,11 @@ func TestMapFileTextSource(t *testing.T) {
 	// (data in the private piece too: without any, mapFileLocked calls MapFile for it, as it
 	// always did; the point is that a call that is made carries no source)
 	td := &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 0x5000, End: 0x5100}, {Start: 0x9000, End: 0x9100}}}
-	file := &fakeTextFile{}
+	mm.mf = &pgalloc.MemoryFile{} // (only compared)
+	file := memmap.File(mm.mf)
 	owned := func(textOff uint64) pma {
 		return pma{file: file, off: 0, translatePerms: hostarch.AnyAccess, effectivePerms: hostarch.ReadExecute, maxPerms: hostarch.AnyAccess,
-			textData: td, textOff: textOff, content: fakeContent{7}}
+			textData: td, textOff: textOff, content: fakeContent{7}, needCOW: true}
 	}
 	// The range 0x10000-0x1c000 of one vma: file-owned, private (after a write: it
 	// stays one pma with the vma's text data and content), file-owned again.
@@ -144,6 +146,87 @@ func TestMapFileTextSource(t *testing.T) {
 		g := as.texts[i]
 		if g.ID != w.ID || g.Off != w.Off || (w.ID != 0) != (g.Gen != nil) {
 			t.Errorf("call %d: source (id %d, off %#x, gen %v), want (id %d, off %#x)", i, g.ID, g.Off, g.Gen != nil, w.ID, w.Off)
+		}
+	}
+}
+
+// fileMappable is a Mappable of a file whose pages are the memory file's, with an identity.
+type fileMappable struct {
+	memmap.Mappable
+	mf *pgalloc.MemoryFile
+	fr memmap.FileRange // the file's pages: file offset o is at fr.Start+o
+	id uint64
+}
+
+func (m *fileMappable) Translate(ctx context.Context, required, optional memmap.MappableRange, at hostarch.AccessType) ([]memmap.Translation, error) {
+	return []memmap.Translation{{Source: optional, File: m.mf, Offset: m.fr.Start + optional.Start, Perms: hostarch.ReadExecute}}, nil
+}
+
+func (m *fileMappable) ContentID() (uint64, func() (uint64, bool)) {
+	return m.id, func() (uint64, bool) { return 2, true }
+}
+
+// TestMapFileTextSourceOffsets: through the pmas the memory manager makes by
+// translating (not built by hand), executable file ranges at different file offsets
+// reach the platform with their own Mappable offsets, with or without text data; a
+// data mapping of the file carries no content (so it merges as before).
+func TestMapFileTextSourceOffsets(t *testing.T) {
+	const page = hostarch.PageSize
+	mf, err := pgalloc.NewMemoryFile(nil, pgalloc.MemoryFileOpts{DisableIMAWorkAround: true})
+	if err != nil {
+		t.Fatalf("NewMemoryFile: %v", err)
+	}
+	fr, err := mf.Allocate(16*page, pgalloc.AllocOpts{Kind: usage.PageCache, Mode: pgalloc.AllocateUncommitted})
+	if err != nil {
+		t.Fatalf("Allocate: %v", err)
+	}
+	var mm MemoryManager
+	as := &recordingAS{}
+	mm.as, mm.mf = as, mf
+	m := &fileMappable{mf: mf, fr: fr, id: 9}
+	ctx := context.Background()
+	type mapping struct {
+		ar    hostarch.AddrRange
+		off   uint64
+		perms hostarch.AccessType
+		td    *memmap.TextData
+	}
+	maps := []mapping{
+		{hostarch.AddrRange{Start: 0x10000, End: 0x10000 + 2*page}, 2 * page, hostarch.ReadExecute, nil},
+		{hostarch.AddrRange{Start: 0x20000, End: 0x20000 + 2*page}, 5 * page, hostarch.ReadExecute, nil},
+		{hostarch.AddrRange{Start: 0x30000, End: 0x30000 + 2*page}, 8 * page, hostarch.ReadExecute, &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 8 * page, End: 8*page + 16}}}},
+		{hostarch.AddrRange{Start: 0x40000, End: 0x40000 + 2*page}, 11 * page, hostarch.ReadWrite, nil},
+	}
+	mm.activeMu.Lock()
+	defer mm.activeMu.Unlock()
+	for _, x := range maps {
+		vseg := mm.vmas.Insert(mm.vmas.FindGap(x.ar.Start), x.ar, vma{
+			mappable: m, off: x.off, realPerms: x.perms, effectivePerms: x.perms.Effective(),
+			maxPerms: hostarch.AnyAccess, private: true, textData: x.td,
+		})
+		if _, _, err := mm.getPMAsInternalLocked(ctx, vseg, x.ar, hostarch.Read, false, false); err != nil {
+			t.Fatalf("getPMAs %v: %v", x.ar, err)
+		}
+		pseg := mm.pmas.FindSegment(x.ar.Start)
+		if !pseg.Ok() {
+			t.Fatalf("no pma at %v", x.ar)
+		}
+		if got := pseg.ValuePtr().textOff; got != x.off {
+			t.Errorf("%v: pma textOff %#x, want %#x", x.ar, got, x.off)
+		}
+		if (pseg.ValuePtr().content != nil) != x.perms.Execute {
+			t.Errorf("%v: pma content set %v, want %v", x.ar, pseg.ValuePtr().content != nil, x.perms.Execute)
+		}
+		if err := mm.mapFileLocked(pseg, x.ar, x.perms, false); err != nil {
+			t.Fatalf("mapFileLocked: %v", err)
+		}
+	}
+	if len(as.texts) != 3 || as.plain != 1 {
+		t.Fatalf("%d MapFileText calls and %d MapFile, want 3 and 1", len(as.texts), as.plain)
+	}
+	for i, off := range []uint64{2 * page, 5 * page, 8 * page} {
+		if g := as.texts[i]; g.ID != 9 || g.Off != off {
+			t.Errorf("call %d: source (id %d, off %#x), want (9, %#x)", i, g.ID, g.Off, off)
 		}
 	}
 }

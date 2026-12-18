@@ -204,10 +204,13 @@ func execRouteOf(exec, translated, translatorText, anon, shared bool, td *memmap
 	return routeMapFile
 }
 
-// contentOf returns v's Mappable as a memmap.ContentIdentity. Any vma with one: a
-// file's text without data ranges (a modern toolchain's) takes MapFile's route too,
-// and is the biggest (ClickHouse's own).
+// contentOf returns v's Mappable as a memmap.ContentIdentity, for an executable vma
+// (a file's text without data ranges, a modern toolchain's, takes MapFile's route
+// too, and is the biggest: ClickHouse's own). Data mappings keep merging as before.
 func contentOf(v *vma) memmap.ContentIdentity {
+	if !v.effectivePerms.Execute {
+		return nil
+	}
 	c, _ := v.mappable.(memmap.ContentIdentity)
 	return c
 }
@@ -215,10 +218,12 @@ func contentOf(v *vma) memmap.ContentIdentity {
 // textSourceOf says where the bytes of the part ar of the pma at pseg come from
 // (ADR 0066): the file's content, for a file-owned pma only. A copy-on-write break
 // keeps the pma's content (it only sets private), so private pages are excluded
-// here. Built per call, from the pma segment.
-func textSourceOf(pseg pmaIterator, ar hostarch.AddrRange) platform.TextSource {
+// here. And only pages of the Sentry's memory file: a host-backed translation
+// (gofer's mmapFile) would hold pages the Sentry does not own. Built per call, from
+// the pma segment.
+func (mm *MemoryManager) textSourceOf(pseg pmaIterator, ar hostarch.AddrRange) platform.TextSource {
 	pma := pseg.ValuePtr()
-	if pma.private || pma.content == nil {
+	if pma.private || pma.content == nil || pma.file != memmap.File(mm.mf) {
 		return platform.TextSource{}
 	}
 	id, gen := pma.content.ContentID()
@@ -273,7 +278,7 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 				}
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
-			src := textSourceOf(pseg, ar)
+			src := mm.textSourceOf(pseg, ar)
 			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
 				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls, src)
 			}
@@ -283,7 +288,7 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	// the same as MapFileText with none; the latter carries the source (ADR 0066).
 	if perms.Execute && pma.content != nil {
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
-			if src := textSourceOf(pseg, ar); src.ID != 0 {
+			if src := mm.textSourceOf(pseg, ar); src.ID != 0 {
 				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, nil, nil, nil, src)
 			}
 		}

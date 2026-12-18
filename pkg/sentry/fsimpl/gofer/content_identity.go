@@ -85,10 +85,13 @@ func (i *inode) writableMappingRemoved() {
 }
 
 // contentGeneration returns the generation and whether it may be used (see
-// memmap.ContentIdentity).
+// memmap.ContentIdentity). Read at every call, not when the ID was given: a watched
+// mount turns to InteropModeShared at run time when its watch ends
+// (winfs_windows.go), and in that mode the host file may change under the cached
+// pages without a bump.
 func (i *inode) contentGeneration() (uint64, bool) {
 	g := i.contentGen.Load()
-	return g, g&(contentGenOne-1) == 0 && i.writableMapped.Load() == 0
+	return g, g&(contentGenOne-1) == 0 && i.writableMapped.Load() == 0 && i.fs.opts.interop != InteropModeShared
 }
 
 // ContentID implements memmap.ContentIdentity.

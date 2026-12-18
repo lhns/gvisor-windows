@@ -17,6 +17,8 @@
 package gofer
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -231,5 +233,59 @@ func TestVFSContentIdentityOverlayCopyUp(t *testing.T) {
 	}
 	if id2, _ := ci.ContentID(); id2 != 0 {
 		t.Errorf("after a copy-up while mapped the identity is %d, want none", id2)
+	}
+}
+
+// mapOf opens path and returns the Mappable of its first page.
+func mapOf(t *testing.T, e *env, path string) memmap.Mappable {
+	t.Helper()
+	fd, err := e.v.OpenAt(e.ctx, e.creds, e.pop(path), &vfs.OpenOptions{Flags: linux.O_RDONLY})
+	e.must("open "+path, err)
+	t.Cleanup(func() { fd.DecRef(e.ctx) })
+	opts := memmap.MMapOpts{Length: hostarch.PageSize, Private: true, Perms: hostarch.Read, MaxPerms: hostarch.AnyAccess}
+	e.must("ConfigureMMap", fd.ConfigureMMap(e.ctx, &opts))
+	if opts.MappingIdentity != nil {
+		opts.MappingIdentity.DecRef(e.ctx)
+	}
+	return opts.Mappable
+}
+
+// In InteropModeShared (the default of a host folder) the host file may change under
+// the cached pages without a bump: the identity is never ok, before or after a
+// change made from outside the Sentry at the same size.
+func TestVFSContentIdentityShared(t *testing.T) {
+	e := newEnv(t, HostFolderOptions{})
+	e.write("/f", strings.Repeat("a", hostarch.PageSize), 0o644)
+	m := mapOf(t, e, "/f")
+	mr := memmap.MappableRange{Start: 0, End: hostarch.PageSize}
+	if _, err := m.Translate(e.ctx, mr, mr, hostarch.Read); err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	if _, _, ok := contentState(t, m); ok {
+		t.Errorf("shared interop: generation ok")
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "f"), []byte(strings.Repeat("b", hostarch.PageSize)), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := contentState(t, m); ok {
+		t.Errorf("shared interop, after a change from outside: generation ok")
+	}
+}
+
+// A watched mount turns shared when its watch ends: a generation reader handed out
+// before is refused after.
+func TestVFSContentIdentityWatchEnd(t *testing.T) {
+	testNoWatcher = true // (no real watch: the end is made below)
+	defer func() { testNoWatcher = false }()
+	e := newEnv(t, HostFolderOptions{Watched: true})
+	e.write("/f", strings.Repeat("a", hostarch.PageSize), 0o644)
+	m := mapOf(t, e, "/f")
+	_, gen := m.(memmap.ContentIdentity).ContentID()
+	if _, ok := gen(); !ok {
+		t.Fatalf("write-through mount: generation not ok")
+	}
+	hostFS(e).watchEnded(e.ctx)
+	if _, ok := gen(); ok {
+		t.Errorf("a generation reader from before the watch ended is still ok")
 	}
 }
