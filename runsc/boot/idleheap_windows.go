@@ -7,6 +7,7 @@ package boot
 
 import (
 	"os"
+	"runtime"
 	"runtime/metrics"
 	"strconv"
 	"sync/atomic"
@@ -58,7 +59,16 @@ func (l *Loader) ReleaseHeapWhenIdle() {
 		return
 	}
 	t := time.NewTicker(d)
-	go idleHeapLoop(func() bool { <-t.C; return true }, heapSample, l.evictFileCache, l.freeOSMemory, uint64(d.Seconds()*idleHeapQuietRate))
+	// The free heap counts only what a collection has freed: a quiet Sentry may not
+	// have collected since its busy period (the next GC far above the heap), and its
+	// garbage then looks live and nothing is released. Collect once, with the
+	// eviction, before judging (the free heap of a rewrite-mode engine stayed at
+	// 0 MB while 270 MB were garbage, appmem 50205419678).
+	evict := func() {
+		l.evictFileCache()
+		runtime.GC()
+	}
+	go idleHeapLoop(func() bool { <-t.C; return true }, heapSample, evict, l.freeOSMemory, uint64(d.Seconds()*idleHeapQuietRate))
 }
 
 // The file cache (gofer pages the guest read) is evicted when the Sentry is
