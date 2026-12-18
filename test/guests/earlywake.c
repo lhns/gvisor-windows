@@ -59,6 +59,7 @@ static struct timespec deadline(clockid_t c, long us) {
 }
 
 static int report(const char *what, struct ewstat *s) {
+	if (s->early_vdso + s->early_raw == 0) return 0; // (the output is "earlywake ok" alone when nothing woke early)
 	printf("%-28s early by vdso %3d/%d (worst %.3f ms), by the Sentry's clock %3d/%d (worst %.3f ms)\n", what,
 	       s->early_vdso, N, s->worst_vdso, s->early_raw, N, s->worst_raw);
 	return s->early_vdso + s->early_raw;
