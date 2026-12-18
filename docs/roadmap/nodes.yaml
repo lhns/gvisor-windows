@@ -5808,19 +5808,23 @@
   title: Same text pieces every start
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/50325215416
+  - docs/adr/0069-text-piece-is-the-mapping.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/50397948040
+  - https://github.com/lhns/gvisor-windows/actions/runs/50399441148
+  - https://github.com/lhns/gvisor-windows/actions/runs/50398924294
   verdict_quote: ''
   headline: ''
   depends_on:
   - platform-patch-cache-disk
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-19
+  end: 2026-12-19
   folded: []
   overview: false
   plain: The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs.
-  notes: 'Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache''s segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends.'
+  notes: 'Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache''s segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148.'

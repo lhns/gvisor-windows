@@ -1,6 +1,6 @@
 # 0069. A text piece is its whole mapping
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-19)
 - Date: 2026-12-18
 - Changes: an executable mapping with text data reaches the platform as one piece, its whole range, instead of one piece per pma (page-cache segment).
 
