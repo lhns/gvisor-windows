@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"log"
 	"os"
 	"runtime"
 	"slices"
@@ -645,7 +646,14 @@ func (as *addressSpace) histMix(op byte, a, b, c, d uint64) {
 	binary.LittleEndian.PutUint64(buf[49:], c)
 	binary.LittleEndian.PutUint64(buf[57:], d)
 	as.hist = sha256.Sum256(buf[:])
+	if histTrace {
+		log.Printf("histtrace as=%p mix %c %#x %#x %#x %#x -> %x", as, op, a, b, c, d, as.hist[:8])
+	}
 }
+
+// histTrace (WINSTUB_HISTTRACE=1) logs every lookup and history step of the text cache,
+// to find where the histories of two engine starts part (ADR 0067 diagnostics).
+var histTrace = os.Getenv("WINSTUB_HISTTRACE") == "1"
 
 // textBufs keeps buffers of text read for a lookup whose patch was then taken
 // from the cache (*[]byte).
@@ -682,8 +690,16 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64, sr
 		}
 		c.done(e)
 	}
+	from := "mem"
 	if hit == nil && c.disk != nil {
-		hit = c.diskLookup(k, content, want, &sum)
+		hit, from = c.diskLookup(k, content, want, &sum), "disk"
+	}
+	if histTrace {
+		res := "miss"
+		if hit != nil {
+			res = from
+		}
+		log.Printf("histtrace as=%p lookup r%d %#x-%#x n %d data %x hist %x: %s", as, k.region, k.lo, k.hi, len(content), sha256.Sum256([]byte(k.data)), k.hist[:8], res)
 	}
 	es = all // (for the counters)
 	if hit == nil && profkeys.On {

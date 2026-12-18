@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"reflect"
 	"slices"
@@ -538,6 +539,9 @@ func (as *addressSpace) applyDelta(s *patchSnap, histAfter [32]byte, bases [2]ui
 	as.shared = append(as.shared, s.shared...)
 	as.holdVeneers(s.shared)
 	as.hist, as.bases, as.histNew = histAfter, bases, false
+	if histTrace {
+		log.Printf("histtrace as=%p take -> %x", as, histAfter[:8])
+	}
 	return nil
 }
 
