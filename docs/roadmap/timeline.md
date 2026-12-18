@@ -4,7 +4,7 @@
 
 [Back to the page](../roadmap.md)
 
-Generated on 2026-12-17. Open bars end on that date.
+Generated on 2026-12-18. Open bars end on that date.
 
 <!-- BEGIN GENERATED: timeline -->
 ```mermaid
@@ -87,30 +87,30 @@ gantt
     Keep patch results across starts :crit, platform_patch_cache, 2026-12-01, 2026-12-01
     Return memory when idle :platform_idle_memory_return, 2026-12-01, 2026-12-01
     Cheaper re-placing of patched code :platform_cheap_text_relocation, 2026-12-01, 2026-12-02
-    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-17
+    Engine start patch state on disk :platform_engine_start_patch_cache, 2026-12-01, 2026-12-18
     Programs based at 0x200000 fail with ou… :platform_large_exec_enomem, 2026-12-02, 2026-12-03
     Real-DLL patch test fails sometimes :platform_fsrealwindows_flaky, 2026-12-02, 2026-12-02
-    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-17
+    A real security boundary on Windows :active, platform_windows_security_boundary, 2026-12-02, 2026-12-18
     Calls through %fs memory run unrewritten :platform_fs_indirect_branch, 2026-12-02, 2026-12-02
     Stubs run under a lockdown token :platform_stub_lockdown_token, 2026-12-02, 2026-12-03
     Stubs without network access :platform_stub_network_block, 2026-12-02, 2026-12-04
-    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-17
-    Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-17
+    Confine the engine process :platform_sentry_confinement, 2026-12-02, 2026-12-18
+    Optional hypervisor mode :platform_hypervisor_backend, 2026-12-02, 2026-12-18
     OpenSSL tables in text get patched :platform_scan_patches_tables_in_text, 2026-12-02, 2026-12-03
     Restart decoding at function starts :platform_fde_decoder_resync, 2026-12-03, 2026-12-04
     Java slower in native than rewrite :platform_java_native_slower, 2026-12-03, 2026-12-03
-    Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-17
+    Fused relocate and apply :platform_fused_relocation, 2026-12-03, 2026-12-18
     Optional translated mode (DynamoRIO) :platform_dynamorio_mode, 2026-12-04, 2026-12-04
-    Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-17
-    Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-17
-    Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-17
+    Optional kernel driver mode :platform_kernel_driver_mode, 2026-12-04, 2026-12-18
+    Syscalls through a pico provider :platform_pico_provider, 2026-12-04, 2026-12-18
+    Java step hung once under lockdown :platform_java_hang_once, 2026-12-05, 2026-12-18
     Memory release test reads host commit :platform_memory_release_test_flaky, 2026-12-05, 2026-12-14
     UPX stub patches its stage 2 :platform_upx_anon_rx_segv, 2026-12-04, 2026-12-07
     AppContainer stubs by default :platform_appcontainer_stubs_default, 2026-12-08, 2026-12-09
     Single-segment DynamoRIO, unpatched pro… :platform_dynamorio_single_segment, 2026-12-04, 2026-12-04
     Rare fault-window test failure :platform_fs_return_window_flaky, 2026-12-07, 2026-12-14
-    Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-17
-    Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-17
+    Measure stub recycling cost :platform_stub_recycle_cost, 2026-12-08, 2026-12-18
+    Recycle stubs only within a container :platform_stub_recycle_per_container, 2026-12-08, 2026-12-18
     Measure the patched-text cache bound :platform_textcache_bound, 2026-12-08, 2026-12-08
     Raise the text cache bound? :platform_textcache_bound_decision, 2026-12-08, 2026-12-08
     UPX itself dies on an unpatched syscall :platform_upx_tool_missed_syscall, 2026-12-08, 2026-12-09
@@ -118,8 +118,8 @@ gantt
     FP state follows XCR0 in fxsave mode :platform_fxsave_avx_state_lost, 2026-12-08, 2026-12-08
     Lost %fs base can corrupt silently :platform_native_fs_base_lost_silent, 2026-12-14, 2026-12-16
     Veneers near each library :platform_native_fs_near_veneers, 2026-12-17, 2026-12-17
-    Guests see patches in their code :platform_guest_reads_patched_code, 2026-12-16, 2026-12-17
-    Java threads slower since v0.8.0 :active, platform_java_threads_since_v080, 2026-12-17, 2026-12-17
+    Guests see patches in their code :platform_guest_reads_patched_code, 2026-12-16, 2026-12-18
+    Java threads slower since v0.8.0 :platform_java_threads_since_v080, 2026-12-17, 2026-12-18
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -134,11 +134,11 @@ gantt
     Sentry stalls after many socket tests :sentry_netpoll_failure, 2026-11-27, 2026-11-27
     fchmod on a standard stream fails :sentry_fchmod_std_stream, 2026-11-27, 2026-11-27
     pasta networking inside the sandbox :sentry_pasta_in_sandbox, 2026-11-27, 2026-11-27
-    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-17
+    One-off negative WaitGroup panic :sentry_waitgroup_panic, 2026-11-27, 2026-12-18
     Rare long epoll timeout overshoot :sentry_epoll_timeout_overshoot, 2026-11-27, 2026-11-28
     Host writes that block for seconds :sentry_host_io_under_locks, 2026-11-28, 2026-11-28
     Flaky shell wait status test :sentry_sh_wait_status_flake, 2026-11-28, 2026-11-28
-    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-17
+    Foreign-architecture containers :sentry_foreign_arch_containers, 2026-11-28, 2026-12-18
     Container resource limits enforced :sentry_container_resource_limits, 2026-12-02, 2026-12-03
     CPU limits through Windows jobs :sentry_cpu_limit_job_objects, 2026-12-02, 2026-12-03
     Bounded file cache returned when idle :sentry_file_cache_bound, 2026-12-02, 2026-12-03
@@ -148,7 +148,7 @@ gantt
     Rootless Linux keeps owners in xattr :sentry_linux_owner_xattr, 2026-12-02, 2026-12-02
     mount_setattr(2) sets mount attributes :sentry_mount_setattr, 2026-12-02, 2026-12-02
     Dummy network interfaces :sentry_dummy_link, 2026-12-02, 2026-12-02
-    Audit shared pages as hostile input :sentry_shared_pages_hostile_audit, 2026-12-08, 2026-12-17
+    Audit shared pages as hostile input :sentry_shared_pages_hostile_audit, 2026-12-08, 2026-12-18
     Guests see a fixed 2 GB :sentry_meminfo_windows, 2026-12-08, 2026-12-16
     Free keyrings in the Sentry :sentry_keyring_release, 2026-12-08, 2026-12-16
     section fs - files
@@ -202,11 +202,11 @@ gantt
     Published port dies after restart :net_stale_dnat_after_restart, 2026-11-29, 2026-11-29
     Probe forwarder API from a container :net_forwarder_api_probe, 2026-12-08, 2026-12-09
     Authenticate the forwarder API :net_forwarder_api_auth, 2026-12-08, 2026-12-09
-    Publish ports beyond loopback? :net_publish_lan_decision, 2026-12-08, 2026-12-17
-    Publish UDP ports :net_udp_publish, 2026-12-08, 2026-12-17
-    Honour the host address of -p :net_publish_host_ip, 2026-12-08, 2026-12-17
-    Warn about an ignored -p address :net_publish_host_ip_warning, 2026-12-08, 2026-12-17
-    Let containers reach host localhost? :net_host_loopback_decision, 2026-12-08, 2026-12-17
+    Publish ports beyond loopback? :net_publish_lan_decision, 2026-12-08, 2026-12-18
+    Publish UDP ports :net_udp_publish, 2026-12-08, 2026-12-18
+    Honour the host address of -p :net_publish_host_ip, 2026-12-08, 2026-12-18
+    Warn about an ignored -p address :net_publish_host_ip_warning, 2026-12-08, 2026-12-18
+    Let containers reach host localhost? :net_host_loopback_decision, 2026-12-08, 2026-12-18
     section workloads - workloads
     Write the Podman acceptance test :workloads_acceptance_test, 2026-11-26, 2026-11-26
     Podman on gVisor on Linux :workloads_podman_on_gvisor_linux, 2026-11-26, 2026-11-26
@@ -267,7 +267,7 @@ gantt
     Durable write on the dev VM :ops_stage2_vm_fsync, 2026-12-01, 2026-12-01
     Build the speed levers :ops_perf_levers_go, 2026-12-01, 2026-12-01
     Clean up the port's own code :ops_cleanup_port_code, 2026-12-01, 2026-12-03
-    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-17
+    Fix every isolation gap :ops_owner_fix_isolation, 2026-12-02, 2026-12-18
     Final speed run in CI :ops_stage2_final_run, 2026-12-02, 2026-12-03
     Apps checked on the dev VM again :ops_stage1_dev_vm_new_pin, 2026-12-02, 2026-12-03
     First postgres start after a pull repor… :ops_pg_after_pull_reported, 2026-12-02, 2026-12-02
@@ -277,7 +277,7 @@ gantt
     Merge speed gate against release :ops_merge_speed_gate, 2026-12-07, 2026-12-07
     Upstream merge, December 2026 :ops_upstream_merge_2026_12, 2026-12-08, 2026-12-08
     Clean up the platform after v0.7.0 :ops_cleanup_2026_12, 2026-12-08, 2026-12-09
-    Finish the December cleanup :ops_cleanup_2026_12_followup, 2026-12-10, 2026-12-17
+    Finish the December cleanup :ops_cleanup_2026_12_followup, 2026-12-10, 2026-12-18
     Release verdict for v0.8.0 :ops_release_v080, 2026-12-14, 2026-12-14
 ```
 

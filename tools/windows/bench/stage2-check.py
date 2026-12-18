@@ -98,10 +98,10 @@ MERGE_ROWS = [
 # Known slowdowns (owner decisions): (key, mode) -> (node, ceiling). Within its bound the row passes as usual; above it,
 # up to the ceiling, it is shown as known against the open node and does not fail the gate; above the ceiling it fails.
 KNOWN = {
-    # Native Java threads since v0.8.0 (owner accepted up to 1.40, 2026-12-15): the bisect (49924414144) puts the step at
-    # the parity-defects merge 8c17d0e85a, about +15 % with the %fs veneers off; the %fs veneers are level with rewrite
-    # since the relay (platform-native-fs-near-veneers).
-    ("java_threads", "native"): ("platform-java-threads-since-v080", 1.40),
+    # Native Java threads: a noisy row on CI runners (+-15 % within one runner), judged by an interleaved A/B with 3 or
+    # more reps, not by one gate run (the parity merge's step was noise: 49952630968, 49952847948, 49942974894). Up to
+    # 1.40 it shows as known; above it the gate fails, and a real regression below it needs the A/B.
+    ("java_threads", "native"): ("ops-merge-speed-gate", 1.40),
 }
 OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
        "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}
