@@ -94,7 +94,7 @@ func DumpState(w io.Writer) {
 			if r, _, _ := pSuspendThread.Call(t.hThread); int32(r) != -1 {
 				prevSuspend = int64(r)
 				ctx := newCtxBuf()
-				if ctx.get(t.hThread, ctxControl) {
+				if ctx.get(t.hThread, ctxControl, "dump") {
 					rip = *ctx.u64(ctxRipOff)
 				}
 				pResumeThread.Call(t.hThread)

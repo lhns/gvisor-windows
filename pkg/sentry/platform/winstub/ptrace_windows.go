@@ -174,7 +174,7 @@ func (as *addressSpace) stepTrap(t *thread, ctx *ctxBuf, rip uint64) bool {
 		t.step = stepState{}
 		return false
 	}
-	ctx.set(t.hThread)
+	ctx.set(t.hThread, "step trap")
 	return true
 }
 
@@ -193,7 +193,7 @@ func (as *addressSpace) stepFS(t *thread, ctx *ctxBuf, rip uint64) {
 		// The base was lost again inside the veneer: run it again from its start,
 		// which reloads it.
 		*ctx.u64(ctxRipOff) = v
-		ctx.set(t.hThread)
+		ctx.set(t.hThread, "step fs")
 		return
 	}
 	b, ok := as.readStub(rip, 16)
@@ -210,7 +210,7 @@ func (as *addressSpace) stepFS(t *thread, ctx *ctxBuf, rip uint64) {
 		t.step = stepState{}
 		*t.u64(stubasm.PgRetRIP) = rip
 		*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
-		ctx.set(t.hThread)
+		ctx.set(t.hThread, "step fs")
 		return
 	}
 	code = append(append(code, b[:in.Len]...), 0xCC)
@@ -219,7 +219,7 @@ func (as *addressSpace) stepFS(t *thread, ctx *ctxBuf, rip uint64) {
 	t.step.fsNext = rip + uint64(in.Len)
 	as.setClass("single step: %%fs instruction in the step veneer")
 	*ctx.u64(ctxRipOff) = t.addr + stubasm.PgDyn
-	ctx.set(t.hThread)
+	ctx.set(t.hThread, "step fs")
 }
 
 // stepFSDone handles the int3 at excAddr if it ends the thread's step veneer:

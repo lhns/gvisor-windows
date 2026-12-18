@@ -325,7 +325,7 @@ func (as *addressSpace) windowResume(t *thread, ctx *ctxBuf, a uint64) bool {
 		return false
 	}
 	*ctx.u64(ctxRipOff) = target
-	return ctx.set(t.hThread)
+	return ctx.set(t.hThread, "fs window")
 }
 
 // fsUD2At returns the original bytes of a %fs instruction left as ud2 at a.
@@ -508,7 +508,7 @@ func (as *addressSpace) fsRunInline(t *thread, ctx *ctxBuf, rip uint64, orig []b
 	t.dyn = &fsVenInfo{lo: lo, hi: lo + uint64(len(v.code)), w0: rip, v: v}
 	v.code = nil
 	*ctx.u64(ctxRipOff) = lo
-	return ctx.set(t.hThread)
+	return ctx.set(t.hThread, "fs inline")
 }
 
 // fsFault runs an %fs instruction that faulted in unpatched writable and executable
