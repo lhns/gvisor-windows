@@ -171,6 +171,9 @@ func (l *lazySum) of(b []byte) [32]byte {
 		if l.src != nil {
 			l.v = l.c.memoSum(l.src, b)
 		} else {
+			if profkeys.On { // (MB in the ms column: what neither hit, missed nor was refused)
+				profkeys.Count("winstub text cache: digest without a source (MB)", int64(len(b)))
+			}
 			l.v = hashLarge(b)
 		}
 		l.done = true

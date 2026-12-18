@@ -204,14 +204,28 @@ func execRouteOf(exec, translated, translatorText, anon, shared bool, td *memmap
 	return routeMapFile
 }
 
-// contentOf returns v's Mappable as a memmap.ContentIdentity, for a vma that has
-// text data (the only one that reaches MapFileText).
+// contentOf returns v's Mappable as a memmap.ContentIdentity. Any vma with one: a
+// file's text without data ranges (a modern toolchain's) takes MapFile's route too,
+// and is the biggest (ClickHouse's own).
 func contentOf(v *vma) memmap.ContentIdentity {
-	if v.textData == nil {
-		return nil
-	}
 	c, _ := v.mappable.(memmap.ContentIdentity)
 	return c
+}
+
+// textSourceOf says where the bytes of the part ar of the pma at pseg come from
+// (ADR 0066): the file's content, for a file-owned pma only. A copy-on-write break
+// keeps the pma's content (it only sets private), so private pages are excluded
+// here. Built per call, from the pma segment.
+func textSourceOf(pseg pmaIterator, ar hostarch.AddrRange) platform.TextSource {
+	pma := pseg.ValuePtr()
+	if pma.private || pma.content == nil {
+		return platform.TextSource{}
+	}
+	id, gen := pma.content.ContentID()
+	if id == 0 || gen == nil {
+		return platform.TextSource{}
+	}
+	return platform.TextSource{ID: id, Gen: gen, Off: pma.textOff + uint64(ar.Start-pseg.Start())}
 }
 
 // mapFileLocked maps the part ar of the pma at pseg into mm.as, by the route of
@@ -259,14 +273,18 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 				}
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
-			var src platform.TextSource
-			if !pma.private && pma.content != nil {
-				if id, gen := pma.content.ContentID(); id != 0 && gen != nil {
-					src = platform.TextSource{ID: id, Gen: gen, Off: lo}
-				}
-			}
+			src := textSourceOf(pseg, ar)
 			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
 				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls, src)
+			}
+		}
+	}
+	// Executable file text with no data ranges (no TextData) is patched by MapFile,
+	// the same as MapFileText with none; the latter carries the source (ADR 0066).
+	if perms.Execute && pma.content != nil {
+		if tm, ok := mm.as.(platform.TextDataMapper); ok {
+			if src := textSourceOf(pseg, ar); src.ID != 0 {
+				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, nil, nil, nil, src)
 			}
 		}
 	}

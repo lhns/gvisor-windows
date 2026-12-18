@@ -50,7 +50,11 @@ func contentState(t *testing.T, m memmap.Mappable) (id, gen uint64, ok bool) {
 }
 
 func TestVFSContentIdentityGofer(t *testing.T) {
-	e := newEnv(t, HostFolderOptions{})
+	// Exclusive: the guest's writes go through the page cache. In the default mode
+	// (InteropModeShared) they go straight to the host file and leave the cached pages
+	// as they are, which is no change of what the memo digests, and a host change does
+	// not drop the cache (a watch that ends mid-test turns write-through into that mode).
+	e := newEnv(t, HostFolderOptions{Exclusive: true})
 	const pages = 3
 	e.write("/f", strings.Repeat("a", pages*hostarch.PageSize), 0o644)
 	e.must("link", e.v.LinkAt(e.ctx, e.creds, e.pop("/f"), e.pop("/g")))

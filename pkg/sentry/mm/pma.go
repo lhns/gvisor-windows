@@ -1016,7 +1016,7 @@ func (pmaSetFunctions) Merge(ar1 hostarch.AddrRange, pma1 pma, ar2 hostarch.Addr
 		pma1.textData != pma2.textData ||
 		pma1.content != pma2.content ||
 		pma1.translatorText != pma2.translatorText ||
-		(pma1.textData != nil && pma1.textOff+uint64(ar1.Length()) != pma2.textOff) {
+		((pma1.textData != nil || pma1.content != nil) && pma1.textOff+uint64(ar1.Length()) != pma2.textOff) {
 		return pma{}, false
 	}
 

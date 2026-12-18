@@ -94,7 +94,9 @@ func TestMapFileTextSource(t *testing.T) {
 	var mm MemoryManager
 	as := &recordingAS{}
 	mm.as = as
-	td := &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 0x5000, End: 0x5100}}}
+	// (data in the private piece too: without any, mapFileLocked calls MapFile for it, as it
+	// always did; the point is that a call that is made carries no source)
+	td := &memmap.TextData{Ranges: []memmap.MappableRange{{Start: 0x5000, End: 0x5100}, {Start: 0x9000, End: 0x9100}}}
 	file := &fakeTextFile{}
 	owned := func(textOff uint64) pma {
 		return pma{file: file, off: 0, translatePerms: hostarch.AnyAccess, effectivePerms: hostarch.ReadExecute, maxPerms: hostarch.AnyAccess,
@@ -104,6 +106,10 @@ func TestMapFileTextSource(t *testing.T) {
 	// stays one pma with the vma's text data and content), file-owned again.
 	a, b, c := owned(0x5000), owned(0x9000), owned(0xd000)
 	b.private, b.file = true, nil
+	// File text without text data (a modern toolchain's binary): MapFile's route, the
+	// source goes with MapFileText all the same.
+	d := owned(0x11000)
+	d.textData = nil
 	pmas := []struct {
 		ar hostarch.AddrRange
 		p  pma
@@ -111,6 +117,7 @@ func TestMapFileTextSource(t *testing.T) {
 		{hostarch.AddrRange{Start: 0x10000, End: 0x14000}, a},
 		{hostarch.AddrRange{Start: 0x14000, End: 0x18000}, b},
 		{hostarch.AddrRange{Start: 0x18000, End: 0x1c000}, c},
+		{hostarch.AddrRange{Start: 0x1c000, End: 0x20000}, d},
 	}
 	gap := mm.pmas.FirstGap()
 	for _, x := range pmas {
@@ -129,7 +136,7 @@ func TestMapFileTextSource(t *testing.T) {
 	if err := mm.mapFileLocked(mm.pmas.FindSegment(sub.Start), sub, rx, false); err != nil {
 		t.Fatalf("mapFileLocked: %v", err)
 	}
-	want := []platform.TextSource{{ID: 7, Off: 0x5000}, {}, {ID: 7, Off: 0xd000}, {ID: 7, Off: 0x6000}}
+	want := []platform.TextSource{{ID: 7, Off: 0x5000}, {}, {ID: 7, Off: 0xd000}, {ID: 7, Off: 0x11000}, {ID: 7, Off: 0x6000}}
 	if len(as.texts) != len(want) {
 		t.Fatalf("%d MapFileText calls (%d MapFile), want %d", len(as.texts), as.plain, len(want))
 	}
