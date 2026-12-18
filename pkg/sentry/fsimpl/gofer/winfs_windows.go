@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel/pipe"
 	"gvisor.dev/gvisor/pkg/sentry/ktime"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/uniqueid"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
@@ -247,7 +248,12 @@ func (fs *filesystem) hostChange(ctx context.Context, ch winhost.Change) {
 				in := child.inode
 				in.dataMu.Lock()
 				if in.dirty.IsEmpty() {
+					in.contentBegin() // (ADR 0066)
 					in.cache.DropAll(fs.mf)
+					in.contentEnd()
+					if profkeys.On { // (a digest memo of its pages would die here)
+						profkeys.Count("gofer page cache: dropped, host change", 0)
+					}
 				}
 				in.dataMu.Unlock()
 			}
@@ -728,7 +734,12 @@ func (fs *filesystem) dropAllCaches(ctx context.Context) {
 		if fs.opts.interop != InteropModeShared && in.isRegularFile() {
 			in.dataMu.Lock()
 			if in.dirty.IsEmpty() {
+				in.contentBegin() // (ADR 0066)
 				in.cache.DropAll(fs.mf)
+				in.contentEnd()
+				if profkeys.On {
+					profkeys.Count("gofer page cache: dropped, all caches", 0)
+				}
 			}
 			in.dataMu.Unlock()
 		}

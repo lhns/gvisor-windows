@@ -39,6 +39,7 @@ flowchart TB
     sentry_shared_pages_hostile_audit[/"○ Audit shared pages<br/>as hostile input"/]
     sentry_meminfo_windows>"✔ Guests see a fixed 2<br/>GB"]
     sentry_keyring_release["✔ Free keyrings in the<br/>Sentry"]
+    sentry_abs_sleep_wakes_early>"⚠ Absolute sleep wakes<br/>up early"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_binder["⏸ Android binder in<br/>the Sentry"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
@@ -70,8 +71,8 @@ flowchart TB
     sentry_linux_owner_xattr ~~~ sentry_shared_pages_hostile_audit
     sentry_mount_setattr ~~~ sentry_meminfo_windows
     sentry_dummy_link ~~~ sentry_keyring_release
-    sentry_shared_pages_hostile_audit ~~~ sentry_event_loop_iocp
-    sentry_meminfo_windows ~~~ sentry_binder
+    sentry_shared_pages_hostile_audit ~~~ sentry_abs_sleep_wakes_early
+    sentry_meminfo_windows ~~~ sentry_event_loop_iocp
     sentry_keyring_release ~~~ sentry_binder
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
@@ -98,6 +99,7 @@ flowchart TB
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp,sentry_binder parked
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit next
+    class sentry_abs_sleep_wakes_early finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -138,6 +140,7 @@ flowchart TB
 | `sentry-meminfo-windows` | Guests see a fixed 2 GB | defect | windows-ci | done | unrated | 2026-12-08 | 2026-12-16 |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/47810680525; https://github.com/lhns/podman-portable/actions/runs/49696886967 |
 | `sentry-keyring-release` | Free keyrings in the Sentry | feature | windows-ci | done | unrated | 2026-12-08 | 2026-12-16 |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/47218265336; https://github.com/lhns/podman-portable/actions/runs/49705966911; https://github.com/lhns/podman-portable/actions/runs/49696886967 |
 | `sentry-binder` | Android binder in the Sentry | feature | windows-ci | parked | unrated |  |  |  |  |  |  |  |
+| `sentry-abs-sleep-wakes-early` | Absolute sleep wakes up early | defect | windows-ci | next | unrated | 2026-12-18 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50201360167 |
 
 ### Details per node
 
@@ -175,6 +178,7 @@ flowchart TB
 | `sentry-meminfo-windows` | Guests see a fixed 2 GB |  |  | /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small. | Audit row 15, measured on the candidate: podman-portable workloads run 47810680525, oom guest-meminfo "MemTotal: 2097152 kB"; code: usage.MinimumTotalMemoryBytes. Inferred (not measured): JVM default heap is a quarter of it. Fix: MemTotal from host physical memory or the commit limit. podman stats showed 12.88 GB in ADR 0038's probe, so sysinfo may differ from /proc/meminfo (unverified). 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects). 2026-12-15: Fix on branch parity-defects (ADR 0062, proposed): runsc.exe passes the host's physical memory as TotalMem, as runsc does on Linux; TotalHostMem (tmpfs default sizes) is left unset. Red: oom guest-meminfo gated, MemTotal 2097152 kB on a 16379 MB host (podman-portable workloads 49513390508). Green pending. 2026-12-16: Merged with parity-defects (2026-12-16, ADR 0062 accepted by the owner): MemTotal is the host's physical memory on Windows (oom guest-meminfo gated in all modes: 16771836 kB on a 16379 MB host, workloads 49696886967); appmem unchanged (windows-profile 49696858956). |  |  |  |  |
 | `sentry-keyring-release` | Free keyrings in the Sentry |  |  | The Sentry frees keys and keyrings when they are no longer used, so the engine can stop running with keyring = false and containers get their own session keyring as on Linux. | Audit row 27: the Sentry never frees a keyring, so the engine runs with keyring = false; measured by probes sys.keyctl.* and soak run 47218265336; see also engine-keyring-quota in podman-portable. add_key still gives ENOSYS for some key types. 2026-12-10: Order (owner, 2026-12-10): 5 of the post-v0.8.0 plan (small parity defects). 2026-12-15: Fix on branch parity-defects (381024076, merged there): a session keyring holds a count of the tasks that use it (join, clone, exit) and leaves its KeySet at 0; user keyrings stay. Red: 250 joins of a new keyring fail from join 201 with EDQUOT on both engines (podman-portable ci 49513379262 limits-linux, workloads 49513390508 oom); podman-portable drops keyring = false (its ADR 0023). Unit tests in windows-sentry 49514027353. Green pending (podman-portable ci 49516087527). 2026-12-15: Green on Linux (podman-portable ci 49516087527 and 49563831990: keyring-session-release 0 of 250 failed, keyring-no-quota with keyrings on). Save/restore of the hand-edited auth_state_autogen.go (new Key fields set, userKeyring, refs; set points into UserNamespace.Keys) is untested: the repo has no state generator and nothing in CI checkpoints. 2026-12-16: Merged with parity-defects (2026-12-16): a session keyring leaves its KeySet when the last task holding it drops it; user keyrings stay. keyring-session-release 0 of 250 joins failed on Linux (ci 49705966911) and Windows oom in all modes (workloads 49696886967); podman-portable runs with keyrings on again (its ADR 0023). Save/restore of the hand-edited state file is untested. |  |  |  |  |
 | `sentry-binder` | Android binder in the Sentry |  |  | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder. | Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android's shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs. |  |  |  |  |
+| `sentry-abs-sleep-wakes-early` | Absolute sleep wakes up early |  |  | A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return. | Guest test/guests/clocks.c (sentry-guests / run, ci 50201360167, job 154824523432, leg rewrite-fxsave, digest-memo 958f4adea5): 'clock_nanosleep abs MONOTONIC +30ms: 26.28 ms outside [29, 130]' (the deadline is taken before t0, so the sleep ended ~3.7 ms early by CLOCK_MONOTONIC). The other three legs passed in that run, and a read-only scan of the sentry-guests logs of the last 40 ci runs found no other early clock failure, so it is rare. The test already allows the absolute timerfd 4 ms early (clocks.c:291), which suggests a known lead of absolute timers on Windows. Not investigated: how the Sentry arms an absolute MONOTONIC timer on Windows (host timer resolution, the calibrated clock's offset between the Sentry and the guest's vDSO). 2026-12-18: The test's 4 ms early tolerance for an absolute timerfd (test/guests/clocks.c:291, 'within(..., 30 - 4, ...)') hides the same defect: the fix should remove it, so both absolute sleeps and timers are held to their deadline. |  |  |  |  |
 
 ### Folded items per node
 

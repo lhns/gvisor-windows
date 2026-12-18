@@ -388,3 +388,74 @@ func TestTextCacheChunkedSum(t *testing.T) {
 		t.Fatalf("one changed byte leaves the digest unchanged")
 	}
 }
+
+// TestTextCacheDigestMemo (ADR 0066): the digest of a piece of a source (content ID,
+// generation, offset, length) is computed once. A hit is told by the bytes: the
+// second call is given other bytes and still returns the first digest, so it did not
+// hash them.
+func TestTextCacheDigestMemo(t *testing.T) {
+	var c textCache
+	a := bytes.Repeat([]byte{1}, 2<<20)
+	b := bytes.Repeat([]byte{2}, 2<<20)
+	da, db := chunkedSum(a), chunkedSum(b)
+	gen, ok := uint64(2<<32), true
+	src := func(off uint64) *textSrc {
+		g, o := gen, ok // (read before the content, as mapFile does)
+		return &textSrc{id: 7, off: off, gen: func() (uint64, bool) { return gen, ok }, g1: g, ok1: o, stable: o}
+	}
+	sum := func(s *textSrc, content []byte) [32]byte {
+		l := lazySum{src: s, c: &c}
+		return l.of(content)
+	}
+	size := func() int { c.memo.mu.Lock(); defer c.memo.mu.Unlock(); return len(c.memo.m) }
+
+	if got := sum(src(0), a); got != da {
+		t.Fatalf("first digest is not the chunked sum")
+	}
+	if size() != 1 {
+		t.Fatalf("%d memo entries after a miss, want 1", size())
+	}
+	if got := sum(src(0), b); got != da {
+		t.Errorf("same source and generation hashed again (digest of the new bytes)")
+	}
+	if got := sum(src(1<<20), b); got != db {
+		t.Errorf("another offset took the memo")
+	}
+	n := size()
+	gen += 2 << 32
+	if got := sum(src(0), b); got != db {
+		t.Errorf("a changed generation took the memo")
+	}
+	// A generation that changes while the bytes are hashed is not stored.
+	s := src(2 << 20)
+	s.gen = func() (uint64, bool) { return s.g1 + 1<<32, true }
+	if got := sum(s, a); got != da {
+		t.Errorf("refused digest is wrong")
+	}
+	// A generation that changed between g1 and the read of the bytes: no hit, the
+	// bytes are hashed (the memo holds db for this key, from the changed generation).
+	s = src(0)
+	s.stable = false
+	if got := sum(s, a); got != da {
+		t.Errorf("a source that changed while its bytes were read took the memo")
+	}
+	// Not ok: computed, never looked up or stored.
+	ok = false
+	if got := sum(src(0), a); got != da {
+		t.Errorf("not ok: digest is wrong (the memo was used)")
+	}
+	ok = true
+	if size() != n+1 { // (the entry of the changed generation)
+		t.Errorf("%d memo entries, want %d", size(), n+1)
+	}
+	if got := sum(src(2<<20), b); got != db {
+		t.Errorf("the refused digest was stored")
+	}
+	// The cache's wipe empties it.
+	c.mu.Lock()
+	c.dropLocked()
+	c.mu.Unlock()
+	if size() != 0 {
+		t.Errorf("%d memo entries after a wipe, want 0", size())
+	}
+}

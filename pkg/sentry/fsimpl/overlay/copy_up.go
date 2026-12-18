@@ -454,6 +454,7 @@ func (d *dentry) copyUpMaybeSyntheticMountpointLocked(ctx context.Context, forSy
 		//	- Consequently, once we unlock d.dataMu, other threads may
 		//		immediately observe the new (copied-up) Mappable, which we want to
 		//		delay until copy-up is guaranteed to succeed.
+		d.noContentID.Store(1) // (ADR 0066: before the switch is seen)
 		dataIdx := d.dataLockIndex()
 		d.dataMu.NestedLock(dataIdx)
 		lowerMappable := d.wrappedMappable
