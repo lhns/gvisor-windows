@@ -330,9 +330,10 @@ func (p *Platform) generation() (g [32]byte, ok bool) {
 	}
 	v := windows.RtlGetVersion()
 	var b strings.Builder
-	fmt.Fprintf(&b, "gvisor-windows patchcache generation v1\nbuild-id=%s\n", id)
+	fmt.Fprintf(&b, "gvisor-windows patchcache generation v2\nbuild-id=%s\n", id)
 	fmt.Fprintf(&b, "windows=%d.%d.%d\n", v.MajorVersion, v.MinorVersion, v.BuildNumber)
-	fmt.Fprintf(&b, "ntdll=%#x,%#x,%#x,%#x\n", p.ntSet, p.ntWait, p.ntTerm, p.ntSetInfo)
+	// Not the ntdll entry points (they move per boot): only the thread pages hold them,
+	// written per process (process_windows.go slot); no patch or veneer does.
 	fmt.Fprintf(&b, "platform=fsRewrite:%v fsVeneers:%v fpSize:%d xmask:%#x preRepair:%v tripwire:%v sandbox:%v\n",
 		p.fsRewrite, p.fsVeneers, p.fpSize, p.xmask, p.preRepair, p.tripwire, p.sandbox.variant)
 	fmt.Fprintf(&b, "cpu=%s\n", strings.Join(cpuFlags(), ","))

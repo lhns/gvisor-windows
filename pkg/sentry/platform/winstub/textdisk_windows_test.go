@@ -372,9 +372,9 @@ func TestDiskGeneration(t *testing.T) {
 		t.Errorf("the generation ignores a WINSTUB_ variable")
 	}
 	base = gen()
-	h.p.ntSet++
-	if gen() == base {
-		t.Errorf("the generation ignores the ntdll addresses")
+	h.p.ntSet++ // (per boot: the stubs read them from their thread pages, no patch holds them)
+	if gen() != base {
+		t.Errorf("the generation changes with the ntdll addresses: a reboot would empty the cache")
 	}
 	h.p.ntSet--
 	if len(cpuFlags()) < 5 || !slices.IsSorted(cpuFlags()) {
