@@ -102,6 +102,11 @@ KNOWN = {
     # more reps, not by one gate run (the parity merge's step was noise: 49952630968, 49952847948, 49942974894). Up to
     # 1.40 it shows as known; above it the gate fails, and a real regression below it needs the A/B.
     ("java_threads", "native"): ("ops-merge-speed-gate", 1.40),
+    # Python's host overhead: identical engines differ by up to 1.16x on one runner, with rare multi-second outliers
+    # (50240890299, 50241080924: v0.8.0 against v0.8.0, interleaved); two gate runs failed at 1.33
+    # and 1.26 while interleaved A/Bs put the same code at 0.81-1.27x. Judged by an interleaved A/B with 3 or more reps.
+    ("python_ovh", "native"): ("ops-merge-speed-gate", 1.40),
+    ("python_ovh", "rewrite"): ("ops-merge-speed-gate", 1.40),
 }
 OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
        "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}
