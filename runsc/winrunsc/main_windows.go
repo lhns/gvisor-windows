@@ -42,6 +42,7 @@ var pipeForwardFlag, unixForwardFlag string
 
 // Main runs runsc.exe and does not return.
 func Main() {
+	boot.HostFolderHook = winstub.NoteHostFolder // (the patched-text cache on disk stays out of them, ADR 0067)
 	// Profiling hooks (docs/results/1i-profile.md): RUNSC_CPUPROFILE=file writes a Go CPU
 	// profile of this process; GVISOR_PROFSTATS=1 prints per-syscall counts to stderr at exit.
 	if f := os.Getenv("RUNSC_CPUPROFILE"); f != "" {
@@ -67,6 +68,7 @@ func Main() {
 		}
 	}
 	code := run(os.Args[1:])
+	winstub.FlushTextCache(2 * time.Second) // (the engine stops: the text cache on disk writes what is queued, ADR 0067)
 	dumpProfStats(os.Stderr)
 	pprof.StopCPUProfile()
 	os.Exit(code)
@@ -287,6 +289,7 @@ func newInstance(id, bundle string, terminal bool) (ret *instance, code int) {
 		spec.Process.Terminal = true
 	}
 	applyWindowsConfig(conf)
+	boot.NoteHostFolders(spec)
 
 	mountConfs, err := goferMountConfs(spec, conf)
 	var goferFDs []int

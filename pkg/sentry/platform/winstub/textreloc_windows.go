@@ -19,6 +19,7 @@ package winstub
 import (
 	"encoding/binary"
 	"errors"
+	"log"
 	"slices"
 	"unsafe"
 
@@ -684,6 +685,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	as.shared = append(as.shared, shared...)
 	as.holdVeneers(shared)
 	as.hist, as.bases, as.histNew = histAfter, bases, false
+	if histTrace {
+		log.Printf("histtrace as=%p take -> %x", as, histAfter[:8])
+	}
 	return true, "", nil
 }
 

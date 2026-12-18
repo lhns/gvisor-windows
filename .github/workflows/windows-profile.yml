@@ -1150,11 +1150,15 @@ jobs:
             if (-not $label) { $label = "$kind-$mode" }
             $label, $sha = $label -split '@', 2
             $bin = if ($sha) { "C:\ci\refs\$sha\runsc.exe" } else { '' }
+            # Defender's CPU over the session (the standard user cannot see MsMpEng; ADR 0067: written cache segments get scanned).
+            $mp0 = (Get-Process MsMpEng -ErrorAction SilentlyContinue | Measure-Object -Sum { $_.TotalProcessorTime.TotalSeconds }).Sum
             & tools/windows/ci/run-as-standard-user.ps1 `
               -Program 'C:\Program Files\PowerShell\7\pwsh.exe' `
               -Arguments '-NoProfile','-File',"$PWD\tools\windows\podman\appstart-run.ps1",'-Root','C:\ci','-Mode',$mode,'-Kind',$kind,'-Label',$label,'-Out','C:\ci\out','-Extra',"+$extra",'-RunscExe',"+$bin" `
               -GrantPath C:\ci\bin,C:\ci\tools,C:\ci\refs,$PWD -WritablePath C:\ci\std,C:\ci\out -TimeoutSeconds 3600
             if ($LASTEXITCODE -ne 0) { Write-Host "session ${r}: exit $LASTEXITCODE"; $rc = $LASTEXITCODE }
+            $mp1 = (Get-Process MsMpEng -ErrorAction SilentlyContinue | Measure-Object -Sum { $_.TotalProcessorTime.TotalSeconds }).Sum
+            "APPSTART $label msmpeng_cpu_s $(([double]$mp1 - [double]$mp0).ToString('F2', [cultureinfo]::InvariantCulture))" | Tee-Object -Append "C:\ci\out\appstart-$label.txt"
           }
           exit $rc
       - name: CPU profiles

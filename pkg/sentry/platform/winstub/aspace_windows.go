@@ -489,21 +489,30 @@ func (v *view) isText() bool { return v.priv != nil && !v.raw && v.prot&protX !=
 
 // newPrivate creates a private section holding content.
 func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
+	h, err := createSection(content)
+	if err != nil {
+		return nil, err
+	}
+	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1)}
+	as.privs = append(as.privs, p)
+	return p, nil
+}
+
+// createSection creates an executable-capable section holding content.
+func createSection(content []byte) (uintptr, error) {
 	n := uint64(len(content))
 	h, err := call(pCreateMapping, ^uintptr(0), 0, pageExecRW, uintptr(n>>32), uintptr(n&0xFFFFFFFF), 0)
 	if err != nil {
-		return nil, fmt.Errorf("CreateFileMapping(%d): %w", n, err)
+		return 0, fmt.Errorf("CreateFileMapping(%d): %w", n, err)
 	}
 	b, err := call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0)
 	if err != nil {
 		pCloseHandle.Call(h)
-		return nil, fmt.Errorf("MapViewOfFile: %w", err)
+		return 0, fmt.Errorf("MapViewOfFile: %w", err)
 	}
 	copy(unsafe.Slice((*byte)(ptr(b)), n), content)
 	pUnmapViewOfFile.Call(b)
-	p := &privSection{h: h, refs: 1, size: n, id: privIDs.Add(1)}
-	as.privs = append(as.privs, p)
-	return p, nil
+	return h, nil
 }
 
 // ---- platform.AddressSpace --------------------------------------------------
