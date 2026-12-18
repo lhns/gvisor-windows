@@ -179,6 +179,9 @@ func New(opts platform.Options) (*Platform, error) {
 		tripwire:  envOn("WINSTUB_TRIPWIRE", true), // on in releases too (owner, 2026-11-30)
 		preRepair: !rewrite && envOn("WINSTUB_FSPREREPAIR", true),
 	}
+	if dir := os.Getenv("WINSTUB_TEXTCACHE_DIR"); dir != "" && textCacheOn {
+		p.openTextDisk(dir) // (before any patch: it reserves the shared veneers of its entries)
+	}
 	if sb.variant != sbOff {
 		if err := p.selfTest(); err != nil {
 			p.Close()
@@ -228,6 +231,7 @@ func selfTestMessage(v sandboxVariant, err error) string {
 // Close ends the recycled stubs. The stub file stays for the next start
 // (stubFile).
 func (p *Platform) Close() {
+	p.texts.disk.close() // (flushes the text cache on disk, ADR 0067)
 	p.recycleMu.Lock()
 	p.closed = true
 	recycled := p.recycled

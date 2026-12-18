@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -303,7 +304,9 @@ type textCache struct {
 	mu      sync.Mutex
 	m       map[textKey][]*textEntry
 	bytes   int
-	serial  uint64
+	nonce   uint64 // drawn at the first use; with ctr it names each stored patch (ADR 0067)
+	ctr     uint64
+	disk    *diskCache    // the cache kept on disk across starts, nil if off (ADR 0067)
 	hits    atomic.Uint64 // patches taken from the cache (diagnostics, tests)
 	relocs  atomic.Uint64 // of them relocated (textreloc_windows.go)
 	resets  int           // times the cache started over (diagnostics)
@@ -337,6 +340,11 @@ type textCache struct {
 func (c *textCache) initLocked() {
 	if !c.inited {
 		c.inited, c.bound, c.base, c.fixed = true, textCacheBytes, textCacheBytes, textFixed
+		var n [8]byte
+		if _, err := rand.Read(n[:]); err != nil {
+			panic(err)
+		}
+		c.nonce = binary.LittleEndian.Uint64(n[:])
 	}
 }
 
@@ -514,9 +522,16 @@ type textEntry struct {
 	histAfter [32]byte
 	bases     [2]uint64 // of the address space that patched, 0 for a region without text
 	size      int
-	users     int  // address spaces using it now (textLookup to done)
-	dropped   bool // out of the cache: the last user releases it
+	serial    serial // the serial that went into histAfter (kept by an entry kept on disk)
+	users     int    // address spaces using it now (textLookup to done), and the disk writer's queue
+	dropped   bool   // out of the cache: the last user releases it
+	fromDisk  bool   // loaded from the cache on disk (not written again)
 }
+
+// serial names one stored patch in the history: the nonce of the start that made it
+// and a counter of that start. A bare counter would repeat in the next start, and a
+// persisted history could then be taken by different bytes (ADR 0067).
+type serial struct{ nonce, ctr uint64 }
 
 // textView is a text view of a delta: the entry holds a handle of its section.
 type textView struct {
@@ -600,7 +615,7 @@ func (as *addressSpace) pinBases(b [2]uint64) {
 	if traceOn {
 		Trace("text history: bases %#x %#x pinned", b[0], b[1])
 	}
-	as.histMix('B', b[0], b[1], 0)
+	as.histMix('B', b[0], b[1], 0, 0)
 }
 
 // histUnmap records an unmap of [lo,hi) that touched text: each region's part
@@ -612,22 +627,23 @@ func (as *addressSpace) histUnmap(lo, hi uint64) {
 	}
 	for r, rr := range []rng{{lo, min(hi, 1<<32)}, {max(lo, 1<<32), hi}} {
 		if rr.lo < rr.hi && as.bases[r] != 0 {
-			as.histMix("uU"[r], rr.lo-as.bases[r], rr.hi-as.bases[r], 0)
+			as.histMix("uU"[r], rr.lo-as.bases[r], rr.hi-as.bases[r], 0, 0)
 		}
 	}
 }
 
 // histMix records a text operation in the history of the address space.
-func (as *addressSpace) histMix(op byte, a, b, c uint64) {
+func (as *addressSpace) histMix(op byte, a, b, c, d uint64) {
 	if !as.histOK {
 		return
 	}
-	var buf [32 + 1 + 24]byte
+	var buf [32 + 1 + 32]byte
 	copy(buf[:], as.hist[:])
 	buf[32] = op
 	binary.LittleEndian.PutUint64(buf[33:], a)
 	binary.LittleEndian.PutUint64(buf[41:], b)
 	binary.LittleEndian.PutUint64(buf[49:], c)
+	binary.LittleEndian.PutUint64(buf[57:], d)
 	as.hist = sha256.Sum256(buf[:])
 }
 
@@ -665,6 +681,9 @@ func (as *addressSpace) textLookup(k textKey, content []byte, want [2]uint64, sr
 			continue
 		}
 		c.done(e)
+	}
+	if hit == nil && c.disk != nil {
+		hit = c.diskLookup(k, content, want, &sum)
 	}
 	es = all // (for the counters)
 	if hit == nil && profkeys.On {
@@ -731,16 +750,26 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		fp = c.fingerprint(orig)
 	}
 	c.touch()
+	if e := as.textStoreLocked(c, k, orig, d, size, big, &sum, fp, bases); e != nil {
+		c.disk.offer(c, e) // (pinned by textStoreLocked)
+	}
+}
+
+// textStoreLocked is the part of textStore that holds c.mu. It returns the entry
+// it stored if the cache on disk wants it, with one more user for the disk writer.
+func (as *addressSpace) textStoreLocked(c *textCache, k textKey, orig []byte, d *patchSnap, size int, big bool, sum *lazySum, fp uint64, bases [2]uint64) *textEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.initLocked()
-	c.serial++
+	c.ctr++
 	// The serial names these bytes: an address space only takes this entry after
-	// comparing them, so equal histories mean equal text.
-	as.histMix("tT"[k.region], k.lo, k.hi, c.serial)
+	// comparing them, so equal histories mean equal text. It is start-unique (the
+	// nonce), as a persisted history must not be reproduced by other bytes (ADR 0067).
+	sr := serial{c.nonce, c.ctr}
+	as.histMix("tT"[k.region], k.lo, k.hi, sr.nonce, sr.ctr)
 	as.histNew = true
 	if d == nil {
-		return // (nothing to take: the history is this address space's own from here)
+		return nil // (nothing to take: the history is this address space's own from here)
 	}
 	// A refused hit is patched again and would be stored next to the entry it
 	// refused, with the same bytes. One made at the same bases would never be
@@ -748,7 +777,7 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 	// each: keep at most maxSameBytes of them.
 	same := 0
 	for _, x := range c.m[k] {
-		if x.n == len(orig) && x.same(orig, &sum) {
+		if x.n == len(orig) && x.same(orig, sum) {
 			if x.bases == bases {
 				same = maxSameBytes
 				break
@@ -761,12 +790,37 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		if profkeys.On {
 			profkeys.Count("winstub text cache: not stored, the same bytes kept already", 0)
 		}
-		return
+		return nil
 	}
-	e := &textEntry{key: k, orig: orig, n: len(orig), after: d, histAfter: as.hist, bases: bases, size: len(orig) + size}
+	e := &textEntry{key: k, orig: orig, n: len(orig), after: d, histAfter: as.hist, bases: bases, size: len(orig) + size, serial: sr}
 	if big && sum.done && c.digest.Load() { // (entries made before the growth keep their bytes)
 		e.sum, e.orig, e.size = sum.v, nil, size
 	}
+	c.insertLocked(e, fp)
+	if profkeys.On { // what an entry holds (bytes in the ms column, as MB)
+		area, secs := 0, 0
+		for _, p := range d.area {
+			area += len(p.b)
+		}
+		for _, t := range d.texts {
+			secs += int(t.size)
+		}
+		profkeys.Count("winstub text cache stored (MB): original text", int64(len(e.orig)))
+		profkeys.Count("winstub text cache stored (MB): stub area", int64(area))
+		profkeys.Count("winstub text cache stored (MB): text sections", int64(secs))
+		profkeys.Count("winstub text cache stored (MB): all, as counted", int64(e.size))
+	}
+	if c.disk.wants() {
+		e.users++
+		return e
+	}
+	return nil
+}
+
+// insertLocked adds e to the cache, wiping or growing it first if it is over its bound
+// (ADR 0066); fp is the fingerprint of the original bytes. An entry loaded from disk
+// goes through it as well, so the bound counts it.
+func (c *textCache) insertLocked(e *textEntry, fp uint64) {
 	if c.bound > c.base && lowMem() {
 		c.shrinkLocked("low memory")
 	}
@@ -783,25 +837,12 @@ func (as *addressSpace) textStore(k textKey, lo uint64, orig []byte, d *patchSna
 		c.seen[fp] = struct{}{}
 		c.distinct += e.size
 		c.distinctHeld += e.size
-		if e.orig != nil && big {
-			c.distinctHeld -= len(orig)
+		if e.orig != nil && len(e.orig) >= textDigestMin {
+			c.distinctHeld -= len(e.orig)
 		}
 	}
 	c.m[e.key] = append(c.m[e.key], e)
 	c.bytes += e.size
-	if profkeys.On { // what an entry holds (bytes in the ms column, as MB)
-		area, secs := 0, 0
-		for _, p := range d.area {
-			area += len(p.b)
-		}
-		for _, t := range d.texts {
-			secs += int(t.size)
-		}
-		profkeys.Count("winstub text cache stored (MB): original text", int64(len(e.orig)))
-		profkeys.Count("winstub text cache stored (MB): stub area", int64(area))
-		profkeys.Count("winstub text cache stored (MB): text sections", int64(secs))
-		profkeys.Count("winstub text cache stored (MB): all, as counted", int64(e.size))
-	}
 }
 
 func (e *textEntry) release() { e.after.release() }
