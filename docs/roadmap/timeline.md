@@ -119,7 +119,7 @@ gantt
     Lost %fs base can corrupt silently :platform_native_fs_base_lost_silent, 2026-12-14, 2026-12-16
     Veneers near each library :platform_native_fs_near_veneers, 2026-12-17, 2026-12-17
     Guests see patches in their code :platform_guest_reads_patched_code, 2026-12-16, 2026-12-18
-    Java threads slower since v0.8.0 :active, platform_java_threads_since_v080, 2026-12-17, 2026-12-18
+    Java threads slower since v0.8.0 :platform_java_threads_since_v080, 2026-12-17, 2026-12-18
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

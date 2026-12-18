@@ -56,7 +56,10 @@ func TestVFSContentIdentityGofer(t *testing.T) {
 	// (InteropModeShared) they go straight to the host file and leave the cached pages
 	// as they are, which is no change of what the memo digests, and a host change does
 	// not drop the cache (a watch that ends mid-test turns write-through into that mode).
-	e := newEnv(t, HostFolderOptions{Exclusive: true})
+	// NoWatch: a standard user's watch of the temp folder can end mid-test ("Access is
+	// denied") and drop every cached dentry, a bump this test did not make (ci
+	// 50212379533); the drops the test checks are made by hand below.
+	e := newEnv(t, HostFolderOptions{Exclusive: true, NoWatch: true})
 	const pages = 3
 	e.write("/f", strings.Repeat("a", pages*hostarch.PageSize), 0o644)
 	e.must("link", e.v.LinkAt(e.ctx, e.creds, e.pop("/f"), e.pop("/g")))
@@ -175,7 +178,7 @@ func TestVFSContentIdentityGofer(t *testing.T) {
 // The overlay maps through its own dentry: it reports the wrapped file's identity,
 // and a dentry copied up while mapped reports none from then on.
 func TestVFSContentIdentityOverlayCopyUp(t *testing.T) {
-	e := newEnv(t, HostFolderOptions{Exclusive: true}) // (the default shared mode turns the identity off)
+	e := newEnv(t, HostFolderOptions{Exclusive: true, NoWatch: true}) // (the default shared mode turns the identity off; no watch to end mid-test)
 	e.v.MustRegisterFilesystemType(overlay.Name, &overlay.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{})
 	for _, d := range []string{"/lower", "/upper"} {
 		e.must("mkdir "+d, e.v.MkdirAt(e.ctx, e.creds, e.pop(d), &vfs.MkdirOptions{Mode: 0o755}))
