@@ -26,6 +26,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/kernel/futex"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // HandleUserFault handles an application page fault. sp is the faulting
@@ -53,6 +54,9 @@ func (mm *MemoryManager) HandleUserFault(ctx context.Context, addr hostarch.Addr
 	if err != nil {
 		mm.mappingMu.RUnlock()
 		return err
+	}
+	if profkeys.On {
+		mm.countFault(ar.Start, at, vseg)
 	}
 
 	// Ensure that we have a usable pma.

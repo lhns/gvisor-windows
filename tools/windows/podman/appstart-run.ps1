@@ -107,6 +107,8 @@ function Start-App([string]$step, [string]$poll, [string[]]$runArgs, [switch]$Se
     if ($sa -match '^\d+$') { Emit "${step}_start_to_up_s" (F ($up - [double]$sa / 1e9)) }
   }
   if ($Series) { Guest-Ps $step }
+  # APPSTART_STACKS=1: the goroutines and the winstub state (events, replies, waits per thread) right after the answer.
+  if ($env:APPSTART_STACKS -eq '1') { & $runsc memdump -stacks podman-ci "$Out\as-$Label-$step-up" 2>&1 | Out-Null }
   P logs app 2>&1 | Set-Content "$Out\appstart-$Label-$step-app.log"
   Emit "${step}_app_state" ((P inspect app --format '{{.State.Status}} exit={{.State.ExitCode}}' 2>&1 | Out-String).Trim() -replace '\s+', ' ')
   Dump $step

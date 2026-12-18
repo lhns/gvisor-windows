@@ -21,8 +21,9 @@ start_app() {
   $P run -d --name app "$@" >/dev/null </dev/null || { emit "${step}_run_to_up_s" 'fail(run)'; return; }
   $P run -d --name poll --network container:app $alpine sh -c "echo START \$(date +%s.%N); until wget -q -T 2 -O /dev/null '$poll'; do sleep 0.2; done; echo UP \$(date +%s.%N)" >/dev/null </dev/null
   timeout 600 $P wait poll >/dev/null </dev/null
-  local up sa
-  up=$($P logs poll 2>&1 </dev/null | sed -n 's/^UP \([0-9.]*\)$/\1/p')
+  # Timed on the host, as on Windows: busybox date has no %N, so the sidecar's UP stamp is whole seconds.
+  local up sa t1; t1=$(now)
+  up=$($P logs poll 2>&1 </dev/null | grep -q '^UP' && echo "$t1")
   sa=$($P inspect app --format '{{.State.StartedAt.UnixNano}}' </dev/null)
   if [ -z "$up" ]; then emit "${step}_run_to_up_s" 'fail(no answer)'; else
     emit "${step}_run_to_up_s" "$(sub "$up" "$t0")"

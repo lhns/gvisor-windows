@@ -615,7 +615,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 	parked := t.parked
 	t.mu.Unlock()
 	// A stale event for a thread that was moved away meanwhile.
-	if !ctx.get(t.hThread, ctxControlInt) {
+	if !ctx.get(t.hThread, ctxControlInt, "exception") {
 		as.setClass("stale (thread moved)")
 		return dbgContinue
 	}
@@ -625,7 +625,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		// was pending: the event belongs to the instruction it came from.
 		rip = *t.u64(stubasm.PgRetRIP)
 		*ctx.u64(ctxRipOff) = rip
-		ctx.set(t.hThread)
+		ctx.set(t.hThread, "exception")
 	}
 	if parked {
 		as.setClass("while parked")
@@ -636,7 +636,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		// are in the page already.
 		if rip == excAddr {
 			*ctx.u64(ctxRipOff) = stubasm.StubCode + stubasm.OffTrampPark
-			ctx.set(t.hThread)
+			ctx.set(t.hThread, "exception")
 		}
 		return dbgContinue
 	}
@@ -842,7 +842,7 @@ func (as *addressSpace) repairFS(t *thread, ctx *ctxBuf, rip, addr uint64, likel
 	*t.u64(stubasm.PgRetRIP) = rip
 	*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
 	for try := 0; try < 3; try++ {
-		if ctx.set(t.hThread) {
+		if ctx.set(t.hThread, "repair fs") {
 			return true
 		}
 	}
@@ -885,7 +885,7 @@ func (as *addressSpace) preRepairOthers() {
 		t.mu.Lock()
 		parked := t.parked
 		t.mu.Unlock()
-		if !parked && ctx.get(t.hThread, ctxControlInt) {
+		if !parked && ctx.get(t.hThread, ctxControlInt, "pre-repair others") {
 			rip := *ctx.u64(ctxRipOff)
 			inStub := rip >= stubasm.StubCode && rip < stubasm.StubCode+stubasm.StubCodeSize
 			// (Not the step veneer of a single-stepped thread, stepFS: it reloads the base
@@ -894,7 +894,7 @@ func (as *addressSpace) preRepairOthers() {
 			if inDyn || !inStub && rip < stubasm.CtlBase && rip >= stubasm.AreaLo {
 				*t.u64(stubasm.PgRetRIP) = rip
 				*ctx.u64(ctxRipOff) = t.addr + stubasm.PgRepair
-				if ctx.set(t.hThread) {
+				if ctx.set(t.hThread, "pre-repair others") {
 					as.nFSPreRepair.Add(1)
 					if profkeys.On {
 						profkeys.Count("winstub %fs base reloaded ahead of a fault (native)", 0)
@@ -966,7 +966,7 @@ func (as *addressSpace) parkAs(t *thread, ctx *ctxBuf, req request, resume uint6
 	t.mu.Unlock()
 	// The thread continues in the stub's park routine: it saves the FP and vector
 	// state, then publishes the request (state 1) and wakes the Sentry itself.
-	ctx.set(t.hThread)
+	ctx.set(t.hThread, "park")
 }
 
 // interrupt stops a running thread at its current instruction and publishes an
@@ -1002,7 +1002,7 @@ func (as *addressSpace) interrupt(t *thread) bool {
 		return false
 	}
 	ctx := newCtxBuf()
-	if !ctx.get(t.hThread, ctxControlInt) {
+	if !ctx.get(t.hThread, ctxControlInt, "interrupt") {
 		pResumeThread.Call(t.hThread)
 		return false
 	}

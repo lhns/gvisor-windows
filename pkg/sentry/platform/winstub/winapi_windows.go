@@ -19,8 +19,11 @@ package winstub
 import (
 	"fmt"
 	"log"
+	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 
 	"golang.org/x/sys/windows"
 )
@@ -187,7 +190,19 @@ var (
 )
 
 //go:noinline
-func newCtxBuf() *ctxBuf { c := new(ctxBuf); ctxSink.Store(c); return c }
+func newCtxBuf() *ctxBuf {
+	c := new(ctxBuf)
+	ctxSink.Store(c)
+	if profkeys.On {
+		ctxSizeOnce.Do(func() {
+			// The buffer is a plain CONTEXT, no XSTATE area: the flags in use never ask for one.
+			log.Printf("winstub: thread context buffer %d bytes (CONTEXT, no XSTATE)", len(c.raw)-16)
+		})
+	}
+	return c
+}
+
+var ctxSizeOnce sync.Once
 
 //go:noinline
 func newDebugEvent() *debugEvent { e := new(debugEvent); evSink.Store(e); return e }
@@ -209,15 +224,53 @@ func (c *ctxBuf) base() uintptr {
 
 func (c *ctxBuf) u64(off uintptr) *uint64 { return (*uint64)(ptr(c.base() + off)) }
 
-func (c *ctxBuf) get(h uintptr, flags uint32) bool {
+// get and set take why, the code path that asks, for the profile counters.
+func (c *ctxBuf) get(h uintptr, flags uint32, why string) bool {
 	*(*uint32)(ptr(c.base() + ctxFlagsOff)) = flags
+	var t0 int64
+	if profkeys.On {
+		t0 = profkeys.Now()
+	}
 	r, _, _ := pGetCtx.Call(h, c.base())
+	if profkeys.On {
+		dt := profkeys.Now() - t0
+		profkeys.Count(fmt.Sprintf("winstub GetThreadContext flags %#x %s", flags, ctxFlagNames(flags)), dt)
+		profkeys.Count(fmt.Sprintf("winstub context get: %s, flags %#x", why, flags), 0)
+	}
 	return r != 0
 }
 
-func (c *ctxBuf) set(h uintptr) bool {
+func (c *ctxBuf) set(h uintptr, why string) bool {
+	var t0 int64
+	var flags uint32
+	if profkeys.On {
+		flags = *(*uint32)(ptr(c.base() + ctxFlagsOff))
+		t0 = profkeys.Now()
+	}
 	r, _, _ := pSetCtx.Call(h, c.base())
+	if profkeys.On {
+		dt := profkeys.Now() - t0
+		profkeys.Count(fmt.Sprintf("winstub SetThreadContext flags %#x %s", flags, ctxFlagNames(flags)), dt)
+		profkeys.Count(fmt.Sprintf("winstub context set: %s, flags %#x", why, flags), 0)
+	}
 	return r != 0
+}
+
+// ctxFlagNames decodes the CONTEXT_AMD64 flag bits (0x100000 is the architecture).
+func ctxFlagNames(f uint32) string {
+	var s string
+	for _, b := range []struct {
+		bit  uint32
+		name string
+	}{{1, "CONTROL"}, {2, "INTEGER"}, {4, "SEGMENTS"}, {8, "FLOATING_POINT"}, {0x10, "DEBUG_REGISTERS"}, {0x40, "XSTATE"}} {
+		if f&b.bit != 0 {
+			s += "|" + b.name
+		}
+	}
+	if s == "" {
+		return "(none)"
+	}
+	return s[1:]
 }
 
 func (c *ctxBuf) eflags() uint32 { return *(*uint32)(ptr(c.base() + ctxEFlagsOff)) }
