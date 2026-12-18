@@ -659,6 +659,11 @@ var histTrace = os.Getenv("WINSTUB_HISTTRACE") == "1"
 // from the cache (*[]byte).
 var textBufs sync.Pool
 
+// textBufMax is the largest buffer textBufs keeps: a pooled buffer stays until the
+// pool is drained, and ClickHouse's 290 MB text kept 830 MB of them alive once its
+// patches came from the cache (windows-profile 50341458209).
+const textBufMax = 8 << 20
+
 // textLookup returns the cached patch of the text content under k, or nil: of
 // the entries with these bytes, one made at bases want if there is one (no
 // relocation). The caller holds as.mu.

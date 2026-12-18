@@ -138,7 +138,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			}
 		}
 		if taken {
-			if buf != nil {
+			if buf != nil && cap(*buf) <= textBufMax {
 				textBufs.Put(buf)
 			}
 			as.p.texts.hits.Add(1)
