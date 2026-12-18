@@ -57,7 +57,7 @@ const (
 	diskKeyFile  = "key.bin"
 	diskLogFile  = "index.log"
 	diskSegMax   = 64 << 20
-	diskQueueMax = 64
+	diskQueueMax = 4096 // (a cold start of a large program stores hundreds of entries in a burst: a skipped one breaks the history chain of every later lookup of that program at the next start)
 	diskMaxBody  = 1 << 31
 	diskUseEvery = 60 // seconds between two logged uses of a segment
 )
@@ -194,7 +194,7 @@ func (d *diskCache) disable(why string) {
 
 // wants says whether the cache would take an entry now (nil: no cache).
 func (d *diskCache) wants() bool {
-	return d != nil && !d.off.Load() && !d.closed.Load() && len(d.q) < cap(d.q)
+	return d != nil && !d.off.Load() && !d.closed.Load() // (a full queue drops in offer, counted)
 }
 
 // openTextDisk opens the text cache on disk for p (WINSTUB_TEXTCACHE_DIR). A cache
@@ -756,6 +756,9 @@ func (d *diskCache) offer(c *textCache, e *textEntry) {
 	}
 	meta := encodeMeta(e)
 	if meta == nil {
+		if profkeys.On {
+			profkeys.Count("winstub text disk: not written, no encoding", 0)
+		}
 		c.done(e)
 		return
 	}
@@ -922,6 +925,9 @@ func (d *diskCache) write(j diskJob) {
 		sum = chunkedSum(e.orig)
 	}
 	if d.known(e.key, e.n, sum, e.bases) {
+		if profkeys.On {
+			profkeys.Count("winstub text disk: not written, known", 0)
+		}
 		return
 	}
 	keyb := encodeKey(e.key)
@@ -1068,6 +1074,27 @@ func (d *diskCache) candidates(k textKey, n int) []*diskRef {
 	return l
 }
 
+// nearest says which part of k no entry in the index matches (diagnostics of a miss).
+func (d *diskCache) nearest(k textKey) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	best := "nothing alike"
+	for x := range d.idx {
+		rng := x.region == k.region && x.lo == k.lo && x.hi == k.hi
+		switch {
+		case x.hist == k.hist && rng && x.data == k.data:
+			return "the key, other text length"
+		case x.hist == k.hist && rng:
+			best = "history and range, other data ranges"
+		case rng && x.data == k.data && best != "history and range, other data ranges":
+			best = "range and data ranges, other history"
+		case x.hist == k.hist && best == "nothing alike":
+			best = "history, other range"
+		}
+	}
+	return best
+}
+
 // dropRef forgets an entry (in this run; the log is compacted at the next start).
 func (d *diskCache) dropRef(r *diskRef) {
 	d.mu.Lock()
@@ -1175,6 +1202,7 @@ func (c *textCache) diskLookup(k textKey, content []byte, want [2]uint64, sum *l
 		d.misses.Add(1)
 		if profkeys.On {
 			profkeys.Count("winstub text disk: miss, key not in the index", 0)
+			profkeys.Count("winstub text disk: miss, nearest in the index: "+d.nearest(k), 0)
 		}
 		return nil
 	}
