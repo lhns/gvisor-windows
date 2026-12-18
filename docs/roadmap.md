@@ -211,8 +211,8 @@ flowchart TB
 | Unrewritten %fs sites can corrupt silently | ⚠ open | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. |
 | Guests see patches in their code | ⚠ open | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). |
 | Re-placing large patched pieces is slow | ⚠ open | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. |
-| Patched-text cache on disk across engine starts | ▶ in progress | The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again. |
-| Lazy piece ends independent of fault order | ⚠ open | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. |
+| Patched-text cache on disk | ▶ in progress | The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again. |
+| Same text pieces every start | ⚠ open | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -256,7 +256,7 @@ flowchart TB
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
-- `platform-lazy-piece-ends`: Lazy piece ends independent of fault order
+- `platform-lazy-piece-ends`: Same text pieces every start
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -265,7 +265,7 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
-- `platform-patch-cache-disk`: Patched-text cache on disk across engine starts
+- `platform-patch-cache-disk`: Patched-text cache on disk
 <!-- END GENERATED: running -->
 
 ## Built, waiting
