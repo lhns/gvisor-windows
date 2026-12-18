@@ -19,6 +19,7 @@ package mm
 
 import (
 	"container/list"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
 	"sync"
 
@@ -270,6 +271,11 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 				return out
 			}
 			data, unsure := in(td.Ranges), in(td.FSUnsure)
+			if profkeys.On {
+				if vseg := mm.vmas.FindSegment(ar.Start); vseg.Ok() && !ar.IsSupersetOf(vseg.Range()) {
+					profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
+				}
+			}
 			// The slots are in the GOT, outside the text: not clipped to ar.
 			var tls []hostarch.Addr
 			for _, s := range td.TLSSlots {
