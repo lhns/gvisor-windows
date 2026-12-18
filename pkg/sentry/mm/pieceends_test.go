@@ -32,8 +32,8 @@ type pieceAS struct {
 	texts []hostarch.AddrRange
 }
 
-func (r *pieceAS) MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
-	r.texts = append(r.texts, hostarch.AddrRange{Start: addr, End: addr + hostarch.Addr(fr.Length())})
+func (r *pieceAS) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
+	r.texts = append(r.texts, hostarch.AddrRange{Start: addr, End: parts[len(parts)-1].AR.End})
 	return nil
 }
 
@@ -181,7 +181,7 @@ func TestTextPieceIsTheMapping(t *testing.T) {
 			})
 			fault := func(p int, at hostarch.AccessType) {
 				ar := hostarch.AddrRange{Start: vmaAR.Start + hostarch.Addr(p*page), End: vmaAR.Start + hostarch.Addr((p+1)*page)}
-				if _, _, err := mm.getPMAsInternalLocked(ctx, vseg, ar, at, false, false); err != nil {
+				if _, _, err := mm.getPMAsForMapLocked(ctx, vseg, ar, at, false); err != nil {
 					t.Fatalf("getPMAs %v: %v", ar, err)
 				}
 				pseg := mm.pmas.FindSegment(ar.Start) // (the iterator returned may be invalidated)

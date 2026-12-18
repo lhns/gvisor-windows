@@ -117,6 +117,19 @@ func (mm *MemoryManager) mapASLocked(ctx context.Context, pseg pmaIterator, ar h
 		pma := pseg.ValuePtr()
 		pmaAR := pseg.Range()
 		pmaMapAR := pmaAR.Intersect(mapAR)
+		// A text piece (ADR 0069) is mapped whole, whatever the platform effect and
+		// map unit: it is the unit the platform patches and caches.
+		if end, ok, err := mm.mapTextPieceLocked(pseg, platformEffect == memmap.PlatformEffectCommit); err != nil {
+			return err
+		} else if ok {
+			if ctx.Killed() {
+				return linuxerr.EINTR
+			}
+			for pseg.Ok() && pseg.Start() < end {
+				pseg = pseg.NextSegment()
+			}
+			continue
+		}
 		perms := pma.effectivePerms
 		if pma.needCOW {
 			perms.Write = false
@@ -162,6 +175,9 @@ func (mm *MemoryManager) unmapASLocked(ar hostarch.AddrRange) {
 		// Being called from mm.DecUsers() after AddressSpace release.
 		return
 	}
+	// A text piece is mapped whole, so it is unmapped whole (ADR 0069): the next
+	// fault maps it again from its pmas, as they are by then.
+	ar = mm.textPieces.widen(ar)
 	// unmapASLocked doesn't require vmas or pmas to exist for ar, so it can be
 	// passed ranges that include addresses that can't be mapped by the
 	// application.

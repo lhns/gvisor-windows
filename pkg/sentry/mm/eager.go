@@ -90,7 +90,7 @@ func (mm *MemoryManager) prefault(ctx context.Context, ar hostarch.AddrRange, at
 		return
 	}
 	mm.activeMu.Lock()
-	pseg, _, err := mm.getPMAsLocked(ctx, vseg, ar, at, false /* callerIndirectCommit */, false /* forPin */)
+	pseg, _, err := mm.getPMAsForMapLocked(ctx, vseg, ar, at, false /* callerIndirectCommit */)
 	mm.mappingMu.RUnlock()
 	if err != nil || mm.as == nil {
 		mm.activeMu.Unlock()

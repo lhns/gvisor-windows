@@ -258,35 +258,15 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 		}
 	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
-			td := pma.textData
-			lo := pma.textOff + uint64(ar.Start-pseg.Start())
-			hi := lo + uint64(ar.Length())
-			in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
-				var out []hostarch.AddrRange
-				for _, r := range rs {
-					if s, e := max(r.Start, lo), min(r.End, hi); s < e {
-						out = append(out, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
-					}
-				}
-				return out
-			}
-			data, unsure := in(td.Ranges), in(td.FSUnsure)
+			// Not part of a piece (mapTextPieceLocked refused it): this part alone.
+			data, unsure, tls := textArgs(ar, pma.textData, pma.textOff+uint64(ar.Start-pseg.Start()))
 			if profkeys.On {
-				if vseg := mm.vmas.FindSegment(ar.Start); vseg.Ok() && !ar.IsSupersetOf(vseg.Range()) {
-					profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
-				}
-			}
-			// The slots are in the GOT, outside the text: not clipped to ar.
-			var tls []hostarch.Addr
-			for _, s := range td.TLSSlots {
-				if d := int64(s) - int64(lo); d >= 0 || uint64(-d) <= uint64(ar.Start) {
-					tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
-				}
+				profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
 			src := mm.textSourceOf(pseg, ar)
 			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, data, unsure, tls, src)
+				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, data, unsure, tls, src)
 			}
 		}
 	}
@@ -295,9 +275,212 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	if perms.Execute && pma.content != nil {
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			if src := mm.textSourceOf(pseg, ar); src.ID != 0 {
-				return tm.MapFileText(ar.Start, pma.file, fr, perms, precommit, nil, nil, nil, src)
+				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, nil, nil, nil, src)
 			}
 		}
 	}
 	return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)
+}
+
+// textArgs returns the data ranges, the unsure ranges and the TLS slots of text data
+// td for the piece ar, whose first byte is the Mappable offset lo. Data and unsure
+// ranges are clipped to the piece; the slots lie in the GOT, outside the text, and
+// are not.
+func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr) {
+	hi := lo + uint64(ar.Length())
+	in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
+		var out []hostarch.AddrRange
+		for _, r := range rs {
+			if s, e := max(r.Start, lo), min(r.End, hi); s < e {
+				out = append(out, hostarch.AddrRange{Start: ar.Start + hostarch.Addr(s-lo), End: ar.Start + hostarch.Addr(e-lo)})
+			}
+		}
+		return out
+	}
+	for _, s := range td.TLSSlots {
+		if d := int64(s) - int64(lo); d >= 0 || uint64(-d) <= uint64(ar.Start) {
+			tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
+		}
+	}
+	return in(td.Ranges), in(td.FSUnsure), tls
+}
+
+// textPieceMaxLen bounds a piece, as singleMapThreshold bounds a MapFile call.
+const textPieceMaxLen = 1 << 30
+
+// textMemberPerms returns the permissions pma is mapped with, and whether it is
+// part of a routeText piece: executable, not writable, of a file with text data.
+func (mm *MemoryManager) textMemberPerms(pma *pma) (hostarch.AccessType, bool) {
+	perms := pma.effectivePerms
+	if pma.needCOW {
+		perms.Write = false
+	}
+	if pma.textData == nil || !perms.Execute || perms.Write {
+		return perms, false
+	}
+	shared := !pma.private && !pma.needCOW && pma.file == memmap.File(mm.mf)
+	return perms, execRouteOf(true, mm.translated, pma.translatorText, pma.anon, shared, pma.textData) == routeText
+}
+
+// textNeighbors says whether the pma at prev, which ends where next starts, and
+// next are parts of one piece: one file mapping, their Mappable offsets continuous.
+func (mm *MemoryManager) textNeighbors(prev, next pmaIterator, perms hostarch.AccessType) bool {
+	if !prev.Ok() || !next.Ok() || prev.End() != next.Start() {
+		return false
+	}
+	p, n := prev.ValuePtr(), next.ValuePtr()
+	np, ok := mm.textMemberPerms(p)
+	nn, ok2 := mm.textMemberPerms(n)
+	return ok && ok2 && np == perms && nn == perms && p.textData == n.textData && p.content == n.content &&
+		p.translatorText == n.translatorText && p.textOff+uint64(prev.Range().Length()) == n.textOff
+}
+
+// mapTextPieceLocked maps the text piece the pma at pseg is part of, as one
+// MapFileText call (ADR 0069): the run of adjacent pmas of the same mapping around
+// pseg, which is the whole vma once the pmas of all of it exist (getPMAsForMapLocked).
+// It returns where the piece ends; ok is false if pseg is not part of a piece.
+//
+// The pmas of a piece may differ: file-owned pages from different page cache
+// segments, and private pages (a copy-on-write break) among them. Each is a part,
+// from its own pages; the source (ADR 0066) is the file's only if every part is
+// file-owned.
+//
+// +checklocksread:mm.activeMu
+func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (end hostarch.Addr, ok bool, err error) {
+	tm, isTM := mm.as.(platform.TextDataMapper)
+	if !isTM {
+		return 0, false, nil
+	}
+	perms, member := mm.textMemberPerms(pseg.ValuePtr())
+	if !member {
+		return 0, false, nil
+	}
+	first, last := pseg, pseg
+	for {
+		prev := first.PrevSegment()
+		if !mm.textNeighbors(prev, first, perms) {
+			break
+		}
+		first = prev
+	}
+	for {
+		next := last.NextSegment()
+		if !mm.textNeighbors(last, next, perms) {
+			break
+		}
+		last = next
+	}
+	piece := hostarch.AddrRange{Start: first.Start(), End: last.End()}
+	if piece.Length() > textPieceMaxLen {
+		return 0, false, nil
+	}
+	var parts []platform.TextPart
+	fileOwned := true
+	for seg := first; ; seg = seg.NextSegment() {
+		parts = append(parts, platform.TextPart{AR: seg.Range(), File: seg.ValuePtr().file, FR: seg.fileRangeOf(seg.Range())})
+		if mm.textSourceOf(seg, seg.Range()).ID == 0 {
+			fileOwned = false
+		}
+		if seg == last {
+			break
+		}
+	}
+	var src platform.TextSource
+	if fileOwned {
+		src = mm.textSourceOf(first, first.Range())
+	}
+	pma := first.ValuePtr()
+	data, unsure, tls := textArgs(piece, pma.textData, pma.textOff)
+	mm.textPieces.add(piece)
+	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {
+		mm.textPieces.remove(piece)
+		return 0, false, err
+	}
+	return piece.End, true, nil
+}
+
+// textPieceVMA says whether faults in vma are mapped as a text piece: its vma is
+// the piece, so the pmas of all of it are wanted before any of it is mapped.
+func (mm *MemoryManager) textPieceVMA(vma *vma) bool {
+	if mm.as == nil || vma.mappable == nil || vma.textData == nil || vma.effectivePerms.Write {
+		return false
+	}
+	if _, ok := mm.as.(platform.TextDataMapper); !ok {
+		return false
+	}
+	return execRouteOf(vma.effectivePerms.Execute, mm.translated, vma.translatorText, false, !vma.private, vma.textData) == routeText
+}
+
+// getPMAsForMapLocked is getPMAsLocked for a caller that maps the pmas into mm.as
+// next. For the vma of a text piece (ADR 0069) it also gets the pmas of the rest of
+// the vma, as the fault would, so that the piece is mapped whole; failing to is no
+// failure of the fault, the piece is then the pmas there are. The pmaIterator
+// returned is that of ar.Start; pend, when the pmas of ar exist, is a gap at or
+// after ar.End.
+//
+// Preconditions: those of getPMAsLocked.
+//
+// +checklocksread:mm.mappingMu
+// +checklocks:mm.activeMu
+func (mm *MemoryManager) getPMAsForMapLocked(ctx context.Context, vseg vmaIterator, ar hostarch.AddrRange, at hostarch.AccessType, callerIndirectCommit bool) (pmaIterator, pmaGapIterator, error) {
+	pseg, pend, err := mm.getPMAsLocked(ctx, vseg, ar, at, callerIndirectCommit, false /* forPin */)
+	if err != nil || !pseg.Ok() || !mm.textPieceVMA(vseg.ValuePtr()) {
+		return pseg, pend, err
+	}
+	whole := vseg.Range()
+	if whole.Length() > textPieceMaxLen {
+		return pseg, pend, err
+	}
+	mm.getPMAsLocked(ctx, vseg, whole, at, callerIndirectCommit, false /* forPin */)
+	// (the iterators may be invalidated)
+	return mm.pmas.LowerBoundSegment(ar.Start.RoundDown()), mm.pmas.LowerBoundGap(ar.End), nil
+}
+
+// textPieces are the ranges of the text pieces mapped into an address space.
+type textPieces struct {
+	mu sync.Mutex
+	rs []hostarch.AddrRange // disjoint
+}
+
+// add records the piece ar, replacing what it overlaps (the platform does).
+func (t *textPieces) add(ar hostarch.AddrRange) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.removeLocked(ar)
+	t.rs = append(t.rs, ar)
+}
+
+// remove forgets the pieces ar overlaps.
+func (t *textPieces) remove(ar hostarch.AddrRange) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.removeLocked(ar)
+}
+
+// widen returns ar extended to the whole of each piece it overlaps, and forgets
+// them: the range is about to be unmapped.
+func (t *textPieces) widen(ar hostarch.AddrRange) hostarch.AddrRange {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := ar
+	keep := t.rs[:0]
+	for _, r := range t.rs {
+		if r.Overlaps(ar) {
+			out.Start, out.End = min(out.Start, r.Start), max(out.End, r.End)
+		} else {
+			keep = append(keep, r)
+		}
+	}
+	t.rs = keep
+	return out
+}
+
+func (t *textPieces) removeLocked(ar hostarch.AddrRange) {
+	keep := t.rs[:0]
+	for _, r := range t.rs {
+		if !r.Overlaps(ar) {
+			keep = append(keep, r)
+		}
+	}
+	t.rs = keep
 }

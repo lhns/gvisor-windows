@@ -104,7 +104,7 @@ func TestFSBaseLostSilent(t *testing.T) {
 		mm := h.newMM()
 		text := append(bytes.Repeat([]byte{0xcc}, pageSz-8), le64(0x38)...)
 		copy(text, a.b)
-		if err := mm.as.(*addressSpace).MapFileText(textBase, h.mf, h.pages(text, 1), rx, false, nil, nil, []hostarch.Addr{gotSlot}, platform.TextSource{}); err != nil {
+		if err := mapText(mm.as.(*addressSpace), textBase, h.mf, h.pages(text, 1), rx, false, nil, nil, []hostarch.Addr{gotSlot}, platform.TextSource{}); err != nil {
 			t.Fatalf("MapFileText: %v", err)
 		}
 		h.mapAt(mm, canaryAt, h.pages(bytes.Repeat(le64(bad), pageSz/8), 1), rw)
