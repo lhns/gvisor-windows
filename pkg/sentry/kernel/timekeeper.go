@@ -287,6 +287,7 @@ func (t *Timekeeper) update(parked bool) {
 // vdsoWriter is what updateVDSO needs of VDSOParamPage.
 type vdsoWriter interface {
 	Write(f func() vdsoParams) error
+	WriteHeld(hold func() (func() vdsoParams, func())) error
 }
 
 // holdingUpdater is a Clocks whose update can keep its clocks locked until the
@@ -307,9 +308,14 @@ type holdingUpdater interface {
 // block, as before.
 func updateVDSO(w vdsoWriter, clocks sentrytime.Clocks, parked bool, toParams func(sentrytime.UpdateResult) vdsoParams) error {
 	if h, ok := clocks.(holdingUpdater); ok {
-		res, unlock := h.UpdateHold(parked)
-		defer unlock()
-		return w.Write(func() vdsoParams { return toParams(res) })
+		// The page is mapped before the clocks are locked (WriteHeld), so no
+		// memory-file lock is taken with them held; the clocks are unlocked
+		// before this returns, on every path, so the caller's warning runs
+		// without them.
+		return w.WriteHeld(func() (func() vdsoParams, func()) {
+			res, unlock := h.UpdateHold(parked)
+			return func() vdsoParams { return toParams(res) }, unlock
+		})
 	}
 	return w.Write(func() vdsoParams { return toParams(clocks.Update(parked)) })
 }

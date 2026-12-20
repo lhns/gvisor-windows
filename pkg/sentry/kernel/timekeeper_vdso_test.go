@@ -15,43 +15,90 @@
 package kernel
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	sentrytime "gvisor.dev/gvisor/pkg/sentry/time"
 )
 
 // windowWriter stands for VDSOParamPage: open is true between the write's two
-// sequence increments, the window in which the vDSO's readers spin.
-type windowWriter struct{ open bool }
-
-func (w *windowWriter) Write(f func() vdsoParams) error {
-	w.open = true
-	f()
-	w.open = false
-	return nil
+// sequence increments, the window in which the vDSO's readers spin. fail makes
+// the write fail inside the window, as an unexpected sequence count does.
+type windowWriter struct {
+	open bool
+	fail error
+	// clocks, when set, is read with GetTime at each step of WriteHeld that
+	// must not run with the clocks locked: a deadlock there hangs the test.
+	clocks *sentrytime.CalibratedClocks
+	mapped bool // the page was mapped before hold
 }
 
-// The calibrated clocks are sampled and updated before the write window opens:
-// the window holds only the copy of the parameters, never the host clock reads
-// and lock waits of the update (gvisor-windows node
-// platform-stub-spin-under-exec-load: guest readers spun for as long as an update
-// inside the window took, and starved the Sentry).
+func (w *windowWriter) block(f func() vdsoParams) error {
+	w.open = true
+	defer func() { w.open = false }()
+	f()
+	return w.fail
+}
+
+func (w *windowWriter) Write(f func() vdsoParams) error { return w.block(f) }
+
+func (w *windowWriter) WriteHeld(hold func() (func() vdsoParams, func())) error {
+	if w.clocks != nil {
+		w.clocks.GetTime(sentrytime.Monotonic) // (before hold: free)
+	}
+	w.mapped = true
+	f, release := hold()
+	defer release()
+	return w.block(f)
+}
+
+// getTimeWithin reports whether GetTime returns within d (false: the clocks
+// are still locked).
+func getTimeWithin(c *sentrytime.CalibratedClocks, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() { c.GetTime(sentrytime.Monotonic); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// The calibrated clocks are sampled and updated before the write window opens,
+// after the page is mapped: the window holds only the copy of the parameters,
+// never the host clock reads and lock waits of the update (gvisor-windows node
+// platform-stub-spin-under-exec-load: guest readers spun for as long as an
+// update inside the window took, and starved the Sentry). The clocks are
+// unlocked when updateVDSO returns, also when the write fails, so the caller's
+// warning (Timekeeper.update) can read them.
 func TestUpdateVDSOSamplesOutsideTheWindow(t *testing.T) {
 	clocks := sentrytime.NewCalibratedClocks(false)
 	if _, ok := sentrytime.Clocks(clocks).(holdingUpdater); !ok {
 		t.Fatalf("CalibratedClocks has no UpdateHold: its update runs inside the vDSO write window")
 	}
-	w := &windowWriter{}
-	inWindow := false
-	for i := 0; i < 3; i++ { // (the first updates only collect samples)
-		if err := updateVDSO(w, clocks, false, func(res sentrytime.UpdateResult) vdsoParams {
-			inWindow = w.open
-			return vdsoParams{}
-		}); err != nil {
-			t.Fatalf("updateVDSO: %v", err)
-		}
-		if !inWindow {
-			t.Fatalf("the parameters were not computed inside the write")
+	for _, fail := range []error{nil, errors.New("unexpected VDSOParamPage seq value")} {
+		w := &windowWriter{fail: fail, clocks: clocks}
+		for i := 0; i < 3; i++ { // (the first updates only collect samples)
+			inWindow, locked := false, false
+			err := updateVDSO(w, clocks, false, func(res sentrytime.UpdateResult) vdsoParams {
+				inWindow = w.open
+				locked = !getTimeWithin(clocks, 100*time.Millisecond)
+				return vdsoParams{}
+			})
+			if err != fail {
+				t.Fatalf("updateVDSO = %v, want %v", err, fail)
+			}
+			if !w.mapped || !inWindow {
+				t.Fatalf("page mapped %v, parameters computed inside the write %v; want both", w.mapped, inWindow)
+			}
+			if !locked {
+				t.Errorf("the clocks were readable inside the write: the Sentry could use parameters the vDSO does not have")
+			}
+			if !getTimeWithin(clocks, 5*time.Second) {
+				t.Fatalf("the clocks are still locked after updateVDSO returned (write error %v)", fail)
+			}
 		}
 	}
 }
