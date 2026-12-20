@@ -107,12 +107,14 @@ flowchart TB
     platform_java_threads_since_v080>"✔ Java threads slower<br/>since v0.8.0"]
     platform_patch_cache_disk["✔ Patched-text cache<br/>on disk"]
     platform_lazy_piece_ends>"✔ Same text pieces<br/>every start"]
+    platform_stub_spin_under_exec_load>"⚠ Stubs spin under<br/>heavy exec load"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
     platform_upx_stub_block_headers["⏸ UPX's block headers<br/>mark its compressed<br/>bytes as data"]
     platform_fs_unrewritten_sites_silent>"⚠ Unrewritten %fs<br/>sites can corrupt<br/>silently"]
     platform_large_relocation_cost>"⚠ Re-placing large<br/>patched pieces is slow"]
+    platform_exec_never_returns_rare>"⚠ Rare exec that never<br/>returns"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -222,14 +224,14 @@ flowchart TB
     platform_native_fs_near_veneers ~~~ platform_patch_cache_disk
     platform_java_threads_since_v080 ~~~ platform_patch_cache_disk
     platform_patch_cache_disk ~~~ platform_lazy_piece_ends
+    platform_patch_cache_disk ~~~ platform_stub_spin_under_exec_load
     platform_patch_cache_disk ~~~ platform_64k_mapping_conflicts
-    platform_patch_cache_disk ~~~ platform_hardware_acceleration
-    platform_lazy_piece_ends ~~~ platform_binary_translation_fallback
+    platform_lazy_piece_ends ~~~ platform_hardware_acceleration
+    platform_stub_spin_under_exec_load ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
     platform_binary_translation_fallback ~~~ platform_large_relocation_cost
-    platform_upx_stub_block_headers ~~~ platform_large_relocation_cost
-    platform_fs_unrewritten_sites_silent ~~~ platform_large_relocation_cost
+    platform_upx_stub_block_headers ~~~ platform_exec_never_returns_rare
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -310,7 +312,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost finding
+    class platform_guest_reads_patched_code,platform_stub_spin_under_exec_load,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost,platform_exec_never_returns_rare finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -423,6 +425,8 @@ flowchart TB
 | `platform-large-relocation-cost` | Re-placing large patched pieces is slow | defect | windows-ci | next | unrated |  |  | platform-cheap-text-relocation |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416 |
 | `platform-patch-cache-disk` | Patched-text cache on disk | feature | windows-ci | done | unrated | 2026-12-18 | 2026-12-18 | platform-engine-start-patch-cache |  |  |  | docs/adr/0067-patched-text-cache-on-disk.md; https://github.com/lhns/gvisor-windows/actions/runs/50312783007; https://github.com/lhns/gvisor-windows/actions/runs/50319125877; https://github.com/lhns/gvisor-windows/actions/runs/50325215416; https://github.com/lhns/gvisor-windows/actions/runs/50341458209; https://github.com/lhns/gvisor-windows/actions/runs/50359149310; https://github.com/lhns/gvisor-windows/actions/runs/50359171156; https://github.com/lhns/gvisor-windows/actions/runs/50359063776 |
 | `platform-lazy-piece-ends` | Same text pieces every start | defect | windows-ci | done | unrated | 2026-12-19 | 2026-12-19 | platform-patch-cache-disk |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416; docs/adr/0069-text-piece-is-the-mapping.md; https://github.com/lhns/gvisor-windows/actions/runs/50397948040; https://github.com/lhns/gvisor-windows/actions/runs/50399441148; https://github.com/lhns/gvisor-windows/actions/runs/50398924294 |
+| `platform-stub-spin-under-exec-load` | Stubs spin under heavy exec load | defect | windows-ci | in-progress | unrated | 2026-12-19 |  |  |  |  |  |  |
+| `platform-exec-never-returns-rare` | Rare exec that never returns | defect | windows-ci | next | unrated |  |  | ops-acceptance-exec-timeout-snapshot |  |  |  |  |
 
 ### Details per node
 
@@ -532,6 +536,8 @@ flowchart TB
 | `platform-large-relocation-cost` | Re-placing large patched pieces is slow |  |  | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. | ClickHouse rewrite, windows-profile 50325215416: warm run 818 large relocations, about 24 ms each; restart cold start 814, about 20 ms each (relocated patch, 64 KiB and up). Now the main warm and restart cost. To be routed to the %fs worker. |  |  |  |  |
 | `platform-patch-cache-disk` | Patched-text cache on disk |  |  | The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again. | ADR 0067, accepted by the owner 2026-12-18. Branch patchcache-disk. Engine restart about 1 s faster (4.6 vs 5.5 s); index load 7 to 11 ms; Defender about 0.05 s CPU per session; appmem lower with the cache on (start 180 to 190 MB working set vs 270 to 414); merge gate 44 PASS 0 FAIL (50300104723). The ClickHouse restart gain depends on where a history chain breaks: a lazy piece's end differs between starts (fault order), so the chain misses from there (trace 50325215416); the fix is platform-lazy-piece-ends. 2026-12-18: Merged into windows 2026-12-18 (head 23fd10f8ce). Engine restart 4.4-4.7 s vs 5.1 s; ClickHouse restart 7.8-8.8 s (as warm) when no piece boundary differs before the main text, else about 27 s as without the cache (windows-profile 50341458209, 50359149310); the 290 MB main-text entry is written and hit. Memory at or below memory-only once text buffers over 8 MB are not pooled (appmem on: start 149-152 MB private vs 231-232; idle 357-367 vs 451-463). Defender about 0.03 s CPU per session. Streamed record I/O, run-time eviction of least-recently-used segments, queue bound 128 MB (one oversized entry at a time). Gates: windows-platform 50359063776, ci 50359171156 (directfs-user rerun green; the content-identity flake is fixed on content-id-evict), merge gate 50300104723 (44 PASS 0 FAIL, default path unchanged). |  |  |  |  |
 | `platform-lazy-piece-ends` | Same text pieces every start |  |  | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. | Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache's segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148. |  |  |  |  |
+| `platform-stub-spin-under-exec-load` | Stubs spin under heavy exec load |  |  | About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue. | Evidence: podman-portable workloads 50460703153 (v0.8.0 exe, rewrite: stubs 40.7 CPU-s per 10 s, runsc about 0; 731 execs, one 558 s), batch-1 wedges 50440622538 and 50440628553 (25-min execstress on this build, about 800 execs, median 0.31 s, also with catatonit off); exit delay 10 s removes the build-up (50460699973). Reproducers on podman-portable branch exec-hang-diag: ci/workloads/stubload, ci/workloads/execstress-noprobe (execstress with snap.sh). Diagnosis and fix on branch stub-spin-livelock. Owner 2026-12-20: fix is the top item after v0.9.0. Results 3zi. |  |  |  |  |
+| `platform-exec-never-returns-rare` | Rare exec that never returns |  |  | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. | ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone. |  |  |  |  |
 
 ### Folded items per node
 
