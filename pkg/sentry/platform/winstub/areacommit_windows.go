@@ -16,6 +16,7 @@ package winstub
 
 import (
 	"fmt"
+	"log"
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -32,15 +33,40 @@ var areaCommitAll = envOn("WINSTUB_AREA_COMMIT_ALL", false)
 
 const areaPageSize = 0x1000
 
+// areaCommitFail, when set (tests), makes every commit fail as if host commit
+// were exhausted.
+var areaCommitFail func() bool
+
 // areaCommit commits the pages of the stub area that [addr, addr+n) touches.
 // Committing a page of a reserved section through this view commits it for the
-// stub's views too.
+// stub's views too. It returns false when host commit is exhausted: the address
+// space is then dead (markDead), so its process is killed at its next switch
+// (SIGKILL) and nothing ever runs the code that could not be placed. The
+// Sentry and the other processes carry on, as when CreateProcess fails.
 //
 // Preconditions: [addr, addr+n) is inside the stub area.
-func (as *addressSpace) areaCommit(addr, n uint64) {
+func (as *addressSpace) areaCommit(addr, n uint64) bool {
 	if areaCommitAll || n == 0 {
-		return
+		return true
 	}
+	if as.dead.Load() {
+		return false
+	}
+	as.areaMu.Lock()
+	err := as.areaCommitLocked(addr, n)
+	as.areaMu.Unlock()
+	if err == nil {
+		return true
+	}
+	log.Printf("winstub: stub process %d: %v; the guest process is killed (platform-stub-commit-per-process)", as.wpid, err)
+	as.dead.Store(true)
+	// The wake-up of its waiting threads takes as.tmu, which a caller may hold.
+	go as.markDead()
+	return false
+}
+
+// +checklocks:as.areaMu
+func (as *addressSpace) areaCommitLocked(addr, n uint64) error {
 	if as.areaPages == nil {
 		as.areaPages = make([]uint64, ((stubasm.AreaHi-stubasm.AreaLo)/areaPageSize+63)/64)
 	}
@@ -56,14 +82,16 @@ func (as *addressSpace) areaCommit(addr, n uint64) {
 		for q+1 <= last && as.areaPages[(q+1)/64]&(1<<((q+1)%64)) == 0 {
 			q++
 		}
+		if areaCommitFail != nil && areaCommitFail() {
+			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): injected failure", stubasm.AreaLo+p*areaPageSize, q-p+1)
+		}
 		if _, err := windows.VirtualAlloc(uintptr(as.areaView)+uintptr(p*areaPageSize), uintptr((q-p+1)*areaPageSize), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
-			// Out of host commit: there is no way to place the code; the same
-			// failure as before, now at the write instead of at creation.
-			panic(fmt.Sprintf("winstub: cannot commit the stub area at %#x (%d pages): %v", stubasm.AreaLo+p*areaPageSize, q-p+1, err))
+			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): %w", stubasm.AreaLo+p*areaPageSize, q-p+1, err)
 		}
 		for r := p; r <= q; r++ {
 			as.areaPages[r/64] |= 1 << (r % 64)
 		}
 		p = q + 1
 	}
+	return nil
 }

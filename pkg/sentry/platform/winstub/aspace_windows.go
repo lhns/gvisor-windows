@@ -137,8 +137,9 @@ type addressSpace struct {
 	ctlSec    uintptr
 	areaView  unsafe.Pointer
 	ctlView   unsafe.Pointer
-	// areaPages marks the committed pages of the stub area (a reserved section,
-	// committed as it is written: areaCommit, platform-stub-commit-per-process).
+	// areaMu guards areaPages, the committed pages of the stub area (a reserved
+	// section, committed as it is written: areaCommit). A leaf lock.
+	areaMu    sync.Mutex
 	areaPages []uint64
 	nsites    int
 	vcur      uint64
