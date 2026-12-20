@@ -115,6 +115,7 @@ flowchart TB
     platform_fs_unrewritten_sites_silent>"⚠ Unrewritten %fs<br/>sites can corrupt<br/>silently"]
     platform_large_relocation_cost>"⚠ Re-placing large<br/>patched pieces is slow"]
     platform_exec_never_returns_rare>"⚠ Rare exec that never<br/>returns"]
+    platform_stub_commit_per_process>"⚠ Host commit per<br/>guest process"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -232,6 +233,9 @@ flowchart TB
     platform_hardware_acceleration ~~~ platform_fs_unrewritten_sites_silent
     platform_binary_translation_fallback ~~~ platform_large_relocation_cost
     platform_upx_stub_block_headers ~~~ platform_exec_never_returns_rare
+    platform_fs_unrewritten_sites_silent ~~~ platform_stub_commit_per_process
+    platform_large_relocation_cost ~~~ platform_stub_commit_per_process
+    platform_exec_never_returns_rare ~~~ platform_stub_commit_per_process
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -287,7 +291,7 @@ flowchart TB
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     platform_cheap_text_relocation --> platform_large_relocation_cost
-    linkStyle 117,118,153,164 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 120,121,156,167 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -312,7 +316,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_stub_spin_under_exec_load,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost,platform_exec_never_returns_rare finding
+    class platform_guest_reads_patched_code,platform_stub_spin_under_exec_load,platform_fs_unrewritten_sites_silent,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_stub_commit_per_process finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -427,6 +431,7 @@ flowchart TB
 | `platform-lazy-piece-ends` | Same text pieces every start | defect | windows-ci | done | unrated | 2026-12-19 | 2026-12-19 | platform-patch-cache-disk |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50325215416; docs/adr/0069-text-piece-is-the-mapping.md; https://github.com/lhns/gvisor-windows/actions/runs/50397948040; https://github.com/lhns/gvisor-windows/actions/runs/50399441148; https://github.com/lhns/gvisor-windows/actions/runs/50398924294 |
 | `platform-stub-spin-under-exec-load` | Stubs spin under heavy exec load | defect | windows-ci | in-progress | unrated | 2026-12-19 |  |  |  |  |  |  |
 | `platform-exec-never-returns-rare` | Rare exec that never returns | defect | windows-ci | next | unrated |  |  | ops-acceptance-exec-timeout-snapshot |  |  |  |  |
+| `platform-stub-commit-per-process` | Host commit per guest process | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -538,6 +543,7 @@ flowchart TB
 | `platform-lazy-piece-ends` | Same text pieces every start |  |  | The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs. | Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache's segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148. |  |  |  |  |
 | `platform-stub-spin-under-exec-load` | Stubs spin under heavy exec load |  |  | About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue. | Evidence: podman-portable workloads 50460703153 (v0.8.0 exe, rewrite: stubs 40.7 CPU-s per 10 s, runsc about 0; 731 execs, one 558 s), batch-1 wedges 50440622538 and 50440628553 (25-min execstress on this build, about 800 execs, median 0.31 s, also with catatonit off); exit delay 10 s removes the build-up (50460699973). Reproducers on podman-portable branch exec-hang-diag: ci/workloads/stubload, ci/workloads/execstress-noprobe (execstress with snap.sh). Diagnosis and fix on branch stub-spin-livelock. Owner 2026-12-20: fix is the top item after v0.9.0. Results 3zi. 2026-12-20: stubload (podman-portable workloads 50566004171, 50566006885): 1,400 idle processes cost nothing (stub threads all Wait/UserRequest, 0.02 cores; runsc under 0.1 core), so the trigger is work arriving faster than it is served on top of many processes, not the count. The wedges were all on AMD EPYC 9V74/9V45 runners at exec median 0.27-0.31 s; none on EPYC 7763 or Xeon 8573C or above about 0.35 s (execstress-noprobe 50566009550 ran on 7763: green). Deterministic reproducer in progress: podman-portable ci/workloads/stubstorm (a Go program started at 2 to 32 per second beside 1,000 idle processes; red = no recovery after a step), runs 50615046507, 50615050204, 50615053816 (v0.8.0). 2026-12-20: Cause found: cleanstorm (podman-portable, exec bursts whose cleanups fire together after the 300 s exit delay) is red in 6 of 6 completed jobs, native and rewrite, v0.8.0 and the candidate (50618261534, 50618266310, 50618269967, 50628006371); exit delay 10 s green (50618274035); 9 GB commit ballast green (50628009399), so not host commit. At the wedge the stubs use 4 cores of user time, runsc none (3 to 7 threads Ready, all BelowNormal 6/6); the hot guest threads all sit in the vDSO clock read's retry loop (page offsets 0x229-0x234 = vdso_amd64.so 0x1229-0x1237: lfence; rdtsc; re-read seq; jne), which spins without a syscall while VDSOParamPage.Write holds the seq odd. Fix on branch stub-spin-livelock 13eab1b925: the Sentry one priority class above its stubs (ADR 0070, proposed); gate runs 50638712107 (fix, all modes) and 50638717009 (runsc raised by hand, no code change). |  |  |  |  |
 | `platform-exec-never-returns-rare` | Rare exec that never returns |  |  | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. | ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone. |  |  |  |  |
+| `platform-stub-commit-per-process` | Host commit per guest process |  |  | Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it. | Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry's per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc's commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both. |  |  |  |  |
 
 ### Folded items per node
 

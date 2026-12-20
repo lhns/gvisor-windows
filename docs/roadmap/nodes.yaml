@@ -5936,3 +5936,22 @@
   overview: false
   plain: When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
   notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare.'
+
+- id: platform-stub-commit-per-process
+  title: Host commit per guest process
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
+  notes: 'Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry''s per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc''s commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both.'
