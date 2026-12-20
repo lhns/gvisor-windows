@@ -63,6 +63,10 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -timeout 300s ./pkg/sentry/kernel/auth/
+      - name: Tests of the vDSO write window (pkg/sentry/time, pkg/sentry/kernel)
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -timeout 300s -run 'TestUpdateHold|TestUpdateVDSO' ./pkg/sentry/time/ ./pkg/sentry/kernel/
       - name: Tests of the idle heap release (runsc/boot)
         if: always()
         shell: bash
