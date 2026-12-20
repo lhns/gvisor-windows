@@ -5828,3 +5828,43 @@
   overview: false
   plain: The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs.
   notes: 'Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache''s segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148.'
+
+- id: ops-release-v090-gates
+  title: Release gates for v0.9.0
+  track: ops
+  kind: experiment
+  state: done
+  outcome: mixed
+  evidence:
+  - docs/results/3zi-v090-release-verdict.md
+  verdict_quote: 'one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0.'
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-19
+  end: 2026-12-20
+  folded: []
+  overview: false
+  plain: 'The release candidate (podman-portable acda31ff46, pinned to e0f430af0d) passed every gate but one: a single exec that never returned in 38 Windows acceptance runs, against none in 35 on v0.8.0. Speed and stress pass; a livelock under heavy exec load, also in v0.8.0, ships as a known issue.'
+  notes: 'Gates: ci 50420457736 (red, step 10 exec hang), repeats 50426417048 and 50439368111 against v0.8.0 50426420646 and 50439371488; workloads all 50420466311, hard 50420486577 and Linux 50425907046, agent-workspace 50420470470, isolation-probes 50420462262; windows-profile release gate and 60-min stress 50420475277 (0 FAIL, no hang). Every CI rewrite-fxsave leg ran xsave (ADR 0056). Speed ratios fell with a runner change (v0.3.0 control); same-runner merge gate 50397948040 0 FAIL. Rating proposed, not confirmed.'
+
+- id: ops-release-v090
+  title: Release v0.9.0
+  track: ops
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-release-v090-gates
+  replaced_by: []
+  lane: owner
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Publish podman-portable v0.9.0 with the exec-load livelock as a prominent known issue, after the app check on the owner's PC.
+  notes: 'Owner decision 2026-12-20: release with the livelock as a known issue, its fix next; app check on the owner''s PC before publishing. Planned verdict (3zi): one CI gate red (one exec hung in 38 Windows acceptance runs, 0 of 35 on v0.8.0, cause not found), every other gate green, speed 0 FAIL, 60-min stress no hang; known issue: exec-load livelock, also in v0.8.0. Proposed rating: mixed. Done when: release.yml has published the tag and the app check result is in 3zi. Then: baseline-ref to the release commit; podman-portable tree nodes (release, Linux harness gap for seccomp-noptrace.json).'
