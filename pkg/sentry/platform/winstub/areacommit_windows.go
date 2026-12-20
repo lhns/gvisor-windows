@@ -26,12 +26,16 @@ import (
 // section of 1.25 MB per process. Committed whole it was host commit for every
 // guest process, of which an idle one writes a few pages; about 1,400 processes
 // reached a 16 GB runner's commit limit (node platform-stub-commit-per-process).
-// It is reserved now and committed page by page before it is written or read
+// It is reserved now and committed 64 KiB at a time before it is written or read
 // (areaWrite, fsGet, fsRaw). The stub only executes or reads what was written.
 // WINSTUB_AREA_COMMIT_ALL=1 commits it whole at creation, as before (A/B).
 var areaCommitAll = envOn("WINSTUB_AREA_COMMIT_ALL", false)
 
-const areaPageSize = 0x1000
+// areaPageSize is the unit committed at a time: 64 KiB, as the big %fs area,
+// so a new process makes a few commit calls rather than one per page (a 4 KiB
+// unit cost postgres initdb, which starts many processes, 1.28x in the merge
+// speed gate, windows-profile 50654381029).
+const areaPageSize = 0x10000
 
 // areaCommitFail, when set (tests), makes every commit fail as if host commit
 // were exhausted.

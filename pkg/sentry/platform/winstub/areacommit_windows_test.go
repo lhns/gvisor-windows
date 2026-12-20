@@ -37,13 +37,13 @@ func newAreaForTest(t *testing.T) *addressSpace {
 	return &addressSpace{areaSec: s, areaView: ptr(b)}
 }
 
-// A write commits exactly the pages it touches; the rest stays reserved.
+// A write commits exactly the units it touches; the rest stays reserved.
 func TestAreaCommitOnWrite(t *testing.T) {
 	if areaCommitAll {
 		t.Skip("WINSTUB_AREA_COMMIT_ALL is set")
 	}
 	as := newAreaForTest(t)
-	addr := stubasm.Veneers + areaPageSize - 4 // straddles two pages
+	addr := stubasm.AreaLo + 3*areaPageSize - 4 // straddles two units
 	as.areaWrite(addr, []byte{1, 2, 3, 4, 5, 6, 7, 8})
 	if got := as.fsGet(addr, 8); got[0] != 1 || got[7] != 8 {
 		t.Fatalf("read back %v", got)
@@ -55,7 +55,7 @@ func TestAreaCommitOnWrite(t *testing.T) {
 		}
 	}
 	if n != 2 {
-		t.Errorf("%d pages committed, want 2", n)
+		t.Errorf("%d units committed, want 2", n)
 	}
 	if as.dead.Load() {
 		t.Errorf("address space dead after a good commit")
