@@ -5851,26 +5851,33 @@
   qualified_by:
   - platform-stub-spin-under-exec-load
   - platform-exec-never-returns-rare
+  confirmed: 2026-12-20
 
 - id: ops-release-v090
   title: Release v0.9.0
   track: ops
   kind: feature
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: mixed
+  evidence:
+  - https://github.com/lhns/podman-portable/releases/tag/v0.9.0
+  - docs/results/3zi-v090-release-verdict.md
+  verdict_quote: 'one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0.'
   headline: ''
   depends_on:
   - ops-release-v090-gates
   replaced_by: []
   lane: owner
-  start: ''
-  end: ''
+  start: 2026-12-20
+  end: 2026-12-20
   folded: []
   overview: false
-  plain: Publish podman-portable v0.9.0 with the exec-load livelock as a prominent known issue, after the app check on the owner's PC.
-  notes: 'Owner decision 2026-12-20: release with the livelock as a known issue, its fix next; app check on the owner''s PC before publishing. Planned verdict (3zi): one CI gate red (one exec hung in 38 Windows acceptance runs, 0 of 35 on v0.8.0, cause not found), every other gate green, speed 0 FAIL, 60-min stress no hang; known issue: exec-load livelock, also in v0.8.0. Proposed rating: mixed. Done when: release.yml has published the tag and the app check result is in 3zi. Then: baseline-ref to the release commit; podman-portable tree nodes (release, Linux harness gap for seccomp-noptrace.json).'
+  plain: podman-portable v0.9.0, pinned to e0f430af0d, published as a pre-release with one CI gate red (a single exec that never returned, 1 in 38 runs) and a livelock under heavy exec load, also in v0.8.0, as its prominent known issue; the app check on the owner's PC passed.
+  notes: 'Owner decision 2026-12-20: release with the livelock as a known issue, its fix next; app check on the owner''s PC before publishing. Planned verdict (3zi): one CI gate red (one exec hung in 38 Windows acceptance runs, 0 of 35 on v0.8.0, cause not found), every other gate green, speed 0 FAIL, 60-min stress no hang; known issue: exec-load livelock, also in v0.8.0. Proposed rating: mixed. Done when: release.yml has published the tag and the app check result is in 3zi. Then: baseline-ref to the release commit; podman-portable tree nodes (release, Linux harness gap for seccomp-noptrace.json). 2026-12-20: Published 2026-12-20 as a pre-release (release.yml 50614822024 green, tag v0.9.0 on podman-portable acda31ff46, 7 assets, SHA256SUMS match). Owner approved publishing and confirmed the rating mixed (2026-12-20). Merge speed gate baseline moved to e0f430af0d.'
+  confirmed: 2026-12-20
+  qualified_by:
+  - platform-stub-spin-under-exec-load
+  - platform-exec-never-returns-rare
 
 - id: platform-stub-spin-under-exec-load
   title: Stubs spin under heavy exec load
