@@ -2,7 +2,7 @@
 
 Verdict: one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0.
 
-App check on the owner's PC (rewrite-fxsave, the only fxsave coverage): _pending, filled in by the coordinator._
+App check on the owner's PC (rewrite-fxsave, the only fxsave coverage; 2026-12-20, candidate exe from ci 50420457736, fresh store; engine log: FP state fxsave, 512 bytes, mask 0x0; sandbox appcontainer): PASS, exit 0, no Defender detection.
 
 Builds: podman-portable acda31ff46 (main), pinning gvisor-windows e0f430af0d. The owner decided on 2026-12-20 to release with the exec-load livelock as a prominent known issue, its fix the top item next, and to run the app check on the owner's PC before publishing.
 
@@ -145,7 +145,17 @@ pgstart (same run): container start to pg_isready 6.07 / 6.42 / 6.56 s against 2
 
 ## Dev VM
 
-The dev VM app check on the owner's PC was not part of the CI gates for this candidate. The coordinator is running it on the owner's PC; its result goes in the line under the verdict.
+Rewrite-fxsave (CPU without FSGSBASE and XSAVE), on the owner's PC, 2026-12-20: the candidate exe from ci 50420457736, fresh store. The engine log shows `FP state fxsave, 512 bytes, mask 0x0` and the AppContainer sandbox, so this is the fxsave path CI does not reach.
+
+PASS, exit 0, no Defender detection:
+- java 252 s and postgres ready 252 s, both including the first pull;
+- pgbench init / read-write / read-only 16 / 23 / 24 s;
+- postgres after a container restart 20 s; engine restart 17 s, then postgres ready 40 s;
+- the port before and after both restarts;
+- nginx 57 s, after a restart 7 s;
+- healthcheck 49 s, healthcheck burst 122 s.
+
+Engine memory: 338 MB private at the end, 167 to 169 MB after 60 to 180 s idle.
 
 ## Open
 
