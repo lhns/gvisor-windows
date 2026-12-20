@@ -137,6 +137,9 @@ type addressSpace struct {
 	ctlSec    uintptr
 	areaView  unsafe.Pointer
 	ctlView   unsafe.Pointer
+	// areaPages marks the committed pages of the stub area (a reserved section,
+	// committed as it is written: areaCommit, platform-stub-commit-per-process).
+	areaPages []uint64
 	nsites    int
 	vcur      uint64
 	siteCache map[uint64]siteInfo

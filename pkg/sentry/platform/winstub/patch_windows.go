@@ -206,6 +206,7 @@ type siteInfo struct {
 
 // areaWrite writes into the low stub area (trap table, veneers).
 func (as *addressSpace) areaWrite(addr uint64, b []byte) {
+	as.areaCommit(addr, uint64(len(b)))
 	copy(unsafe.Slice((*byte)(unsafe.Add(as.areaView, addr-stubasm.AreaLo)), len(b)), b)
 	as.jotArea(addr, len(b))
 }

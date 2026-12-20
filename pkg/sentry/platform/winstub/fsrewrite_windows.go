@@ -678,6 +678,7 @@ func (as *addressSpace) fsGet(va uint64, n int) []byte {
 	if va >= stubasm.FSBig && va < stubasm.FSBig+stubasm.FSBigSize {
 		return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)...)
 	}
+	as.areaCommit(va, uint64(n)) // (written before; a read of a reserved page would fault)
 	return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)...)
 }
 
