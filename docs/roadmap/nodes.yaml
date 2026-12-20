@@ -5955,3 +5955,23 @@
   overview: false
   plain: Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
   notes: 'Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry''s per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc''s commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both.'
+
+- id: platform-vdso-reader-bound
+  title: Bounded vDSO clock-read retry
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-stub-spin-under-exec-load
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'The vDSO''s clock read retries without a system call while the Sentry''s parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.'
+  notes: 'Follow-up of platform-stub-spin-under-exec-load (owner coordinator 2026-12-20): branch vdso-write-window keeps the clock update out of the write window, so the window is only the copy, but no bound exists. The vDSO is a prebuilt binary here (pkg/sentry/loader/vdsodata/vdso_amd64.so, loop at 0x1214-0x1238); its sources (upstream vdso/) are not in this tree, so the change needs them at the matching version and a Linux build job. The fallback returns the Sentry''s clocks, the ones the vDSO publishes at the end of the write, so a reader never sees time go backwards. Evidence of the unbounded spin: podman-portable cleanstorm-prio0 50650402820, hot threads at the loop with the page count odd and unchanged.'

@@ -287,5 +287,5 @@ gantt
     Release v0.9.0 :ops_release_v090, 2026-12-20, 2026-12-20
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-stub-commit-per-process`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-stub-commit-per-process`, `platform-vdso-reader-bound`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
 <!-- END GENERATED: timeline -->
