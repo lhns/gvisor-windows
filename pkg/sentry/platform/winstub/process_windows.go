@@ -418,6 +418,9 @@ func (as *addressSpace) start() error {
 	if as.areaSec, as.areaView, err = section(stubasm.AreaHi-stubasm.AreaLo, !areaCommitAll); err != nil {
 		return fail(fmt.Errorf("stub area: %w", err))
 	}
+	if !as.areaCommit(stubasm.AreaLo, areaEager) {
+		return fail(fmt.Errorf("stub area: out of host commit"))
+	}
 	if as.ctlSec, as.ctlView, err = section(stubasm.CtlSize, true); err != nil {
 		return fail(fmt.Errorf("control area: %w", err))
 	}

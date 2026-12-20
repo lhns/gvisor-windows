@@ -26,16 +26,24 @@ import (
 // section of 1.25 MB per process. Committed whole it was host commit for every
 // guest process, of which an idle one writes a few pages; about 1,400 processes
 // reached a 16 GB runner's commit limit (node platform-stub-commit-per-process).
-// It is reserved now and committed 64 KiB at a time before it is written or read
-// (areaWrite, fsGet, fsRaw). The stub only executes or reads what was written.
+// It is reserved now: its first 328 KiB (trap table, trap code, stub code,
+// areaEager) is committed in one call when the process is created, and the
+// veneers above it page by page before they are written or read (areaWrite,
+// fsGet, fsRaw). The stub only executes or reads what was written.
 // WINSTUB_AREA_COMMIT_ALL=1 commits it whole at creation, as before (A/B).
 var areaCommitAll = envOn("WINSTUB_AREA_COMMIT_ALL", false)
 
-// areaPageSize is the unit committed at a time: 64 KiB, as the big %fs area,
-// so a new process makes a few commit calls rather than one per page (a 4 KiB
-// unit cost postgres initdb, which starts many processes, 1.28x in the merge
-// speed gate, windows-profile 50654381029).
-const areaPageSize = 0x10000
+// areaPageSize is the unit committed on demand.
+const areaPageSize = 0x1000
+
+// areaEager is the part of the stub area every process writes, committed in one
+// call when the process is created (areaCommitEager): the trap table, the trap
+// code and the stub code, contiguous from AreaLo, 328 KiB. Committed page by
+// page as sites were patched it cost a new process many commit calls (postgres
+// initdb, which starts many processes, 1.28x in the merge speed gate,
+// windows-profile 50654381029); the veneers above it are written by few
+// processes and stay on demand.
+const areaEager = stubasm.StubCode + stubasm.StubCodeSize - stubasm.AreaLo
 
 // areaCommitFail, when set (tests), makes every commit fail as if host commit
 // were exhausted.
