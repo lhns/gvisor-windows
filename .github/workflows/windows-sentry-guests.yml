@@ -295,6 +295,30 @@ jobs:
             if ($o -match 'PROFSTATS syscalls: (\d+) calls' -and [int]$Matches[1] -gt $sum + 50) { "FAILED: $($Matches[1]) system calls in all, $sum of them direct (leg $leg)"; $fail = 1 }
           }
           exit $fail
+      - name: vDSO readers under a held parameter write
+        if: always() && (env.ONLY == '' || contains(env.ONLY, 'vdso'))
+        shell: pwsh
+        run: |
+          # Every write of the parameter page held open 300 ms (count odd, clocks locked: a writer
+          # descheduled mid-write, ADR 0071): the vDSO's readers must give up and make the system
+          # call, which returns when the write ends, and CLOCK_MONOTONIC must not go back across
+          # it (test/guests/vdso.c hold, ADR 0072). Readers that spin instead make no system call.
+          . tools/windows/ci/leg.ps1
+          $fail = 0
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
+            Set-Leg $leg
+            $o = & ./sentryguest.exe -profstats -vdsohold=300ms -timeout=120s out/vdso hold 2>&1 | Out-String
+            "===== vdso hold $leg" | Tee-Object -Append -FilePath vdso.txt
+            $o | Tee-Object -Append -FilePath vdso.txt
+            if ($o -notmatch 'vdso hold ok' -or $o -notmatch 'direct syscalls: clock_gettime=(\d+)') { "FAILED: vdso hold guest in leg $leg"; $fail = 1; continue }
+            $direct = [int]$Matches[1]
+            $n = 0
+            if ($o -match 'PROFSTATS clock_gettime +(\d+)') { $n = [int]$Matches[1] }
+            # 4 threads, about 5 held writes: each thread falls back once per write it meets.
+            if ($n - $direct -lt 4) { "FAILED: $($n - $direct) vDSO fallbacks under held writes, want at least 4 (leg $leg)"; $fail = 1 }
+            else { "VDSO HOLD $leg : $($n - $direct) fallbacks" }
+          }
+          exit $fail
       - name: Podman-shaped stress
         if: always() && env.ONLY == ''
         shell: pwsh

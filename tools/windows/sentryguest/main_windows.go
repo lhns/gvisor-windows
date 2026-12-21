@@ -104,8 +104,10 @@ func main() {
 	profStats := flag.Bool("profstats", false, "print per-syscall counts and time (kernel.ProfStats)")
 	asPool := flag.Int("aspool", 0, "address spaces kept ready (0: none)")
 	straceOn := flag.Bool("strace", false, "log every system call of the guest to stderr")
+	vdsoHold := flag.Duration("vdsohold", 0, "keep every write of the vDSO's parameter page open this long (kernel.VDSOWriteHold; 0: off)")
 	flag.Parse()
 	kernel.ProfStats = kernel.ProfStats || *profStats
+	kernel.VDSOWriteHold = *vdsoHold
 	if *cpuProf != "" {
 		f, err := os.Create(*cpuProf)
 		must(err, "cpuprofile")

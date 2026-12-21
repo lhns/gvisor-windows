@@ -12,7 +12,7 @@ gcc -static -no-pie -O1 -o $O/fscall_storm $G/fscall_storm.c
 gcc -static -no-pie -O1 -o $O/unixsock $G/unixsock.c
 gcc -static -no-pie -O1 -o $O/cfr $G/cfr.c
 gcc -static -no-pie -O1 -pthread -o $O/clocks $G/clocks.c
-gcc -static -no-pie -O1 -o $O/vdso $G/vdso.c
+gcc -static -no-pie -O1 -pthread -o $O/vdso $G/vdso.c
 gcc -static -no-pie -O1 -o $O/avx512 $G/avx512.c
 gcc -static -no-pie -O1 -o $O/halfclose $G/halfclose.c
 # 4 KiB of table in .text that no FDE covers, with syscall and %fs byte patterns in it. (A static
