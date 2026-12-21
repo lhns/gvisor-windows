@@ -17,6 +17,7 @@ package kernel
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/safemem"
@@ -139,6 +140,12 @@ func (v *VDSOParamPage) incrementSeq(paramPage safemem.Block) error {
 	return nil
 }
 
+// VDSOWriteHold, if positive, keeps every write block of the parameter page
+// open (count odd, and with WriteHeld the clocks locked) this long: a writer held
+// mid-write, for tests of the vDSO's readers (sentryguest -vdsohold). Set it
+// before the kernel starts.
+var VDSOWriteHold time.Duration
+
 // WriteHeld is Write for parameters whose sources are held locked: hold runs
 // after the page is mapped and before the write block opens, and returns the
 // function that gives the parameters and the one that releases what hold took.
@@ -179,6 +186,9 @@ func (v *VDSOParamPage) writeBlock(paramPage safemem.Block, f func() vdsoParams)
 	err := v.incrementSeq(paramPage)
 	if err != nil {
 		return err
+	}
+	if VDSOWriteHold > 0 {
+		time.Sleep(VDSOWriteHold)
 	}
 
 	// Get the new params.

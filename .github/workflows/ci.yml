@@ -5,7 +5,7 @@ name: ci
 on:
   push:
     branches: [windows]
-    paths: ["pkg/**", "runsc/**", "third_party/**", "tools/**", "test/guests/**", "test/e2e/podman-acceptance/**", "go.mod", "go.sum", ".github/**"]
+    paths: ["pkg/**", "runsc/**", "third_party/**", "tools/**", "vdso/**", "test/guests/**", "test/e2e/podman-acceptance/**", "go.mod", "go.sum", ".github/**"]
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
