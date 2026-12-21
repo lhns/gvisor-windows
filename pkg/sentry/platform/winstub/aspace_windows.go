@@ -130,13 +130,13 @@ type addressSpace struct {
 	started  chan error
 
 	// mu guards everything below up to tmu.
-	mu        sync.Mutex
-	free      []rng // placeholders, maximal (never adjacent), sorted
-	views     []*view
-	areaSec   uintptr
-	ctlSec    uintptr
-	areaView  unsafe.Pointer
-	ctlView   unsafe.Pointer
+	mu       sync.Mutex
+	free     []rng // placeholders, maximal (never adjacent), sorted
+	views    []*view
+	areaSec  uintptr
+	ctlSec   uintptr
+	areaView unsafe.Pointer
+	ctlView  unsafe.Pointer
 	// areaMu guards areaPages, the committed pages of the stub area (a reserved
 	// section, committed as it is written: areaCommit). A leaf lock.
 	areaMu    sync.Mutex
