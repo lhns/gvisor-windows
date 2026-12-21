@@ -1,6 +1,6 @@
 # 0071. The clock update runs outside the vDSO write block
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-21); supersedes the proposed ADR 0070
 - Date: 2026-12-20
 - Changes: `Timekeeper.update` samples and updates the calibrated clocks before the vDSO parameter page's write block and keeps them locked until the block ends; the block holds only the copy of the parameters. Supersedes the priority change proposed as ADR 0070 (branch stub-spin-livelock, not merged: it cost 1.2 to 1.5x on pgbench).
 
