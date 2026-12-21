@@ -147,6 +147,11 @@ type addressSpace struct {
 	// section, committed as it is written: areaCommit). A leaf lock.
 	areaMu    sync.Mutex
 	areaPages []uint64
+	// The overflow of the shared veneers (ADR 0073): a reserved section of its own,
+	// committed as written (areaCommit), its pages in ovPages under areaMu.
+	ovSec     uintptr
+	ovView    unsafe.Pointer
+	ovPages   []uint64
 	nsites    int
 	vcur      uint64
 	siteCache map[uint64]siteInfo
@@ -832,6 +837,10 @@ func (as *addressSpace) kill() {
 	as.privs = nil
 	pUnmapViewOfFile.Call(uintptr(as.areaView))
 	pUnmapViewOfFile.Call(uintptr(as.ctlView))
+	if as.ovView != nil {
+		pUnmapViewOfFile.Call(uintptr(as.ovView))
+		pCloseHandle.Call(as.ovSec)
+	}
 	if as.fbigView != nil {
 		pUnmapViewOfFile.Call(uintptr(as.fbigView))
 		pCloseHandle.Call(as.fbigSec)
@@ -866,6 +875,7 @@ func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryMana
 		{Start: holeStart, End: holeEnd},
 		{Start: hostarch.Addr(stubasm.WinWindow), End: hostarch.Addr(stubasm.WinWindow + stubasm.WinWindowSize)},
 		{Start: hostarch.Addr(stubasm.FSBig), End: hostarch.Addr(stubasm.FSBig + stubasm.FSBigSize)},
+		{Start: hostarch.Addr(stubasm.VeneersShared2), End: hostarch.Addr(stubasm.VeneersShared2 + stubasm.VeneersShared2Size)},
 	} {
 		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsVeneers {
 			continue

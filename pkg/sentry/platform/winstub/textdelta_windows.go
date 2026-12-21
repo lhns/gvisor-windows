@@ -272,7 +272,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 		return slices.ContainsFunc(l, func(r rng) bool { return a < r.hi && r.lo < a+n })
 	}
 	inOld := func(a, n uint64) bool { // (shared veneers live in their own part of the area)
-		if a >= veneerTop || a+n <= stubasm.VeneersShared {
+		if !inShared(a, a+n) {
 			return false
 		}
 		if !oldDone {
@@ -287,7 +287,7 @@ func (as *addressSpace) endJournal() (*patchSnap, int, string) {
 	}
 	for _, r := range mergeRanges(j.area) {
 		parts := []rng{r}
-		if r.lo < veneerTop && r.hi > stubasm.VeneersShared {
+		if inShared(r.lo, r.hi) {
 			parts = subtractRanges(r, own) // (shared veneers live in their own part of the area)
 		}
 		for _, x := range parts {
@@ -586,6 +586,11 @@ func (as *addressSpace) fullState() *fullState {
 	// The whole stub area and the committed big area: a patch may allocate space
 	// it does not write (a slot it then gives up), which holds what was there.
 	f.area[stubasm.AreaLo] = as.fsGet(stubasm.AreaLo, int(stubasm.AreaHi-stubasm.AreaLo))
+	for _, sh := range as.shared { // (the overflow of the shared veneers: only what as holds)
+		if inOverflow(sh.va, sh.vlen) {
+			f.area[sh.va] = as.fsGet(sh.va, int(sh.vlen))
+		}
+	}
 	if as.fbigView != nil {
 		if as.gcommit > stubasm.FSBig {
 			f.area[stubasm.FSBig] = as.fsGet(stubasm.FSBig, int(as.gcommit-stubasm.FSBig))

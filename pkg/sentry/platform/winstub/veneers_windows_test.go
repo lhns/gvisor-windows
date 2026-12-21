@@ -55,10 +55,10 @@ func TestSharedVeneerReclaim(t *testing.T) {
 	}
 	r := &h.p.veneers
 	r.mu.Lock()
-	top := veneerTop
-	veneerTop = r.next + vlen // room for one more
+	top, top2 := veneerTop, veneerTop2
+	veneerTop, veneerTop2 = r.next+vlen, stubasm.VeneersShared2 // room for one more, no overflow
 	r.mu.Unlock()
-	defer func() { veneerTop = top }()
+	defer func() { veneerTop, veneerTop2 = top, top2 }()
 
 	// A thread of a stops in the veneer, and a unmaps the site.
 	cx := h.p.NewContext(pkgcontext.Background())

@@ -89,6 +89,7 @@ func CommitStats() []string {
 		fsVen, relAt, shared, vhd int
 		bytesEst                  uint64
 		relocPages, relocFixPages uint64
+		ovArea                    uint64
 		areaPage                  = map[[2]uint64]int{} // (page index, content hash) -> address spaces
 	)
 	mapNames := [...]string{"siteCache", "restartAt", "ud2Sites", "fsCache", "fsUD2", "fsSplit", "fsWhy", "fsHits", "tails", "tailExact", "heads", "textData", "edges", "tracer"}
@@ -178,6 +179,12 @@ func CommitStats() []string {
 				}
 			}
 		}
+		for _, w := range as.ovPages {
+			for ; w != 0; w &= w - 1 {
+				area += areaPageSize
+				ovArea += areaPageSize
+			}
+		}
 		as.areaMu.Unlock()
 		as.tmu.Lock()
 		for _, t := range as.slots {
@@ -201,8 +208,8 @@ func CommitStats() []string {
 	for _, s := range sharedSeen {
 		sharedBytes += s
 	}
-	out := []string{fmt.Sprintf("winstub commit: %d address spaces (%d dead, %d busy, not counted); per address space: own private sections %.3f MB (largest %.2f MB), stub area %.3f MB, %%fs veneer area %.3f MB, control area %.3f MB (%d thread slots); shared text sections %d, %.1f MB in all",
-		n, dead, busy, per(own), mb(maxPriv), per(area), per(fbig), per(ctlThreads*stubasm.ThreadRegion), ctlThreads, len(sharedSeen), mb(sharedBytes))}
+	out := []string{fmt.Sprintf("winstub commit: %d address spaces (%d dead, %d busy, not counted); per address space: own private sections %.3f MB (largest %.2f MB), stub area %.3f MB (shared veneer overflow %.3f), %%fs veneer area %.3f MB, control area %.3f MB (%d thread slots); shared text sections %d, %.1f MB in all",
+		n, dead, busy, per(own), mb(maxPriv), per(area), per(ovArea), per(fbig), per(ctlThreads*stubasm.ThreadRegion), ctlThreads, len(sharedSeen), mb(sharedBytes))}
 	line := "winstub commit sections by kind (count, MB in all, MB per address space):"
 	for i, k := range kinds {
 		if k.n > 0 {

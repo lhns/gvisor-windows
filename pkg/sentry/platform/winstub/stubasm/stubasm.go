@@ -91,6 +91,15 @@ const (
 	// The top of it holds pinned slots (ADR 0026), the rest is allocated upwards.
 	FSPin uint64 = 0x41CC_0000
 
+	// The overflow of the shared veneers (ADR 0073): when [VeneersShared,
+	// FSVeneers) is full, shared veneers go here, at addresses chosen platform-wide
+	// as there. A reserved section per process, committed page by page as written,
+	// inside the guest range (reserved against the guest in the memory manager) just
+	// below FSBig: every text that reaches the low area with a rel32 reaches it, and
+	// no text out of reach of the low area reaches it.
+	VeneersShared2     uint64 = 0x3FC0_0000
+	VeneersShared2Size uint64 = 4 << 20
+
 	AreaLo uint64 = TrapPtrs // the low stub area is one section of [AreaLo, AreaHi)
 
 	// Per-thread regions: a view of a per-process control section (not guest memory).
