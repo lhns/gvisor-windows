@@ -5923,20 +5923,21 @@
   title: Snapshot the engine on exec timeout
   track: ops
   kind: tooling
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - 'podman-portable ci 50818414607 (forced timeout: exec-timeout-step10-1.txt and .stacks.txt in the acceptance artifact)'
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-21
+  end: 2026-12-21
   folded: []
   overview: false
   plain: When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
-  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare.'
+  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare. 2026-12-21: The harness calls the script named by ACC_TIMEOUT_SNAPSHOT before killing a timed-out command; podman-portable ci/exec-timeout-snapshot.ps1 takes the snapshot. ACC_FORCE_EXEC_TIMEOUT=1 forces it (test only, off by default).'
 
 - id: platform-stub-commit-per-process
   title: Host commit per guest process
