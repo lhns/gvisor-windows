@@ -279,13 +279,45 @@ func (t *Timekeeper) SetClocks(c sentrytime.Clocks, params *VDSOParamPage) {
 //
 // +checklocks:t.updateMu
 func (t *Timekeeper) update(parked bool) {
-	// Call Update within a Write block to prevent the VDSO from using the old
-	// params between Update and Write.
-	if err := t.params.Write(func() vdsoParams {
-		return t.vdsoParamsLocked(t.clocks.Update(parked))
-	}); err != nil {
+	if err := updateVDSO(t.params, t.clocks, parked, t.vdsoParamsLocked); err != nil {
 		log.Warningf("Unable to update VDSO parameter page: %v", err)
 	}
+}
+
+// vdsoWriter is what updateVDSO needs of VDSOParamPage.
+type vdsoWriter interface {
+	Write(f func() vdsoParams) error
+	WriteHeld(hold func() (func() vdsoParams, func())) error
+}
+
+// holdingUpdater is a Clocks whose update can keep its clocks locked until the
+// vDSO has the new parameters (sentrytime.CalibratedClocks).
+type holdingUpdater interface {
+	UpdateHold(parked bool) (sentrytime.UpdateResult, func())
+}
+
+// updateVDSO updates the clocks and publishes their parameters to the vDSO so
+// that the VDSO never uses the old params once the Sentry's clocks use the new
+// ones. With a holdingUpdater the clocks are sampled and updated before the
+// write block and stay locked (unreadable) until it ends, so the block itself is
+// only the copy: guest threads spin in the vDSO's clock read while it is open,
+// and on Windows, where they compete with the Sentry for the CPU, a block held
+// open by a clock update that waited for a lock or was descheduled kept hundreds
+// of them spinning until nothing else ran (gvisor-windows node
+// platform-stub-spin-under-exec-load). Other Clocks are updated within the
+// block, as before.
+func updateVDSO(w vdsoWriter, clocks sentrytime.Clocks, parked bool, toParams func(sentrytime.UpdateResult) vdsoParams) error {
+	if h, ok := clocks.(holdingUpdater); ok {
+		// The page is mapped before the clocks are locked (WriteHeld), so no
+		// memory-file lock is taken with them held; the clocks are unlocked
+		// before this returns, on every path, so the caller's warning runs
+		// without them.
+		return w.WriteHeld(func() (func() vdsoParams, func()) {
+			res, unlock := h.UpdateHold(parked)
+			return func() vdsoParams { return toParams(res) }, unlock
+		})
+	}
+	return w.Write(func() vdsoParams { return toParams(clocks.Update(parked)) })
 }
 
 // vdsoParamsLocked returns the VDSO parameters for the clock parameters in res.
