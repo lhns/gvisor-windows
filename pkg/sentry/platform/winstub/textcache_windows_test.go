@@ -157,9 +157,9 @@ const (
 // the timing knobs restored at the end.
 func textTest(t *testing.T, h *harness, bound int, fixed bool) *textCache {
 	t.Helper()
-	idle, every, avail := textIdle, textCheckEvery, textTestAvailMB
-	t.Cleanup(func() { textIdle, textCheckEvery, textTestAvailMB = idle, every, avail })
-	textTestAvailMB = 1 << 20
+	idle, every, avail, low := textIdle, textCheckEvery, textTestAvailMB, textTestCommitLow
+	t.Cleanup(func() { textIdle, textCheckEvery, textTestAvailMB, textTestCommitLow = idle, every, avail, low })
+	textTestAvailMB, textTestCommitLow = 1<<20, 0
 	c := &h.p.texts
 	c.mu.Lock()
 	c.initLocked()
@@ -306,6 +306,36 @@ func TestTextCacheLowMemory(t *testing.T) {
 	h.store(bigPiece(h, 2))
 	if bound, _, digest := c.state(); bound != testBound || digest {
 		t.Fatalf("after a store in low memory: bound %d, digest mode %v; want %d, false", bound, digest, testBound)
+	}
+}
+
+// Short of host commit the cache holds at most textLowCommitBytes: a store past it
+// wipes the cache, and the bound does not grow.
+func TestTextCacheLowCommit(t *testing.T) {
+	h := newHarness(t)
+	c := textTest(t, h, 64*bigSize, false)
+	lim := textLowCommitBytes
+	t.Cleanup(func() { textLowCommitBytes = lim })
+	textLowCommitBytes = bigSize / 2
+	textTestCommitLow = 1
+	h.store(bigPiece(h, 0)) // (empty before: no wipe)
+	h.store(bigPiece(h, 1)) // over the low-commit bytes: wiped first
+	c.mu.Lock()
+	wipes, n := c.lowWipe, 0
+	for _, es := range c.m {
+		n += len(es)
+	}
+	c.mu.Unlock()
+	if bound, _, _ := c.state(); wipes != 1 || n != 1 || bound != 64*bigSize {
+		t.Fatalf("low commit: %d wipes, %d entries, bound %d; want 1, 1, %d", wipes, n, bound, 64*bigSize)
+	}
+	textTestCommitLow = 0
+	h.store(bigPiece(h, 2))
+	c.mu.Lock()
+	wipes = c.lowWipe
+	c.mu.Unlock()
+	if wipes != 1 {
+		t.Fatalf("with headroom again: %d low-commit wipes; want still 1", wipes)
 	}
 }
 
