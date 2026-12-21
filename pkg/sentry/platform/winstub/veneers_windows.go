@@ -19,6 +19,7 @@ package winstub
 import (
 	"container/list"
 	"crypto/sha256"
+	"slices"
 	"sync"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -239,6 +240,70 @@ func (r *veneerRegistry) giveBack(x rng) {
 	r.free = append(r.free, rng{})
 	copy(r.free[i+1:], r.free[i:])
 	r.free[i] = x
+}
+
+// veneerSlot is a veneer's place as a text cache on disk records it (ADR 0067).
+type veneerSlot struct {
+	key      veneerKey
+	va, vlen uint64
+}
+
+// valid reports whether the slot lies in the shared veneer area.
+func (s veneerSlot) valid() bool {
+	return s.vlen != 0 && s.va >= stubasm.VeneersShared && s.va+s.vlen > s.va && s.va+s.vlen <= veneerTop
+}
+
+// reserve gives each slot its address before anything is allocated, so that the
+// entries on disk that name them stay valid (ADR 0067). The slots are valid and do
+// not overlap; they are held by nobody, as veneers nobody holds are, and are given up
+// by the same rule (the longest idle first, the order of l). It returns false, and
+// changes nothing, if the registry has been used or a slot is not usable.
+func (r *veneerRegistry) reserve(l []veneerSlot) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.next != 0 || len(r.m) != 0 {
+		return false
+	}
+	byVA := slices.Clone(l)
+	slices.SortFunc(byVA, func(a, b veneerSlot) int { return cmpU64(a.va, b.va) })
+	next := stubasm.VeneersShared
+	seen := map[veneerKey]bool{}
+	for _, s := range byVA {
+		if !s.valid() || s.va < next || seen[s.key] {
+			return false
+		}
+		seen[s.key] = true
+		next = s.va + s.vlen
+	}
+	if len(l) == 0 {
+		return true
+	}
+	at := uint64(stubasm.VeneersShared)
+	for _, s := range byVA {
+		if s.va > at {
+			r.free = append(r.free, rng{at, s.va})
+		}
+		at = s.va + s.vlen
+	}
+	r.next = at
+	r.m = make(map[veneerKey]*sharedVen, len(l))
+	r.idle = list.New()
+	for _, s := range l {
+		v := &sharedVen{key: s.key, va: s.va, vlen: s.vlen}
+		v.idle = r.idle.PushBack(v)
+		r.m[s.key] = v
+	}
+	return true
+}
+
+// find returns the veneer of the window at addr that has the place va, vlen, or nil.
+func (r *veneerRegistry) find(addr uint64, window []byte, va, vlen uint64) *sharedVen {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if v := r.m[veneerKey{addr: addr, hash: sha256.Sum256(window)}]; v != nil && v.va == va && v.vlen == vlen {
+		return v
+	}
+	return nil
 }
 
 // stats returns the bytes of the shared veneer area handed out and held.

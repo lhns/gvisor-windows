@@ -171,7 +171,13 @@ func (c *CalibratedClock) updateParams(actual Parameters, parked bool) {
 func (c *CalibratedClock) Update(parked bool) (Parameters, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.updateLocked(parked)
+}
 
+// updateLocked is Update with c.mu held.
+//
+// +checklocks:c.mu
+func (c *CalibratedClock) updateLocked(parked bool) (Parameters, bool) {
 	if err := c.ref.Sample(); err != nil {
 		c.resetLocked("Unable to update calibrated clock: %v.", err)
 		return Parameters{}, false
@@ -283,6 +289,35 @@ func NewCalibratedClocks(monotonicRawEnabled bool) *CalibratedClocks {
 		c.monotonicRaw = NewCalibratedClock(MonotonicRaw)
 	}
 	return c
+}
+
+// UpdateHold is Update that returns with the clocks still locked: their new
+// parameters are in effect but nothing can read them (GetTime blocks) until
+// unlock is called. A caller publishes the parameters to the vDSO between the
+// two, so the Sentry's clocks and the vDSO's change together, while the slow
+// part (sampling the host clocks, waiting for the locks) stays outside the
+// vDSO's write window (VDSOParamPage.Write): guest readers spin for as long as
+// that window is open (gvisor-windows node platform-stub-spin-under-exec-load).
+//
+// +checklocksignore
+func (c *CalibratedClocks) UpdateHold(parked bool) (res UpdateResult, unlock func()) {
+	clocks := []*CalibratedClock{c.monotonic, c.realtime}
+	if c.monotonicRaw != nil {
+		clocks = append(clocks, c.monotonicRaw)
+	}
+	for _, cc := range clocks {
+		cc.mu.Lock()
+	}
+	res.Monotonic, res.MonotonicOk = c.monotonic.updateLocked(parked)
+	res.Realtime, res.RealtimeOk = c.realtime.updateLocked(parked)
+	if c.monotonicRaw != nil {
+		res.MonotonicRaw, res.MonotonicRawOk = c.monotonicRaw.updateLocked(parked)
+	}
+	return res, func() {
+		for i := len(clocks) - 1; i >= 0; i-- {
+			clocks[i].mu.Unlock()
+		}
+	}
 }
 
 // Update implements Clocks.Update.

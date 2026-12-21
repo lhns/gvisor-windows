@@ -17,6 +17,7 @@ package kernel
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/safemem"
@@ -139,6 +140,28 @@ func (v *VDSOParamPage) incrementSeq(paramPage safemem.Block) error {
 	return nil
 }
 
+// VDSOWriteHold, if positive, keeps every write block of the parameter page
+// open (count odd, and with WriteHeld the clocks locked) this long: a writer held
+// mid-write, for tests of the vDSO's readers (sentryguest -vdsohold). Set it
+// before the kernel starts.
+var VDSOWriteHold time.Duration
+
+// WriteHeld is Write for parameters whose sources are held locked: hold runs
+// after the page is mapped and before the write block opens, and returns the
+// function that gives the parameters and the one that releases what hold took.
+// The release runs when WriteHeld returns, on every path (errors and panics
+// included), after the write block has ended; nothing between hold and release
+// takes a lock or reads a clock but f.
+func (v *VDSOParamPage) WriteHeld(hold func() (f func() vdsoParams, release func())) error {
+	paramPage, err := v.access()
+	if err != nil {
+		return err
+	}
+	f, release := hold()
+	defer release()
+	return v.writeBlock(paramPage, f)
+}
+
 // Write updates the VDSO parameters.
 //
 // Write starts a write block, calls f to get the new parameters, writes
@@ -148,16 +171,24 @@ func (v *VDSOParamPage) Write(f func() vdsoParams) error {
 	if err != nil {
 		return err
 	}
+	return v.writeBlock(paramPage, f)
+}
 
+// writeBlock is the write block of Write: the sequence count odd, f, the copy,
+// the count even.
+func (v *VDSOParamPage) writeBlock(paramPage safemem.Block, f func() vdsoParams) error {
 	// Write begin.
 	next := v.seq + 1
 	if next%2 != 1 {
 		panic("Out-of-order sequence count")
 	}
 
-	err = v.incrementSeq(paramPage)
+	err := v.incrementSeq(paramPage)
 	if err != nil {
 		return err
+	}
+	if VDSOWriteHold > 0 {
+		time.Sleep(VDSOWriteHold)
 	}
 
 	// Get the new params.

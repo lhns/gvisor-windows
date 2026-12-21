@@ -120,8 +120,10 @@ static void t_sleep(void) {
 		snprintf(w, sizeof w, "clock_nanosleep rel %s 10ms", names[i]);
 		WITHIN(w, now_ms(CLOCK_MONOTONIC) - t0, 10);
 
-		struct timespec abs = ts_add(ids[i], 30);
+		/* t0 before the deadline is taken: time spent between the two reads would
+		   otherwise count as an early wake-up (node sentry-abs-sleep-wakes-early). */
 		t0 = now_ms(CLOCK_MONOTONIC);
+		struct timespec abs = ts_add(ids[i], 30);
 		e = clock_nanosleep(ids[i], TIMER_ABSTIME, &abs, NULL);
 		if (e) bad("clock_nanosleep", "%s absolute: %d", names[i], e);
 		snprintf(w, sizeof w, "clock_nanosleep abs %s +30ms", names[i]);
@@ -285,10 +287,14 @@ static void t_timerfd(void) {
 		char w[64];
 		fd = timerfd_create(ids[i], 0);
 		memset(&its, 0, sizeof its);
+		/* Timed from before the deadline is taken, as the absolute sleep above: no
+		   allowance for an early wake-up (it was 4 ms, which hid that window). */
+		double ta = now_ms(CLOCK_MONOTONIC);
 		its.it_value = ts_add(ids[i], 30);
 		timerfd_settime(fd, TFD_TIMER_ABSTIME, &its, NULL);
 		snprintf(w, sizeof w, "timerfd absolute %s +30ms", names[i]);
-		within(w, fd_read(fd, &n), 30 - 4, SLACK_HI);
+		fd_read(fd, &n);
+		within(w, now_ms(CLOCK_MONOTONIC) - ta, 30, SLACK_HI);
 		if (n != 1) bad(w, "count %llu", (unsigned long long)n);
 		/* An absolute time in the past fires at once. */
 		its.it_value = ts_add(ids[i], -1000);

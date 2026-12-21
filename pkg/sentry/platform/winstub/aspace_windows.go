@@ -130,13 +130,17 @@ type addressSpace struct {
 	started  chan error
 
 	// mu guards everything below up to tmu.
-	mu        sync.Mutex
-	free      []rng // placeholders, maximal (never adjacent), sorted
-	views     []*view
-	areaSec   uintptr
-	ctlSec    uintptr
-	areaView  unsafe.Pointer
-	ctlView   unsafe.Pointer
+	mu       sync.Mutex
+	free     []rng // placeholders, maximal (never adjacent), sorted
+	views    []*view
+	areaSec  uintptr
+	ctlSec   uintptr
+	areaView unsafe.Pointer
+	ctlView  unsafe.Pointer
+	// areaMu guards areaPages, the committed pages of the stub area (a reserved
+	// section, committed as it is written: areaCommit). A leaf lock.
+	areaMu    sync.Mutex
+	areaPages []uint64
 	nsites    int
 	vcur      uint64
 	siteCache map[uint64]siteInfo
@@ -490,21 +494,30 @@ func (v *view) isText() bool { return v.priv != nil && !v.raw && v.prot&protX !=
 
 // newPrivate creates a private section holding content.
 func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
+	h, err := createSection(content)
+	if err != nil {
+		return nil, err
+	}
+	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1)}
+	as.privs = append(as.privs, p)
+	return p, nil
+}
+
+// createSection creates an executable-capable section holding content.
+func createSection(content []byte) (uintptr, error) {
 	n := uint64(len(content))
 	h, err := call(pCreateMapping, ^uintptr(0), 0, pageExecRW, uintptr(n>>32), uintptr(n&0xFFFFFFFF), 0)
 	if err != nil {
-		return nil, fmt.Errorf("CreateFileMapping(%d): %w", n, err)
+		return 0, fmt.Errorf("CreateFileMapping(%d): %w", n, err)
 	}
 	b, err := call(pMapViewOfFile, h, fileMapWrite, 0, 0, 0)
 	if err != nil {
 		pCloseHandle.Call(h)
-		return nil, fmt.Errorf("MapViewOfFile: %w", err)
+		return 0, fmt.Errorf("MapViewOfFile: %w", err)
 	}
 	copy(unsafe.Slice((*byte)(ptr(b)), n), content)
 	pUnmapViewOfFile.Call(b)
-	p := &privSection{h: h, refs: 1, size: n, id: privIDs.Add(1)}
-	as.privs = append(as.privs, p)
-	return p, nil
+	return h, nil
 }
 
 // ---- platform.AddressSpace --------------------------------------------------
@@ -525,7 +538,7 @@ func accessBits(at hostarch.AccessType) int {
 
 // MapFile implements platform.AddressSpace.MapFile.
 func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false, platform.TextSource{})
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, false, platform.TextSource{}, nil)
 }
 
 // MapFileUnpatched implements platform.UnpatchedMapper.MapFileUnpatched (ADR
@@ -533,13 +546,13 @@ func (as *addressSpace) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 // is mapped as it is (shared, as an executable and writable mapping is); other
 // files are copied unpatched into private memory.
 func (as *addressSpace) MapFileUnpatched(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true, platform.TextSource{})
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, false, false, true, platform.TextSource{}, nil)
 }
 
 // mapFile is MapFile with the data ranges of text (MapFileText); lazyText: code
 // in the mapping is patched lazily (MapFileLazy); raw: an executable range is
 // mapped unpatched (MapFileUnpatched), which overrides lazyText.
-func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool, src platform.TextSource) error {
+func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, lazyText, file, raw bool, src platform.TextSource, parts []platform.TextPart) error {
 	if as.dead.Load() {
 		return errDead
 	}
@@ -573,9 +586,27 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	if !isSec && prot&protW != 0 {
 		return errNoSection
 	}
+	// A text piece (MapFileText) is several parts, each at its offset in the buffer
+	// (ADR 0069); it is read and patched whole, so it must be text, not a section.
+	if len(parts) > 1 && (!isText || lazy) {
+		return errNoSection
+	}
 	read := func(content []byte) ([]byte, error) {
 		if content == nil {
 			content = make([]byte, fr.Length())
+		}
+		if len(parts) > 1 {
+			for _, p := range parts {
+				bs, err := p.File.MapInternal(p.FR, hostarch.Read)
+				if err != nil {
+					return nil, err
+				}
+				dst := content[uint64(p.AR.Start)-lo : uint64(p.AR.End)-lo]
+				if _, err := safemem.CopySeq(safemem.BlockSeqOf(safemem.BlockFromSafeSlice(dst)), bs); err != nil {
+					return nil, err
+				}
+			}
+			return content, nil
 		}
 		bs, err := f.MapInternal(fr, hostarch.Read)
 		if err != nil {

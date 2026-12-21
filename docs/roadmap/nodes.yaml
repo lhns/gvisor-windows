@@ -5734,21 +5734,246 @@
   notes: 'Found 2026-12-17 in A/B 49912346686 (3 interleaved reps): native with WINSTUB_FSVENEERS=0 at 1.16, 1.11 and 1.21x of v0.8.0 on Check threads, veneers on 1.04 to 1.17x. Bisect over the code merges since v0.8.0 (jit-double-map 2d121eaf50, ptrace 265c48df72, %fs 1a25e3372e, parity 8c17d0e85a, traced-leader-exit e496919acb) with interleaved java-only A/Bs, veneers off. 2026-12-17: Bisect 49924414144 (java only, native, WINSTUB_FSVENEERS=0, 3 interleaved reps; medians of Check threads in s): v0.8.0 0.66/0.71/0.62, jit-double-map 0.66/0.71/0.63, ptrace 0.72/0.70/0.71, %fs 0.72/0.70/0.66, parity 0.82/0.76/0.78, head 0.81/0.91/0.72. The step is the parity-defects merge (8c17d0e85a: cpu.max charges host CPU time, cpu.stat from the same clocks, ADRs 0061, 0064, 0065): about +15 % on this row; everything before it is within noise of v0.8.0. 2026-12-18: Closed 2026-12-18: no step. The parity worker''s larger A/Bs (two runners, 5 reps each) put the parity merge at 0.90 and 1.04 of the commit before it (49952630968, 49952847948; earlier 49942974894: 0.85); the bisect''s +15 % (49924414144) was runner noise (+-15 % within a runner). The threads row stays known in the merge gate up to 1.40, now against ops-merge-speed-gate (noisy row, judged by an interleaved A/B with 3 or more reps).'
 
 - id: sentry-abs-sleep-wakes-early
-  title: Absolute sleep wakes up early
+  title: Absolute sleep looked early (test)
   track: sentry
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/50201360167
+  - https://github.com/lhns/gvisor-windows/actions/runs/50259095919
+  - https://github.com/lhns/gvisor-windows/actions/runs/50263260989
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: 2026-12-18
-  end: ''
+  end: 2026-12-18
   folded: []
   overview: false
   plain: A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return.
-  notes: 'Guest test/guests/clocks.c (sentry-guests / run, ci 50201360167, job 154824523432, leg rewrite-fxsave, digest-memo 958f4adea5): ''clock_nanosleep abs MONOTONIC +30ms: 26.28 ms outside [29, 130]'' (the deadline is taken before t0, so the sleep ended ~3.7 ms early by CLOCK_MONOTONIC). The other three legs passed in that run, and a read-only scan of the sentry-guests logs of the last 40 ci runs found no other early clock failure, so it is rare. The test already allows the absolute timerfd 4 ms early (clocks.c:291), which suggests a known lead of absolute timers on Windows. Not investigated: how the Sentry arms an absolute MONOTONIC timer on Windows (host timer resolution, the calibrated clock''s offset between the Sentry and the guest''s vDSO). 2026-12-18: The test''s 4 ms early tolerance for an absolute timerfd (test/guests/clocks.c:291, ''within(..., 30 - 4, ...)'') hides the same defect: the fix should remove it, so both absolute sleeps and timers are held to their deadline.'
+  notes: 'Guest test/guests/clocks.c (sentry-guests / run, ci 50201360167, job 154824523432, leg rewrite-fxsave, digest-memo 958f4adea5): ''clock_nanosleep abs MONOTONIC +30ms: 26.28 ms outside [29, 130]'' (the deadline is taken before t0, so the sleep ended ~3.7 ms early by CLOCK_MONOTONIC). The other three legs passed in that run, and a read-only scan of the sentry-guests logs of the last 40 ci runs found no other early clock failure, so it is rare. The test already allows the absolute timerfd 4 ms early (clocks.c:291), which suggests a known lead of absolute timers on Windows. Not investigated: how the Sentry arms an absolute MONOTONIC timer on Windows (host timer resolution, the calibrated clock''s offset between the Sentry and the guest''s vDSO). 2026-12-18: The test''s 4 ms early tolerance for an absolute timerfd (test/guests/clocks.c:291, ''within(..., 30 - 4, ...)'') hides the same defect: the fix should remove it, so both absolute sleeps and timers are held to their deadline. 2026-12-18: A test defect, not the Sentry''s: clocks.c took the absolute deadline before t0, so time between the two clock reads (a debug event, a preemption) counted as an early wake-up. Guest earlywake (150 absolute waits each by clock_nanosleep and timerfd, MONOTONIC and REALTIME, checked by the vDSO clock and by the Sentry''s): 0 early on Windows native, rewrite, rewrite-fxsave, native-lockdown and the Linux native and runsc controls (50259095919), 0 in 15 iterations per Windows leg with clocks (50263260989). clocks.c now times from before the deadline is taken, and the 4 ms early allowance on the absolute timerfd is gone.'
+
+- id: platform-large-relocation-cost
+  title: Re-placing large patched pieces is slow
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/50325215416
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-cheap-text-relocation
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times.
+  notes: 'ClickHouse rewrite, windows-profile 50325215416: warm run 818 large relocations, about 24 ms each; restart cold start 814, about 20 ms each (relocated patch, 64 KiB and up). Now the main warm and restart cost. To be routed to the %fs worker.'
+
+- id: platform-patch-cache-disk
+  title: Patched-text cache on disk
+  track: platform
+  kind: feature
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0067-patched-text-cache-on-disk.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/50312783007
+  - https://github.com/lhns/gvisor-windows/actions/runs/50319125877
+  - https://github.com/lhns/gvisor-windows/actions/runs/50325215416
+  - https://github.com/lhns/gvisor-windows/actions/runs/50341458209
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359149310
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359171156
+  - https://github.com/lhns/gvisor-windows/actions/runs/50359063776
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-engine-start-patch-cache
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-18
+  end: 2026-12-18
+  folded: []
+  overview: false
+  plain: The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again.
+  notes: 'ADR 0067, accepted by the owner 2026-12-18. Branch patchcache-disk. Engine restart about 1 s faster (4.6 vs 5.5 s); index load 7 to 11 ms; Defender about 0.05 s CPU per session; appmem lower with the cache on (start 180 to 190 MB working set vs 270 to 414); merge gate 44 PASS 0 FAIL (50300104723). The ClickHouse restart gain depends on where a history chain breaks: a lazy piece''s end differs between starts (fault order), so the chain misses from there (trace 50325215416); the fix is platform-lazy-piece-ends. 2026-12-18: Merged into windows 2026-12-18 (head 23fd10f8ce). Engine restart 4.4-4.7 s vs 5.1 s; ClickHouse restart 7.8-8.8 s (as warm) when no piece boundary differs before the main text, else about 27 s as without the cache (windows-profile 50341458209, 50359149310); the 290 MB main-text entry is written and hit. Memory at or below memory-only once text buffers over 8 MB are not pooled (appmem on: start 149-152 MB private vs 231-232; idle 357-367 vs 451-463). Defender about 0.03 s CPU per session. Streamed record I/O, run-time eviction of least-recently-used segments, queue bound 128 MB (one oversized entry at a time). Gates: windows-platform 50359063776, ci 50359171156 (directfs-user rerun green; the content-identity flake is fixed on content-id-evict), merge gate 50300104723 (44 PASS 0 FAIL, default path unchanged).'
+
+- id: platform-lazy-piece-ends
+  title: Same text pieces every start
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/50325215416
+  - docs/adr/0069-text-piece-is-the-mapping.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/50397948040
+  - https://github.com/lhns/gvisor-windows/actions/runs/50399441148
+  - https://github.com/lhns/gvisor-windows/actions/runs/50398924294
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-patch-cache-disk
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-19
+  end: 2026-12-19
+  folded: []
+  overview: false
+  plain: The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs.
+  notes: 'Trace 50325215416: at the same history, session 1 looked up 0x...df5000-0x...e13000 (120 KiB), the restart first 0x...df5000-0x...dfc000 (28 KiB) and then the whole range again; the key misses and every later lookup of that address space misses too. Not the lazy flow and not shown to be fault order: a MapFileText piece is a pma, cut where the page cache''s segments end, so the cut depends on what was read or cached before (checks pending: read-ahead window, a second restart). Design first (no key change). 2026-12-18: Cause measured (windows-profile 50389127507): a page cache already cut before the first fetch (ClickHouse 1552 several-segment fetches at the cold start, 81 and 93 at restarts, 0 non-fetch pmas of code; .NET 86 and 179). Decision drafted as ADR 0069 (Proposed): a text piece is its whole mapping; red-first test TestTextPieceIsTheMapping on branch piece-ends. 2026-12-19: ADR 0069 accepted by the owner 2026-12-19; merged into windows. A text piece is its whole mapping. 3 ClickHouse sessions x 2 restarts: 0 misses, 0 MB written at all 6 restarts; restart cold start 9.3 to 15.9 s against 21.5 to 21.9 s cold. Merge speed gate 0 FAIL of 44; appmem lower (after the app check 430 to 441 MB vs 580 to 649). Full ci 50399441148.'
+
+- id: ops-release-v090-gates
+  title: Release gates for v0.9.0
+  track: ops
+  kind: experiment
+  state: done
+  outcome: mixed
+  evidence:
+  - docs/results/3zi-v090-release-verdict.md
+  verdict_quote: 'one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0.'
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-19
+  end: 2026-12-20
+  folded: []
+  overview: false
+  plain: 'The release candidate (podman-portable acda31ff46, pinned to e0f430af0d) passed every gate but one: a single exec that never returned in 38 Windows acceptance runs, against none in 35 on v0.8.0. Speed and stress pass; a livelock under heavy exec load, also in v0.8.0, ships as a known issue.'
+  notes: 'Gates: ci 50420457736 (red, step 10 exec hang), repeats 50426417048 and 50439368111 against v0.8.0 50426420646 and 50439371488; workloads all 50420466311, hard 50420486577 and Linux 50425907046, agent-workspace 50420470470, isolation-probes 50420462262; windows-profile release gate and 60-min stress 50420475277 (0 FAIL, no hang). Every CI rewrite-fxsave leg ran xsave (ADR 0056). Speed ratios fell with a runner change (v0.3.0 control); same-runner merge gate 50397948040 0 FAIL. Rating proposed, not confirmed.'
+  qualified_by:
+  - platform-stub-spin-under-exec-load
+  - platform-exec-never-returns-rare
+  confirmed: 2026-12-20
+
+- id: ops-release-v090
+  title: Release v0.9.0
+  track: ops
+  kind: feature
+  state: done
+  outcome: mixed
+  evidence:
+  - https://github.com/lhns/podman-portable/releases/tag/v0.9.0
+  - docs/results/3zi-v090-release-verdict.md
+  verdict_quote: 'one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0.'
+  headline: ''
+  depends_on:
+  - ops-release-v090-gates
+  replaced_by: []
+  lane: owner
+  start: 2026-12-20
+  end: 2026-12-20
+  folded: []
+  overview: false
+  plain: podman-portable v0.9.0, pinned to e0f430af0d, published as a pre-release with one CI gate red (a single exec that never returned, 1 in 38 runs) and a livelock under heavy exec load, also in v0.8.0, as its prominent known issue; the app check on the owner's PC passed.
+  notes: 'Owner decision 2026-12-20: release with the livelock as a known issue, its fix next; app check on the owner''s PC before publishing. Planned verdict (3zi): one CI gate red (one exec hung in 38 Windows acceptance runs, 0 of 35 on v0.8.0, cause not found), every other gate green, speed 0 FAIL, 60-min stress no hang; known issue: exec-load livelock, also in v0.8.0. Proposed rating: mixed. Done when: release.yml has published the tag and the app check result is in 3zi. Then: baseline-ref to the release commit; podman-portable tree nodes (release, Linux harness gap for seccomp-noptrace.json). 2026-12-20: Published 2026-12-20 as a pre-release (release.yml 50614822024 green, tag v0.9.0 on podman-portable acda31ff46, 7 assets, SHA256SUMS match). Owner approved publishing and confirmed the rating mixed (2026-12-20). Merge speed gate baseline moved to e0f430af0d.'
+  confirmed: 2026-12-20
+  qualified_by:
+  - platform-stub-spin-under-exec-load
+  - platform-exec-never-returns-rare
+
+- id: platform-stub-spin-under-exec-load
+  title: Stubs spin under heavy exec load
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0071-clock-update-outside-the-vdso-write.md
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-19
+  end: 2026-12-21
+  folded: []
+  overview: false
+  plain: About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue.
+  notes: 'Evidence: podman-portable workloads 50460703153 (v0.8.0 exe, rewrite: stubs 40.7 CPU-s per 10 s, runsc about 0; 731 execs, one 558 s), batch-1 wedges 50440622538 and 50440628553 (25-min execstress on this build, about 800 execs, median 0.31 s, also with catatonit off); exit delay 10 s removes the build-up (50460699973). Reproducers on podman-portable branch exec-hang-diag: ci/workloads/stubload, ci/workloads/execstress-noprobe (execstress with snap.sh). Diagnosis and fix on branch stub-spin-livelock. Owner 2026-12-20: fix is the top item after v0.9.0. Results 3zi. 2026-12-20: stubload (podman-portable workloads 50566004171, 50566006885): 1,400 idle processes cost nothing (stub threads all Wait/UserRequest, 0.02 cores; runsc under 0.1 core), so the trigger is work arriving faster than it is served on top of many processes, not the count. The wedges were all on AMD EPYC 9V74/9V45 runners at exec median 0.27-0.31 s; none on EPYC 7763 or Xeon 8573C or above about 0.35 s (execstress-noprobe 50566009550 ran on 7763: green). Deterministic reproducer in progress: podman-portable ci/workloads/stubstorm (a Go program started at 2 to 32 per second beside 1,000 idle processes; red = no recovery after a step), runs 50615046507, 50615050204, 50615053816 (v0.8.0). 2026-12-20: Cause found: cleanstorm (podman-portable, exec bursts whose cleanups fire together after the 300 s exit delay) is red in 6 of 6 completed jobs, native and rewrite, v0.8.0 and the candidate (50618261534, 50618266310, 50618269967, 50628006371); exit delay 10 s green (50618274035); 9 GB commit ballast green (50628009399), so not host commit. At the wedge the stubs use 4 cores of user time, runsc none (3 to 7 threads Ready, all BelowNormal 6/6); the hot guest threads all sit in the vDSO clock read''s retry loop (page offsets 0x229-0x234 = vdso_amd64.so 0x1229-0x1237: lfence; rdtsc; re-read seq; jne), which spins without a syscall while VDSOParamPage.Write holds the seq odd. Fix on branch stub-spin-livelock 13eab1b925: the Sentry one priority class above its stubs (ADR 0070, proposed); gate runs 50638712107 (fix, all modes) and 50638717009 (runsc raised by hand, no code change). 2026-12-21: Fixed as far as ADR 0071 goes (accepted by the owner 2026-12-21, merged c16f2738fc): the clock update runs outside the vDSO write block, so the exec-storm freeze is recoverable (cleanstorm without it: 2 of 3 jobs wedged for good, 50650402820; with it every stall ended by itself within minutes). The spin remains: cleanstorm 50684691637 native caught 3 hot threads on the odd count 0x98d at the memory edge, engine recovered within 240 s. The real fix is platform-vdso-reader-bound. The priority change (proposed ADR 0070, branch stub-spin-livelock) was dropped: 1.2 to 1.5x on pgbench.'
+
+- id: platform-exec-never-returns-rare
+  title: Rare exec that never returns
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-acceptance-exec-timeout-snapshot
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown.
+  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone.'
+
+- id: ops-acceptance-exec-timeout-snapshot
+  title: Snapshot the engine on exec timeout
+  track: ops
+  kind: tooling
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
+  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare.'
+
+- id: platform-stub-commit-per-process
+  title: Host commit per guest process
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-20
+  end: ''
+  folded: []
+  overview: false
+  plain: Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
+  notes: 'Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry''s per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc''s commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both. 2026-12-21: First cut merged (61c24dfcf7..a0e54941cb, branch stub-commit rebased onto windows, owner''s call: internal, no ADR): the 1.25 MB stub area is a reserved section; its trap table, trap code and stub code (328 KiB, written by every process) are committed in one call at creation, the veneers 4 KiB on demand; an exhausted commit marks that address space dead (SIGKILL at its next switch), never panics the Sentry (tests with a forced failure). Host commit per added idle process (podman-portable stubload 50684694756 against 50650686987): native 4.13 to 3.56 MB, rewrite 5.71 to 4.86 MB. Merge speed gate 50684697904 PASS: postgres initdb + start rewrite 1.086x, native 0.962x (4 KiB on demand everywhere cost 1.275x, 50654381029; 64 KiB units lost most of the rewrite saving, 50664887949). Platform 50684701157, ci 50708462240. Remaining per process: runsc''s own 0.5 to 1.2 MB (per-AS maps, stored-delta copies) and about 1.5 MB not yet attributed (likely private text sections, newPrivate).'
+
+- id: platform-vdso-reader-bound
+  title: Bounded vDSO clock-read retry
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0072-bounded-vdso-clock-read.md
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-stub-spin-under-exec-load
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-21
+  end: 2026-12-21
+  folded: []
+  overview: false
+  plain: 'The vDSO''s clock read retries without a system call while the Sentry''s parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.'
+  notes: 'Follow-up of platform-stub-spin-under-exec-load (owner coordinator 2026-12-20): branch vdso-write-window keeps the clock update out of the write window, so the window is only the copy, but no bound exists. The vDSO is a prebuilt binary here (pkg/sentry/loader/vdsodata/vdso_amd64.so, loop at 0x1214-0x1238); its sources (upstream vdso/) are not in this tree, so the change needs them at the matching version and a Linux build job. The fallback returns the Sentry''s clocks, the ones the vDSO publishes at the end of the write, so a reader never sees time go backwards. Evidence of the unbounded spin: podman-portable cleanstorm-prio0 50650402820, hot threads at the loop with the page count odd and unchanged. 2026-12-21: Now the real fix for the remaining exec-storm spin (owner 2026-12-21). Evidence with ADR 0071 merged: cleanstorm 50684691637 native (podman-portable), at the memory edge, 3 hot threads at the vDSO loop (rip ...231) on [rcx] = 0x98d twice 2 s apart, r11 = 0x98c, stubs 4 cores, runsc 0; the engine recovered within 240 s. 2026-12-21: Handoff (for the worker taking it): (1) Sources: the vDSO here is the prebuilt pkg/sentry/loader/vdsodata/vdso_amd64.so (7,408 bytes, last rebuilt upstream in 2db682b3f9 ''Build the vDSO with the C++ toolchain''); upstream''s vdso/ directory (vdso_time.cc, seqlock.h, the linker scripts) is not in this tree: take it from the upstream gVisor release this fork''s last upstream merge is based on, and check that a rebuild without changes reproduces the shipped binary''s code before changing it. (2) Build: a Linux job (clang or gcc, -fPIC -O2, the vdso linker script, no libc), its output committed as vdso_amd64.so; the Sentry maps it into every guest. (3) The loop: in vdso_amd64.so the realtime/monotonic read at 0x1200: read seq at 0x1214, and $~1 at 0x1216, parameter loads, lfence at 0x122c, rdtsc at 0x122f, re-read seq at 0x1231, cmp at 0x1234, jne back to 0x1216 at 0x1237; the existing syscall fallback (mov $228,%eax; syscall) is at 0x123e. Bound it: after N retries (N for about 1 to 10 us) take the syscall path. (4) Consistency: Timekeeper.update (ADR 0071) holds the Sentry''s clocks locked from before the write until after it, so a reader that falls back during the odd window blocks in GetTime until the write ends and then gets the new clocks, the same ones the vDSO publishes: time does not go backwards and no reader sees parameters the Sentry does not use. (5) Gate: podman-portable cleanstorm (branch exec-hang-diag) with no-livelock (fails on hot threads polling an odd, unchanged count) on repeats, red today in about 1 of 6 jobs at the memory edge (50684691637); merge speed gate (clock-heavy rows: java, node, python). 2026-12-21: Branch vdso-reader-bound (ADR 0072, Proposed): vdso/ holds upstream''s sources (b5452935c); job vdso rebuilds vdso_amd64.so in ubuntu:22.04 (g++ 11.4) and the recipe reproduces upstream''s binary but for the build id and the g++ package revision in .comment (50710656975). The four clock loops make clock_gettime after 1000 retries (18.5 us). Red first in 50710656975: vdsotest on the old binary spun on an odd count; guest vdso hold (sentryguest -vdsohold=300ms) saw 0 fallbacks in every leg. 2026-12-21: Gates on 247a06bc8e (branch vdso-reader-bound, ADR 0072 Proposed, to the owner): ci 50718244325 PASS, its held-write guest step 24 fallbacks per leg in all four legs, longest wait 300 to 355 ms, CLOCK_MONOTONIC never back (0 fallbacks with the old binary, 50710656975); merge speed gate 50740450651 PASS (50718248995 had one noisy row, python host overhead rewrite 1.505x, passed at 0.978x on the rerun); cleanstorm 50718253632, 50718262952, 50718272546: no vdso-odd capture in 9 jobs, the 3 red jobs the host''s commit edge. 2026-12-21: Merged into windows (ADR 0072 accepted by the owner 2026-12-21): the vDSO is built from vdso/ and its clock read makes the system call after 1000 retries on a held write. Gates: ci 50789088588 on the final branch head ccf2523234, held-write guest step 24 fallbacks per leg (ci 50718244325), merge speed gate 50740450651, cleanstorm no vdso-odd in 9 jobs.'

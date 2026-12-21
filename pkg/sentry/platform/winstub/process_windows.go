@@ -413,8 +413,13 @@ func (as *addressSpace) start() error {
 		}
 		return s, ptr(b), nil
 	}
-	if as.areaSec, as.areaView, err = section(stubasm.AreaHi-stubasm.AreaLo, false); err != nil {
+	// The stub area is reserved and committed page by page as it is written
+	// (areaCommit): a process uses a small part of its 1.25 MB.
+	if as.areaSec, as.areaView, err = section(stubasm.AreaHi-stubasm.AreaLo, !areaCommitAll); err != nil {
 		return fail(fmt.Errorf("stub area: %w", err))
+	}
+	if !as.areaCommit(stubasm.AreaLo, areaEager) {
+		return fail(fmt.Errorf("stub area: out of host commit"))
 	}
 	if as.ctlSec, as.ctlView, err = section(stubasm.CtlSize, true); err != nil {
 		return fail(fmt.Errorf("control area: %w", err))

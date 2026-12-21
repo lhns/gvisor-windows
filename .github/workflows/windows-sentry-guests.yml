@@ -59,6 +59,7 @@ jobs:
           # The ptrace guest's expectations hold on Linux itself.
           out/ptrace | tee ptrace-linux.txt; grep -qx 'ptrace ok' ptrace-linux.txt
           out/tracedexit | tee tracedexit-linux.txt; grep -qx 'tracedexit ok' tracedexit-linux.txt
+          out/earlywake | tee earlywake-linux.txt; grep -qx 'earlywake ok' earlywake-linux.txt
           # A UPX-packed static program (UPX 4.2.4): a file without sections or .eh_frame_hdr (lazy, ADR 0047), whose stub copies its own code.
           curl -sSL https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ
           ./upx-4.2.4-amd64_linux/upx -q -o out/hello_upx out/hello_glibc
@@ -109,11 +110,26 @@ jobs:
           wget -q https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/gvisor.tar.bz2 && mkdir x && tar -xjf gvisor.tar.bz2 -C x
           cp -r x/gvisor-bin . && CGO_ENABLED=0 go build -p 2 -o gvisor-bin/gvisor_sentry ./runsc/cmd/sentry && ls gvisor-bin
           rc=0
-          for g in tracedexit; do
+          for g in tracedexit earlywake; do
             timeout 120 sudo ./runsc-linux --network=none --platform=systrap do out/$g | tee $g-runsc.txt
             grep -qx "$g ok" $g-runsc.txt || { echo "::error::$g failed under Linux runsc"; rc=1; }
           done
           exit $rc
+  # The vDSO every guest maps: the committed pkg/sentry/loader/vdsodata/vdso_amd64.so must be the build
+  # of vdso/ (upstream's sources with the bounded clock read, ADR 0072), and that build must fall back to
+  # the system call on a count held odd (vdso/check.sh). The built file is in the artifact vdso.
+  vdso:
+    if: inputs.only == '' || contains(inputs.only, 'vdso')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check the vDSO
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 sh vdso/check.sh
+          docker image inspect --format '{{index .RepoDigests 0}}' ubuntu:22.04
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: vdso, path: out/vdso, retention-days: 7}
   run:
     needs: guests
     runs-on: windows-latest
@@ -154,6 +170,7 @@ jobs:
             # gdb's and strace's ptrace calls: breakpoints on patched sites, single steps, syscall stops.
             @{n='ptrace'; out="ptrace ok${nl}"; code=0},
             @{n='tracedexit'; out="tracedexit ok${nl}"; code=0},
+            @{n='earlywake'; out="earlywake ok${nl}"; code=0},
             @{n='keys'; out="keys ok${nl}"; code=0},
             @{n='mntattr'; out="mntattr ok${nl}"; code=0},
             @{n='hello_go'; out="hello from go${nl}"; code=0},
@@ -276,6 +293,30 @@ jobs:
             # Any other call that traps shows in the total (start-up makes about 20).
             $sum = 0; foreach ($v in $direct.Values) { $sum += $v }
             if ($o -match 'PROFSTATS syscalls: (\d+) calls' -and [int]$Matches[1] -gt $sum + 50) { "FAILED: $($Matches[1]) system calls in all, $sum of them direct (leg $leg)"; $fail = 1 }
+          }
+          exit $fail
+      - name: vDSO readers under a held parameter write
+        if: always() && (env.ONLY == '' || contains(env.ONLY, 'vdso'))
+        shell: pwsh
+        run: |
+          # Every write of the parameter page held open 300 ms (count odd, clocks locked: a writer
+          # descheduled mid-write, ADR 0071): the vDSO's readers must give up and make the system
+          # call, which returns when the write ends, and CLOCK_MONOTONIC must not go back across
+          # it (test/guests/vdso.c hold, ADR 0072). Readers that spin instead make no system call.
+          . tools/windows/ci/leg.ps1
+          $fail = 0
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
+            Set-Leg $leg
+            $o = & ./sentryguest.exe -profstats -vdsohold=300ms -timeout=120s out/vdso hold 2>&1 | Out-String
+            "===== vdso hold $leg" | Tee-Object -Append -FilePath vdso.txt
+            $o | Tee-Object -Append -FilePath vdso.txt
+            if ($o -notmatch 'vdso hold ok' -or $o -notmatch 'direct syscalls: clock_gettime=(\d+)') { "FAILED: vdso hold guest in leg $leg"; $fail = 1; continue }
+            $direct = [int]$Matches[1]
+            $n = 0
+            if ($o -match 'PROFSTATS clock_gettime +(\d+)') { $n = [int]$Matches[1] }
+            # 4 threads, about 5 held writes: each thread falls back once per write it meets.
+            if ($n - $direct -lt 4) { "FAILED: $($n - $direct) vDSO fallbacks under held writes, want at least 4 (leg $leg)"; $fail = 1 }
+            else { "VDSO HOLD $leg : $($n - $direct) fallbacks" }
           }
           exit $fail
       - name: Podman-shaped stress

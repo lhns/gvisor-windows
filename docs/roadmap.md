@@ -89,7 +89,7 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-1 of 97 rated nodes are confirmed by the owner.
+3 of 99 rated nodes are confirmed by the owner.
 
 Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `net-forwarder-api-probe`, `net-forwarder-api-auth`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`.
 <!-- END GENERATED: ratings -->
@@ -210,13 +210,15 @@ flowchart TB
 | UPX's block headers mark its compressed bytes as data | ⏸ parked | A UPX stub page with more than four unreached syscall look-alikes keeps them all guarded, because the compressed ranges named by UPX's own headers are known to be data. |
 | Unrewritten %fs sites can corrupt silently | ⚠ open | An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault. |
 | Guests see patches in their code | ⚠ open | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). |
+| Re-placing large patched pieces is slow | ⚠ open | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. |
+| Rare exec that never returns | ⚠ open | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. |
+| Host commit per guest process | ⚠ open | Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu. |
 | Audit shared pages as hostile input | ○ next | We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted. |
 | Android binder in the Sentry | ⏸ parked | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor has no binder. |
-| Absolute sleep wakes up early | ⚠ open | A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -238,6 +240,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
+| Snapshot the engine on exec timeout | ○ next | When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -253,7 +256,9 @@ flowchart TB
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently
 - `platform-guest-reads-patched-code`: Guests see patches in their code
-- `sentry-abs-sleep-wakes-early`: Absolute sleep wakes up early
+- `platform-large-relocation-cost`: Re-placing large patched pieces is slow
+- `platform-exec-never-returns-rare`: Rare exec that never returns
+- `ops-acceptance-exec-timeout-snapshot`: Snapshot the engine on exec timeout
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -283,13 +288,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-18.
+Generated on 2026-12-21.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 82 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 89 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -378,6 +383,13 @@ Generated on 2026-12-18.
 - `sentry-meminfo-windows`: Guests see a fixed 2 GB (✔ fixed). /proc/meminfo shows 2 GB total memory on Windows whatever the host has, so Java without -Xmx and database tuning size themselves too small.
 - `platform-native-fs-near-veneers`: Veneers near each library (✔ fixed). Native mode with ADR 0058 runs the JDK image's glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java's 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).
 - `platform-java-threads-since-v080`: Java threads slower since v0.8.0 (✔ fixed). Java's 8-thread test runs about 1.1 to 1.2x slower than v0.8.0 in native mode even with the %fs veneers off, so something merged since v0.8.0 costs time on that row.
+- `platform-patch-cache-disk`: Patched-text cache on disk (✔ done · unrated). The engine keeps its patched program code in the user's cache folder, so the next engine start, also after a reboot, takes patches from disk instead of patching again.
+- `sentry-abs-sleep-wakes-early`: Absolute sleep looked early (test) (✔ fixed). A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return.
+- `platform-lazy-piece-ends`: Same text pieces every start (✔ fixed). The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs.
+- `ops-release-v090`: Release v0.9.0 (✔ done · mixed). podman-portable v0.9.0, pinned to e0f430af0d, published as a pre-release with one CI gate red (a single exec that never returned, 1 in 38 runs) and a livelock under heavy exec load, also in v0.8.0, as its prominent known issue; the app check on the owner's PC passed.
+- `ops-release-v090-gates`: Release gates for v0.9.0 (✔ done · mixed). The release candidate (podman-portable acda31ff46, pinned to e0f430af0d) passed every gate but one: a single exec that never returned in 38 Windows acceptance runs, against none in 35 on v0.8.0. Speed and stress pass; a livelock under heavy exec load, also in v0.8.0, ships as a known issue.
+- `platform-stub-spin-under-exec-load`: Stubs spin under heavy exec load (✔ fixed). About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue.
+- `platform-vdso-reader-bound`: Bounded vDSO clock-read retry (✔ fixed). The vDSO's clock read retries without a system call while the Sentry's parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.
 
 </details>
 
@@ -601,11 +613,11 @@ Generated on 2026-12-18.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 101 nodes (83 done, 1 in progress, 4 next, 1 blocked, 10 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (27 done, 3 next, 3 parked)
+- [platform - platform](roadmap/tracks/platform.md): 108 nodes (87 done, 2 in progress, 6 next, 1 blocked, 10 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 35 nodes (33 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 38 nodes (35 done, 3 next)
 <!-- END GENERATED: tracks -->

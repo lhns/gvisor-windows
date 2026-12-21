@@ -75,7 +75,10 @@ type env struct {
 
 func newEnv(t *testing.T, hf HostFolderOptions) *env {
 	t.Helper()
-	mf, err := pgalloc.NewMemoryFile(nil, pgalloc.MemoryFileOpts{DisableIMAWorkAround: true})
+	// Manual eviction, as runsc sets it on Windows (runsc/boot/memfile_windows.go): with the
+	// default, a background goroutine evicts cached pages once nothing maps them, and each
+	// eviction bumps a file's content generation mid-test (ci 50359171156).
+	mf, err := pgalloc.NewMemoryFile(nil, pgalloc.MemoryFileOpts{DisableIMAWorkAround: true, DelayedEviction: pgalloc.DelayedEvictionManual})
 	if err != nil {
 		t.Fatalf("NewMemoryFile: %v", err)
 	}

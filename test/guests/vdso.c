@@ -3,9 +3,18 @@
 // the system calls (the Sentry's clock). It prints the number of direct system calls
 // it made of each kind, so that the caller can check from the Sentry's syscall
 // counters (PROFSTATS) that the vDSO calls never trapped.
+//
+// "vdso hold" runs under sentryguest -vdsohold, which keeps every write of the
+// vDSO's parameter page open (count odd, the Sentry's clocks locked) for a while:
+// threads read CLOCK_MONOTONIC through the vDSO in a loop, each read must return
+// (the vDSO gives up on the odd count and makes the system call, which waits for
+// the write's end) and no thread may see the clock go back across the fallback.
+// The caller checks from PROFSTATS that clock_gettime calls trapped beyond the
+// direct ones (gvisor-windows node platform-vdso-reader-bound).
 #define _GNU_SOURCE
 #include <cpuid.h>
 #include <elf.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -91,13 +100,90 @@ static int64_t sys_cgt(clockid_t c) {
   return ns(&t);
 }
 
-int main(void) {
+static cgt_fn hcgt;
+static int64_t hold_end;
+
+struct holder {
+  long reads, back, slow;
+  int64_t worst_back, longest, cpu;
+};
+
+// hold_reader reads CLOCK_MONOTONIC through the vDSO until hold_end; a read more
+// than 50 ms after the previous one was held by a parameter write.
+static void *hold_reader(void *arg) {
+  struct holder *h = arg;
+  struct timespec t;
+  hcgt(CLOCK_MONOTONIC, &t);
+  int64_t prev = ns(&t);
+  while (prev < hold_end) {
+    hcgt(CLOCK_MONOTONIC, &t);
+    int64_t v = ns(&t);
+    h->reads++;
+    if (v < prev) {
+      h->back++;
+      if (prev - v > h->worst_back) h->worst_back = prev - v;
+    } else if (v - prev > h->longest) {
+      h->longest = v - prev;
+    }
+    if (v - prev > 50000000) h->slow++;
+    prev = v;
+  }
+  syscall(SYS_clock_gettime, CLOCK_THREAD_CPUTIME_ID, &t);
+  h->cpu = ns(&t);
+  return 0;
+}
+
+static int hold_test(void) {
+  enum { kThreads = 4 };
+  const int64_t run = 6000000000LL; // a few parameter writes (one a second)
+  struct timespec slp = {2, 500000000};
+  nanosleep(&slp, 0);
+  int64_t t0 = sys_cgt(CLOCK_MONOTONIC);
+  hold_end = t0 + run;
+  pthread_t th[kThreads];
+  struct holder h[kThreads];
+  memset(h, 0, sizeof h);
+  for (int i = 0; i < kThreads; i++) pthread_create(&th[i], 0, hold_reader, &h[i]);
+  long back = 0, slow = 0, reads = 0;
+  int64_t worst = 0, longest = 0, cpu = 0;
+  for (int i = 0; i < kThreads; i++) {
+    pthread_join(th[i], 0);
+    ncgt++; // the thread's CPU time
+    reads += h[i].reads;
+    back += h[i].back;
+    slow += h[i].slow;
+    cpu += h[i].cpu;
+    if (h[i].worst_back > worst) worst = h[i].worst_back;
+    if (h[i].longest > longest) longest = h[i].longest;
+  }
+  int64_t wall = sys_cgt(CLOCK_MONOTONIC) - t0;
+  printf("vdso hold: %ld reads in %d threads, %ld held more than 50 ms, longest %lld ms; thread CPU %lld ms of %lld ms\n", reads, kThreads, slow,
+         (long long)(longest / 1000000), (long long)(cpu / 1000000), (long long)(wall * kThreads / 1000000));
+  printf("vdso direct syscalls: clock_gettime=%ld gettimeofday=%ld time=%ld getcpu=%ld\n", ncgt, ngtod, ntime, ngetcpu);
+  if (back) {
+    printf("vdso hold FAILED: CLOCK_MONOTONIC went back %ld times, by up to %lld ns\n", back, (long long)worst);
+    return 1;
+  }
+  if (!slow) {
+    printf("vdso hold FAILED: no read was held (is -vdsohold set?)\n");
+    return 1;
+  }
+  printf("vdso hold ok\n");
+  return 0;
+}
+
+int main(int argc, char **argv) {
   int err = vdso_init();
   if (err) {
     printf("vdso: no usable vDSO (%d)\n", err);
     return 1;
   }
   cgt_fn cgt = (cgt_fn)vdso_sym("clock_gettime");
+  if (argc > 1 && !strcmp(argv[1], "hold")) {
+    if (!cgt) return 1;
+    hcgt = cgt;
+    return hold_test();
+  }
   gtod_fn gtod = (gtod_fn)vdso_sym("gettimeofday");
   time_fn tim = (time_fn)vdso_sym("time");
   getcpu_fn gcpu = (getcpu_fn)vdso_sym("getcpu");

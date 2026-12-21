@@ -8,6 +8,7 @@ package boot
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,23 @@ import (
 // RootfsOptionsAnnotation holds the comma-separated folder options of the
 // rootfs (see hostFolderOptions).
 const RootfsOptionsAnnotation = "dev.gvisor.windows.rootfs-options"
+
+// HostFolderHook, if set, is told of every host folder the engine mounts and its space
+// reserve (ADR 0044), as the options are read. The Windows platform keeps its patched-text
+// cache on disk out of them (ADR 0067).
+var HostFolderHook func(path string, reserve uint64)
+
+// NoteHostFolders reports the rootfs and the bind mounts of spec to HostFolderHook. It
+// runs before the Loader (and the platform) is made, so a cache on disk inside one is
+// never opened; mounts that come later are reported as they are set up.
+func NoteHostFolders(spec *specs.Spec) {
+	hostFolderForRoot(spec)
+	for i := range spec.Mounts {
+		if m := &spec.Mounts[i]; m.Type == "bind" || slices.Contains(m.Options, "bind") || slices.Contains(m.Options, "rbind") {
+			hostFolderForMount(m)
+		}
+	}
+}
 
 func hostFolderForRoot(spec *specs.Spec) (gofer.HostFolderOptions, bool) {
 	if spec.Root == nil || spec.Root.Path == "" {
@@ -128,6 +146,9 @@ func hostFolderOptions(path string, options []string) gofer.HostFolderOptions {
 		case o == "cache=shared":
 			// the default of a mount; the root asks for it explicitly
 		}
+	}
+	if HostFolderHook != nil {
+		HostFolderHook(hf.Path, hf.Reserve)
 	}
 	return hf
 }

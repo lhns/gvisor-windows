@@ -19,6 +19,7 @@ package winstub
 import (
 	"encoding/binary"
 	"errors"
+	"log"
 	"slices"
 	"unsafe"
 
@@ -329,6 +330,9 @@ func (as *addressSpace) fsRaw(va uint64, n int) []byte {
 		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
 	}
 	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi {
+		if !as.areaCommit(va, uint64(n)) {
+			return nil // (out of host commit: refused like a field outside the views)
+		}
 		return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
 	}
 	return nil // (outside the views: a broken invariant, refused, never a stray write)
@@ -684,6 +688,9 @@ func (as *addressSpace) relocApply(s *patchSnap, d [2]uint64, histAfter [32]byte
 	as.shared = append(as.shared, shared...)
 	as.holdVeneers(shared)
 	as.hist, as.bases, as.histNew = histAfter, bases, false
+	if histTrace {
+		log.Printf("histtrace as=%p take -> %x", as, histAfter[:8])
+	}
 	return true, "", nil
 }
 

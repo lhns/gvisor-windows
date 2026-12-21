@@ -871,6 +871,10 @@ func (d *dentry) Translate(ctx context.Context, required, optional memmap.Mappab
 		})
 		translatedEnd = segMR.End
 	}
+	if profkeys.On && at.Execute && len(ts) > 1 {
+		// (several cache segments for one fetch: earlier fills cut the code; mm pieces, ADR 0067)
+		profkeys.Count("gofer page cache: a fetch translated as several segments", int64(len(ts)))
+	}
 
 	// Don't return the error returned by c.cache.Fill if it occurred outside
 	// of required.

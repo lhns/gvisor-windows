@@ -35,6 +35,8 @@ Set-Leg $Mode
 $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof"
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
+# APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
+if ($env:APPSTART_DISKCACHE -eq '1') { $env:WINSTUB_TEXTCACHE_DIR = "$env:LOCALAPPDATA\gvisor-windows\patchcache\$Label"; Write-Host "disk cache $env:WINSTUB_TEXTCACHE_DIR" }
 $quiet = $true
 # APPSTART_STRACE=a/b: runsc --strace of syscalls a and b (debug logs on); APPSTART_TIMEOUT: the wait for an answer (s).
 if ($env:APPSTART_STRACE) { $env:RUNSC_EXTRA_FLAGS = '--strace --strace-syscalls=' + ($env:APPSTART_STRACE -replace '/', ','); $quiet = $false }
@@ -51,7 +53,20 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine start failed: $_"; exit 1 }
 Emit 'engine_start_s' (F $sw.Elapsed.TotalSeconds)
 $url = Engine-Url $work
-function P { & $podman --url $url @args }
+function P { & $podman --url $script:url @args }
+# A first `podman run` of a small container, timed (what the engine patches for any run).
+function Time-Run([string]$name) { $s = Now; P run --rm $alpine true 2>&1 | Out-Null; Emit $name $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" }) }
+# APPSTART_RESTART=n: n times the engine stopped and started again in the session (the memory text cache gone; with
+# APPSTART_DISKCACHE=1 the cache on disk kept, ADR 0067), its start and a first run timed.
+function Restart-Engine([string]$r = 'restart') {
+  & "$repo\tools\windows\podman\start-engine.ps1" -Action stop -Runsc $runsc -Work $work -Name ci | Out-Null
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try { & "$repo\tools\windows\podman\start-engine.ps1" -Runsc $runsc -Work $work -Name ci -Image "$Root\podman.erofs" -Podman $podman -Quiet:$quiet } catch { Write-Host "engine restart failed: $_"; exit 1 }
+  Emit "engine_${r}_s" (F $sw.Elapsed.TotalSeconds)
+  $script:url = Engine-Url $work
+  Dump "${r}ed"
+  Time-Run "${r}_run_alpine_s"; Dump "$r-run"
+}
 
 # Sentry and stub CPU, every 2 s: runsc.exe and the winstub-*.exe processes alive at that moment (user and kernel seconds).
 $cpuFile = "$Out\appstart-$Label.cpu"
@@ -126,6 +141,7 @@ switch ($Kind) {
   'clickhouse' {
     if (-not (Pull $ch)) { break }
     Pull $alpine | Out-Null
+    Time-Run 'run_alpine_s'
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
     # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
@@ -154,6 +170,13 @@ switch ($Kind) {
     Start-App 'warm' 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
     P run --rm --log-driver k8s-file -v chlog:/l $alpine sh -c 'tail -n 3000 /l/clickhouse-server.log' 2>&1 | Set-Content "$Out\appstart-$Label-warm-server.log"
     Stop-App; Dump 'stopped2'
+    # APPSTART_RESTART=n: the engine restarted (memory cache gone, disk cache kept, ADR 0067), then the server again; n times.
+    for ($i = 1; $i -le [int]$env:APPSTART_RESTART; $i++) {
+      $r = if ($i -eq 1) { 'restart' } else { "restart$i" }
+      Restart-Engine $r
+      Start-App "$r-cold" 'http://127.0.0.1:8123/?query=SELECT%201' $chArgs -Every 1
+      Stop-App; Dump "$r-stopped"
+    }
     # APPSTART_IDLE_S=n (with WINSTUB_TEXTCACHE_IDLE_S below n): the text cache's idle shrink (ADR 0066) shows in the dumps
     # before and after the wait (bound back to the start value), and the next run patches the binary again.
     if ($env:APPSTART_IDLE_S) {
@@ -171,7 +194,12 @@ switch ($Kind) {
     if (-not (Pull $dn)) { break }
     Pull $alpine | Out-Null
     Dump 'pulled'
+    Time-Run 'run_alpine_s'
     for ($i = 1; $i -le $N; $i++) { Start-App "start$i" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "stopped$i" }
+    for ($i = 1; $i -le [int]$env:APPSTART_RESTART; $i++) {
+      $r = if ($i -eq 1) { 'restart' } else { "restart$i" }
+      Restart-Engine $r; Start-App "$r-start" 'http://127.0.0.1:8080/' ($ctrEnv + @($dn)); Stop-App; Dump "$r-stopped"
+    }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
   }

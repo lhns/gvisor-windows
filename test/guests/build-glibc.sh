@@ -12,7 +12,7 @@ gcc -static -no-pie -O1 -o $O/fscall_storm $G/fscall_storm.c
 gcc -static -no-pie -O1 -o $O/unixsock $G/unixsock.c
 gcc -static -no-pie -O1 -o $O/cfr $G/cfr.c
 gcc -static -no-pie -O1 -pthread -o $O/clocks $G/clocks.c
-gcc -static -no-pie -O1 -o $O/vdso $G/vdso.c
+gcc -static -no-pie -O1 -pthread -o $O/vdso $G/vdso.c
 gcc -static -no-pie -O1 -o $O/avx512 $G/avx512.c
 gcc -static -no-pie -O1 -o $O/halfclose $G/halfclose.c
 # 4 KiB of table in .text that no FDE covers, with syscall and %fs byte patterns in it. (A static
@@ -30,6 +30,8 @@ gcc -static -no-pie -O1 -o $O/fork_glibc $G/fork.c
 gcc -static -no-pie -O1 -o $O/ptrace $G/ptrace.c
 # A traced leader that exits before its threads, reaped by its parent (runsc-container-running-after-exit).
 gcc -static -no-pie -O1 -pthread -o $O/tracedexit $G/tracedexit.c
+# Absolute sleeps and timers never wake before their deadline (sentry-abs-sleep-wakes-early).
+gcc -static -no-pie -O1 -o $O/earlywake $G/earlywake.c
 gcc -static -no-pie -O1 -o $O/keys $G/keys.c
 gcc -static -no-pie -O1 -o $O/mntattr $G/mntattr.c
 gcc -static -no-pie -O1 -o $O/jit_glibc $G/jit.c

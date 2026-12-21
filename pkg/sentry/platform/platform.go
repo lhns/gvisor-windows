@@ -466,15 +466,26 @@ type AddressSpace interface {
 // tlsSlots (sorted) are the addresses of GOT slots, not necessarily inside the
 // mapping, that hold a static TLS offset (memmap.TextData.TLSSlots).
 //
-// src names the file content of the mapping when its pages belong to the file
+// The mapping is the piece (ADR 0069), however many pmas and file segments make it
+// up: parts are its memory in address order, adjacent, the first starting at addr;
+// the piece ends where the last part ends.
+//
+// src names the file content of the piece when all its pages belong to the file
 // (ADR 0066); the zero value is none.
 type TextDataMapper interface {
-	MapFileText(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src TextSource) error
+	MapFileText(addr hostarch.Addr, parts []TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src TextSource) error
+}
+
+// TextPart is a part of a text piece: the addresses AR hold the pages FR of File.
+type TextPart struct {
+	AR   hostarch.AddrRange
+	File memmap.File
+	FR   memmap.FileRange
 }
 
 // TextSource says where the bytes of a MapFileText call come from (ADR 0066): the
 // file content ID (memmap.ContentIdentity), its generation reader, and Off, the
-// offset in the file of the call's first byte. ID 0 means the source is unknown.
+// offset in the file of the piece's first byte. ID 0 means the source is unknown.
 type TextSource struct {
 	ID  uint64
 	Gen func() (uint64, bool)
