@@ -291,6 +291,9 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					// application page faults (that trap into the sentry) by
 					// creating AddressSpace mappings in advance.
 					allocAR := optAR.Intersect(hugeMaskAR)
+					if stackAllocWindow != 0 && (vma.growsDown || vma.isStack) {
+						allocAR = optAR.Intersect(windowAligned(ar, stackAllocWindow))
+					}
 					// Don't back stacks with huge pages due to low utilization
 					// and because they're often fragmented by copy-on-write.
 					mayHuge := mm.mf.HugepagesEnabled() && !vma.growsDown && !vma.isStack

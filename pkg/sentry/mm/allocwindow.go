@@ -27,18 +27,28 @@ import (
 // allocated, and a fault in private anonymous memory (or a copy-on-write break of
 // data) allocates up to the whole huge page around it. With the window set it
 // allocates the window around the fault instead: less commit, more faults.
-var anonAllocWindow = func() uint64 {
-	n, err := strconv.ParseUint(os.Getenv("GVISOR_ANON_ALLOC_WINDOW"), 0, 64)
+var anonAllocWindow = windowEnv("GVISOR_ANON_ALLOC_WINDOW")
+
+// stackAllocWindow is GVISOR_STACK_ALLOC_WINDOW: the same for stacks only (the
+// first touch of an 8 MiB stack allocated up to 2 MiB: smaps of an idle sleep).
+var stackAllocWindow = windowEnv("GVISOR_STACK_ALLOC_WINDOW")
+
+func windowEnv(name string) uint64 {
+	n, err := strconv.ParseUint(os.Getenv(name), 0, 64)
 	if err != nil || n < hostarch.PageSize || n >= hostarch.HugePageSize || n&(n-1) != 0 {
 		return 0
 	}
 	return n
-}()
+}
 
 // allocAligned is the range a fault in ar may allocate or copy: ar expanded to
 // huge page alignment, or to the window's when anonAllocWindow is set.
 func allocAligned(ar hostarch.AddrRange) hostarch.AddrRange {
-	w := anonAllocWindow
+	return windowAligned(ar, anonAllocWindow)
+}
+
+// windowAligned is ar expanded to w alignment (0: huge page alignment).
+func windowAligned(ar hostarch.AddrRange, w uint64) hostarch.AddrRange {
 	if w == 0 {
 		return hugepageAligned(ar)
 	}

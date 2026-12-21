@@ -66,6 +66,13 @@ func CommitLowReleases() (n, mb uint64) {
 	return commitLowReleases.Load(), commitLowReleasedMB.Load()
 }
 
+// CommitLowState returns what the low-commit release sees now: the available
+// commit, the limit and the mark (memdump).
+func CommitLowState() (avail, limit, mark uint64) {
+	avail, limit = commitHeadroom()
+	return avail, limit, commitLowMark(limit)
+}
+
 // releaseHeapOnLowCommit starts the release of the free heap when the system
 // commit headroom is low.
 func (l *Loader) releaseHeapOnLowCommit() {
@@ -101,6 +108,6 @@ func commitLowLoop(tick func() bool, headroom func() (avail, limit uint64), samp
 		commitLowReleases.Add(1)
 		commitLowReleasedMB.Add(free >> 20)
 		a, _ := headroom()
-		log.Infof("system commit headroom low (%d MB of %d): free heap returned to Windows (%d MB free before; headroom now %d MB)", avail>>20, limit>>20, free>>20, a>>20)
+		log.Warningf("system commit headroom low (%d MB of %d): free heap returned to Windows (%d MB free before; headroom now %d MB)", avail>>20, limit>>20, free>>20, a>>20)
 	}
 }
