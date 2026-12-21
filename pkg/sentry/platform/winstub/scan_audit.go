@@ -317,3 +317,81 @@ func FSPaddingNear(code []byte, base uint64, pageOffs []uint64, fdeStart func(of
 	}
 	return out
 }
+
+// FastCoverage estimates how much of code a conservative length decoder (ADR 0068)
+// would take without x86asm: of the instructions the sweep decodes, those with
+// only REX and at most one 66 prefix, in the one-byte map or the 0f map outside
+// 0f 38/0f 3a, no VEX/EVEX/XOP, not %fs-prefixed and not `0f 05`. It counts
+// instructions and bytes, and how many fall back for each reason.
+func FastCoverage(code []byte) (n, fast, bytes, fastBytes int, why map[string]int) {
+	why = map[string]int{}
+	for off := 0; off < len(code); {
+		x, next, ok := step(code, off)
+		off = next
+		if !ok {
+			why["no decode"]++
+			continue
+		}
+		n++
+		bytes += x.n
+		b := code[x.off : x.off+x.n]
+		r := fastReason(b)
+		if r == "" {
+			fast++
+			fastBytes += x.n
+		} else {
+			why[r]++
+		}
+	}
+	return
+}
+
+func fastReason(b []byte) string {
+	i, n66 := 0, 0
+	for ; i < len(b); i++ {
+		switch c := b[i]; {
+		case c == 0x66:
+			n66++
+		case c == 0x64:
+			return "%fs prefix"
+		case c == 0x65, c == 0x2e, c == 0x3e, c == 0x26, c == 0x36:
+			return "segment prefix"
+		case c == 0x67:
+			return "address-size prefix"
+		case c == 0xf0:
+			return "lock"
+		case c == 0xf2, c == 0xf3:
+			return "f2/f3 prefix"
+		default:
+			goto rex
+		}
+	}
+rex:
+	if n66 > 1 {
+		return "66 66"
+	}
+	if i < len(b) && b[i]&0xf0 == 0x40 {
+		i++
+	}
+	if i >= len(b) {
+		return "truncated"
+	}
+	switch c := b[i]; {
+	case c == 0xc4 || c == 0xc5 || c == 0x62 || c == 0x8f:
+		return "vex/evex/xop"
+	case c == 0x0f:
+		if i+1 >= len(b) {
+			return "truncated"
+		}
+		switch b[i+1] {
+		case 0x38, 0x3a:
+			return "0f 38/0f 3a"
+		case 0x05:
+			return "syscall"
+		}
+		if n66 > 0 {
+			return "66 0f (sse)"
+		}
+	}
+	return ""
+}

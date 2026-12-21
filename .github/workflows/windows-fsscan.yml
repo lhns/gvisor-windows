@@ -74,6 +74,7 @@ jobs:
           ./fsscan -padding jlibc.so.6 ba2 98c 7e3
           ./fsscan -nonenative 7 jlibc.so.6 | grep -E '0xb17e3|0x9f98c|sites without' || true
           pick() { for f in "$@"; do [ -e "$f" ] && echo "$f"; done; }
+          ./fsscan -fastcov jlibc.so.6 fed/* $jvm $(pick /usr/bin/busybox /usr/lib/x86_64-linux-gnu/libstdc++.so.6)
           ./fsscan -nofs jlibc.so.6 fed/* $jvm $(pick /usr/bin/busybox /bin/bash /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /usr/lib/x86_64-linux-gnu/libz.so.1)
           ./fsscan -padding fed/libc.so.6 4c0
           # The hot debugger sites of the JDK image's libc (javaprof, run 49496878315), ud2 put back.
