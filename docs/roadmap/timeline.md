@@ -241,6 +241,7 @@ gantt
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
     Slow first image pull :workloads_slow_cold_pull, 2026-11-28, 2026-11-29
     Split one podman run into phases :workloads_podman_run_phases, 2026-12-08, 2026-12-08
+    Compose output cut before the end :workloads_compose_output_cut, 2026-12-21, 2026-12-21
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26

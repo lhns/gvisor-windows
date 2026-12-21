@@ -6000,3 +6000,22 @@
   overview: false
   plain: The first start of a large program spends most of its patching time decoding instructions; a small, conservative length decoder in the scan, deferring to x86asm for everything it does not model, makes ClickHouse's first-time patching 2.6x faster.
   notes: 'ADR 0068 (Proposed, waiting for the owner). Branch fast-scan at 417918525, not merged. Ceiling: ClickHouse cold first start (appstart 50819175392, after ADR 0069) spends 14.7 of 15.9 s of first-time patching in the scan. Coverage of the conservative path: 91.5 to 93.7 % of the bytes of ClickHouse, libcoreclr, node (fsscan 50819168671). Evidence and gates in the ADR: equivalence 50830678340 (41,384,044 enumerated encodings, every-offset check, byte-identical scans), one-runner off/on 50837160465 (first-time patching 21.3/21.0 to 8.2/8.1 s; check-mode legs with no difference), windows-platform 50830687011 and 50843541280, ci 50830696838, merge gate + appmem 50843551033 PASS (warm, cannot show the gain), workloads 50843559870. 2026-12-21: Closed 2026-12-21: ADR 0068 accepted by the owner on the condition of no memory increase against the windows engine, met (appmem 50859334960: fast-scan lower in every pair). ClickHouse first-time patching 21.3/21.0 to 8.2/8.1 s on one runner (50837160465).'
+
+- id: workloads-compose-output-cut
+  title: Compose output cut before the end
+  track: workloads
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-21
+  end: ''
+  folded: []
+  overview: false
+  plain: Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line.
+  notes: '2 in about 45 acceptance runs: ci 50426417048 (v0.9.0 candidate, rewrite run 3, job 155591199674) and ci 50874619100 (podman-portable pin of gvisor-windows 204327c6d1, native exe run 1, job 157034015444, logs-acceptance-native-exe-1). Signature in both: step 8, cli-1 printed ''<!DOCTYPE html>'' and nothing more, then ''cli-1 exited with code 0''; the ''Welcome to nginx'' check fails; the stdin checks of the same step pass. Suspect: compose''s die event arriving before the attach stream''s tail (the engine closes the attach after the exit; compose stops reading at the die event). execstress compose-attach-tail never reproduced it. Next: reproduce with a loop of compose up on a multi-line output (engine debug log of the attach close order), compare stock Podman on Linux.'
