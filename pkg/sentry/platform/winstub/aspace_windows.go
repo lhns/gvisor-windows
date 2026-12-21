@@ -76,6 +76,10 @@ type privSection struct {
 	// shared: the text cache maps this section into other address spaces too; it
 	// is copied before it is patched in place (ownPriv).
 	shared bool
+	// kind: what the section holds, for the commit statistics (commitstats_windows.go);
+	// sum: a hash of its content when they are on (0 otherwise).
+	kind privKind
+	sum  uint64
 }
 
 // view is one mapped range of the stub's address space. Its backing is a section
@@ -492,12 +496,12 @@ func (as *addressSpace) closePriv(p *privSection) {
 func (v *view) isText() bool { return v.priv != nil && !v.raw && v.prot&protX != 0 }
 
 // newPrivate creates a private section holding content.
-func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
+func (as *addressSpace) newPrivate(content []byte, kind privKind) (*privSection, error) {
 	h, err := createSection(content)
 	if err != nil {
 		return nil, err
 	}
-	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1)}
+	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1), kind: kind, sum: contentSum(content)}
 	as.privs = append(as.privs, p)
 	return p, nil
 }
@@ -689,7 +693,13 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return err
 	}
 	if content != nil && !isText {
-		ps, err := as.newPrivate(content)
+		kind := privData
+		if raw {
+			kind = privRaw
+		} else if walk != nil {
+			kind = privLazyFile
+		}
+		ps, err := as.newPrivate(content, kind)
 		if err != nil {
 			return err
 		}

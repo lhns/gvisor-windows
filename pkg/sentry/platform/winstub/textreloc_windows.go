@@ -728,7 +728,7 @@ func fixedCopy(t textView) (*privSection, error) {
 	for _, f := range t.fix {
 		binary.LittleEndian.PutUint32(b[f.off:], uint32(f.v))
 	}
-	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta}, nil
+	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta, kind: privReloc}, nil
 }
 
 // fsCacheLazy defers inserting a reused delta's fsCache entries until something

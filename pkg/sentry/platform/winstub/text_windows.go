@@ -172,7 +172,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 	st := as.patchText(content, lo, hi, rel)
 	t2 := qpc()
 	debugf("text %#x-%#x: %+v unsure ranges %d (fs veneers: %d of %d bytes)", lo, hi, st, len(rel.unsure), as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
-	ps, err := as.newPrivate(content)
+	ps, err := as.newPrivate(content, privText)
 	if err == nil {
 		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR | protX, priv: ps}
 		if err = as.mapView(v); err != nil {
