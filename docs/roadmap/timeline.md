@@ -288,7 +288,8 @@ gantt
     Release verdict for v0.8.0 :ops_release_v080, 2026-12-14, 2026-12-14
     Release gates for v0.9.0 :ops_release_v090_gates, 2026-12-19, 2026-12-20
     Release v0.9.0 :ops_release_v090, 2026-12-20, 2026-12-20
+    Snapshot the engine on exec timeout :ops_acceptance_exec_timeout_snapshot, 2026-12-21, 2026-12-21
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

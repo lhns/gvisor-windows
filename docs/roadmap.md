@@ -241,7 +241,6 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
-| Snapshot the engine on exec timeout | ○ next | When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -259,7 +258,6 @@ flowchart TB
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
-- `ops-acceptance-exec-timeout-snapshot`: Snapshot the engine on exec timeout
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -296,7 +294,7 @@ Generated on 2026-12-21.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 89 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 90 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -390,6 +388,7 @@ Generated on 2026-12-21.
 - `platform-lazy-piece-ends`: Same text pieces every start (✔ fixed). The same program should be cut into the same patch pieces on every run, so cached patches keep matching after an engine restart and on warm runs.
 - `ops-release-v090`: Release v0.9.0 (✔ done · mixed). podman-portable v0.9.0, pinned to e0f430af0d, published as a pre-release with one CI gate red (a single exec that never returned, 1 in 38 runs) and a livelock under heavy exec load, also in v0.8.0, as its prominent known issue; the app check on the owner's PC passed.
 - `ops-release-v090-gates`: Release gates for v0.9.0 (✔ done · mixed). The release candidate (podman-portable acda31ff46, pinned to e0f430af0d) passed every gate but one: a single exec that never returned in 38 Windows acceptance runs, against none in 35 on v0.8.0. Speed and stress pass; a livelock under heavy exec load, also in v0.8.0, ships as a known issue.
+- `ops-acceptance-exec-timeout-snapshot`: Snapshot the engine on exec timeout (✔ done · unrated). When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
 - `platform-stub-spin-under-exec-load`: Stubs spin under heavy exec load (✔ fixed). About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue.
 - `platform-vdso-reader-bound`: Bounded vDSO clock-read retry (✔ fixed). The vDSO's clock read retries without a system call while the Sentry's parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.
 
@@ -621,5 +620,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 26 nodes (26 done)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 38 nodes (35 done, 3 next)
+- [ops - operations](roadmap/tracks/ops.md): 38 nodes (36 done, 2 next)
 <!-- END GENERATED: tracks -->

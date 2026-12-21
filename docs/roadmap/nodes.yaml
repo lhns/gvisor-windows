@@ -5917,26 +5917,27 @@
   folded: []
   overview: false
   plain: Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown.
-  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone.'
+  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone. 2026-12-21: Engine snapshot on exec timeout is live in acceptance from windows 4109010ca4 / podman-portable main 2b1089e841 (node ops-acceptance-exec-timeout-snapshot): a recurrence now uploads runsc stacks, exec sessions and the engine process table in the logs-acceptance artifact. Forced-timeout proof: podman-portable ci 50818414607.'
 
 - id: ops-acceptance-exec-timeout-snapshot
   title: Snapshot the engine on exec timeout
   track: ops
   kind: tooling
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - 'podman-portable ci 50818414607 (forced timeout: exec-timeout-step10-1.txt and .stacks.txt in the acceptance artifact)'
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-21
+  end: 2026-12-21
   folded: []
   overview: false
   plain: When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
-  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare.'
+  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare. 2026-12-21: The harness calls the script named by ACC_TIMEOUT_SNAPSHOT before killing a timed-out command; podman-portable ci/exec-timeout-snapshot.ps1 takes the snapshot. ACC_FORCE_EXEC_TIMEOUT=1 forces it (test only, off by default).'
 
 - id: platform-stub-commit-per-process
   title: Host commit per guest process
