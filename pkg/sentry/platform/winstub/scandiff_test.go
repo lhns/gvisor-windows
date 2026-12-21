@@ -35,7 +35,22 @@ import (
 // bytes.
 func scanTexts(t *testing.T) map[string][]byte {
 	texts := map[string][]byte{}
-	for _, f := range strings.Fields(os.Getenv("WINSTUB_SCAN_BINARIES")) {
+	addELFTexts(t, texts, "WINSTUB_SCAN_BINARIES")
+	if exe, err := os.Executable(); err == nil {
+		if b, err := os.ReadFile(exe); err == nil {
+			texts["test binary"] = b[:min(len(b), 6<<20)]
+		}
+	}
+	rnd := make([]byte, 1<<20)
+	rand.New(rand.NewSource(1)).Read(rnd)
+	texts["random"] = rnd
+	return texts
+}
+
+// addELFTexts adds the executable segments of the ELF files that the
+// environment variable env lists to texts.
+func addELFTexts(t *testing.T, texts map[string][]byte, env string) {
+	for _, f := range strings.Fields(os.Getenv(env)) {
 		e, err := elf.Open(f)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
@@ -52,15 +67,6 @@ func scanTexts(t *testing.T) map[string][]byte {
 		}
 		e.Close()
 	}
-	if exe, err := os.Executable(); err == nil {
-		if b, err := os.ReadFile(exe); err == nil {
-			texts["test binary"] = b[:min(len(b), 6<<20)]
-		}
-	}
-	rnd := make([]byte, 1<<20)
-	rand.New(rand.NewSource(1)).Read(rnd)
-	texts["random"] = rnd
-	return texts
 }
 
 // sameScan reports the first difference between two scan results. (The old

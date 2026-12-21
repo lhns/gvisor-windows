@@ -18,12 +18,14 @@ package winstub
 
 import (
 	"bytes"
+	"fmt"
 	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // ---- scanning -------------------------------------------------------------------
@@ -106,6 +108,8 @@ type sink struct {
 	// The current run of nop padding and the runs found (%fs scans).
 	padOff, padN int
 	pads         []padRun
+	// Instructions decoded by the fast path (ADR 0068) and by step.
+	nFast, nStep int
 }
 
 // padFeed follows the runs of nop padding of the emitted instructions.
@@ -127,6 +131,14 @@ func (k *sink) padEnd() {
 		k.pads = append(k.pads, padRun{off: k.padOff, n: k.padN})
 	}
 	k.padN = 0
+}
+
+func (k *sink) count(fast bool) {
+	if fast {
+		k.nFast++
+	} else {
+		k.nStep++
+	}
 }
 
 func (k *sink) mark(a int) {
@@ -198,7 +210,14 @@ func (k *sink) site(c, hi int) {
 	lo := max(0, c-3)
 	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
 	for j := lo; j <= hi; j++ {
-		site.win[j-lo] = k.ring[j%7]
+		// (decoded again by step: the fast path fills in only what the sweep reads)
+		w := k.ring[j%7]
+		if y, _, ok := step(k.code, w.off); ok && y.n == w.n {
+			w = y
+		} else if fastScanMode == fastScanCheck {
+			panic(fmt.Sprintf("winstub: a window member at %#x (%d bytes) decodes again as %v %d bytes", w.off, w.n, ok, y.n))
+		}
+		site.win[j-lo] = w
 	}
 	if site.fs {
 		siteEffects(k.code, site.win[:site.n])
@@ -221,7 +240,8 @@ func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, 
 	after := 0
 	sc := newStopCursor(stops, lo)
 	for off := lo; off < len(code) && after < 3; {
-		x, next, ok := step(code, off)
+		x, next, ok, fast := sweepStep(code, off)
+		c.count(fast)
 		if b, cut := sc.cross(off, next); cut {
 			off = b
 			continue
@@ -272,7 +292,8 @@ func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, sto
 		if c.head[j].off == pos {
 			break
 		}
-		x, next, ok := step(code, pos)
+		x, next, ok, fast := sweepStep(code, pos)
+		k.count(fast)
 		if b, cut := sc.cross(pos, next); cut {
 			pos = b
 			continue
@@ -377,7 +398,9 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 	}
 	r.end15 = from
 	var lastStart, end = -1, from
+	var nFast, nStep int64
 	for _, k := range sinks {
+		nFast, nStep = nFast+int64(k.nFast), nStep+int64(k.nStep)
 		r.sites = append(r.sites, k.sites...)
 		r.pads = append(r.pads, k.pads...)
 		r.end15 = max(r.end15, k.end15)
@@ -403,6 +426,10 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 			a := s.win[k].off
 			s.tgt[k] = a < len(code) && tgt[a/64]&(1<<(a%64)) != 0
 		}
+	}
+	if profkeys.On {
+		profkeys.Add("winstub scan: instructions decoded by the fast path", nFast, 0)
+		profkeys.Add("winstub scan: instructions decoded by x86asm (step)", nStep, 0)
 	}
 	return r
 }
