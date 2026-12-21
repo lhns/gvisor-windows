@@ -29,9 +29,16 @@ import (
 // allocates the window around the fault instead: less commit, more faults.
 var anonAllocWindow = windowEnv("GVISOR_ANON_ALLOC_WINDOW")
 
-// stackAllocWindow is GVISOR_STACK_ALLOC_WINDOW: the same for stacks only (the
-// first touch of an 8 MiB stack allocated up to 2 MiB: smaps of an idle sleep).
-var stackAllocWindow = windowEnv("GVISOR_STACK_ALLOC_WINDOW")
+// stackAllocWindow is GVISOR_STACK_ALLOC_WINDOW (0: off): the same for stacks
+// only (the first touch of an 8 MiB stack allocated up to 2 MiB: smaps of an idle
+// sleep). The default is defaultStackAllocWindow, 64 KiB on Windows only, where the
+// memory file commits what is allocated.
+var stackAllocWindow = func() uint64 {
+	if _, ok := os.LookupEnv("GVISOR_STACK_ALLOC_WINDOW"); !ok {
+		return defaultStackAllocWindow
+	}
+	return windowEnv("GVISOR_STACK_ALLOC_WINDOW")
+}()
 
 func windowEnv(name string) uint64 {
 	n, err := strconv.ParseUint(os.Getenv(name), 0, 64)
