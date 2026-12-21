@@ -115,6 +115,21 @@ jobs:
             grep -qx "$g ok" $g-runsc.txt || { echo "::error::$g failed under Linux runsc"; rc=1; }
           done
           exit $rc
+  # The vDSO every guest maps: the committed pkg/sentry/loader/vdsodata/vdso_amd64.so must be the build
+  # of vdso/ (upstream's sources with the bounded clock read, ADR 0072), and that build must fall back to
+  # the system call on a count held odd (vdso/check.sh). The built file is in the artifact vdso.
+  vdso:
+    if: inputs.only == '' || contains(inputs.only, 'vdso')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check the vDSO
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 sh vdso/check.sh
+          docker image inspect --format '{{index .RepoDigests 0}}' ubuntu:22.04
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: vdso, path: out/vdso, retention-days: 7}
   run:
     needs: guests
     runs-on: windows-latest
