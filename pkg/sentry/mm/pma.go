@@ -261,9 +261,8 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 	allocDir := mm.getAllocationDirection(ar, vma)
 	atomic.StoreUintptr(&vma.lastFault, uintptr(ar.Start))
 
-	// Limit the range we allocate to ar, aligned to hugepage boundaries (or the
-	// allocation window, allocwindow.go).
-	hugeMaskAR := allocAligned(ar)
+	// Limit the range we allocate to ar, aligned to hugepage boundaries.
+	hugeMaskAR := hugepageAligned(ar)
 	// The range in which we iterate vmas and pmas is still limited to ar, to
 	// ensure that we don't allocate or COW-break a pma we don't need.
 	pseg, pgap := mm.pmas.Find(ar.Start)
@@ -292,6 +291,7 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					// creating AddressSpace mappings in advance.
 					allocAR := optAR.Intersect(hugeMaskAR)
 					if stackAllocWindow != 0 && (vma.growsDown || vma.isStack) {
+						// (Windows: a stack faults in a window, allocwindow.go)
 						allocAR = optAR.Intersect(windowAligned(ar, stackAllocWindow))
 					}
 					// Don't back stacks with huge pages due to low utilization

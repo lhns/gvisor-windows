@@ -21,18 +21,12 @@ import (
 	"gvisor.dev/gvisor/pkg/hostarch"
 )
 
-// anonAllocWindow is GVISOR_ANON_ALLOC_WINDOW (bytes, a power of two from a page
-// to below a huge page; unset or anything else: off). An experiment of node
-// platform-stub-commit-per-process: on Windows the memory file commits what is
-// allocated, and a fault in private anonymous memory (or a copy-on-write break of
-// data) allocates up to the whole huge page around it. With the window set it
-// allocates the window around the fault instead: less commit, more faults.
-var anonAllocWindow = windowEnv("GVISOR_ANON_ALLOC_WINDOW")
-
-// stackAllocWindow is GVISOR_STACK_ALLOC_WINDOW (0: off): the same for stacks
-// only (the first touch of an 8 MiB stack allocated up to 2 MiB: smaps of an idle
-// sleep). The default is defaultStackAllocWindow, 64 KiB on Windows only, where the
-// memory file commits what is allocated.
+// stackAllocWindow is GVISOR_STACK_ALLOC_WINDOW (bytes, a power of two from a
+// page to below a huge page; 0: off): a fault in a stack allocates that window
+// around it instead of up to the huge page around it. On Windows the memory file
+// commits what is allocated, and the first touch of an 8 MiB stack committed up to
+// 2 MiB (an idle sleep held 0.4 to 1.5 MB; node platform-stub-commit-per-process).
+// The default is defaultStackAllocWindow: 64 KiB on Windows, off elsewhere.
 var stackAllocWindow = func() uint64 {
 	if _, ok := os.LookupEnv("GVISOR_STACK_ALLOC_WINDOW"); !ok {
 		return defaultStackAllocWindow
@@ -46,12 +40,6 @@ func windowEnv(name string) uint64 {
 		return 0
 	}
 	return n
-}
-
-// allocAligned is the range a fault in ar may allocate or copy: ar expanded to
-// huge page alignment, or to the window's when anonAllocWindow is set.
-func allocAligned(ar hostarch.AddrRange) hostarch.AddrRange {
-	return windowAligned(ar, anonAllocWindow)
 }
 
 // windowAligned is ar expanded to w alignment (0: huge page alignment).
