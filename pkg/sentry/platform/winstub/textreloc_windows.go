@@ -330,6 +330,9 @@ func (as *addressSpace) fsRaw(va uint64, n int) []byte {
 		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
 	}
 	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi {
+		if !as.areaCommit(va, uint64(n)) {
+			return nil // (out of host commit: refused like a field outside the views)
+		}
 		return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
 	}
 	return nil // (outside the views: a broken invariant, refused, never a stray write)

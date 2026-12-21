@@ -260,7 +260,6 @@ flowchart TB
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
 - `ops-acceptance-exec-timeout-snapshot`: Snapshot the engine on exec timeout
-- `platform-stub-commit-per-process`: Host commit per guest process
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -614,7 +613,7 @@ Generated on 2026-12-21.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 108 nodes (86 done, 2 in progress, 7 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 108 nodes (86 done, 3 in progress, 6 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)

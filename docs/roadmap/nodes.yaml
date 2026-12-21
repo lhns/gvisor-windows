@@ -5942,7 +5942,7 @@
   title: Host commit per guest process
   track: platform
   kind: defect
-  state: next
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -5950,12 +5950,12 @@
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
+  start: 2026-12-20
   end: ''
   folded: []
   overview: false
   plain: Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
-  notes: 'Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry''s per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc''s commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both.'
+  notes: 'Evidence: podman-portable stubload 50566006885 (1,400 idle sleeps: 4.3 to 11.7 GB, about 6 MB each), cleanstorm 50618266310 (conmons about 9 MB each; 1,334 stubs at 27.4 GB at the wedge), execstress-noprobe native on stub-spin-livelock 6d692e2d27 (50639035620: runsc fatal error: out of memory, errno=1455). Candidates per address space: the low stub area section [0xC0000,0x200000) committed whole (1.25 MB, section(..., false) in addressSpace.start); private patched-text copies per process when a library loads at another base (ASLR) than its cached patch; thread stacks and TEBs of the stub threads; page tables of the guest views; the Sentry''s per-AS maps and buffers. To measure first: per stub VirtualQueryEx by type (private, mapped, image) and per mapped section whether it is shared, plus runsc''s commit per added process. Separate from platform-stub-spin-under-exec-load (that livelock needs no memory pressure), but the same exec load reaches both. 2026-12-21: First cut merged (61c24dfcf7..a0e54941cb, branch stub-commit rebased onto windows, owner''s call: internal, no ADR): the 1.25 MB stub area is a reserved section; its trap table, trap code and stub code (328 KiB, written by every process) are committed in one call at creation, the veneers 4 KiB on demand; an exhausted commit marks that address space dead (SIGKILL at its next switch), never panics the Sentry (tests with a forced failure). Host commit per added idle process (podman-portable stubload 50684694756 against 50650686987): native 4.13 to 3.56 MB, rewrite 5.71 to 4.86 MB. Merge speed gate 50684697904 PASS: postgres initdb + start rewrite 1.086x, native 0.962x (4 KiB on demand everywhere cost 1.275x, 50654381029; 64 KiB units lost most of the rewrite saving, 50664887949). Platform 50684701157, ci 50708462240. Remaining per process: runsc''s own 0.5 to 1.2 MB (per-AS maps, stored-delta copies) and about 1.5 MB not yet attributed (likely private text sections, newPrivate).'
 
 - id: platform-vdso-reader-bound
   title: Bounded vDSO clock-read retry
