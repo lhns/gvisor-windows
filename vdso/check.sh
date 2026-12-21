@@ -2,9 +2,9 @@
 # Checks the vDSO build, from the repository root in ubuntu:22.04 (the
 # windows-sentry-guests workflow, job vdso):
 #  1. the recipe: vdso/build.sh on upstream's unchanged sources reproduces
-#     upstream's binary, byte for byte (the toolchain still matches);
+#     upstream's binary (the toolchain still matches);
 #  2. the committed pkg/sentry/loader/vdsodata/vdso_amd64.so is the build of
-#     vdso/, byte for byte;
+#     vdso/;
 #  3. that build passes check_vdso.py and test/vdsotest.c (a parameter page held
 #     odd: every reader falls back to the system call).
 # Leaves the builds, listings and the test program in out/vdso/.
@@ -29,12 +29,42 @@ listing() {
   readelf -hSlW --dyn-syms -V "$1" | grep -v 'Build ID' >"$o/$2.elf"
 }
 
-# compare BUILT REF WHAT: byte for byte, else the differences in code and layout.
+# ids IN OUT: IN with its build id and .comment (the compiler package's version)
+# zeroed. Ubuntu's g++ 11.4.0 package moves (upstream's binary says
+# 1ubuntu1~22.04.3); its code does not.
+ids() {
+  python3 - "$1" "$2" <<'PY'
+import struct, sys
+d = bytearray(open(sys.argv[1], 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shentsize, shnum, shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+def sh(i):
+    return struct.unpack_from('<IIQQQQ', d, shoff + i * shentsize)
+stroff = sh(shstrndx)[4]
+for i in range(shnum):
+    name, _, _, _, off, size = sh(i)
+    n = d[stroff + name:d.index(0, stroff + name)].decode()
+    if n == '.comment':
+        d[off:off + size] = bytes(size)
+    elif n == '.note.gnu.build-id':
+        d[off + 16:off + size] = bytes(size - 16)  # the note's descriptor
+open(sys.argv[2], 'wb').write(d)
+PY
+}
+
+# compare BUILT REF WHAT: the same bytes but for the build id and the compiler
+# package's version, else the differences in code and layout.
 compare() {
   listing "$1" built
   listing "$2" ref
-  if cmp "$1" "$2"; then
+  if cmp -s "$1" "$2"; then
     echo "vdso: $3: identical"
+    return 0
+  fi
+  ids "$1" "$o/built.ids"
+  ids "$2" "$o/ref.ids"
+  if cmp "$o/built.ids" "$o/ref.ids"; then
+    echo "vdso: $3: identical but for the build id and the compiler package's version"
     return 0
   fi
   echo "::error::vdso: $3: the files differ"

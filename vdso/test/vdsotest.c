@@ -189,7 +189,8 @@ static double per_call(clockid_t c, int n) {
 static void on_alarm(int sig) {
   (void)sig;
   static const char m[] = "FAIL: a vDSO call did not return within 10 s (the reader spins on an odd count)\n";
-  write(1, m, sizeof m - 1);
+  if (write(1, m, sizeof m - 1)) {
+  }
   _exit(1);
 }
 
