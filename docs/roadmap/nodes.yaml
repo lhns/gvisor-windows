@@ -5917,7 +5917,7 @@
   folded: []
   overview: false
   plain: Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown.
-  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone.'
+  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone. 2026-12-21: Engine snapshot on exec timeout is live in acceptance from windows 4109010ca4 / podman-portable main 2b1089e841 (node ops-acceptance-exec-timeout-snapshot): a recurrence now uploads runsc stacks, exec sessions and the engine process table in the logs-acceptance artifact. Forced-timeout proof: podman-portable ci 50818414607.'
 
 - id: ops-acceptance-exec-timeout-snapshot
   title: Snapshot the engine on exec timeout
