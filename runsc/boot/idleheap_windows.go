@@ -53,7 +53,10 @@ func IdleHeapReleases() (n, mb uint64) {
 
 // ReleaseHeapWhenIdle starts returning the free heap, and evicting the file
 // cache (gvisor-windows ADR 0038), after each busy period.
+// It also starts the release when the system commit headroom is low
+// (commitpressure_windows.go).
 func (l *Loader) ReleaseHeapWhenIdle() {
+	l.releaseHeapOnLowCommit()
 	d := idleHeapWindow()
 	if d <= 0 {
 		return

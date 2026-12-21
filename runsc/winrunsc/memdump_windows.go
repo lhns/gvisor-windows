@@ -107,6 +107,8 @@ func memCounters(w io.Writer, l *boot.Loader) {
 	n, rel := boot.IdleHeapReleases()
 	en, emb := boot.FileCacheEvictions()
 	fmt.Fprintf(w, "idle heap release: %d times, %d MB free heap returned\n", n, rel)
+	cn, cmb := boot.CommitLowReleases()
+	fmt.Fprintf(w, "low-commit heap release: %d times, %d MB free heap returned\n", cn, cmb)
 	fmt.Fprintf(w, "idle file cache eviction: %d times, %d MB of cache held before them\n", en, emb)
 	if s := winstub.TextCacheStats(); s != "" {
 		fmt.Fprintf(w, "winstub text cache: %s\n", s)
