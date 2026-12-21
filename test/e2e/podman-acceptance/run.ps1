@@ -53,6 +53,19 @@ function LastLines([string]$file) {
   $l = Get-Content $file | Where-Object { $_.Trim() } | Select-Object -Last 3
   (($l -join '|') -replace '\x1b\[[0-9;?]*[A-Za-z]', '')[0..299] -join ''
 }
+# A command that hit its timeout: before it is killed (and anything is cleaned up), the script named by the environment
+# variable ACC_TIMEOUT_SNAPSHOT (the engine's owner knows how to look at it) takes a snapshot of the engine into
+# $ResultsDir. Called as: script -Out <dir> -Tag <step> -Podman <podman.exe> -Command <the command line>. At most
+# twice per run; the script bounds itself. Test-only ACC_FORCE_EXEC_TIMEOUT=1 makes step 10 run an exec that never ends
+# (and fail the step), to see the snapshot taken.
+$script:Snaps = 0
+function Snap-OnTimeout([string]$cmd, [string]$log) {
+  $s = $env:ACC_TIMEOUT_SNAPSHOT
+  if (-not $s -or -not (Test-Path $s) -or $script:Snaps -ge 2) { return }
+  $script:Snaps++
+  try { & $s -Out $ResultsDir -Tag "step$($script:curStep)-$($script:Snaps)" -Podman $Podman -Command $cmd 2>&1 | Out-String | Add-Content $log }
+  catch { Add-Content $log "snapshot failed: $_" }
+}
 # Runs a native command with a timeout; stdout and stderr are appended to $log, stdout is kept in $script:Out.
 # $stdin, if set, is a file given to the command as its standard input.
 function Run([string]$exe, [string[]]$argv, [string]$log, [int]$timeout = $StepTimeout, [string]$stdin = '') {
@@ -63,7 +76,7 @@ function Run([string]$exe, [string[]]$argv, [string]$log, [int]$timeout = $StepT
   # Windows PowerShell 5.1 reports no ExitCode unless the handle was opened before the process exits,
   # and .NET Framework has no Kill(bool).
   $null = $p.Handle
-  if (-not $p.WaitForExit($timeout * 1000)) { if ($PSVersionTable.PSVersion.Major -ge 7) { $p.Kill($true) } else { $p.Kill() }; Add-Content $log "TIMEOUT after $timeout s: $exe $argv"; $code = 124 } else { $code = $p.ExitCode }
+  if (-not $p.WaitForExit($timeout * 1000)) { Snap-OnTimeout "$exe $argv" $log; if ($PSVersionTable.PSVersion.Major -ge 7) { $p.Kill($true) } else { $p.Kill() }; Add-Content $log "TIMEOUT after $timeout s: $exe $argv"; $code = 124 } else { $code = $p.ExitCode }
   $script:Out = (Get-Content $o -Raw); if ($null -eq $script:Out) { $script:Out = '' }
   Add-Content $log "> $exe $argv"; Add-Content $log $script:Out; Add-Content $log (Get-Content $e -Raw)
   Remove-Item $o, $e -Force
@@ -197,6 +210,9 @@ function Step10 { $L = & $tmpl 10; '' | Set-Content $L; $ok = $true; $d = ''
   $b = Pm @('run', '-d', '--name', 'acc-b', $ALPINE, 'sleep', '120') $L
   if ($a -ne 0 -or $b -ne 0) { Report 10 'isolation' $false "start failed: $(LastLines $L)"; return }
   Pm @('exec', 'acc-a', 'sh', '-c', 'echo secret >/tmp/only-a') $L | Out-Null
+  if ($env:ACC_FORCE_EXEC_TIMEOUT -eq '1') {
+    if ((Pm @('exec', 'acc-a', 'sleep', '3600') $L 20) -eq 124) { $ok = $false; $d += 'forced exec timeout (ACC_FORCE_EXEC_TIMEOUT, test only); ' }
+  }
   function Ex($c, $cmd) { Pm (@('exec', $c) + $cmd) $L | Out-Null; $script:Out.Trim() }
   $pa = Ex 'acc-a' @('readlink', '/proc/self/ns/pid'); $pb = Ex 'acc-b' @('readlink', '/proc/self/ns/pid')
   $ma = Ex 'acc-a' @('readlink', '/proc/self/ns/mnt'); $mb = Ex 'acc-b' @('readlink', '/proc/self/ns/mnt')
@@ -208,6 +224,6 @@ function Step10 { $L = & $tmpl 10; '' | Set-Content $L; $ok = $true; $d = ''
   Pm @('rm', '-f', '-t', '0', 'acc-a', 'acc-b') $L | Out-Null
   Report 10 'isolation' $ok $(if ($d) { $d } else { 'ok' }) }
 
-foreach ($n in $Only) { $script:stepStart = Get-Date; try { & "Step$n" } catch { Report $n 'exception' $false "$_" } }
+foreach ($n in $Only) { $script:stepStart = Get-Date; $script:curStep = $n; try { & "Step$n" } catch { Report $n 'exception' $false "$_" } }
 "FAILED_STEPS=$script:Failed" | Tee-Object -Append $stepsFile
 exit $script:Failed
