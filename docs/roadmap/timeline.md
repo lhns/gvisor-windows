@@ -125,6 +125,7 @@ gantt
     Stubs spin under heavy exec load :platform_stub_spin_under_exec_load, 2026-12-19, 2026-12-21
     Host commit per guest process :active, platform_stub_commit_per_process, 2026-12-20, 2026-12-21
     Bounded vDSO clock-read retry :platform_vdso_reader_bound, 2026-12-21, 2026-12-21
+    Fast length path in the scan :platform_fast_scan_decoder, 2026-12-18, 2026-12-21
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -240,6 +241,7 @@ gantt
     One download with Podman inside :workloads_portable_bundle, 2026-11-28, 2026-11-28
     Slow first image pull :workloads_slow_cold_pull, 2026-11-28, 2026-11-29
     Split one podman run into phases :workloads_podman_run_phases, 2026-12-08, 2026-12-08
+    Compose output cut before the end :workloads_compose_output_cut, 2026-12-21, 2026-12-21
     section research - research
     Pick gVisor as the base :research_gvisor_base, 2026-11-17, 2026-11-26
     Revive LKL or nommu UML :crit, research_lkl_nommu, 2026-11-26, 2026-11-26
@@ -287,7 +289,8 @@ gantt
     Release verdict for v0.8.0 :ops_release_v080, 2026-12-14, 2026-12-14
     Release gates for v0.9.0 :ops_release_v090_gates, 2026-12-19, 2026-12-20
     Release v0.9.0 :ops_release_v090, 2026-12-20, 2026-12-20
+    Snapshot the engine on exec timeout :ops_acceptance_exec_timeout_snapshot, 2026-12-21, 2026-12-21
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

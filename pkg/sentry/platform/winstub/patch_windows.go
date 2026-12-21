@@ -240,6 +240,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	t0 := qpc()
 	scan := as.p.scans.scan(code, from, as.p.fsWant(), u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
+	as.scanNS += as.lastScanNS
 	st.pairs = scan.pairs
 	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt, walked: u.walked, reach: u.reach}
 	if skip > 0 {

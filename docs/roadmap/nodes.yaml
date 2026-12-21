@@ -5917,26 +5917,27 @@
   folded: []
   overview: false
   plain: Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown.
-  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone.'
+  notes: 'ci 50420457736, job 155571355246, rewrite-fxsave (xsave), step 10: exec acc-a readlink /proc/self/ns/mnt, session 2d4b9d55 started 00:54:20, never inspected or removed; key log lines copied into results 3zi (the CI logs expire). Not the exec-load livelock (one exec, no load). Done when: a repeat is caught with a snapshot (ops-acceptance-exec-timeout-snapshot) and the cause is named, or enough runs show it gone. 2026-12-21: Engine snapshot on exec timeout is live in acceptance from windows 4109010ca4 / podman-portable main 2b1089e841 (node ops-acceptance-exec-timeout-snapshot): a recurrence now uploads runsc stacks, exec sessions and the engine process table in the logs-acceptance artifact. Forced-timeout proof: podman-portable ci 50818414607.'
 
 - id: ops-acceptance-exec-timeout-snapshot
   title: Snapshot the engine on exec timeout
   track: ops
   kind: tooling
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - 'podman-portable ci 50818414607 (forced timeout: exec-timeout-step10-1.txt and .stacks.txt in the acceptance artifact)'
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-21
+  end: 2026-12-21
   folded: []
   overview: false
   plain: When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause.
-  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare.'
+  notes: 'Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness''s exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare. 2026-12-21: The harness calls the script named by ACC_TIMEOUT_SNAPSHOT before killing a timed-out command; podman-portable ci/exec-timeout-snapshot.ps1 takes the snapshot. ACC_FORCE_EXEC_TIMEOUT=1 forces it (test only, off by default).'
 
 - id: platform-stub-commit-per-process
   title: Host commit per guest process
@@ -5977,3 +5978,44 @@
   overview: false
   plain: 'The vDSO''s clock read retries without a system call while the Sentry''s parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.'
   notes: 'Follow-up of platform-stub-spin-under-exec-load (owner coordinator 2026-12-20): branch vdso-write-window keeps the clock update out of the write window, so the window is only the copy, but no bound exists. The vDSO is a prebuilt binary here (pkg/sentry/loader/vdsodata/vdso_amd64.so, loop at 0x1214-0x1238); its sources (upstream vdso/) are not in this tree, so the change needs them at the matching version and a Linux build job. The fallback returns the Sentry''s clocks, the ones the vDSO publishes at the end of the write, so a reader never sees time go backwards. Evidence of the unbounded spin: podman-portable cleanstorm-prio0 50650402820, hot threads at the loop with the page count odd and unchanged. 2026-12-21: Now the real fix for the remaining exec-storm spin (owner 2026-12-21). Evidence with ADR 0071 merged: cleanstorm 50684691637 native (podman-portable), at the memory edge, 3 hot threads at the vDSO loop (rip ...231) on [rcx] = 0x98d twice 2 s apart, r11 = 0x98c, stubs 4 cores, runsc 0; the engine recovered within 240 s. 2026-12-21: Handoff (for the worker taking it): (1) Sources: the vDSO here is the prebuilt pkg/sentry/loader/vdsodata/vdso_amd64.so (7,408 bytes, last rebuilt upstream in 2db682b3f9 ''Build the vDSO with the C++ toolchain''); upstream''s vdso/ directory (vdso_time.cc, seqlock.h, the linker scripts) is not in this tree: take it from the upstream gVisor release this fork''s last upstream merge is based on, and check that a rebuild without changes reproduces the shipped binary''s code before changing it. (2) Build: a Linux job (clang or gcc, -fPIC -O2, the vdso linker script, no libc), its output committed as vdso_amd64.so; the Sentry maps it into every guest. (3) The loop: in vdso_amd64.so the realtime/monotonic read at 0x1200: read seq at 0x1214, and $~1 at 0x1216, parameter loads, lfence at 0x122c, rdtsc at 0x122f, re-read seq at 0x1231, cmp at 0x1234, jne back to 0x1216 at 0x1237; the existing syscall fallback (mov $228,%eax; syscall) is at 0x123e. Bound it: after N retries (N for about 1 to 10 us) take the syscall path. (4) Consistency: Timekeeper.update (ADR 0071) holds the Sentry''s clocks locked from before the write until after it, so a reader that falls back during the odd window blocks in GetTime until the write ends and then gets the new clocks, the same ones the vDSO publishes: time does not go backwards and no reader sees parameters the Sentry does not use. (5) Gate: podman-portable cleanstorm (branch exec-hang-diag) with no-livelock (fails on hot threads polling an odd, unchanged count) on repeats, red today in about 1 of 6 jobs at the memory edge (50684691637); merge speed gate (clock-heavy rows: java, node, python). 2026-12-21: Branch vdso-reader-bound (ADR 0072, Proposed): vdso/ holds upstream''s sources (b5452935c); job vdso rebuilds vdso_amd64.so in ubuntu:22.04 (g++ 11.4) and the recipe reproduces upstream''s binary but for the build id and the g++ package revision in .comment (50710656975). The four clock loops make clock_gettime after 1000 retries (18.5 us). Red first in 50710656975: vdsotest on the old binary spun on an odd count; guest vdso hold (sentryguest -vdsohold=300ms) saw 0 fallbacks in every leg. 2026-12-21: Gates on 247a06bc8e (branch vdso-reader-bound, ADR 0072 Proposed, to the owner): ci 50718244325 PASS, its held-write guest step 24 fallbacks per leg in all four legs, longest wait 300 to 355 ms, CLOCK_MONOTONIC never back (0 fallbacks with the old binary, 50710656975); merge speed gate 50740450651 PASS (50718248995 had one noisy row, python host overhead rewrite 1.505x, passed at 0.978x on the rerun); cleanstorm 50718253632, 50718262952, 50718272546: no vdso-odd capture in 9 jobs, the 3 red jobs the host''s commit edge. 2026-12-21: Merged into windows (ADR 0072 accepted by the owner 2026-12-21): the vDSO is built from vdso/ and its clock read makes the system call after 1000 retries on a held write. Gates: ci 50789088588 on the final branch head ccf2523234, held-write guest step 24 fallbacks per leg (ci 50718244325), merge speed gate 50740450651, cleanstorm no vdso-odd in 9 jobs.'
+
+- id: platform-fast-scan-decoder
+  title: Fast length path in the scan
+  track: platform
+  kind: feature
+  state: done
+  outcome: unrated
+  evidence:
+  - docs/adr/0068-fast-length-path-in-the-scan.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/50837160465
+  - https://github.com/lhns/gvisor-windows/actions/runs/50859334960
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-18
+  end: 2026-12-21
+  folded: []
+  overview: false
+  plain: The first start of a large program spends most of its patching time decoding instructions; a small, conservative length decoder in the scan, deferring to x86asm for everything it does not model, makes ClickHouse's first-time patching 2.6x faster.
+  notes: 'ADR 0068 (Proposed, waiting for the owner). Branch fast-scan at 417918525, not merged. Ceiling: ClickHouse cold first start (appstart 50819175392, after ADR 0069) spends 14.7 of 15.9 s of first-time patching in the scan. Coverage of the conservative path: 91.5 to 93.7 % of the bytes of ClickHouse, libcoreclr, node (fsscan 50819168671). Evidence and gates in the ADR: equivalence 50830678340 (41,384,044 enumerated encodings, every-offset check, byte-identical scans), one-runner off/on 50837160465 (first-time patching 21.3/21.0 to 8.2/8.1 s; check-mode legs with no difference), windows-platform 50830687011 and 50843541280, ci 50830696838, merge gate + appmem 50843551033 PASS (warm, cannot show the gain), workloads 50843559870. 2026-12-21: Closed 2026-12-21: ADR 0068 accepted by the owner on the condition of no memory increase against the windows engine, met (appmem 50859334960: fast-scan lower in every pair). ClickHouse first-time patching 21.3/21.0 to 8.2/8.1 s on one runner (50837160465).'
+
+- id: workloads-compose-output-cut
+  title: Compose output cut before the end
+  track: workloads
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-21
+  end: ''
+  folded: []
+  overview: false
+  plain: Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line.
+  notes: '2 in about 45 acceptance runs: ci 50426417048 (v0.9.0 candidate, rewrite run 3, job 155591199674) and ci 50874619100 (podman-portable pin of gvisor-windows 204327c6d1, native exe run 1, job 157034015444, logs-acceptance-native-exe-1). Signature in both: step 8, cli-1 printed ''<!DOCTYPE html>'' and nothing more, then ''cli-1 exited with code 0''; the ''Welcome to nginx'' check fails; the stdin checks of the same step pass. Suspect: compose''s die event arriving before the attach stream''s tail (the engine closes the attach after the exit; compose stops reading at the die event). execstress compose-attach-tail never reproduced it. Next: reproduce with a loop of compose up on a multi-line output (engine debug log of the attach close order), compare stock Podman on Linux.'

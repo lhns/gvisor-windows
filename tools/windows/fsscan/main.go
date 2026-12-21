@@ -78,6 +78,36 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "-fastcov" {
+		// -fastcov FILE...: how much of the executable text a conservative length
+		// decoder would cover (ADR 0068), and why the rest falls back.
+		for _, path := range os.Args[2:] {
+			f, err := elf.Open(path)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+			var n, fast, by, fby int
+			why := map[string]int{}
+			for _, p := range f.Progs {
+				if p.Type != elf.PT_LOAD || p.Flags&elf.PF_X == 0 {
+					continue
+				}
+				b := make([]byte, p.Filesz)
+				if _, err := p.ReadAt(b, 0); err != nil {
+					continue
+				}
+				a, c, d, e, w := winstub.FastCoverage(b)
+				n, fast, by, fby = n+a, fast+c, by+d, fby+e
+				for k, v := range w {
+					why[k] += v
+				}
+			}
+			f.Close()
+			fmt.Printf("FASTCOV %s: %d of %d instructions (%.1f%%), %.1f%% of bytes; fallbacks %v\n", path, fast, n, 100*float64(fast)/float64(max(n, 1)), 100*float64(fby)/float64(max(by, 1)), why)
+		}
+		return
+	}
 	if len(os.Args) > 2 && os.Args[1] == "-nofs" {
 		// -nofs FILE...: how much text the sound pre-filter would skip (no 0x64 byte and
 		// no 0f 05 pair): per executable segment and per 4 KiB page (lazy text).

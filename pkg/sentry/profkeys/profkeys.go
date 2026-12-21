@@ -21,7 +21,10 @@ var (
 )
 
 // Count counts one event under key, with the time it took in ns.
-func Count(key string, ns int64) {
+func Count(key string, ns int64) { Add(key, 1, ns) }
+
+// Add counts n events under key that took ns in all.
+func Add(key string, n, ns int64) {
 	mu.Lock()
 	st := keys[key]
 	if st == nil {
@@ -29,7 +32,7 @@ func Count(key string, ns int64) {
 		keys[key] = st
 	}
 	mu.Unlock()
-	st.n.Add(1)
+	st.n.Add(n)
 	st.ns.Add(ns)
 }
 
