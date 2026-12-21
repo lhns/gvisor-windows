@@ -125,6 +125,7 @@ gantt
     Stubs spin under heavy exec load :platform_stub_spin_under_exec_load, 2026-12-19, 2026-12-21
     Host commit per guest process :active, platform_stub_commit_per_process, 2026-12-20, 2026-12-21
     Bounded vDSO clock-read retry :platform_vdso_reader_bound, 2026-12-21, 2026-12-21
+    Fast length path in the scan :platform_fast_scan_decoder, 2026-12-18, 2026-12-21
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

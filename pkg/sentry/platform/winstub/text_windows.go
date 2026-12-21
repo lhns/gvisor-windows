@@ -169,6 +169,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		as.startJournal()
 	}
 	t1 := qpc()
+	scan0 := as.scanNS
 	st := as.patchText(content, lo, hi, rel)
 	t2 := qpc()
 	debugf("text %#x-%#x: %+v unsure ranges %d (fs veneers: %d of %d bytes)", lo, hi, st, len(rel.unsure), as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize)
@@ -181,6 +182,7 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			as.jotViews(v)
 		}
 	}
+	t3 := qpc()
 	if journal {
 		d, size, why := as.endJournal()
 		if err != nil {
@@ -210,6 +212,17 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 			why = "winstub text: patched, cache off"
 		}
 		profkeys.Count(why+sizeClass(lo, hi), qpc()-t0)
+		if why == "winstub text: patched, first time" && hi-lo >= bigText {
+			// Where a first-time patch of a large piece goes (the scan's own wall time
+			// summed over its pieces, the rest of patchText, the section and view, the
+			// journal and the store).
+			scan := as.scanNS - scan0
+			profkeys.Count("winstub first-time part: scan", scan)
+			profkeys.Count("winstub first-time part: patch without the scan", t2-t1-scan)
+			profkeys.Count("winstub first-time part: section and view", t3-t2)
+			profkeys.Count("winstub first-time part: journal and store", qpc()-t3)
+			profkeys.Count("winstub first-time part: before (lookup, copy)", t1-t0)
+		}
 		if st.imm+st.reloc+st.ud2+st.fs+st.fsUD2 == 0 {
 			// (nothing rewritten: a patch that would not depend on the patch state)
 			profkeys.Count(why+" with no site rewritten"+sizeClass(lo, hi), 0)

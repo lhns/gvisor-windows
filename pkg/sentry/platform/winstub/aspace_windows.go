@@ -205,6 +205,7 @@ type addressSpace struct {
 	relMu sync.Mutex
 
 	lastScanNS int64 // trace: time of the last scan lookup
+	scanNS     int64 // profstats: the scans' time, summed
 
 	// The execute breakpoints on unreached syscall candidates of lazy file text
 	// (dr_windows.go): drMu guards them, and thread.drHave.
