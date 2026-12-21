@@ -1,6 +1,6 @@
 # 0072. The vDSO's clock read gives up on a held write and makes the system call
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-21)
 - Date: 2026-12-21
 - Changes: the vDSO is built from source in this tree (`vdso/`, upstream's sources at google/gvisor b5452935c) instead of taken from upstream's go branch; its four clock loops retry at most 1000 times on an odd or changing parameter count, then make `clock_gettime`.
 
