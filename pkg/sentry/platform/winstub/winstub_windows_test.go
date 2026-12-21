@@ -357,9 +357,9 @@ func TestSyscallsFaultsInterrupt(t *testing.T) {
 	if r.Rip != g.udAfter {
 		t.Fatalf("ud2 site resume at %#x, want %#x", r.Rip, g.udAfter)
 	}
-	want := 2
+	want := 3 // (Windows' own holes and the shared veneer overflow, ADR 0073)
 	if h.p.fsVeneers {
-		want = 3 // and the %fs veneer area
+		want = 4 // and the %fs veneer area
 	}
 	if mm.mmaps != want {
 		t.Errorf("hole reservations = %d, want %d", mm.mmaps, want)
