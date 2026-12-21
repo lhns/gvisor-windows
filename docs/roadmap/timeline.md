@@ -123,6 +123,7 @@ gantt
     Patched-text cache on disk :platform_patch_cache_disk, 2026-12-18, 2026-12-18
     Same text pieces every start :platform_lazy_piece_ends, 2026-12-19, 2026-12-19
     Stubs spin under heavy exec load :platform_stub_spin_under_exec_load, 2026-12-19, 2026-12-21
+    Bounded vDSO clock-read retry :active, platform_vdso_reader_bound, 2026-12-21, 2026-12-21
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -287,5 +288,5 @@ gantt
     Release v0.9.0 :ops_release_v090, 2026-12-20, 2026-12-20
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-stub-commit-per-process`, `platform-vdso-reader-bound`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-stub-commit-per-process`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`, `ops-acceptance-exec-timeout-snapshot`
 <!-- END GENERATED: timeline -->
