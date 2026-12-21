@@ -5983,17 +5983,20 @@
   title: Fast length path in the scan
   track: platform
   kind: feature
-  state: in-progress
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - docs/adr/0068-fast-length-path-in-the-scan.md
+  - https://github.com/lhns/gvisor-windows/actions/runs/50837160465
+  - https://github.com/lhns/gvisor-windows/actions/runs/50859334960
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: 2026-12-18
-  end: ''
+  end: 2026-12-21
   folded: []
   overview: false
   plain: The first start of a large program spends most of its patching time decoding instructions; a small, conservative length decoder in the scan, deferring to x86asm for everything it does not model, makes ClickHouse's first-time patching 2.6x faster.
-  notes: 'ADR 0068 (Proposed, waiting for the owner). Branch fast-scan at 417918525, not merged. Ceiling: ClickHouse cold first start (appstart 50819175392, after ADR 0069) spends 14.7 of 15.9 s of first-time patching in the scan. Coverage of the conservative path: 91.5 to 93.7 % of the bytes of ClickHouse, libcoreclr, node (fsscan 50819168671). Evidence and gates in the ADR: equivalence 50830678340 (41,384,044 enumerated encodings, every-offset check, byte-identical scans), one-runner off/on 50837160465 (first-time patching 21.3/21.0 to 8.2/8.1 s; check-mode legs with no difference), windows-platform 50830687011 and 50843541280, ci 50830696838, merge gate + appmem 50843551033 PASS (warm, cannot show the gain), workloads 50843559870.'
+  notes: 'ADR 0068 (Proposed, waiting for the owner). Branch fast-scan at 417918525, not merged. Ceiling: ClickHouse cold first start (appstart 50819175392, after ADR 0069) spends 14.7 of 15.9 s of first-time patching in the scan. Coverage of the conservative path: 91.5 to 93.7 % of the bytes of ClickHouse, libcoreclr, node (fsscan 50819168671). Evidence and gates in the ADR: equivalence 50830678340 (41,384,044 enumerated encodings, every-offset check, byte-identical scans), one-runner off/on 50837160465 (first-time patching 21.3/21.0 to 8.2/8.1 s; check-mode legs with no difference), windows-platform 50830687011 and 50843541280, ci 50830696838, merge gate + appmem 50843551033 PASS (warm, cannot show the gain), workloads 50843559870. 2026-12-21: Closed 2026-12-21: ADR 0068 accepted by the owner on the condition of no memory increase against the windows engine, met (appmem 50859334960: fast-scan lower in every pair). ClickHouse first-time patching 21.3/21.0 to 8.2/8.1 s on one runner (50837160465).'

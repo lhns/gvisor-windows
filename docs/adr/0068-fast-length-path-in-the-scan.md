@@ -1,6 +1,6 @@
 # 0068. A fast length path in the scan, deferring to x86asm for everything it does not model
 
-- Status: Proposed (2026-12-21)
+- Status: Accepted (owner, 2026-12-21)
 - Date: 2026-12-21
 - Changes: the sweep of the scan (`sweep.go`, ADR 0027) decodes most instructions with a small table-driven length decoder instead of `x86asm`; `step` (`decode.go`) stays as it is and remains the reference.
 
@@ -26,4 +26,4 @@
 - ClickHouse cold first start, native, one runner, interleaved off/on/off/on (windows-profile 50837160465): scan 19.9 and 19.6 s to 6.7 and 6.6 s, all first-time patching 21.3 and 21.0 s to 8.2 and 8.1 s (2.6x), the run to the server's exit 23.1 and 23.7 s to 14.0 and 11.9 s; 81 % of the instructions through the fast path. (ClickHouse exits 246 in every leg: a known defect, gw:platform-guest-reads-patched-code.)
 - `WINSTUB_FASTSCAN=check` legs (same run: ClickHouse rewrite-fxsave, dotnet native and rewrite-fxsave): both paths on every scan of real lazy and whole-mapping texts, no difference (a difference stops the engine).
 - Gates: windows-platform 50830687011 (all tests) and 50843541280 (TestFSBaseLostSilent count=10), ci 50830696838, merge gate 50843551033 PASS (0 FAIL; it runs warm from the text cache, so it cannot show this gain), appmem (same run): private memory at the app check 691-696 MB against 785-807 for v0.8.0 in rewrite-fxsave, 470-481 against 541-565 natively; idle 464-465 and 334-339 MB. podman-portable workloads dotnet, rabbitmq, clickhouse, debuggers in all modes 50843559870: no row worse than the last pin's run.
-
+- Memory against the windows engine it merges into (the owner's condition; windows-profile 50859334960, fast-scan 2e0d5899d3 against windows fb849fb85c, rotated order on three runners): rewrite-fxsave at the app check 696-699 MB against 704-709, idle 463-465 against 475-478; native 471-475 against 477-485, idle 333-339 against 342-349. No increase in either mode or point. (Native idle above v0.8.0's, 334-339 against 275-311 in 50843551033, predates this change: the text cache keeps native mode's veneer-patched texts since ADR 0058.)
