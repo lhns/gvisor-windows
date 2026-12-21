@@ -87,6 +87,15 @@ namespace vdso {
 
 const uint64_t kNsecsPerSec = 1000000000UL;
 
+// kSeqRetries bounds a clock read's retries while the parameter page's count
+// is odd or changing (a few microseconds; a write takes well under one). Past
+// it the read makes the system call instead: on Windows the readers compete
+// with the Sentry for the CPU, and a writer descheduled mid-write left hundreds
+// of them spinning (gvisor-windows ADR 0072). The system call blocks in the
+// Sentry's GetTime until the write ends, as the Sentry holds its clocks locked
+// across the write (ADR 0071), and returns the clocks the write publishes.
+const int kSeqRetries = 1000;
+
 inline struct timespec ns_to_timespec(uint64_t ns) {
   struct timespec ts;
   ts.tv_sec = ns / kNsecsPerSec;
@@ -117,14 +126,21 @@ int ClockRealtime(struct timespec* ts) {
   uint64_t frequency;
   int64_t now_cycles;
 
-  do {
+  for (int retries = 0;; retries++) {
     seq = read_seqcount_begin(&params->seq_count);
     ready = params->realtime_ready;
     base_ref = params->realtime_base_ref;
     base_cycles = params->realtime_base_cycles;
     frequency = params->realtime_frequency;
     now_cycles = cycle_clock();
-  } while (read_seqcount_retry(&params->seq_count, seq));
+    if (!read_seqcount_retry(&params->seq_count, seq)) {
+      break;
+    }
+    if (unlikely(retries == kSeqRetries)) {
+      // A parameter write is held open: wait for it in the Sentry.
+      return sys_clock_gettime(CLOCK_REALTIME, ts);
+    }
+  }
 
   if (!ready) {
     // The sandbox kernel ensures that we won't compute a time later than this
@@ -148,14 +164,21 @@ int ClockMonotonic(struct timespec* ts) {
   uint64_t frequency;
   int64_t now_cycles;
 
-  do {
+  for (int retries = 0;; retries++) {
     seq = read_seqcount_begin(&params->seq_count);
     ready = params->monotonic_ready;
     base_ref = params->monotonic_base_ref;
     base_cycles = params->monotonic_base_cycles;
     frequency = params->monotonic_frequency;
     now_cycles = cycle_clock();
-  } while (read_seqcount_retry(&params->seq_count, seq));
+    if (!read_seqcount_retry(&params->seq_count, seq)) {
+      break;
+    }
+    if (unlikely(retries == kSeqRetries)) {
+      // A parameter write is held open: wait for it in the Sentry.
+      return sys_clock_gettime(CLOCK_MONOTONIC, ts);
+    }
+  }
 
   if (!ready) {
     // The sandbox kernel ensures that we won't compute a time later than this
@@ -179,7 +202,7 @@ int ClockBoottime(struct timespec* ts) {
   int64_t offset;
   int64_t now_cycles;
 
-  do {
+  for (int retries = 0;; retries++) {
     seq = read_seqcount_begin(&params->seq_count);
     ready = params->monotonic_ready;
     base_ref = params->monotonic_base_ref;
@@ -187,7 +210,14 @@ int ClockBoottime(struct timespec* ts) {
     frequency = params->monotonic_frequency;
     offset = params->boottime_offset;
     now_cycles = cycle_clock();
-  } while (read_seqcount_retry(&params->seq_count, seq));
+    if (!read_seqcount_retry(&params->seq_count, seq)) {
+      break;
+    }
+    if (unlikely(retries == kSeqRetries)) {
+      // A parameter write is held open: wait for it in the Sentry.
+      return sys_clock_gettime(CLOCK_BOOTTIME, ts);
+    }
+  }
 
   if (!ready) {
     // The sandbox kernel ensures that we won't compute a time later than this
@@ -217,7 +247,7 @@ int ClockMonotonicRaw(struct timespec* ts) {
   uint64_t frequency;
   int64_t now_cycles;
 
-  do {
+  for (int retries = 0;; retries++) {
     seq = read_seqcount_begin(&params->seq_count);
     alias = params->monotonic_raw_alias;
     ready = params->monotonic_raw_ready;
@@ -225,7 +255,14 @@ int ClockMonotonicRaw(struct timespec* ts) {
     base_cycles = params->monotonic_raw_base_cycles;
     frequency = params->monotonic_raw_frequency;
     now_cycles = cycle_clock();
-  } while (read_seqcount_retry(&params->seq_count, seq));
+    if (!read_seqcount_retry(&params->seq_count, seq)) {
+      break;
+    }
+    if (unlikely(retries == kSeqRetries)) {
+      // A parameter write is held open: wait for it in the Sentry.
+      return sys_clock_gettime(CLOCK_MONOTONIC_RAW, ts);
+    }
+  }
 
   if (alias) {
     // CLOCK_MONOTONIC_RAW aliases CLOCK_MONOTONIC, served in the VDSO.
