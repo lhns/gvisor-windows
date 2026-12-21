@@ -728,7 +728,11 @@ func fixedCopy(t textView) (*privSection, error) {
 	for _, f := range t.fix {
 		binary.LittleEndian.PutUint32(b[f.off:], uint32(f.v))
 	}
-	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta, kind: privReloc}, nil
+	pages := map[uint64]bool{}
+	for _, f := range t.fix {
+		pages[f.off>>12], pages[(f.off+3)>>12] = true, true
+	}
+	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta, kind: privReloc, fixPages: len(pages)}, nil
 }
 
 // fsCacheLazy defers inserting a reused delta's fsCache entries until something

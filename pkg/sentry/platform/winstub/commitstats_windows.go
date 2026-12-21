@@ -19,6 +19,7 @@ package winstub
 import (
 	"fmt"
 	"hash/maphash"
+	"math/bits"
 	"os"
 	"unsafe"
 
@@ -87,6 +88,8 @@ func CommitStats() []string {
 		entries                   [16]int
 		fsVen, relAt, shared, vhd int
 		bytesEst                  uint64
+		relocPages, relocFixPages uint64
+		areaPage                  = map[[2]uint64]int{} // (page index, content hash) -> address spaces
 	)
 	mapNames := [...]string{"siteCache", "restartAt", "ud2Sites", "fsCache", "fsUD2", "fsSplit", "fsWhy", "fsHits", "tails", "tailExact", "heads", "textData", "edges", "tracer"}
 	for as := range live {
@@ -115,6 +118,8 @@ func CommitStats() []string {
 			var key [2]uint64
 			switch {
 			case p.kind == privReloc:
+				relocPages += (p.size + 4095) >> 12
+				relocFixPages += uint64(p.fixPages)
 				key = [2]uint64{uint64(privReloc)<<56 | p.srcID, p.srcDelta}
 				if relocSrc[p.srcID] == nil {
 					relocSrc[p.srcID] = map[uint64]bool{}
@@ -163,9 +168,14 @@ func CommitStats() []string {
 		if areaCommitAll {
 			area += stubasm.AreaHi - stubasm.AreaLo // (committed whole)
 		}
-		for _, w := range as.areaPages {
+		for i, w := range as.areaPages {
 			for ; w != 0; w &= w - 1 {
 				area += areaPageSize
+				if commitStats {
+					pg := uint64(i*64 + bits.TrailingZeros64(w))
+					b := unsafe.Slice((*byte)(unsafe.Add(as.areaView, pg*areaPageSize)), areaPageSize)
+					areaPage[[2]uint64{pg, maphash.Bytes(sumSeed, b)}]++
+				}
 			}
 		}
 		as.areaMu.Unlock()
@@ -226,10 +236,36 @@ func CommitStats() []string {
 		}
 		line += fmt.Sprintf(" relocated: %d cached sources at %d distinct deltas;", len(relocSrc), deltas)
 	}
+	if relocPages > 0 {
+		line += fmt.Sprintf(" relocated copies: %d of %d pages hold a fixed rel32;", relocFixPages, relocPages)
+	}
 	if !commitStats {
 		line += " (content hashes off: WINSTUB_COMMIT_STATS=1)"
 	}
 	out = append(out, line)
+	if len(areaPage) > 0 {
+		// The committed stub-area pages by part, and how many are byte-identical to
+		// the same page of another address space (one shared section could hold them).
+		parts := []struct {
+			name   string
+			lo, hi uint64
+		}{{"trap table", stubasm.TrapPtrs, stubasm.TrapCode}, {"trap code", stubasm.TrapCode, stubasm.StubCode}, {"stub code", stubasm.StubCode, stubasm.Veneers}, {"veneers", stubasm.Veneers, stubasm.VeneersShared}, {"shared veneers", stubasm.VeneersShared, stubasm.FSVeneers}, {"%fs veneers", stubasm.FSVeneers, stubasm.AreaHi}}
+		line = "winstub commit stub area pages (committed in all, identical to another address space's):"
+		for _, pt := range parts {
+			var all, same int
+			for k, c := range areaPage {
+				a := stubasm.AreaLo + k[0]*areaPageSize
+				if a >= pt.lo && a < pt.hi {
+					all += c
+					if c > 1 {
+						same += c
+					}
+				}
+			}
+			line += fmt.Sprintf(" %s %d %d;", pt.name, all, same)
+		}
+		out = append(out, line)
+	}
 	// The Sentry's per-address-space state: entries in all and a rough size (the Go
 	// heap per address space is the better measure; these say which part grows).
 	line = fmt.Sprintf("winstub commit maps (entries per address space): views %.1f, private sections %.1f,", float64(views)/float64(seen), float64(privs)/float64(seen))

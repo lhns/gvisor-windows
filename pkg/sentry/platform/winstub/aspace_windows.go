@@ -80,6 +80,8 @@ type privSection struct {
 	// sum: a hash of its content when they are on (0 otherwise).
 	kind privKind
 	sum  uint64
+	// fixPages: of a relocated copy, the pages that hold a rel32 field set again.
+	fixPages int
 }
 
 // view is one mapped range of the stub's address space. Its backing is a section
