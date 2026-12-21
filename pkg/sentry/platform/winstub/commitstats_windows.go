@@ -208,8 +208,15 @@ func CommitStats() []string {
 	for _, s := range sharedSeen {
 		sharedBytes += s
 	}
+	var vused, vheld uint64
+	for as := range live {
+		vused, vheld = as.p.veneers.stats()
+		break
+	}
 	out := []string{fmt.Sprintf("winstub commit: %d address spaces (%d dead, %d busy, not counted); per address space: own private sections %.3f MB (largest %.2f MB), stub area %.3f MB (shared veneer overflow %.3f), %%fs veneer area %.3f MB, control area %.3f MB (%d thread slots); shared text sections %d, %.1f MB in all",
 		n, dead, busy, per(own), mb(maxPriv), per(area), per(ovArea), per(fbig), per(ctlThreads*stubasm.ThreadRegion), ctlThreads, len(sharedSeen), mb(sharedBytes))}
+	out = append(out, fmt.Sprintf("winstub shared veneers: %d KiB handed out, %d KiB held (area %d KiB, overflow %d KiB)",
+		vused>>10, vheld>>10, (veneerTop-stubasm.VeneersShared)>>10, (veneerTop2-stubasm.VeneersShared2)>>10))
 	line := "winstub commit sections by kind (count, MB in all, MB per address space):"
 	for i, k := range kinds {
 		if k.n > 0 {

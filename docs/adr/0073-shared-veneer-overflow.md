@@ -25,6 +25,8 @@ The area fills at about 400 live processes (podman-portable stubload 50833353331
 - **Guest address space.** The range is reserved against the guest in its memory manager, in both modes, like the big %fs area in rewrite mode.
 - **Reach.** Every text that reaches the low area with a rel32 (`nearAll`) reaches the overflow, and no text out of the low area's reach (`farAll`) reaches it, so the patch choices do not change. `patchReloc` checks the rel32 to the veneer it got. `isStub` covers the range, so relocation moves its addresses.
 - **Disk cache.** Veneer slots on disk (ADR 0067) may lie in either part.
+- **Both parts full.** When the overflow is full too, idle veneers are given up as before (ADR 0025); with none idle, the site gets no shared veneer and a relocation is refused, as when the area was full before this ADR. The site then runs through the debugger. `TestSharedVeneerOverflowFull` checks it.
+- **Test switch.** `WINSTUB_VENEER_OVERFLOW_ONLY=1` (CI and tests only) puts every shared veneer in the overflow, so that the suites run against it. The memory dump reports the shared veneer bytes handed out and held, to show that they level off under exec churn.
 
 ## Consequences
 

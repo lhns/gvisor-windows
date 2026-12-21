@@ -49,6 +49,10 @@ var (
 	veneerTop2 = stubasm.VeneersShared2 + stubasm.VeneersShared2Size
 )
 
+// veneerOverflowOnly (WINSTUB_VENEER_OVERFLOW_ONLY=1, tests and CI only) puts
+// every shared veneer in the overflow, to run everything against it.
+var veneerOverflowOnly = envOn("WINSTUB_VENEER_OVERFLOW_ONLY", false)
+
 // inShared reports whether [lo,hi) overlaps the shared veneers (either part).
 func inShared(lo, hi uint64) bool {
 	return lo < veneerTop && hi > stubasm.VeneersShared || lo < veneerTop2 && hi > stubasm.VeneersShared2
@@ -206,6 +210,9 @@ func (r *veneerRegistry) unrefLocked(v *sharedVen) {
 func (r *veneerRegistry) alloc(vlen uint64) uint64 {
 	if r.next == 0 {
 		r.next = stubasm.VeneersShared
+		if veneerOverflowOnly && veneerTop2 > stubasm.VeneersShared2 {
+			r.next = stubasm.VeneersShared2
+		}
 	}
 	for {
 		for i, f := range r.free {
