@@ -31,6 +31,9 @@ import (
 // a thread stopped in the veneer (a syscall returned into it) whose site was
 // unmapped. The area is shrunk so that it fills.
 func TestSharedVeneerReclaim(t *testing.T) {
+	only := veneerOverflowOnly
+	veneerOverflowOnly = false // (the first part fills here; TestSharedVeneerOverflowFull covers the overflow)
+	defer func() { veneerOverflowOnly = only }()
 	h := newHarness(t)
 	textCacheOn = false // (cached states hold their veneers too)
 	defer func() { textCacheOn = true }()
