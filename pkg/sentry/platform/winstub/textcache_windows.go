@@ -28,7 +28,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,8 +84,6 @@ var (
 	textCheckEvery = 30 * time.Second
 	// textTestAvailMB (>= 0) replaces the available memory the checks read.
 	textTestAvailMB = envInt("WINSTUB_TEXTCACHE_TEST_AVAIL_MB", -1)
-	// textTestCommitLow (>= 0) replaces lowCommit's answer (1: low).
-	textTestCommitLow = envInt("WINSTUB_TEXTCACHE_TEST_COMMIT_LOW", -1)
 )
 
 const (
@@ -121,34 +118,6 @@ func physMem() (total, avail uint64) {
 func lowMem() bool {
 	total, avail := physMem()
 	return total != 0 && avail*100 < total*textLowPct
-}
-
-// textLowCommitBytes is what the cache may hold while the system commit headroom
-// is low (lowCommit): its sections are commit, and runsc dies when it runs out.
-var textLowCommitBytes = 64 << 20
-
-// lowCommit reports whether the system commit headroom is under the mark at which
-// runsc also returns its free heap (runsc/boot/commitpressure_windows.go): an eighth
-// of the commit limit, at least 1 GiB, or RUNSC_COMMIT_LOW_MB (0: never).
-func lowCommit() bool {
-	if textTestCommitLow >= 0 {
-		return textTestCommitLow > 0
-	}
-	var m struct {
-		length, load                         uint32
-		totalPhys, availPhys, totalPageFile  uint64
-		availPageFile, totalVirtual, availVA uint64
-		availExtendedVirtual                 uint64
-	}
-	m.length = uint32(unsafe.Sizeof(m))
-	if r, _, _ := pGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); r == 0 || m.totalPageFile == 0 {
-		return false
-	}
-	mark := max(m.totalPageFile/8, 1<<30)
-	if v, err := strconv.ParseUint(os.Getenv("RUNSC_COMMIT_LOW_MB"), 10, 64); err == nil {
-		mark = v << 20
-	}
-	return m.availPageFile < mark
 }
 
 // chunkedSum is the digest of a large piece: the SHA-256 of the SHA-256 of each
@@ -342,7 +311,6 @@ type textCache struct {
 	hits    atomic.Uint64 // patches taken from the cache (diagnostics, tests)
 	relocs  atomic.Uint64 // of them relocated (textreloc_windows.go)
 	resets  int           // times the cache started over (diagnostics)
-	lowWipe int           // of them because the system commit headroom was low
 	areaHit atomic.Uint64 // stub-area bytes hits wrote (tests)
 
 	memo textMemo // digests of unchanged file content (ADR 0066)
@@ -414,7 +382,7 @@ func (c *textCache) overflowLocked() {
 	if !c.fixed {
 		grew := false
 		if c.distinct > c.bound {
-			if total, avail := physMem(); total != 0 && avail*100 >= total*textLowPct && !lowCommit() {
+			if total, avail := physMem(); total != 0 && avail*100 >= total*textLowPct {
 				capB := max(textMinBound, min(textMaxBound, int(total/10)))
 				// At least 1.5 times the bound: the content counted at this wipe is only what came before the
 				// overflow, and 1.25 times it held ClickHouse with a second wipe (443 MB for 419 to 433 MB held,
@@ -450,7 +418,7 @@ func (c *textCache) regrowLocked() bool {
 	}
 	c.afterIdle = false
 	total, avail := physMem()
-	if total == 0 || avail*100 < total*textLowPct || lowCommit() {
+	if total == 0 || avail*100 < total*textLowPct {
 		return false
 	}
 	c.bound = min(c.hint, max(textMinBound, min(textMaxBound, int(total/10))))
@@ -491,7 +459,7 @@ func (c *textCache) tick() {
 	if c.bound > c.base {
 		if time.Since(time.Unix(0, c.last.Load())) >= textIdle {
 			c.shrinkLocked("idle")
-		} else if lowMem() || lowCommit() {
+		} else if lowMem() {
 			c.shrinkLocked("low memory")
 		}
 	}
@@ -523,8 +491,8 @@ func TextCacheStats() string {
 	for _, es := range c.m {
 		n += len(es)
 	}
-	return fmt.Sprintf("%d entries, %d MB of %d, %d resets (%d at low commit), %d hits (%d relocated)%s",
-		n, c.bytes>>20, c.bound>>20, c.resets, c.lowWipe, c.hits.Load(), c.relocs.Load(), c.disk.stats())
+	return fmt.Sprintf("%d entries, %d MB of %d, %d resets, %d hits (%d relocated)%s",
+		n, c.bytes>>20, c.bound>>20, c.resets, c.hits.Load(), c.relocs.Load(), c.disk.stats())
 }
 
 // textKey: the history before, the range relative to the base of its region and
@@ -878,18 +846,8 @@ func (as *addressSpace) textStoreLocked(c *textCache, k textKey, orig []byte, d 
 // (ADR 0066); fp is the fingerprint of the original bytes. An entry loaded from disk
 // goes through it as well, so the bound counts it.
 func (c *textCache) insertLocked(e *textEntry, fp uint64) {
-	if c.bound > c.base && (lowMem() || lowCommit()) {
+	if c.bound > c.base && lowMem() {
 		c.shrinkLocked("low memory")
-	}
-	// Short of host commit, the cache holds little: a wipe gives back the sections
-	// no address space maps (a slower exec is better than runsc out of commit).
-	if c.bytes > textLowCommitBytes && lowCommit() {
-		c.dropLocked()
-		c.resets++
-		c.lowWipe++
-		if profkeys.On {
-			profkeys.Count("winstub text cache: wiped, low commit", 0)
-		}
 	}
 	if c.bytes > c.bound && !c.regrowLocked() {
 		c.overflowLocked()

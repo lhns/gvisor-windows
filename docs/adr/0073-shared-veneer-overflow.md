@@ -1,6 +1,6 @@
 # 0073. Shared veneers overflow into a reserved range below the big %fs area
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-22)
 - Date: 2026-12-21
 - Refines: ADR 0025 (shared veneers reclaimed), ADR 0024 (the text cache relocates)
 
