@@ -430,6 +430,9 @@ func (as *addressSpace) start() error {
 		}
 		as.gcur, as.gcommit = stubasm.FSBig, stubasm.FSBig
 	}
+	if as.ovSec, as.ovView, err = section(stubasm.VeneersShared2Size, true); err != nil {
+		return fail(fmt.Errorf("shared veneer overflow: %w", err))
+	}
 	Trace("start: sections created")
 	for _, m := range []struct {
 		lo, size uint64
@@ -452,6 +455,9 @@ func (as *addressSpace) start() error {
 		if err := as.mapSys(stubasm.FSBig, stubasm.FSBigSize, as.fbigSec, 0, protR|protX); err != nil {
 			return fail(err)
 		}
+	}
+	if err := as.mapSys(stubasm.VeneersShared2, stubasm.VeneersShared2Size, as.ovSec, 0, protR|protX); err != nil {
+		return fail(err)
 	}
 	Trace("start: views mapped")
 	as.areaWrite(stubasm.StubCode, as.p.image)

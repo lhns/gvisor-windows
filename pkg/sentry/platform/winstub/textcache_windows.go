@@ -959,7 +959,7 @@ func (as *addressSpace) replaceText(t textView) error {
 			return err
 		}
 	} else {
-		p = &privSection{h: dupInto(^uintptr(0), t.sec), refs: 1, size: t.size, shared: true, id: t.id}
+		p = &privSection{h: dupInto(^uintptr(0), t.sec), refs: 1, size: t.size, shared: true, id: t.id, kind: privCached}
 	}
 	as.privs = append(as.privs, p)
 	if err := as.mapView(&view{lo: t.lo, hi: t.hi, sec: p.h, off: t.off, prot: protR | protX, priv: p}); err != nil {
@@ -995,7 +995,7 @@ func (as *addressSpace) ownPriv(v *view) error {
 	copy(unsafe.Slice((*byte)(ptr(dst)), old.size), unsafe.Slice((*byte)(ptr(src)), old.size))
 	pUnmapViewOfFile.Call(src)
 	pUnmapViewOfFile.Call(dst)
-	p := &privSection{h: h, size: old.size, id: privIDs.Add(1)}
+	p := &privSection{h: h, size: old.size, id: privIDs.Add(1), kind: privOwned}
 	as.privs = append(as.privs, p)
 	for _, w := range as.views {
 		if w.priv != old {

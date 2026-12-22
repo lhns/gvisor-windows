@@ -681,7 +681,7 @@ func (as *addressSpace) fsGet(va uint64, n int) []byte {
 	if !as.areaCommit(va, uint64(n)) { // (written before; a read of a reserved page would fault)
 		return make([]byte, n)
 	}
-	return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)...)
+	return append([]byte(nil), unsafe.Slice((*byte)(as.areaPtr(va)), n)...)
 }
 
 // fsPins counts the pinned slots in use (ADR 0026), by kind. A pinned slot's

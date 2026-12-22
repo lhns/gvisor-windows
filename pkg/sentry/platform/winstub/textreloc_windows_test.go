@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"fmt"
+	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"os"
 	"reflect"
 	"slices"
@@ -587,5 +588,82 @@ func TestTextHitFault(t *testing.T) {
 				t.Fatalf("a later map of the ended address space worked")
 			}
 		})
+	}
+}
+
+// TestTextRelocateOverflow: with the shared veneer area full, the veneers go to
+// its overflow (ADR 0073); a relocated state equals a fresh patch at the new
+// places, and a thread stopped in an overflow veneer continues in another address
+// space with the same relocation (a fork).
+func TestTextRelocateOverflow(t *testing.T) {
+	h := newHarness(t)
+	r := &h.p.veneers
+	r.mu.Lock()
+	top := veneerTop
+	if r.next == 0 {
+		r.next = stubasm.VeneersShared
+	}
+	veneerTop = r.next // (full)
+	r.mu.Unlock()
+	defer func() { veneerTop = top }()
+	codeLo, _, withPost, _ := relocPiece(41)
+	codeHi, _, _, _ := relocPiece(42)
+	frLo, frHi := h.pages(codeLo, bigText/pageSz), h.pages(codeHi, bigText/pageSz)
+	const (
+		lo0, hi0 = 0x1000_0000, 0x5000_1230_0000
+		lo1, hi1 = 0x1234_5000, 0x5000_2b00_0000
+	)
+	place := func(mm *testMM, lo, hi uint64) {
+		t.Helper()
+		h.mapAt(mm, lo, frLo, rx)
+		h.mapAt(mm, hi, frHi, rx)
+	}
+	for i := 0; i < 2; i++ {
+		place(h.newMM(), lo0, hi0)
+	}
+	relocs := h.p.texts.relocs.Load()
+	moved := h.newMM()
+	place(moved, lo1, hi1)
+	if n := h.p.texts.relocs.Load() - relocs; n != 2 {
+		t.Fatalf("%d pieces relocated, want 2", n)
+	}
+	textCacheOn = false
+	fresh := h.newMM()
+	place(fresh, lo1, hi1)
+	textCacheOn = true
+	got, want := stateOf(t, moved, lo1, hi1), stateOf(t, fresh, lo1, hi1)
+	if len(want.shared) == 0 {
+		t.Fatalf("no shared veneers")
+	}
+	for _, mm := range []*testMM{moved, fresh} {
+		as := mm.as.(*addressSpace)
+		as.mu.Lock()
+		for _, sh := range as.shared {
+			if !inOverflow(sh.va, sh.vlen) {
+				t.Errorf("shared veneer at %#x, not in the overflow", sh.va)
+			}
+		}
+		as.mu.Unlock()
+	}
+	compareStates(t, got, want)
+
+	cx := h.p.NewContext(pkgcontext.Background())
+	defer cx.Release()
+	ac := newAC(lo1+uint64(withPost), 0)
+	if nr := h.syscall(cx, moved, ac); nr != 0 {
+		t.Fatalf("syscall %d, want 0", nr)
+	}
+	if rip := ac.StateData().Regs.Rip; rip < stubasm.VeneersShared2 || rip >= stubasm.VeneersShared2+stubasm.VeneersShared2Size {
+		t.Fatalf("the thread stopped at %#x, not in the overflow", rip)
+	}
+	child := h.newMM()
+	place(child, lo1, hi1)
+	c2 := h.p.NewContext(pkgcontext.Background())
+	defer c2.Release()
+	ac2 := newAC(0, 0)
+	ac2.StateData().Regs = ac.StateData().Regs
+	ac2.StateData().Regs.Rax = 77
+	if nr := h.syscall(c2, child, ac2); nr != 501 || ac2.StateData().Regs.Rdi != 77 {
+		t.Fatalf("child: syscall %d rdi %d, want 501 77", nr, ac2.StateData().Regs.Rdi)
 	}
 }

@@ -17,6 +17,7 @@ package winstub
 import (
 	"fmt"
 	"log"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -56,9 +57,11 @@ var areaCommitFail func() bool
 // (SIGKILL) and nothing ever runs the code that could not be placed. The
 // Sentry and the other processes carry on, as when CreateProcess fails.
 //
-// Preconditions: [addr, addr+n) is inside the stub area.
+// The overflow of the shared veneers (ADR 0073) is committed the same way.
+//
+// Preconditions: [addr, addr+n) is inside the stub area or the overflow.
 func (as *addressSpace) areaCommit(addr, n uint64) bool {
-	if areaCommitAll || n == 0 {
+	if n == 0 || areaCommitAll && addr < stubasm.VeneersShared2 {
 		return true
 	}
 	if as.dead.Load() {
@@ -79,31 +82,46 @@ func (as *addressSpace) areaCommit(addr, n uint64) bool {
 
 // +checklocks:as.areaMu
 func (as *addressSpace) areaCommitLocked(addr, n uint64) error {
-	if as.areaPages == nil {
-		as.areaPages = make([]uint64, ((stubasm.AreaHi-stubasm.AreaLo)/areaPageSize+63)/64)
+	// The low stub area, or the overflow of the shared veneers (ADR 0073).
+	lo, size, view, pages := stubasm.AreaLo, stubasm.AreaHi-stubasm.AreaLo, as.areaView, &as.areaPages
+	if addr >= stubasm.VeneersShared2 {
+		lo, size, view, pages = stubasm.VeneersShared2, stubasm.VeneersShared2Size, as.ovView, &as.ovPages
 	}
-	first := (addr - stubasm.AreaLo) / areaPageSize
-	last := (addr + n - 1 - stubasm.AreaLo) / areaPageSize
+	if *pages == nil {
+		*pages = make([]uint64, (size/areaPageSize+63)/64)
+	}
+	bits := *pages
+	first := (addr - lo) / areaPageSize
+	last := (addr + n - 1 - lo) / areaPageSize
 	for p := first; p <= last; {
-		if as.areaPages[p/64]&(1<<(p%64)) != 0 {
+		if bits[p/64]&(1<<(p%64)) != 0 {
 			p++
 			continue
 		}
 		// One call for the run of uncommitted pages from p.
 		q := p
-		for q+1 <= last && as.areaPages[(q+1)/64]&(1<<((q+1)%64)) == 0 {
+		for q+1 <= last && bits[(q+1)/64]&(1<<((q+1)%64)) == 0 {
 			q++
 		}
 		if areaCommitFail != nil && areaCommitFail() {
-			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): injected failure", stubasm.AreaLo+p*areaPageSize, q-p+1)
+			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): injected failure", lo+p*areaPageSize, q-p+1)
 		}
-		if _, err := windows.VirtualAlloc(uintptr(as.areaView)+uintptr(p*areaPageSize), uintptr((q-p+1)*areaPageSize), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
-			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): %w", stubasm.AreaLo+p*areaPageSize, q-p+1, err)
+		if _, err := windows.VirtualAlloc(uintptr(view)+uintptr(p*areaPageSize), uintptr((q-p+1)*areaPageSize), windows.MEM_COMMIT, windows.PAGE_READWRITE); err != nil {
+			return fmt.Errorf("cannot commit the stub area at %#x (%d pages): %w", lo+p*areaPageSize, q-p+1, err)
 		}
 		for r := p; r <= q; r++ {
-			as.areaPages[r/64] |= 1 << (r % 64)
+			bits[r/64] |= 1 << (r % 64)
 		}
 		p = q + 1
 	}
 	return nil
+}
+
+// areaPtr returns where the stub-area address addr is in the Sentry's views: the
+// low area's, or the overflow's of the shared veneers.
+func (as *addressSpace) areaPtr(addr uint64) unsafe.Pointer {
+	if addr >= stubasm.VeneersShared2 {
+		return unsafe.Add(as.ovView, addr-stubasm.VeneersShared2)
+	}
+	return unsafe.Add(as.areaView, addr-stubasm.AreaLo)
 }

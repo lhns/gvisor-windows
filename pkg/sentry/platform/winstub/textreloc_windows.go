@@ -98,7 +98,8 @@ func farAll(lo, hi uint64) bool {
 }
 
 func isStub(a uint64) bool {
-	return a >= stubasm.AreaLo && a < stubasm.AreaHi || a >= stubasm.FSBig && a < stubasm.FSBig+stubasm.FSBigSize
+	return a >= stubasm.AreaLo && a < stubasm.AreaHi || a >= stubasm.FSBig && a < stubasm.FSBig+stubasm.FSBigSize ||
+		a >= stubasm.VeneersShared2 && a < stubasm.VeneersShared2+stubasm.VeneersShared2Size
 }
 
 // relocSnap returns the delta s moved by d (per region), or nil and why not. The
@@ -329,11 +330,11 @@ func (as *addressSpace) fsRaw(va uint64, n int) []byte {
 	if as.fbigView != nil && va >= stubasm.FSBig && va+uint64(n) <= as.gcommit {
 		return unsafe.Slice((*byte)(unsafe.Add(as.fbigView, va-stubasm.FSBig)), n)
 	}
-	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi {
+	if va >= stubasm.AreaLo && va+uint64(n) <= stubasm.AreaHi || inOverflow(va, uint64(n)) {
 		if !as.areaCommit(va, uint64(n)) {
 			return nil // (out of host commit: refused like a field outside the views)
 		}
-		return unsafe.Slice((*byte)(unsafe.Add(as.areaView, va-stubasm.AreaLo)), n)
+		return unsafe.Slice((*byte)(as.areaPtr(va)), n)
 	}
 	return nil // (outside the views: a broken invariant, refused, never a stray write)
 }
@@ -728,7 +729,11 @@ func fixedCopy(t textView) (*privSection, error) {
 	for _, f := range t.fix {
 		binary.LittleEndian.PutUint32(b[f.off:], uint32(f.v))
 	}
-	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta}, nil
+	pages := map[uint64]bool{}
+	for _, f := range t.fix {
+		pages[f.off>>12], pages[(f.off+3)>>12] = true, true
+	}
+	return &privSection{h: h, refs: 1, size: t.size, id: privIDs.Add(1), srcID: t.id, srcDelta: t.delta, kind: privReloc, fixPages: len(pages)}, nil
 }
 
 // fsCacheLazy defers inserting a reused delta's fsCache entries until something

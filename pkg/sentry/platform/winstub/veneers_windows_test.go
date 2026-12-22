@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
@@ -30,6 +31,9 @@ import (
 // a thread stopped in the veneer (a syscall returned into it) whose site was
 // unmapped. The area is shrunk so that it fills.
 func TestSharedVeneerReclaim(t *testing.T) {
+	only := veneerOverflowOnly
+	veneerOverflowOnly = false // (the first part fills here; TestSharedVeneerOverflowFull covers the overflow)
+	defer func() { veneerOverflowOnly = only }()
 	h := newHarness(t)
 	textCacheOn = false // (cached states hold their veneers too)
 	defer func() { textCacheOn = true }()
@@ -55,10 +59,10 @@ func TestSharedVeneerReclaim(t *testing.T) {
 	}
 	r := &h.p.veneers
 	r.mu.Lock()
-	top := veneerTop
-	veneerTop = r.next + vlen // room for one more
+	top, top2 := veneerTop, veneerTop2
+	veneerTop, veneerTop2 = r.next+vlen, stubasm.VeneersShared2 // room for one more, no overflow
 	r.mu.Unlock()
-	defer func() { veneerTop = top }()
+	defer func() { veneerTop, veneerTop2 = top, top2 }()
 
 	// A thread of a stops in the veneer, and a unmaps the site.
 	cx := h.p.NewContext(pkgcontext.Background())
@@ -120,5 +124,58 @@ func TestSharedVeneerReclaim(t *testing.T) {
 	}
 	if used, held := r.stats(); held > used || used != veneerTop-stubasm.VeneersShared {
 		t.Fatalf("registry: %d bytes used, %d held, area %d", used, held, veneerTop-stubasm.VeneersShared)
+	}
+}
+
+// TestSharedVeneerOverflowFull: with the area and its overflow full, a site gets
+// no shared veneer (as with the area full before ADR 0073) and still runs, through
+// the debugger.
+func TestSharedVeneerOverflowFull(t *testing.T) {
+	h := newHarness(t)
+	textCacheOn = false
+	defer func() { textCacheOn = true }()
+	code, _, withPost, _ := relocPiece(41)
+	fr := h.pages(code, bigText/pageSz)
+	const x1, x2 = 0x1000_0000, 0x1100_0000
+	r := &h.p.veneers
+	r.mu.Lock()
+	top, top2 := veneerTop, veneerTop2
+	if r.next == 0 {
+		r.next = stubasm.VeneersShared
+	}
+	veneerTop, veneerTop2 = r.next, stubasm.VeneersShared2+0x100 // area full, room for a few in the overflow
+	r.mu.Unlock()
+	defer func() { veneerTop, veneerTop2 = top, top2 }()
+	shared := func(mm *testMM) []sharedRec {
+		as := mm.as.(*addressSpace)
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		return slices.Clone(as.shared)
+	}
+	a := h.newMM()
+	h.mapAt(a, x1, fr, rx)
+	sa := shared(a)
+	if len(sa) != 1 || !inOverflow(sa[0].va, sa[0].vlen) {
+		t.Fatalf("first site: shared veneers %+v, want one in the overflow", sa)
+	}
+	// Fill the rest of the overflow.
+	r.mu.Lock()
+	veneerTop2 = r.next
+	r.mu.Unlock()
+	b := h.newMM()
+	h.mapAt(b, x2, fr, rx)
+	if sb := shared(b); len(sb) != 0 {
+		t.Fatalf("a site got a shared veneer %+v with both parts full", sb)
+	}
+	cx := h.p.NewContext(pkgcontext.Background())
+	defer cx.Release()
+	for _, c := range []struct {
+		mm   *testMM
+		base uint64
+	}{{a, x1}, {b, x2}} {
+		ac := newAC(c.base+uint64(withPost), 0)
+		if nr := h.syscall(cx, c.mm, ac); nr != 0 {
+			t.Fatalf("site at %#x: syscall %d, want 0", c.base, nr)
+		}
 	}
 }

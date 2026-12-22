@@ -111,6 +111,14 @@ func memCounters(w io.Writer, l *boot.Loader) {
 	if s := winstub.TextCacheStats(); s != "" {
 		fmt.Fprintf(w, "winstub text cache: %s\n", s)
 	}
+	for _, l := range winstub.CommitStats() {
+		fmt.Fprintln(w, l)
+	}
+	var pi performanceInformation
+	pi.cb = uint32(unsafe.Sizeof(pi))
+	if r, _, _ := procGetPerformanceInfo.Call(uintptr(unsafe.Pointer(&pi)), uintptr(pi.cb)); r != 0 {
+		fmt.Fprintf(w, "system: commit %d MB of %d, %d processes, %d handles\n", pi.commitTotal*pi.pageSize/mb, pi.commitLimit*pi.pageSize/mb, pi.processCount, pi.handleCount)
+	}
 
 	var pmc processMemoryCountersEx
 	pmc.cb = uint32(unsafe.Sizeof(pmc))
@@ -257,7 +265,17 @@ type processMemoryCountersEx struct {
 	privateUsage               uintptr
 }
 
+// performanceInformation is PERFORMANCE_INFORMATION (psapi).
+type performanceInformation struct {
+	cb                                                 uint32
+	commitTotal, commitLimit, commitPeak               uintptr
+	physicalTotal, physicalAvailable, systemCache      uintptr
+	kernelTotal, kernelPaged, kernelNonpaged, pageSize uintptr
+	handleCount, processCount, threadCount             uint32
+}
+
 var (
+	procGetPerformanceInfo   = modK32.NewProc("K32GetPerformanceInfo")
 	modK32                   = windows.NewLazySystemDLL("kernel32.dll")
 	procGetProcessMemoryInfo = modK32.NewProc("K32GetProcessMemoryInfo")
 	procQueryWorkingSetEx    = modK32.NewProc("K32QueryWorkingSetEx")

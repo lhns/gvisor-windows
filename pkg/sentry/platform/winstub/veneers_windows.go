@@ -41,8 +41,28 @@ import (
 // parent's release finds it there) until the space is needed: only when the area
 // has no room left are the idle veneers given up, the longest idle first.
 
-// veneerTop is the end of the shared veneer area (a variable for tests).
-var veneerTop = stubasm.Veneers + stubasm.VeneersSize
+// veneerTop is the end of the shared veneer area (a variable for tests), and
+// veneerTop2 the end of its overflow (ADR 0073; tests set it to
+// stubasm.VeneersShared2 for none).
+var (
+	veneerTop  = stubasm.Veneers + stubasm.VeneersSize
+	veneerTop2 = stubasm.VeneersShared2 + stubasm.VeneersShared2Size
+)
+
+// veneerOverflowOnly (WINSTUB_VENEER_OVERFLOW_ONLY=1, tests and CI only) puts
+// every shared veneer in the overflow, to run everything against it.
+var veneerOverflowOnly = envOn("WINSTUB_VENEER_OVERFLOW_ONLY", false)
+
+// inShared reports whether [lo,hi) overlaps the shared veneers (either part).
+func inShared(lo, hi uint64) bool {
+	return lo < veneerTop && hi > stubasm.VeneersShared || lo < veneerTop2 && hi > stubasm.VeneersShared2
+}
+
+// inOverflow reports whether [a, a+n) lies in the overflow part of the shared
+// veneers (a section of its own per process).
+func inOverflow(a, n uint64) bool {
+	return a >= stubasm.VeneersShared2 && a+n <= stubasm.VeneersShared2+stubasm.VeneersShared2Size && a+n >= a
+}
 
 // veneerRegistry hands out the addresses of the shared veneers.
 type veneerRegistry struct {
@@ -190,6 +210,9 @@ func (r *veneerRegistry) unrefLocked(v *sharedVen) {
 func (r *veneerRegistry) alloc(vlen uint64) uint64 {
 	if r.next == 0 {
 		r.next = stubasm.VeneersShared
+		if veneerOverflowOnly && veneerTop2 > stubasm.VeneersShared2 {
+			r.next = stubasm.VeneersShared2
+		}
 	}
 	for {
 		for i, f := range r.free {
@@ -200,10 +223,23 @@ func (r *veneerRegistry) alloc(vlen uint64) uint64 {
 				return f.lo
 			}
 		}
-		if r.next+vlen <= veneerTop {
+		top := veneerTop
+		if r.next >= stubasm.VeneersShared2 {
+			top = veneerTop2
+		}
+		if r.next+vlen <= top {
 			va := r.next
 			r.next += vlen
 			return va
+		}
+		// The first part is full: its tail stays free space, and allocation goes on in
+		// the overflow (ADR 0073).
+		if r.next < stubasm.VeneersShared2 && veneerTop2 > stubasm.VeneersShared2 {
+			if r.next < veneerTop {
+				r.giveBack(rng{r.next, veneerTop})
+			}
+			r.next = stubasm.VeneersShared2
+			continue
 		}
 		// Full: give up the veneer idle the longest.
 		if r.idle == nil || r.idle.Len() == 0 {
@@ -250,7 +286,10 @@ type veneerSlot struct {
 
 // valid reports whether the slot lies in the shared veneer area.
 func (s veneerSlot) valid() bool {
-	return s.vlen != 0 && s.va >= stubasm.VeneersShared && s.va+s.vlen > s.va && s.va+s.vlen <= veneerTop
+	if s.vlen == 0 || s.va+s.vlen <= s.va {
+		return false
+	}
+	return s.va >= stubasm.VeneersShared && s.va+s.vlen <= veneerTop || s.va >= stubasm.VeneersShared2 && s.va+s.vlen <= veneerTop2
 }
 
 // reserve gives each slot its address before anything is allocated, so that the
@@ -280,6 +319,13 @@ func (r *veneerRegistry) reserve(l []veneerSlot) bool {
 	}
 	at := uint64(stubasm.VeneersShared)
 	for _, s := range byVA {
+		if at < stubasm.VeneersShared2 && s.va >= stubasm.VeneersShared2 {
+			// (the gap between the two parts is not veneer space)
+			if at < veneerTop {
+				r.free = append(r.free, rng{at, veneerTop})
+			}
+			at = stubasm.VeneersShared2
+		}
 		if s.va > at {
 			r.free = append(r.free, rng{at, s.va})
 		}
@@ -310,7 +356,9 @@ func (r *veneerRegistry) find(addr uint64, window []byte, va, vlen uint64) *shar
 func (r *veneerRegistry) stats() (used, held uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.next != 0 {
+	if r.next >= stubasm.VeneersShared2 {
+		used = veneerTop - stubasm.VeneersShared + r.next - stubasm.VeneersShared2
+	} else if r.next != 0 {
 		used = r.next - stubasm.VeneersShared
 	}
 	for _, f := range r.free {

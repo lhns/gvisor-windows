@@ -209,7 +209,7 @@ func (as *addressSpace) areaWrite(addr uint64, b []byte) {
 	if !as.areaCommit(addr, uint64(len(b))) {
 		return // (out of host commit: the address space is dead, nothing runs this code)
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Add(as.areaView, addr-stubasm.AreaLo)), len(b)), b)
+	copy(unsafe.Slice((*byte)(as.areaPtr(addr)), len(b)), b)
 	as.jotArea(addr, len(b))
 }
 

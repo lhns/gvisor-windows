@@ -76,6 +76,12 @@ type privSection struct {
 	// shared: the text cache maps this section into other address spaces too; it
 	// is copied before it is patched in place (ownPriv).
 	shared bool
+	// kind: what the section holds, for the commit statistics (commitstats_windows.go);
+	// sum: a hash of its content when they are on (0 otherwise).
+	kind privKind
+	sum  uint64
+	// fixPages: of a relocated copy, the pages that hold a rel32 field set again.
+	fixPages int
 }
 
 // view is one mapped range of the stub's address space. Its backing is a section
@@ -141,6 +147,11 @@ type addressSpace struct {
 	// section, committed as it is written: areaCommit). A leaf lock.
 	areaMu    sync.Mutex
 	areaPages []uint64
+	// The overflow of the shared veneers (ADR 0073): a reserved section of its own,
+	// committed as written (areaCommit), its pages in ovPages under areaMu.
+	ovSec     uintptr
+	ovView    unsafe.Pointer
+	ovPages   []uint64
 	nsites    int
 	vcur      uint64
 	siteCache map[uint64]siteInfo
@@ -493,12 +504,12 @@ func (as *addressSpace) closePriv(p *privSection) {
 func (v *view) isText() bool { return v.priv != nil && !v.raw && v.prot&protX != 0 }
 
 // newPrivate creates a private section holding content.
-func (as *addressSpace) newPrivate(content []byte) (*privSection, error) {
+func (as *addressSpace) newPrivate(content []byte, kind privKind) (*privSection, error) {
 	h, err := createSection(content)
 	if err != nil {
 		return nil, err
 	}
-	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1)}
+	p := &privSection{h: h, refs: 1, size: uint64(len(content)), id: privIDs.Add(1), kind: kind, sum: contentSum(content)}
 	as.privs = append(as.privs, p)
 	return p, nil
 }
@@ -690,7 +701,13 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		return err
 	}
 	if content != nil && !isText {
-		ps, err := as.newPrivate(content)
+		kind := privData
+		if raw {
+			kind = privRaw
+		} else if walk != nil {
+			kind = privLazyFile
+		}
+		ps, err := as.newPrivate(content, kind)
 		if err != nil {
 			return err
 		}
@@ -821,6 +838,10 @@ func (as *addressSpace) kill() {
 	as.privs = nil
 	pUnmapViewOfFile.Call(uintptr(as.areaView))
 	pUnmapViewOfFile.Call(uintptr(as.ctlView))
+	if as.ovView != nil {
+		pUnmapViewOfFile.Call(uintptr(as.ovView))
+		pCloseHandle.Call(as.ovSec)
+	}
 	if as.fbigView != nil {
 		pUnmapViewOfFile.Call(uintptr(as.fbigView))
 		pCloseHandle.Call(as.fbigSec)
@@ -855,6 +876,7 @@ func (as *addressSpace) reserveHoles(ctx context.Context, mm platform.MemoryMana
 		{Start: holeStart, End: holeEnd},
 		{Start: hostarch.Addr(stubasm.WinWindow), End: hostarch.Addr(stubasm.WinWindow + stubasm.WinWindowSize)},
 		{Start: hostarch.Addr(stubasm.FSBig), End: hostarch.Addr(stubasm.FSBig + stubasm.FSBigSize)},
+		{Start: hostarch.Addr(stubasm.VeneersShared2), End: hostarch.Addr(stubasm.VeneersShared2 + stubasm.VeneersShared2Size)},
 	} {
 		if h.Start == hostarch.Addr(stubasm.FSBig) && !as.p.fsVeneers {
 			continue
