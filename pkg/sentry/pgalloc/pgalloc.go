@@ -562,6 +562,13 @@ func (f *MemoryFile) releaserDestroyLocked() {
 // caller that can wait for the OOM killer (the fault handler) can tell it apart.
 var ErrMemCgLimit = errors.New(errno.ENOMEM, "memory cgroup limit reached")
 
+// ErrHostCommit is returned by Allocate, MapInternal and (on Windows) Sections
+// when the host cannot back the memory: on Windows, a memory-file extent section
+// cannot be created because the host's commit is exhausted. It has the errno
+// ENOMEM; a fault that gets it kills the faulting thread group, and the Sentry
+// goes on (node platform-stub-commit-per-process).
+var ErrHostCommit = errors.New(errno.ENOMEM, "the host cannot back the memory file (out of commit)")
+
 // MemCgCharger accounts the memory of a MemoryFile to memory cgroups and
 // enforces their limits. Both methods are called with MemoryFile and
 // MemoryManager locks held (Uncharge with MemoryFile.mu), so they must not
@@ -765,6 +772,12 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 			needHugeTouch = true
 		}
 
+		// gvisor-windows: the host backs the range now (extent sections), where a
+		// failure can still be returned.
+		if err := f.hostPrepare(fr); err != nil {
+			f.DecRef(fr)
+			return memmap.FileRange{}, err
+		}
 		switch alloc.opts.Mode {
 		case AllocateUncommitted, AllocateCallerIndirectCommit:
 			// Nothing for us to do.
@@ -1683,6 +1696,10 @@ func (f *MemoryFile) MapInternal(fr memmap.FileRange, at hostarch.AccessType) (s
 		}
 	}
 
+	// gvisor-windows: back the range first, where a failure can be returned.
+	if err := f.hostPrepare(fr); err != nil {
+		return safemem.BlockSeq{}, err
+	}
 	chunks := ((fr.End + chunkMask) / chunkSize) - (fr.Start / chunkSize)
 	if chunks == 1 {
 		// Avoid an unnecessary slice allocation.

@@ -319,6 +319,27 @@ jobs:
             else { "VDSO HOLD $leg : $($n - $direct) fallbacks" }
           }
           exit $fail
+      - name: Host commit exhausted fails only the guest
+        if: always() && (env.ONLY == '' || contains(env.ONLY, 'commitfail'))
+        shell: pwsh
+        run: |
+          # ADR 0074's forced test: a stub that cannot start makes fork fail with ENOMEM, and
+          # memory-file extents that cannot be created kill the faulting guest process; the
+          # Sentry stays up in both (test/guests/commitfail.c).
+          . tools/windows/ci/leg.ps1
+          $fail = 0
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
+            Set-Leg $leg
+            foreach ($c in @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'))) {
+              $o = & ./sentryguest.exe $c[1] -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
+              $rc = $LASTEXITCODE
+              "===== commitfail $($c[0]) $leg (exit $rc)" | Tee-Object -Append -FilePath commitfail.txt
+              $o | Tee-Object -Append -FilePath commitfail.txt
+              if ($rc -ne 0 -or $o -notmatch "commitfail $($c[0]) ok") { "FAILED: commitfail $($c[0]) in leg $leg (exit $rc)"; $fail = 1 }
+              else { "COMMITFAIL $($c[0]) $leg ok" }
+            }
+          }
+          exit $fail
       - name: Podman-shaped stress
         if: always() && env.ONLY == ''
         shell: pwsh

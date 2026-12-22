@@ -111,6 +111,9 @@ func (f *MemoryFile) hostGrow(oldNrChunks, newNrChunks uint64, huge bool, chunks
 // one view of it with both (ADR 0031). Every view keeps its own protection; the
 // Sentry's own stays read-write.
 func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
+	if TestCreateExtentFail != nil && TestCreateExtentFail(extentsCreated.Load()-extentsReleased.Load()) {
+		return fmt.Errorf("creating an extent section: injected failure (TestCreateExtentFail)")
+	}
 	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_EXECUTE_READWRITE, 0, extentSize, nil)
 	if err != nil {
 		return err
@@ -124,8 +127,14 @@ func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
 		return err
 	}
 	atomic.StoreUintptr(&x.sec[e], uintptr(h))
+	extentsCreated.Add(1)
 	return nil
 }
+
+// TestCreateExtentFail, when set (test harnesses only: sentryguest), is asked
+// before every extent section is created, with the number of extents live; true
+// makes the creation fail as if host commit were exhausted (ADR 0074's forced test).
+var TestCreateExtentFail func(live uint64) bool
 
 // releaseExtent unmaps and closes the section of extent e, keeping its
 // address range as a placeholder.
@@ -166,6 +175,12 @@ func (x *hostExtents) ensure(mapping uintptr, fr memmap.FileRange) error {
 
 // hostEnsure makes the pages of fr accessible through the chunk's mapping: an
 // extent released by Decommit comes back (zeroed) when it is used again.
+// hostCommitFailures counts the ranges the host could not back (diagnostics).
+var hostCommitFailures atomic.Uint64
+
+// HostCommitFailures returns how often the host could not back a range.
+func HostCommitFailures() uint64 { return hostCommitFailures.Load() }
+
 func (c *chunkInfo) hostEnsure(fr memmap.FileRange) {
 	if c.ext == nil {
 		return
@@ -200,8 +215,11 @@ func (f *MemoryFile) hostDestroy() {
 	f.hostUnmapChunks(f.chunksLoad())
 }
 
-// hostPrepare backs the pages in fr with sections (committing them). Newly
-// created extents read as zero.
+// hostPrepare backs the pages in fr with sections (committing them), and returns
+// ErrHostCommit if one cannot be created (the host out of commit). Newly created
+// extents read as zero. The callers that can fail (Allocate, MapInternal,
+// Sections) back their range here first, so that hostEnsure, which cannot
+// return an error, finds it backed.
 func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	if !f.host.enabled {
 		return nil
@@ -209,8 +227,9 @@ func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	var err error
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
 		if e := chunk.ext.ensure(chunk.mapping, chunkFR); e != nil {
+			hostCommitFailures.Add(1)
 			log.Warningf("Failed to back %v of MemoryFile: %v", chunkFR, e)
-			err = linuxerr.ENOMEM
+			err = ErrHostCommit
 			return false
 		}
 		return true
@@ -298,6 +317,7 @@ var (
 	nonZeroAfterDiscard atomic.Uint64
 	lastDiscardError    atomic.Uint64
 	extentsReleased     atomic.Uint64
+	extentsCreated      atomic.Uint64
 )
 
 // DecommitStats returns how many bytes Decommit zeroed with
@@ -373,7 +393,10 @@ type SectionRange struct {
 // Sections returns the section ranges that back fr, one per 2 MiB extent fr
 // intersects. Offsets and lengths are multiples of the page size if fr is
 // page-aligned, which is all MapViewOfFile3 with placeholders needs (S2).
-func (f *MemoryFile) Sections(fr memmap.FileRange) []SectionRange {
+func (f *MemoryFile) Sections(fr memmap.FileRange) ([]SectionRange, error) {
+	if err := f.hostPrepare(fr); err != nil {
+		return nil, err
+	}
 	var srs []SectionRange
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
 		chunk.hostEnsure(chunkFR)
@@ -390,7 +413,7 @@ func (f *MemoryFile) Sections(fr memmap.FileRange) []SectionRange {
 		}
 		return true
 	})
-	return srs
+	return srs, nil
 }
 
 // hostReleaseFree closes the sections of the extents at the two ends of fr

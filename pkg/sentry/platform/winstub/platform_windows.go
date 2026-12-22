@@ -30,6 +30,7 @@ import (
 
 	pkgcontext "gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/cpuid"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/mm"
@@ -266,16 +267,32 @@ func (*Platform) MaxUserAddress() hostarch.Addr { return hostarch.Addr(stubasm.G
 // to start with the reserved creation (results 3z). opts.DisableSyscallPatching is ignored: an unpatched syscall
 // would reach the Windows kernel.
 func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.AddressSpace, error) {
+	n := asRequests.Add(1)
+	if f := TestStartFails.Load(); f > 0 && n > f {
+		reportStartFailure(fmt.Errorf("winstub: injected stub start failure (TestStartFails, address space %d)", n))
+		return nil, linuxerr.ENOMEM
+	}
 	if as := p.takeRecycled(); as != nil {
 		return as, nil
 	}
 	as, err := p.newASRetry()
 	if err != nil {
+		// The cause goes to the log; the guest gets ENOMEM (fork, clone, execve), as
+		// on a Linux host out of memory. A plain error would reach the syscall's
+		// errno conversion, which panics on an error without an errno.
 		reportStartFailure(err)
-		return nil, err
+		return nil, linuxerr.ENOMEM
 	}
 	return as, nil
 }
+
+// asRequests counts NewAddressSpace calls. TestStartFails, when above 0 (test
+// harnesses only: sentryguest), makes every call after that many fail as a stub
+// that cannot start does (ADR 0074's forced test).
+var asRequests, TestStartFails atomic.Int64
+
+// AddressSpaceRequests returns how many address spaces were asked for.
+func AddressSpaceRequests() int64 { return asRequests.Load() }
 
 // newASRetry starts a stub; one that does not come up (a rare loader stall) is
 // tried again.

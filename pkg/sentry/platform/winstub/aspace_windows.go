@@ -44,7 +44,8 @@ import (
 // into stub processes. *pgalloc.MemoryFile implements it.
 type SectionFile interface {
 	memmap.File
-	Sections(fr memmap.FileRange) []pgalloc.SectionRange
+	// Sections fails with pgalloc.ErrHostCommit if the host cannot back fr.
+	Sections(fr memmap.FileRange) ([]pgalloc.SectionRange, error)
 }
 
 // ReadOnlySectionFile is a memmap.File whose pages are those of a read-only
@@ -656,7 +657,10 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	}
 	var srs []pgalloc.SectionRange
 	if isSec && !isText {
-		srs = sf.Sections(fr)
+		var err error
+		if srs, err = sf.Sections(fr); err != nil {
+			return err
+		}
 	}
 
 	var content []byte

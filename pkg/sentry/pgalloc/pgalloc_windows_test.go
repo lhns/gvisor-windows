@@ -84,7 +84,10 @@ func TestWindowsSectionViewSeesWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Allocate: %v", err)
 	}
-	srs := f.Sections(fr)
+	srs, err := f.Sections(fr)
+	if err != nil {
+		t.Fatalf("Sections(%v): %v", fr, err)
+	}
 	if len(srs) != 1 || srs[0].Length != fr.Length() {
 		t.Fatalf("Sections(%v) = %+v", fr, srs)
 	}
@@ -132,7 +135,8 @@ func TestWindowsGrowAcrossChunks(t *testing.T) {
 	if fr.Start != chunkSize-hostarch.PageSize {
 		t.Fatalf("allocation at %#x does not straddle the chunk boundary", fr.Start)
 	}
-	if n := len(f.Sections(fr)); n != 2 {
+	if srs, err := f.Sections(fr); err != nil || len(srs) != 2 {
+		n := len(srs)
 		t.Fatalf("Sections returned %d ranges, want 2", n)
 	}
 	fillRange(t, f, fr, 0x77)

@@ -42,6 +42,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/abi"
@@ -105,9 +106,22 @@ func main() {
 	asPool := flag.Int("aspool", 0, "address spaces kept ready (0: none)")
 	straceOn := flag.Bool("strace", false, "log every system call of the guest to stderr")
 	vdsoHold := flag.Duration("vdsohold", 0, "keep every write of the vDSO's parameter page open this long (kernel.VDSOWriteHold; 0: off)")
+	failStart := flag.Int64("failstart-after", 0, "every address space after this many fails to start, as at the host's commit limit (winstub.TestStartFails; 0: off)")
+	failExtent := flag.Int64("failextent-after", 0, "once this many address spaces were asked for, memory-file extents past 16 more than were live then cannot be created (pgalloc.TestCreateExtentFail; 0: off)")
 	flag.Parse()
 	kernel.ProfStats = kernel.ProfStats || *profStats
 	kernel.VDSOWriteHold = *vdsoHold
+	winstub.TestStartFails.Store(*failStart)
+	if *failExtent > 0 {
+		var base atomic.Int64 // live extents when armed, +1
+		pgalloc.TestCreateExtentFail = func(live uint64) bool {
+			if winstub.AddressSpaceRequests() < *failExtent {
+				return false
+			}
+			base.CompareAndSwap(0, int64(live)+1)
+			return int64(live)+1 > base.Load()+16
+		}
+	}
 	if *cpuProf != "" {
 		f, err := os.Create(*cpuProf)
 		must(err, "cpuprofile")
