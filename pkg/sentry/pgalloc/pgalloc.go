@@ -1935,7 +1935,10 @@ func (f *MemoryFile) updateUsageLocked(memCgIDs map[uint32]struct{}) error {
 		}
 		var checkErr error
 		f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
-			s := chunk.sliceAt(chunkFR)
+			// gvisor-windows: mincore only asks about the addresses; an extent
+			// released meanwhile is not resident, and must not be committed again
+			// (out of host commit, that panicked: cleanstorm 51129860294).
+			s := chunk.sliceAtMapped(chunkFR)
 
 			// Ensure that we have sufficient buffer for the call (one byte per
 			// page). The length of s must be page-aligned.
