@@ -111,6 +111,9 @@ func (f *MemoryFile) hostGrow(oldNrChunks, newNrChunks uint64, huge bool, chunks
 // one view of it with both (ADR 0031). Every view keeps its own protection; the
 // Sentry's own stays read-write.
 func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
+	if TestCreateExtentFail != nil && TestCreateExtentFail(extentsCreated.Load()-extentsReleased.Load()) {
+		return fmt.Errorf("creating an extent section: injected failure (TestCreateExtentFail)")
+	}
 	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_EXECUTE_READWRITE, 0, extentSize, nil)
 	if err != nil {
 		return err
@@ -124,8 +127,14 @@ func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
 		return err
 	}
 	atomic.StoreUintptr(&x.sec[e], uintptr(h))
+	extentsCreated.Add(1)
 	return nil
 }
+
+// TestCreateExtentFail, when set (test harnesses only: sentryguest), is asked
+// before every extent section is created, with the number of extents live; true
+// makes the creation fail as if host commit were exhausted (ADR 0074's forced test).
+var TestCreateExtentFail func(live uint64) bool
 
 // releaseExtent unmaps and closes the section of extent e, keeping its
 // address range as a placeholder.
@@ -298,6 +307,7 @@ var (
 	nonZeroAfterDiscard atomic.Uint64
 	lastDiscardError    atomic.Uint64
 	extentsReleased     atomic.Uint64
+	extentsCreated      atomic.Uint64
 )
 
 // DecommitStats returns how many bytes Decommit zeroed with

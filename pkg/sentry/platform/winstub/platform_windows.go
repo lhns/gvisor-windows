@@ -266,6 +266,12 @@ func (*Platform) MaxUserAddress() hostarch.Addr { return hostarch.Addr(stubasm.G
 // to start with the reserved creation (results 3z). opts.DisableSyscallPatching is ignored: an unpatched syscall
 // would reach the Windows kernel.
 func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.AddressSpace, error) {
+	n := asRequests.Add(1)
+	if f := TestStartFails.Load(); f > 0 && n > f {
+		err := fmt.Errorf("winstub: injected stub start failure (TestStartFails, address space %d)", n)
+		reportStartFailure(err)
+		return nil, err
+	}
 	if as := p.takeRecycled(); as != nil {
 		return as, nil
 	}
@@ -276,6 +282,14 @@ func (p *Platform) NewAddressSpace(opts platform.AddressSpaceOptions) (platform.
 	}
 	return as, nil
 }
+
+// asRequests counts NewAddressSpace calls. TestStartFails, when above 0 (test
+// harnesses only: sentryguest), makes every call after that many fail as a stub
+// that cannot start does (ADR 0074's forced test).
+var asRequests, TestStartFails atomic.Int64
+
+// AddressSpaceRequests returns how many address spaces were asked for.
+func AddressSpaceRequests() int64 { return asRequests.Load() }
 
 // newASRetry starts a stub; one that does not come up (a rare loader stall) is
 // tried again.
