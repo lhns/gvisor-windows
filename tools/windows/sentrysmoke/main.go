@@ -275,12 +275,15 @@ func probePgalloc() {
 	report(rerr == nil && rn == uint64(len(got)) && bytes.Equal(got, pattern), "pgalloc read through MapInternal", "%d bytes, %v", rn, rerr)
 
 	// A second view of the section, like the one a stub process will have.
-	srs := f.Sections(fr)
+	srs, serr := f.Sections(fr)
 	var covered uint64
 	for _, sr := range srs {
 		covered += sr.Length
 	}
-	report(len(srs) >= 1 && covered == uint64(size), "pgalloc.Sections", "%d extent ranges covering %d bytes", len(srs), covered)
+	report(serr == nil && len(srs) >= 1 && covered == uint64(size), "pgalloc.Sections", "%d extent ranges covering %d bytes, %v", len(srs), covered, serr)
+	if serr != nil || len(srs) == 0 {
+		return
+	}
 	view, verr := windows.MapViewOfFile(srs[0].Section, windows.FILE_MAP_READ|windows.FILE_MAP_WRITE, 0, 0, 0)
 	if verr != nil {
 		report(false, "pgalloc second view", "MapViewOfFile: %v", verr)
