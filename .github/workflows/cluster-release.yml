@@ -1,0 +1,81 @@
+# Builds the x86_64 release archive of a cluster-* branch, compares it with the official release and
+# publishes it as a pre-release. Raise VERSION for every new build.
+name: cluster-release
+on:
+  push:
+    branches: ["cluster-*"]
+env:
+  BASE: release-20261207.4
+  VERSION: cluster-20261207.4-p1
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git fetch -q https://github.com/gvisor/gvisor "refs/tags/$BASE:refs/tags/$BASE"   # for the version string
+          git describe --tags
+          bazel build -c opt //debian:gvisor-release-tar-bz2
+          mkdir -p out
+          files=$(bazel cquery -c opt --output=files //debian:gvisor-release-tar-bz2 2>/dev/null)
+          [ "$(echo "$files" | wc -l)" = 1 ]
+          cp -L "$files" out/gvisor-x86_64.tar.bz2
+          (cd out && sha256sum gvisor-x86_64.tar.bz2 > SHA256SUMS)
+          tar -tjf out/gvisor-x86_64.tar.bz2 | sort
+      - uses: actions/upload-artifact@v4
+        with: {name: archive, path: out, compression-level: 0}
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: archive, path: patched}
+      - name: Same files as the official archive
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir official
+          gh release download "$BASE" --repo gvisor/gvisor --pattern gvisor-x86_64.tar.bz2 --pattern SHA256SUMS --dir official
+          for d in official patched; do
+            (cd $d && sha256sum --ignore-missing -c SHA256SUMS && mkdir bin && tar -xjf gvisor-x86_64.tar.bz2 -C bin && bin/runsc --version)
+          done
+          diff <(cd official/bin && find . -type f | sort) <(cd patched/bin && find . -type f | sort)
+      - name: Parallel sandboxes
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy bubblewrap
+          cat > /tmp/parallel.sh <<'S'
+          total=0; fail=0
+          for round in 1 2 3 4 5; do
+            pids=""
+            for i in $(seq 32); do
+              bwrap --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc /bin/true 2>>/tmp/err & pids="$pids $!"
+            done
+            for p in $pids; do total=$((total+1)); wait $p || fail=$((fail+1)); done
+          done
+          sort /tmp/err | uniq -c | sort -rn | head -3
+          echo "RESULT $fail of $total failed"
+          S
+          for d in official patched; do
+            echo "== $d"
+            sudo "$PWD/$d/bin/runsc" --platform=systrap --network=none do bash /tmp/parallel.sh | tee $d.txt
+          done
+          grep -q "RESULT 0 of 160 failed" patched.txt
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: archive, path: out}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$VERSION" \
+            --notes "Unofficial Linux build of gVisor $BASE with https://github.com/gvisor/gvisor/pull/17815 applied. Use the official release once it contains the fix." \
+            out/gvisor-x86_64.tar.bz2 out/SHA256SUMS
