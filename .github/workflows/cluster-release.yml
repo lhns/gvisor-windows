@@ -18,7 +18,7 @@ jobs:
         with: {fetch-depth: 0}
       - name: Build
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /usr/share/dotnet /opt/ghc
           git fetch -q https://github.com/gvisor/gvisor "refs/tags/$BASE:refs/tags/$BASE"   # for the version string
           git describe --tags
           bazel build -c opt //debian:gvisor-release-tar-bz2
