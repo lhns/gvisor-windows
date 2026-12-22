@@ -380,6 +380,14 @@ func (app *runApp) execute(t *Task) taskRunState {
 				return (*runApp)(nil)
 			}
 
+			// The host cannot back the memory (gvisor-windows: out of commit): the
+			// faulting process is killed, as by an OOM kill, and the Sentry goes on.
+			if err == pgalloc.ErrHostCommit {
+				t.Warningf("Killed: the host cannot back the memory of a fault at %#x (out of commit)", addr)
+				t.tg.SendSignal(SignalInfoPriv(linux.SIGKILL))
+				return (*runApp)(nil)
+			}
+
 			// Is this a vsyscall that we need emulate?
 			//
 			// Note that we don't track vsyscalls as part of a

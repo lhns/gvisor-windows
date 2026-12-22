@@ -175,6 +175,12 @@ func (x *hostExtents) ensure(mapping uintptr, fr memmap.FileRange) error {
 
 // hostEnsure makes the pages of fr accessible through the chunk's mapping: an
 // extent released by Decommit comes back (zeroed) when it is used again.
+// hostCommitFailures counts the ranges the host could not back (diagnostics).
+var hostCommitFailures atomic.Uint64
+
+// HostCommitFailures returns how often the host could not back a range.
+func HostCommitFailures() uint64 { return hostCommitFailures.Load() }
+
 func (c *chunkInfo) hostEnsure(fr memmap.FileRange) {
 	if c.ext == nil {
 		return
@@ -209,8 +215,11 @@ func (f *MemoryFile) hostDestroy() {
 	f.hostUnmapChunks(f.chunksLoad())
 }
 
-// hostPrepare backs the pages in fr with sections (committing them). Newly
-// created extents read as zero.
+// hostPrepare backs the pages in fr with sections (committing them), and returns
+// ErrHostCommit if one cannot be created (the host out of commit). Newly created
+// extents read as zero. The callers that can fail (Allocate, MapInternal,
+// Sections) back their range here first, so that hostEnsure, which cannot
+// return an error, finds it backed.
 func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	if !f.host.enabled {
 		return nil
@@ -218,8 +227,9 @@ func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	var err error
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
 		if e := chunk.ext.ensure(chunk.mapping, chunkFR); e != nil {
+			hostCommitFailures.Add(1)
 			log.Warningf("Failed to back %v of MemoryFile: %v", chunkFR, e)
-			err = linuxerr.ENOMEM
+			err = ErrHostCommit
 			return false
 		}
 		return true
@@ -383,7 +393,10 @@ type SectionRange struct {
 // Sections returns the section ranges that back fr, one per 2 MiB extent fr
 // intersects. Offsets and lengths are multiples of the page size if fr is
 // page-aligned, which is all MapViewOfFile3 with placeholders needs (S2).
-func (f *MemoryFile) Sections(fr memmap.FileRange) []SectionRange {
+func (f *MemoryFile) Sections(fr memmap.FileRange) ([]SectionRange, error) {
+	if err := f.hostPrepare(fr); err != nil {
+		return nil, err
+	}
 	var srs []SectionRange
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
 		chunk.hostEnsure(chunkFR)
@@ -400,7 +413,7 @@ func (f *MemoryFile) Sections(fr memmap.FileRange) []SectionRange {
 		}
 		return true
 	})
-	return srs
+	return srs, nil
 }
 
 // hostReleaseFree closes the sections of the extents at the two ends of fr
