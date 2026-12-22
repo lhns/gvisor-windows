@@ -256,6 +256,15 @@ func TestWindowsUsageDoesNotBackReleasedExtents(t *testing.T) {
 	fillRange(t, f, fr, 1)
 	f.Decommit(fr)       // (no longer known committed: the usage scan looks at it)
 	f.decommit(fr, true) // (and its extents released while it is allocated)
+	// Memory in use that the file does not know is committed, so that the scan runs.
+	other, err := f.Allocate(extentSize, AllocOpts{Kind: usage.Anonymous})
+	if err != nil {
+		t.Fatalf("Allocate: %v", err)
+	}
+	fillRange(t, f, other, 2)
+	f.Decommit(other)
+	fillRange(t, f, other, 3)
+	defer f.DecRef(other)
 	TestCreateExtentFail = func(uint64) bool { return true }
 	defer func() { TestCreateExtentFail = nil }()
 	created := extentsCreated.Load()
