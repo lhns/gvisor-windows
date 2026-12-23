@@ -36,7 +36,7 @@ jobs:
           for id in ${{ inputs.replay }}; do
             mkdir -p "dl/$id"
             for a in results-speed-windows results-speed-linux; do gh run download "$id" -R "$R" -n "$a" -D "dl/$id/$a" || true; done
-            out=$(python3 tools/windows/bench/stage2-check.py "dl/$id" --gate merge | grep -E 'Runner check|^\*\*(PASS|FAIL|VOID)')
+            out=$(python3 tools/windows/bench/stage2-check.py "dl/$id" --gate merge | grep -E 'Runner check|^\*\*(PASS|FAIL|VOID)' || true)
             echo "$id: $out" | tr '\n' ' '; echo
           done | tee replay.txt
           ! grep -qv 'PASS\*\*' replay.txt
