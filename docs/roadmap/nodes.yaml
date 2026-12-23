@@ -6106,23 +6106,27 @@
   qualified_by:
   - platform-commit-edge-stuck-engine
   - platform-stub-commit-per-process
+  confirmed: 2026-12-24
 
 - id: ops-release-v0100
   title: Release v0.10.0
   track: ops
   kind: feature
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: mixed
+  evidence:
+  - https://github.com/lhns/podman-portable/releases/tag/v0.10.0
+  - docs/results/3zj-v0100-release-verdict.md
+  verdict_quote: 'one gated leg is red: at cleanstorm''s round 700, the host-commit edge, the engine stayed stuck (3 of 11 legs, 1 gated), cause not found; every other gate is green, one after a rerun; speed 0 FAIL, 60-min stress no hang; v0.9.0''s exec-load livelock is fixed; the wedge ships as a known issue.'
   headline: ''
   depends_on:
   - ops-release-v0100-gates
   replaced_by: []
   lane: owner
-  start: ''
-  end: ''
+  start: 2026-12-24
+  end: 2026-12-24
   folded: []
   overview: false
   plain: podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing.
-  notes: Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes.
+  notes: 'Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes. 2026-12-24: Published 2026-12-24 as a pre-release (release.yml 51413233407 green, 30 jobs; tag v0.10.0 on podman-portable 68be9593ca, 7 assets, SHA256SUMS match). App check on the owner''s PC (fxsave) passed. Owner re-confirmed with the corrected count (3 of 11 stuck at round 700) and confirmed the rating mixed (2026-12-24). Merge speed gate baseline moved to de51ae726f.'
+  confirmed: 2026-12-24
