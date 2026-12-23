@@ -260,7 +260,6 @@ flowchart TB
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
-- `net-network-create-netlink-dump`: Network create fails after 70
 - `platform-conmon-commit`: Host commit of an exec session's conmon
 <!-- END GENERATED: ready-now -->
 
@@ -621,7 +620,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [platform - platform](roadmap/tracks/platform.md): 110 nodes (88 done, 2 in progress, 7 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 14 nodes (8 done, 4 next, 2 blocked)
+- [net - network](roadmap/tracks/net.md): 14 nodes (8 done, 1 in progress, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 38 nodes (36 done, 2 next)
