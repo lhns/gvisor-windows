@@ -71,6 +71,10 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run 'TestIdleHeapLoop|TestHostFolderOptionsHostAtime' ./runsc/boot/
+      - name: Tests of the API forwards' accept loop (runsc/winrunsc)
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run 'TestServeForward' ./runsc/winrunsc/
       - name: Init of each package alone
         if: always()
         shell: bash
