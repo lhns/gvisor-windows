@@ -6039,3 +6039,67 @@
   overview: false
   plain: Every podman exec leaves a conmon for 5 minutes (exit_command_delay); in the engine each holds about 6.3 MB resident against 1 to 2 MB on Linux, and under an exec storm they hold most of the guest memory (646 conmons, 4.1 GB at cleanstorm's rewrite 400 peak), at oom_score_adj -1000 where no OOM kill reclaims them. Break one conmon's memory down (stack, heap, data copies, patched text copies, memory-file pages) and cut what the engine adds.
   notes: 'Evidence: cleanstorm-short 51144702854 (count and resident set by command and oom_score_adj at each peak). A cut helps every exec, independent of the commit floor (ADR 0074).'
+
+- id: platform-commit-edge-stuck-engine
+  title: Engine stuck at the commit edge
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-stub-commit-per-process
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,250 engine processes on a 16 GB runner) the engine can stop answering and stay stuck, with no error and no restart; podman-portable stop and a new start recover it.'
+  notes: 'v0.10.0 gates (results 3zj): stuck in 3 of 11 round-700 legs on de51ae726f (158262008479 classed livelock, the gated red; 158329880559 and 158329900909 classed memory); at the stuck probe stubs about 4 cores, runsc about 0, no out-of-commit in the engine log, 0 hot threads on an odd vDSO count. Sentry stacks at the red leg''s stall: 1,734 runnable goroutines, 621 queued on the calibrated clock lock behind the updater: CPU-starved, cause not found. On earlier builds 16 round-700 stalls in 28 legs all answered again within 240 s, 12 with the containers gone; the commit-floor change (80a4f03e07, the engine no longer panics out of commit) may have turned restarts into stuck engines. Not in v0.9.0''s terms: v0.9.0 was red in 6 of 6 cleanstorm jobs.'
+
+- id: ops-release-v0100-gates
+  title: Release gates for v0.10.0
+  track: ops
+  kind: experiment
+  state: done
+  outcome: mixed
+  evidence:
+  - docs/results/3zj-v0100-release-verdict.md
+  verdict_quote: 'one gated leg is red: at cleanstorm''s round 700, the host-commit edge, the engine stayed stuck (3 of 11 legs, 1 gated), cause not found; every other gate is green, one after a rerun; speed 0 FAIL, 60-min stress no hang; v0.9.0''s exec-load livelock is fixed; the wedge ships as a known issue.'
+  headline: ''
+  depends_on:
+  - ops-release-v090
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-23
+  end: 2026-12-24
+  folded: []
+  overview: false
+  plain: The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed.
+  notes: 'Gates: ci 51232165928 (limits-linux cpu-cap-4-0.5 0.446 on attempt 1, 0.502 on the rerun), workloads all 51232176506 (red: cleanstorm rewrite no-livelock at round 700), cleanstorm repeats 51256994558 and 51257000885, hard 51232182376 and Linux 51241810968, agent-workspace 51232188354, isolation-probes 51232171147, windows-profile release gate and 60-min stress 51232193555 (0 FAIL, 0 hangs). Linux CPU-cap repeats 50817320627, 51216904412. Owner decision 2026-12-24: release with the round-700 wedge as a known issue. Rating proposed, not confirmed.'
+  qualified_by:
+  - platform-commit-edge-stuck-engine
+  - platform-stub-commit-per-process
+
+- id: ops-release-v0100
+  title: Release v0.10.0
+  track: ops
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-release-v0100-gates
+  replaced_by: []
+  lane: owner
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing.
+  notes: Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes.

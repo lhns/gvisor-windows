@@ -46,6 +46,8 @@ flowchart TB
     ops_release_v090_gates[/"✔ Release gates for<br/>v0.9.0"/]
     ops_release_v090["✔ Release v0.9.0"]
     ops_acceptance_exec_timeout_snapshot["✔ Snapshot the engine<br/>on exec timeout"]
+    ops_release_v0100_gates[/"✔ Release gates for<br/>v0.10.0"/]
+    ops_release_v0100["○ Release v0.10.0"]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -84,6 +86,9 @@ flowchart TB
     ops_cleanup_2026_12_followup ~~~ ops_release_v090
     ops_release_v080 ~~~ ops_acceptance_exec_timeout_snapshot
     ops_release_v090_gates ~~~ ops_acceptance_exec_timeout_snapshot
+    ops_release_v090 ~~~ ops_release_v0100_gates
+    ops_acceptance_exec_timeout_snapshot ~~~ ops_release_v0100_gates
+    ops_release_v0100_gates ~~~ ops_release_v0100
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -102,6 +107,8 @@ flowchart TB
     ops_cleanup_port_code --> ops_cleanup_2026_12
     ops_cleanup_2026_12 --> ops_cleanup_2026_12_followup
     ops_release_v090_gates --> ops_release_v090
+    ops_release_v090 --> ops_release_v0100_gates
+    ops_release_v0100_gates --> ops_release_v0100
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -118,9 +125,9 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class ops_name_and_fork,ops_linux_tests_on_actions,ops_borrow_code,ops_podman_only_the_bar,ops_phase0_go_no_go,ops_syscall_test_strategy,ops_podman_on_the_dev_vm,ops_stage2_thresholds,ops_stage2_pg_gate_corrected,ops_perf_levers_go,ops_owner_fix_isolation,ops_pg_after_pull_reported decided
     class ops_windows_ci_standard_user,ops_upstream_merges,ops_app_speed_table,ops_stage2_first_measure,ops_stage2_final_run,ops_integration_v070,ops_engine_working_set_v070 succ
-    class ops_syscall_tests_on_windows,ops_stage2_verdict,ops_release_v080,ops_release_v090_gates,ops_release_v090 mixed
+    class ops_syscall_tests_on_windows,ops_stage2_verdict,ops_release_v080,ops_release_v090_gates,ops_release_v090,ops_release_v0100_gates mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_cleanup_port_code,ops_stage1_dev_vm_new_pin,ops_stale_branches,ops_merge_speed_gate,ops_upstream_merge_2026_12,ops_cleanup_2026_12,ops_acceptance_exec_timeout_snapshot unrated
-    class ops_cleanup_2026_12_followup next
+    class ops_cleanup_2026_12_followup,ops_release_v0100 next
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -167,6 +174,8 @@ flowchart TB
 | `ops-release-v090-gates` | Release gates for v0.9.0 | experiment | windows-ci | done | mixed | 2026-12-19 | 2026-12-20 |  |  | platform-stub-spin-under-exec-load, platform-exec-never-returns-rare |  | docs/results/3zi-v090-release-verdict.md |
 | `ops-release-v090` | Release v0.9.0 | feature | owner | done | mixed | 2026-12-20 | 2026-12-20 | ops-release-v090-gates |  | platform-stub-spin-under-exec-load, platform-exec-never-returns-rare |  | https://github.com/lhns/podman-portable/releases/tag/v0.9.0; docs/results/3zi-v090-release-verdict.md |
 | `ops-acceptance-exec-timeout-snapshot` | Snapshot the engine on exec timeout | tooling | windows-ci | done | unrated | 2026-12-21 | 2026-12-21 |  |  |  |  | podman-portable ci 50818414607 (forced timeout: exec-timeout-step10-1.txt and .stacks.txt in the acceptance artifact) |
+| `ops-release-v0100-gates` | Release gates for v0.10.0 | experiment | windows-ci | done | mixed | 2026-12-23 | 2026-12-24 | ops-release-v090 |  | platform-commit-edge-stuck-engine, platform-stub-commit-per-process |  | docs/results/3zj-v0100-release-verdict.md |
+| `ops-release-v0100` | Release v0.10.0 | feature | owner | next | unrated |  |  | ops-release-v0100-gates |  |  |  |  |
 
 ### Details per node
 
@@ -210,6 +219,8 @@ flowchart TB
 | `ops-release-v090-gates` | Release gates for v0.9.0 | one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0. |  | The release candidate (podman-portable acda31ff46, pinned to e0f430af0d) passed every gate but one: a single exec that never returned in 38 Windows acceptance runs, against none in 35 on v0.8.0. Speed and stress pass; a livelock under heavy exec load, also in v0.8.0, ships as a known issue. | Gates: ci 50420457736 (red, step 10 exec hang), repeats 50426417048 and 50439368111 against v0.8.0 50426420646 and 50439371488; workloads all 50420466311, hard 50420486577 and Linux 50425907046, agent-workspace 50420470470, isolation-probes 50420462262; windows-profile release gate and 60-min stress 50420475277 (0 FAIL, no hang). Every CI rewrite-fxsave leg ran xsave (ADR 0056). Speed ratios fell with a runner change (v0.3.0 control); same-runner merge gate 50397948040 0 FAIL. Rating proposed, not confirmed. | 2026-12-20 |  |  |  |
 | `ops-release-v090` | Release v0.9.0 | one CI gate is red: an acceptance exec hung once in 38 Windows runs (0 of 35 on v0.8.0), cause not found; every other gate is green, the speed check has 0 FAIL and the 60-minute stress run has no hang; v0.9.0 ships with a known issue, a livelock under heavy exec load, also in v0.8.0. |  | podman-portable v0.9.0, pinned to e0f430af0d, published as a pre-release with one CI gate red (a single exec that never returned, 1 in 38 runs) and a livelock under heavy exec load, also in v0.8.0, as its prominent known issue; the app check on the owner's PC passed. | Owner decision 2026-12-20: release with the livelock as a known issue, its fix next; app check on the owner's PC before publishing. Planned verdict (3zi): one CI gate red (one exec hung in 38 Windows acceptance runs, 0 of 35 on v0.8.0, cause not found), every other gate green, speed 0 FAIL, 60-min stress no hang; known issue: exec-load livelock, also in v0.8.0. Proposed rating: mixed. Done when: release.yml has published the tag and the app check result is in 3zi. Then: baseline-ref to the release commit; podman-portable tree nodes (release, Linux harness gap for seccomp-noptrace.json). 2026-12-20: Published 2026-12-20 as a pre-release (release.yml 50614822024 green, tag v0.9.0 on podman-portable acda31ff46, 7 assets, SHA256SUMS match). Owner approved publishing and confirmed the rating mixed (2026-12-20). Merge speed gate baseline moved to e0f430af0d. | 2026-12-20 |  |  |  |
 | `ops-acceptance-exec-timeout-snapshot` | Snapshot the engine on exec timeout |  |  | When an acceptance exec hits its timeout, take a snapshot of the engine (goroutine stacks, stub and conmon states) before killing it, so a repeat of the rare hang names its cause. | Wire podman-portable ci/workloads/execstress/snap.sh (branch exec-hang-diag) into the acceptance harness's exec timeout (test/e2e/podman-acceptance/run.ps1) and upload its output with the logs. Done when: a forced timeout in CI yields the snapshot in the acceptance artifact. For platform-exec-never-returns-rare. 2026-12-21: The harness calls the script named by ACC_TIMEOUT_SNAPSHOT before killing a timed-out command; podman-portable ci/exec-timeout-snapshot.ps1 takes the snapshot. ACC_FORCE_EXEC_TIMEOUT=1 forces it (test only, off by default). |  |  |  |  |
+| `ops-release-v0100-gates` | Release gates for v0.10.0 | one gated leg is red: at cleanstorm's round 700, the host-commit edge, the engine stayed stuck (3 of 11 legs, 1 gated), cause not found; every other gate is green, one after a rerun; speed 0 FAIL, 60-min stress no hang; v0.9.0's exec-load livelock is fixed; the wedge ships as a known issue. |  | The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed. | Gates: ci 51232165928 (limits-linux cpu-cap-4-0.5 0.446 on attempt 1, 0.502 on the rerun), workloads all 51232176506 (red: cleanstorm rewrite no-livelock at round 700), cleanstorm repeats 51256994558 and 51257000885, hard 51232182376 and Linux 51241810968, agent-workspace 51232188354, isolation-probes 51232171147, windows-profile release gate and 60-min stress 51232193555 (0 FAIL, 0 hangs). Linux CPU-cap repeats 50817320627, 51216904412. Owner decision 2026-12-24: release with the round-700 wedge as a known issue. Rating proposed, not confirmed. |  |  |  |  |
+| `ops-release-v0100` | Release v0.10.0 |  |  | podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing. | Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes. |  |  |  |  |
 
 ### Folded items per node
 
