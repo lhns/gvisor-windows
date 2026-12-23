@@ -928,6 +928,19 @@ func (s *Socket) sendBufs(ctx context.Context, bufs [][]byte, cms transport.Cont
 	return nil
 }
 
+// responseDatagramSize is the most message bytes one datagram of a response carries: Linux's NLMSG_GOODSIZE with 4 KiB
+// pages (SKB_WITH_OVERHEAD(PAGE_SIZE), 4096 minus 320 for skb_shared_info), the size netlink_dump fills a datagram to for
+// a reader that has not received with a larger buffer.
+const responseDatagramSize = 3776
+
+// responseDatagrams groups the messages of a response into datagrams.
+func responseDatagrams(bufs [][]byte, max int) [][][]byte {
+	if len(bufs) == 0 {
+		return nil
+	}
+	return [][][]byte{bufs}
+}
+
 // SendResponse sends the kernel's response messages in ms back to userspace.
 func (s *Socket) SendResponse(ctx context.Context, ms *nlmsg.MessageSet) *syserr.Error {
 	// Linux combines multiple netlink messages into a single datagram.
@@ -939,8 +952,8 @@ func (s *Socket) SendResponse(ctx context.Context, ms *nlmsg.MessageSet) *syserr
 		Credentials: kernelCreds,
 	}
 
-	if len(bufs) > 0 {
-		if err := s.sendBufs(ctx, bufs, cms, 0 /* srcPort */); err != nil {
+	for _, d := range responseDatagrams(bufs, responseDatagramSize) {
+		if err := s.sendBufs(ctx, d, cms, 0 /* srcPort */); err != nil {
 			return err
 		}
 	}
