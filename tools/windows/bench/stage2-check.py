@@ -7,8 +7,11 @@
   tools/windows/bench/baseline-ref) on the same runner, interleaved; a row passes while candidate over baseline stays
   within its bound (MERGE_ROWS, calibrated in results 3ze). The release table is printed too, for information.
 
-Both gates first check the runner: a run whose Windows/Linux CPU-loop ratio is above VOID_CPU is VOID, neither pass nor
-fail, and must be rerun. A missing or failed value is a FAIL.
+Both gates first check the runner and call a run on a runner outside the check's range VOID, neither pass nor fail, to
+be rerun. The release gate judges raw values against Linux runsc, so its check is the Windows/Linux CPU-loop ratio
+(VOID above VOID_CPU). The merge gate compares two engines on the same Windows runner, so its check is that runner alone:
+the baseline's native CPU loop against the reference of its CPU model (VOID above WIN_CPU_OUTLIER times it; a model
+without a reference falls back to the ratio). A missing or failed value is a FAIL.
 
 Usage: stage2-check.py DIR [--gate merge|release]   (DIR: the downloaded results-speed-* artifacts, as for apps-table.py)
 Exit: 0 pass, 1 FAIL, 2 VOID."""
@@ -114,6 +117,24 @@ OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_w
 # run; native, as the rewrite modes add their own cost to the loop). Above this the runner is too slow for the raw
 # release limits: results 3ze, from every appspeed run with a check (passing runs up to 1.41x, CPU-only failures from 1.73x).
 VOID_CPU = 1.5
+
+# The merge gate's runner check (owner, 2026-12-23; note in ADR 0052): the Linux and Windows jobs land on runner pools
+# with different CPUs, and the ratio above made a merge run VOID whenever an old Windows CPU met a new Linux one (six
+# VOIDs, 1.53 to 1.84x, every one with 0 FAIL: 50835090285, 50850786201, 50889520356, 51067369216, 51151718755,
+# 51164619413), although the merge comparison never involves Linux. So the Windows runner is judged by its own CPU loop
+# (base-native, seconds, median of 3) against the median of past merge runs on the same CPU model; it is VOID only as an
+# outlier for its model. References: median of the merge and release runs of windows-profile up to 2026-12-22
+# (tools/windows/bench/gate-calibration/winrunner.py rebuilds them from the appspeed-table logs; spread within a model
+# up to 1.12x of its median). Keys are the CPU model in upper case, spaces collapsed.
+WIN_CPU_REF = {
+    "AMD EPYC 7763 64-CORE PROCESSOR": 12.0,
+    "AMD EPYC 9V45 96-CORE PROCESSOR": 6.8,
+    "AMD EPYC 9V74 80-CORE PROCESSOR": 9.7,
+    "INTEL(R) XEON(R) PLATINUM 8573C": 9.85,
+    "INTEL(R) XEON(R) 6973P-C": 7.6,
+    "INTEL(R) XEON(R) PLATINUM 8370C CPU @ 2.80GHZ": 12.4,
+}
+WIN_CPU_OUTLIER = 1.25
 
 args = sys.argv[1:]
 gate = "release"
@@ -222,8 +243,24 @@ def refs():
     return out
 
 
+def cpu_model(s):
+    """the CPU model of a cpu-*.txt, normalized as the keys of WIN_CPU_REF"""
+    s = re.sub(r"\(\d+ logical CPUs\)", "", s or "")
+    return re.sub(r"\s+", " ", s).strip().upper()
+
+
 def void():
-    """the runner check: (ratio or None, VOID?)"""
+    """the runner check: VOID?"""
+    if gate == "merge":
+        model = cpu_model(t.cpus.get("windows"))
+        c = t.med("base-native", "cpu_loop") if "base-native" in t.rows else None
+        ref = WIN_CPU_REF.get(model)
+        if ref and c:
+            r = c / ref
+            print("Runner check: CPU loop of base-native on %s: %.2f s, %.2fx its model's reference %.2f s (VOID above %.2fx)."
+                  % (model, c, r, ref, WIN_CPU_OUTLIER))
+            return r > WIN_CPU_OUTLIER
+        print("Runner check: no reference CPU loop for %s; the Windows/Linux ratio applies." % (model or "an unknown CPU"))
     col = "base-native" if gate == "merge" else "native"
     ref = "linux-runsc"
     c = t.med(col, "cpu_loop") if col in t.rows else None
