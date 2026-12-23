@@ -241,3 +241,46 @@ func TestWindowsExtentFreedInTwoPasses(t *testing.T) {
 		t.Errorf("%d extents released after the second half, want 1", got)
 	}
 }
+
+// TestWindowsUsageDoesNotBackReleasedExtents: measuring the memory usage (a
+// read of /proc/meminfo) never creates an extent section. An extent released
+// under an allocated range read as committed memory again, and with the host out
+// of commit the creation panicked the engine (cleanstorm 51129860294 native:
+// "cannot back ... of the MemoryFile with memory" in updateUsageLocked).
+func TestWindowsUsageDoesNotBackReleasedExtents(t *testing.T) {
+	f := newTestMemoryFile(t)
+	fr, err := f.Allocate(2*extentSize, AllocOpts{Kind: usage.Anonymous})
+	if err != nil {
+		t.Fatalf("Allocate: %v", err)
+	}
+	fillRange(t, f, fr, 1)
+	f.Decommit(fr)       // (no longer known committed: the usage scan looks at it)
+	f.decommit(fr, true) // (and its extents released while it is allocated)
+	// Memory in use that the file does not know is committed, so that the scan runs.
+	other, err := f.Allocate(extentSize, AllocOpts{Kind: usage.Anonymous})
+	if err != nil {
+		t.Fatalf("Allocate: %v", err)
+	}
+	fillRange(t, f, other, 2)
+	f.Decommit(other)
+	fillRange(t, f, other, 3)
+	defer f.DecRef(other)
+	TestCreateExtentFail = func(uint64) bool { return true }
+	defer func() { TestCreateExtentFail = nil }()
+	created := extentsCreated.Load()
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("UpdateUsage panicked: %v", r)
+			}
+		}()
+		if err := f.UpdateUsage(nil); err != nil {
+			t.Fatalf("UpdateUsage: %v", err)
+		}
+	}()
+	if n := extentsCreated.Load() - created; n != 0 {
+		t.Errorf("UpdateUsage created %d extent sections", n)
+	}
+	TestCreateExtentFail = nil
+	f.DecRef(fr)
+}

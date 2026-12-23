@@ -29,6 +29,15 @@ func (c *chunkInfo) sliceAt(fr memmap.FileRange) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(c.mapping+uintptr(fr.Start&chunkMask))), fr.Length())
 }
 
+// sliceAtMapped is sliceAt without backing the range (gvisor-windows): for
+// callers that only ask the host about the addresses (residency), never touch
+// them, and must not commit memory to do so.
+//
+// Preconditions: The FileRange represented by c is a superset of fr.
+func (c *chunkInfo) sliceAtMapped(fr memmap.FileRange) []byte {
+	return unsafe.Slice((*byte)(unsafe.Pointer(c.mapping+uintptr(fr.Start&chunkMask))), fr.Length())
+}
+
 func canMergeIovecAndSlice(iov unix.Iovec, bs []byte) bool {
 	return uintptr(unsafe.Pointer(iov.Base))+uintptr(iov.Len) == uintptr(unsafe.Pointer(unsafe.SliceData(bs)))
 }
