@@ -101,15 +101,11 @@ MERGE_ROWS = [
 # Known slowdowns (owner decisions): (key, mode) -> (node, ceiling). Within its bound the row passes as usual; above it,
 # up to the ceiling, it is shown as known against the open node and does not fail the gate; above the ceiling it fails.
 KNOWN = {
-    # Native Java threads: a noisy row on CI runners (+-15 % within one runner), judged by an interleaved A/B with 3 or
-    # more reps, not by one gate run (the parity merge's step was noise: 49952630968, 49952847948, 49942974894). Up to
-    # 1.40 it shows as known; above it the gate fails, and a real regression below it needs the A/B.
-    ("java_threads", "native"): ("ops-merge-speed-gate", 1.40),
-    # Python's host overhead: identical engines differ by up to 1.16x on one runner, with rare multi-second outliers
-    # (50240890299, 50241080924: v0.8.0 against v0.8.0, interleaved); two gate runs failed at 1.33
-    # and 1.26 while interleaved A/Bs put the same code at 0.81-1.27x. Judged by an interleaved A/B with 3 or more reps.
-    ("python_ovh", "native"): ("ops-merge-speed-gate", 1.40),
-    ("python_ovh", "rewrite"): ("ops-merge-speed-gate", 1.40),
+    # Empty since the recheck against the v0.9.0 baseline (2026-12-23, before v0.10.0): of 21 merge runs against
+    # e0f430af0d no entry changed a verdict. java_threads native went above its bound once (1.39x, 50835082248, a stack
+    # variant that was not merged and failed on javac anyway; its siblings 1.08-1.16x); python_ovh native never, rewrite
+    # once above the old ceiling (1.51x, 50718248995; the same commit reran at 0.98x, 50740450651). Noisy rows are still
+    # judged by an interleaved A/B with 3 or more reps (results 3ze, ops-merge-speed-gate).
 }
 OVH = {"pgsteady_ovh": ("pgsteady_wall", ("pgsteady_in",)), "node_ovh": ("node_wall", ("node_start", "node_loop")),
        "python_ovh": ("python_wall", ("python_start", "python_work")), "cpu_ovh": ("cpu_wall", ("cpu_loop",))}
