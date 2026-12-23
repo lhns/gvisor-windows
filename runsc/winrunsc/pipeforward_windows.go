@@ -13,7 +13,6 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/log"
-	"gvisor.dev/gvisor/pkg/tcpip/winnat"
 	"gvisor.dev/gvisor/runsc/boot"
 )
 
@@ -60,23 +59,7 @@ func (f *pipeForward) start(ld *boot.Loader) error {
 		return fmt.Errorf("creating %s: %w", path, err)
 	}
 	log.Infof("pipe %s (%s) forwards to %s", path, sd, f.target)
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				g, err := f.target.dial(ld)
-				if err != nil {
-					log.Warningf("pipe %s: dialing %s: %v", f.name, f.target, err)
-					c.Close()
-					return
-				}
-				winnat.Relay(c, g)
-			}()
-		}
-	}()
+	go serveForward("pipe "+f.name, l, relayToGuest("pipe "+f.name, f.target, ld))
 	return nil
 }
 
