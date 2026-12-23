@@ -6025,10 +6025,12 @@
   title: Network create fails after 70
   track: net
   kind: defect
-  state: next
+  state: in-progress
   outcome: unrated
   evidence:
   - https://github.com/lhns/podman-portable/actions/runs/51228299545
+  - https://github.com/lhns/podman-portable/actions/runs/51234951565
+  - https://github.com/lhns/podman-portable/actions/runs/51400616412
   verdict_quote: ''
   headline: ''
   depends_on: []
@@ -6039,7 +6041,7 @@
   folded: []
   overview: false
   plain: On one engine, after about 70 compose projects (each creates and removes a network) every further network create fails with "netlinkrib invalid argument" until the engine restarts.
-  notes: 'composecut of ci 51228299545 (podman-portable diag/compose-cut-cp-hang, main exe e0da98bf): native and rewrite both failed every POST /networks/create from iteration 72 with 500 "route ip+net: netlinkrib: invalid argument", after 71 creates and 71 removes that all succeeded. Go''s net.Interfaces/InterfaceAddrs read a netlink dump with a 4096-byte buffer (syscall.NetlinkRIB) and fail with EINVAL on a truncated message. The Sentry sends a whole dump as one datagram (pkg/sentry/socket/netlink/socket.go SendResponse; Linux fills each dump datagram to about NLMSG_GOODSIZE, 3776 bytes with 4 KiB pages), so a dump over 4 KiB breaks every Go reader; what grows the dump over the cycles (links, addresses or routes left behind) is open. Reproducer: podman-portable workload netloop (create and rm, then create, run and rm, with link, address and route counts each iteration), native, rewrite and the Linux engine.'
+  notes: 'composecut of ci 51228299545 (podman-portable diag/compose-cut-cp-hang, main exe e0da98bf): native and rewrite both failed every POST /networks/create from iteration 72 with 500 "route ip+net: netlinkrib: invalid argument", after 71 creates and 71 removes that all succeeded. Go''s net.Interfaces/InterfaceAddrs read a netlink dump with a 4096-byte buffer (syscall.NetlinkRIB) and fail with EINVAL on a truncated message. The Sentry sends a whole dump as one datagram (pkg/sentry/socket/netlink/socket.go SendResponse; Linux fills each dump datagram to about NLMSG_GOODSIZE, 3776 bytes with 4 KiB pages), so a dump over 4 KiB breaks every Go reader; what grows the dump over the cycles (links, addresses or routes left behind) is open. Reproducer: podman-portable workload netloop (create and rm, then create, run and rm, with link, address and route counts each iteration), native, rewrite and the Linux engine. 2026-12-23: Reproduced (netloop 51234951565, main exe e0da98bf): network create and rm alone stays flat for 150 of 150; with a container on each network (create, run --network, rm) every cycle leaves one link, address and route, and create fails at iteration 72 (73 links), the same in native, rewrite and on the Linux engine (upstream gVisor). Two causes: (1) netavark removes a bridge only when an RTM_GETLINK dump filtered by IFLA_MASTER comes back empty, and the Sentry's dumpLinks ignored the filter, so every bridge stayed; (2) the Sentry sent a whole dump as one datagram, which Go's NetlinkRIB (4096-byte buffer) cut and failed to parse. Not interface indexes past 255 (only about 73 links). Fix on branch netlink-dump-datagrams: a link dump honours IFLA_MASTER (red 7c2451abb windows-sentry 51240465978, green e4cb8e98b 51240474725) and responses are split into datagrams of at most 3776 bytes, Linux's NLMSG_GOODSIZE (red 86b0e4d68 51239979079, green 85e7fa769 51239985839). netloop on the fix build (51400616412): 150 of 150 in both phases, counts flat at 2 links, native and rewrite. Waiting for the release freeze to merge; not set: NLM_F_DUMP_FILTERED, the IFLA_LINKINFO kind filter.'
 
 - id: platform-conmon-commit
   title: Host commit of an exec session's conmon
