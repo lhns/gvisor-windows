@@ -671,6 +671,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			likely := addr < 0x10000 || addr >= 0xFFFF800000000000
 			if as.repairFS(t, ctx, rip, addr, likely) {
 				if profkeys.On {
+					as.fsExposure("native lost base repaired", rip)
 					if as.nEvents.Load()-1 == t.evMark.Load() {
 						as.setClass("av: %%fs base repaired (native), no other event since the thread's last return")
 					} else {

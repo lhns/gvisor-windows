@@ -175,6 +175,7 @@ type addressSpace struct {
 	fsSplit   map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address
 	fsWhy     map[uint64]string // why a %fs instruction stayed ud2, and how often the debugger ran it (diagnostics)
 	fsHits    map[uint64]uint32
+	fsSeen    map[uint64]bool     // GVISOR_PROFSTATS: %fs instructions counted once (fsexposure_windows.go)
 	tails     map[uint64][]byte   // original last bytes of the text ranges mapped, by end address
 	tailExact map[uint64]bool     // the tail starts on an instruction boundary the decoder found
 	heads     map[uint64][]byte   // original first bytes of text mapped with nothing below it, by start address (reseam)

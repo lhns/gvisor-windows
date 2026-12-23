@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Stub recycling (ADR 0022). A released address space whose guest threads all end
@@ -38,6 +39,9 @@ const maxRecycled = 4
 // release releases as: it is emptied and kept as a spare in the background, or
 // terminated.
 func (p *Platform) release(as *addressSpace) {
+	if profkeys.On {
+		as.fsStaticScan()
+	}
 	// Its owner's threads are gone: other address spaces may have its shared
 	// veneers' space (now, not after the emptying in the background).
 	as.dropVeneers()
@@ -100,6 +104,9 @@ func (p *Platform) takeRecycled() *addressSpace {
 func (as *addressSpace) reset() string {
 	as.relMu.Lock()
 	defer as.relMu.Unlock()
+	as.mu.Lock()
+	as.fsSeen = nil
+	as.mu.Unlock()
 	// Every guest thread must be waiting for a reply, in the stub's code: it then
 	// waits on for the next owner (allocThread hands it out with the whole context).
 	// A thread anywhere else would need TerminateThread, which can leave a lock of
