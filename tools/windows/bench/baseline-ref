@@ -1,4 +1,4 @@
 # The merge gate's baseline (ADR 0052): the gvisor-windows commit of the last release's engine, full SHA on the
 # first line that is one. It stays for the whole release cycle, so slow drift adds up against it; set it to the new
-# release's commit when a release ships. v0.9.0:
-e0f430af0dd1d273800976bec05b3dab92b0ec67
+# release's commit when a release ships. v0.10.0:
+de51ae726fad37b33960db8f61513d65e990479c
