@@ -3,7 +3,7 @@ name: windows-profile
 on:
   workflow_dispatch:
     inputs:
-      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, appmem, speed, appspeed, pgstart, startup, javaprof, hotspot, appstart and release-runsc only when named', default: ''}
+      jobs: {description: 'comma list of jobs: profile, runsc-profile, fs-share, dyn-forkexec (default all); engine-memory, appmem, speed, appspeed, pgstart, startup, javaprof, hotspot, appstart, release-runsc and gate-calibration only when named', default: ''}
       javaprof_steps: {description: 'javaprof: comma list of step:variant of tools/windows/bench/javaprof/step.sh', default: 'version:base,version:base:warm,javac:base:warm,javac:base:warm+noprof,run:base:warm,threads:base:warm,jshell:base:warm,javacheck:base:warm,javac:xint:warm,javac:c1:warm,javac:nocccp:warm,javac:xshareoff:warm,javac:cc32m:warm,javac:cpu1:warm,javac:serial:warm,jshell:cpu1:warm'}
       javaprof_sides: {description: 'javaprof: linux, windows or both', default: 'linux,windows'}
       javaprof_modes: {description: 'javaprof: comma list of Windows modes', default: 'native,rewrite,rewrite-fxsave'}
@@ -1209,3 +1209,39 @@ jobs:
       - run: python3 tools/windows/bench/appstart-table.py dl | tee table.md
       - uses: actions/upload-artifact@v4
         with: {name: results-appstart-table, path: table.md}
+  gate-calibration:
+    # The merge gate's runner-check references (ADR 0052, note of 2026-12-23) rebuilt from CI: the per-model table of the
+    # Windows baseline's CPU loop from recent appspeed-table logs, compared with WIN_CPU_REF in stage2-check.py, and the six
+    # merge runs the old Windows/Linux ratio made VOID replayed through stage2-check.py (each must pass). Only when named.
+    if: contains(format(',{0},', inputs.jobs), ',gate-calibration,')
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch appspeed-table logs
+        run: |
+          mkdir -p logs
+          gh run list -R "$R" -w windows-profile.yml -L 150 --json databaseId -q '.[].databaseId' > runs.txt
+          while read -r id; do
+            j=$(gh run view "$id" -R "$R" --json jobs -q '.jobs[] | select(.name == "appspeed-table" and .conclusion != "skipped") | .databaseId' < /dev/null 2>/dev/null) || continue
+            [ -n "$j" ] && gh run view -R "$R" --log --job "$j" < /dev/null > "logs/log-$id.txt" 2>/dev/null || true
+          done < runs.txt
+          echo "$(ls logs | wc -l) appspeed-table logs"
+      - name: Per-model table against stage2-check.py's references
+        run: python3 tools/windows/bench/gate-calibration/winrunner.py --compare tools/windows/bench/stage2-check.py logs/log-*.txt | tee table.txt
+      - name: Replay the runs through the merge gate
+        if: always()
+        run: |
+          for id in 50835090285 50850786201 50889520356 51067369216 51151718755 51164619413; do
+            mkdir -p "dl/$id"
+            for a in results-speed-windows results-speed-linux; do gh run download "$id" -R "$R" -n "$a" -D "dl/$id/$a" || true; done
+            out=$(python3 tools/windows/bench/stage2-check.py "dl/$id" --gate merge | grep -E 'Runner check|^\*\*(PASS|FAIL|VOID)' || true)
+            echo "$id: $out" | tr '\n' ' '; echo
+          done | tee replay.txt
+          ! grep -qv 'PASS\*\*' replay.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: gate-calibration, path: '*.txt', retention-days: 14}
