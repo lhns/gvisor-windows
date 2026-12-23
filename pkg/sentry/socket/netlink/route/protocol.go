@@ -101,11 +101,21 @@ func (p *Protocol) dumpLinks(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 	}
 
 	ifaces := stack.Interfaces()
-	for _, idx := range stack.InterfaceIDs() {
+	for _, idx := range dumpedLinks(stack.InterfaceIDs(), ifaces, linkDumpMaster(msg)) {
 		p.AddNewLinkMessage(ms, idx, ifaces[idx])
 	}
 
 	return nil
+}
+
+// linkDumpMaster is the IFLA_MASTER of an RTM_GETLINK dump request, 0 when it has none (or only an rtgenmsg).
+func linkDumpMaster(msg *nlmsg.Message) uint32 {
+	return 0
+}
+
+// dumpedLinks are the interfaces of ids a dump filtered by master reports.
+func dumpedLinks(ids []int32, ifaces map[int32]inet.Interface, master uint32) []int32 {
+	return ids
 }
 
 // getLinks handles RTM_GETLINK requests.

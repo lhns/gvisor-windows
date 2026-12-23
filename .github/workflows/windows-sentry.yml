@@ -71,10 +71,10 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run 'TestIdleHeapLoop|TestHostFolderOptionsHostAtime' ./runsc/boot/
-      - name: Tests of netlink dump datagrams (pkg/sentry/socket/netlink)
+      - name: Tests of netlink dumps (datagram size, link dump by master)
         if: always()
         shell: bash
-        run: go test -count=1 -v -run 'TestResponseDatagrams' ./pkg/sentry/socket/netlink/
+        run: go test -count=1 -v -run 'TestResponseDatagrams|TestLinkDumpMaster|TestDumpedLinksByMaster' ./pkg/sentry/socket/netlink/ ./pkg/sentry/socket/netlink/route/
       - name: Init of each package alone
         if: always()
         shell: bash
