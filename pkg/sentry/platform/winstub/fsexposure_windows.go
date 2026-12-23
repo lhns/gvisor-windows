@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"fmt"
+	"os"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
@@ -93,6 +94,10 @@ func (as *addressSpace) fsExposure(event string, rip uint64) {
 		profkeys.Count(fmt.Sprintf("winstub %%fs exposure bytes: %s, %s: % x", event, class, b), 0)
 	}
 }
+
+// fsStaticScanOn: the sweep of fsStaticScan reads up to 64 MiB per process at its
+// release, too slow for every GVISOR_PROFSTATS run: WINSTUB_FSSCAN=1 adds it.
+var fsStaticScanOn = profkeys.On && os.Getenv("WINSTUB_FSSCAN") == "1"
 
 // fsStaticScan counts the %fs instructions a linear sweep finds in the code the
 // patcher leaves as it is (look-alikes in data included: an upper bound), by kind

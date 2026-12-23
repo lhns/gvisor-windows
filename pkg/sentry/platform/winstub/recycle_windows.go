@@ -20,7 +20,6 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Stub recycling (ADR 0022). A released address space whose guest threads all end
@@ -39,7 +38,7 @@ const maxRecycled = 4
 // release releases as: it is emptied and kept as a spare in the background, or
 // terminated.
 func (p *Platform) release(as *addressSpace) {
-	if profkeys.On {
+	if fsStaticScanOn {
 		as.fsStaticScan()
 	}
 	// Its owner's threads are gone: other address spaces may have its shared
