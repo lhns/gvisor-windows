@@ -933,17 +933,28 @@ func (s *Socket) sendBufs(ctx context.Context, bufs [][]byte, cms transport.Cont
 // a reader that has not received with a larger buffer.
 const responseDatagramSize = 3776
 
-// responseDatagrams groups the messages of a response into datagrams.
+// responseDatagrams groups the messages of a response, in order, into datagrams of at most max bytes; a longer message
+// gets a datagram of its own. One datagram for a whole dump was cut by a reader with a page-sized buffer (Go's
+// syscall.NetlinkRIB), whose parse then failed with EINVAL (node net-network-create-netlink-dump).
 func responseDatagrams(bufs [][]byte, max int) [][][]byte {
-	if len(bufs) == 0 {
-		return nil
+	var ds [][][]byte
+	start, n := 0, 0
+	for i, b := range bufs {
+		if i > start && n+len(b) > max {
+			ds = append(ds, bufs[start:i])
+			start, n = i, 0
+		}
+		n += len(b)
 	}
-	return [][][]byte{bufs}
+	if start < len(bufs) {
+		ds = append(ds, bufs[start:])
+	}
+	return ds
 }
 
 // SendResponse sends the kernel's response messages in ms back to userspace.
 func (s *Socket) SendResponse(ctx context.Context, ms *nlmsg.MessageSet) *syserr.Error {
-	// Linux combines multiple netlink messages into a single datagram.
+	// Linux combines multiple netlink messages into a datagram, up to NLMSG_GOODSIZE bytes each.
 	bufs := make([][]byte, 0, len(ms.Messages))
 	for _, m := range ms.Messages {
 		bufs = append(bufs, m.Finalize())
