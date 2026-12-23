@@ -82,11 +82,8 @@ func (p *Protocol) dumpLinks(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 	// userspace applications (including glibc) still include rtgenmsg.
 	// Linux has a workaround based on the total message length.
 	//
-	// We don't bother to check for either, since we don't support any
-	// extra attributes that may be included anyways.
-	//
-	// The message may also contain netlink attribute IFLA_EXT_MASK, which
-	// we don't support.
+	// Of the attributes that may follow, only IFLA_MASTER is honoured
+	// (linkDumpMaster); IFLA_EXT_MASK is not supported.
 
 	// The RTM_GETLINK dump response is a set of messages each containing
 	// an InterfaceInfoMessage followed by a set of netlink attributes.
@@ -101,11 +98,50 @@ func (p *Protocol) dumpLinks(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 	}
 
 	ifaces := stack.Interfaces()
-	for _, idx := range stack.InterfaceIDs() {
+	for _, idx := range dumpedLinks(stack.InterfaceIDs(), ifaces, linkDumpMaster(msg)) {
 		p.AddNewLinkMessage(ms, idx, ifaces[idx])
 	}
 
 	return nil
+}
+
+// linkDumpMaster is the IFLA_MASTER of an RTM_GETLINK dump request, 0 when it has none (or only an rtgenmsg). Linux
+// filters the dump by it (rtnl_dump_ifinfo, link_master_filtered); netavark removes a bridge only when the dump of its
+// ports is empty (node net-network-create-netlink-dump).
+func linkDumpMaster(msg *nlmsg.Message) uint32 {
+	var ifi linux.InterfaceInfoMessage
+	attrs, ok := msg.GetData(&ifi)
+	if !ok {
+		return 0
+	}
+	for !attrs.Empty() {
+		ahdr, value, rest, ok := attrs.ParseFirst()
+		if !ok {
+			return 0
+		}
+		attrs = rest
+		if ahdr.Type == linux.IFLA_MASTER {
+			v := nlmsg.BytesView(value)
+			if m, ok := v.Uint32(); ok {
+				return m
+			}
+		}
+	}
+	return 0
+}
+
+// dumpedLinks are the interfaces of ids a dump filtered by master reports: those whose master it is, or all for 0.
+func dumpedLinks(ids []int32, ifaces map[int32]inet.Interface, master uint32) []int32 {
+	if master == 0 {
+		return ids
+	}
+	var out []int32
+	for _, idx := range ids {
+		if ifaces[idx].Master == master {
+			out = append(out, idx)
+		}
+	}
+	return out
 }
 
 // getLinks handles RTM_GETLINK requests.
