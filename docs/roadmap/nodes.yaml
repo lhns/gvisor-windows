@@ -6005,9 +6005,10 @@
   title: Compose output cut before the end
   track: workloads
   kind: defect
-  state: next
+  state: parked
   outcome: unrated
-  evidence: []
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/51228299545
   verdict_quote: ''
   headline: ''
   depends_on: []
@@ -6018,7 +6019,29 @@
   folded: []
   overview: false
   plain: Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line.
-  notes: '2 in about 45 acceptance runs: ci 50426417048 (v0.9.0 candidate, rewrite run 3, job 155591199674) and ci 50874619100 (podman-portable pin of gvisor-windows 204327c6d1, native exe run 1, job 157034015444, logs-acceptance-native-exe-1). Signature in both: step 8, cli-1 printed ''<!DOCTYPE html>'' and nothing more, then ''cli-1 exited with code 0''; the ''Welcome to nginx'' check fails; the stdin checks of the same step pass. Suspect: compose''s die event arriving before the attach stream''s tail (the engine closes the attach after the exit; compose stops reading at the die event). execstress compose-attach-tail never reproduced it. Next: reproduce with a loop of compose up on a multi-line output (engine debug log of the attach close order), compare stock Podman on Linux.'
+  notes: '2 in about 45 acceptance runs: ci 50426417048 (v0.9.0 candidate, rewrite run 3, job 155591199674) and ci 50874619100 (podman-portable pin of gvisor-windows 204327c6d1, native exe run 1, job 157034015444, logs-acceptance-native-exe-1). Signature in both: step 8, cli-1 printed ''<!DOCTYPE html>'' and nothing more, then ''cli-1 exited with code 0''; the ''Welcome to nginx'' check fails; the stdin checks of the same step pass. Suspect: compose''s die event arriving before the attach stream''s tail (the engine closes the attach after the exit; compose stops reading at the die event). execstress compose-attach-tail never reproduced it. Next: reproduce with a loop of compose up on a multi-line output (engine debug log of the attach close order), compare stock Podman on Linux. 2026-12-23: Mechanism (docker/compose v2.29.7, pkg/compose/printer.go): with --abort-on-container-exit the first exit event sets aborting and every later log event is dropped; log lines (attach goroutine) and the die event (events goroutine, after a ContainerInspect) reach one unbuffered channel, so lines still being handed over when the die event lands are lost: "first line, then exited with code 0" even with every byte delivered. A client race the engine only widens. Loop (podman-portable workload composecut, branch diag/compose-cut-cp-hang, ci 51228299545): step 8 0 cut in 71 native and 71 rewrite iterations (the rest failed on node net-network-create-netlink-dump), 0 in 100 docker run each; stock Podman 6.2.0 with conmon 2.2.1 (engine/IMAGE, rootful in a privileged container, real docker CLI with compose 2.29.7): 0 in 200 step 8, 0 in 200 bursts of 40 lines, 0 in 100 runs. At 2 in 45 the 142 Windows iterations should have shown about 6, so the acceptance conditions (step 8 after steps 1 to 7, the static docker.exe) widen the window; not chased further (owner of the coordination, 2026-12-23), tracked through the gate runs.'
+
+- id: net-network-create-netlink-dump
+  title: Network create fails after 70
+  track: net
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/podman-portable/actions/runs/51228299545
+  - https://github.com/lhns/podman-portable/actions/runs/51234951565
+  - https://github.com/lhns/podman-portable/actions/runs/51400616412
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-23
+  end: 2026-12-23
+  folded: []
+  overview: false
+  plain: On one engine, after about 70 compose projects (each creates and removes a network) every further network create fails with "netlinkrib invalid argument" until the engine restarts.
+  notes: 'composecut of ci 51228299545 (podman-portable diag/compose-cut-cp-hang, main exe e0da98bf): native and rewrite both failed every POST /networks/create from iteration 72 with 500 "route ip+net: netlinkrib: invalid argument", after 71 creates and 71 removes that all succeeded. Go''s net.Interfaces/InterfaceAddrs read a netlink dump with a 4096-byte buffer (syscall.NetlinkRIB) and fail with EINVAL on a truncated message. The Sentry sends a whole dump as one datagram (pkg/sentry/socket/netlink/socket.go SendResponse; Linux fills each dump datagram to about NLMSG_GOODSIZE, 3776 bytes with 4 KiB pages), so a dump over 4 KiB breaks every Go reader; what grows the dump over the cycles (links, addresses or routes left behind) is open. Reproducer: podman-portable workload netloop (create and rm, then create, run and rm, with link, address and route counts each iteration), native, rewrite and the Linux engine. 2026-12-23: Reproduced (netloop 51234951565, main exe e0da98bf): network create and rm alone stays flat for 150 of 150; with a container on each network (create, run --network, rm) every cycle leaves one link, address and route, and create fails at iteration 72 (73 links), the same in native, rewrite and on the Linux engine (upstream gVisor). Two causes: (1) netavark removes a bridge only when an RTM_GETLINK dump filtered by IFLA_MASTER comes back empty, and the Sentry''s dumpLinks ignored the filter, so every bridge stayed; (2) the Sentry sent a whole dump as one datagram, which Go''s NetlinkRIB (4096-byte buffer) cut and failed to parse. Not interface indexes past 255 (only about 73 links). Fix on branch netlink-dump-datagrams: a link dump honours IFLA_MASTER (red 7c2451abb windows-sentry 51240465978, green e4cb8e98b 51240474725) and responses are split into datagrams of at most 3776 bytes, Linux''s NLMSG_GOODSIZE (red 86b0e4d68 51239979079, green 85e7fa769 51239985839). netloop on the fix build (51400616412): 150 of 150 in both phases, counts flat at 2 links, native and rewrite. Merged into windows 2026-12-23 after v0.10.0; not set: NLM_F_DUMP_FILTERED, the IFLA_LINKINFO kind filter.'
 
 - id: platform-conmon-commit
   title: Host commit of an exec session's conmon

@@ -235,7 +235,7 @@ flowchart TB
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
 | One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.5.0 (on runsc v0.3.0) for Windows and Linux. |
-| Compose output cut before the end | ⚠ open | Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line. |
+| Compose output cut before the end | ⏸ parked | Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line. |
 | Pick gVisor as the base | ✔ done · unrated | Of all ways to run Linux code on Windows without admin, gVisor's user-space Linux kernel is the only one that already runs containers. |
 | Podman on Linux without root | ✔ done · successful | This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT. |
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
@@ -261,7 +261,6 @@ flowchart TB
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
-- `workloads-compose-output-cut`: Compose output cut before the end
 - `platform-conmon-commit`: Host commit of an exec session's conmon
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge
 
@@ -297,13 +296,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-24.
+Generated on 2026-12-23.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 92 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 93 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -401,6 +400,7 @@ Generated on 2026-12-24.
 - `platform-fast-scan-decoder`: Fast length path in the scan (✔ done · unrated). The first start of a large program spends most of its patching time decoding instructions; a small, conservative length decoder in the scan, deferring to x86asm for everything it does not model, makes ClickHouse's first-time patching 2.6x faster.
 - `platform-stub-spin-under-exec-load`: Stubs spin under heavy exec load (✔ fixed). About 500 or more API execs within 5 minutes leave about two conmons per exec alive for Podman's 300 s exit delay, so the engine holds 1,000 or more stub processes; when the Sentry falls behind, the stubs spin and take every core and the engine wedges. Also in v0.8.0; v0.9.0 ships with it as a known issue.
 - `platform-vdso-reader-bound`: Bounded vDSO clock-read retry (✔ fixed). The vDSO's clock read retries without a system call while the Sentry's parameter write is open. On Windows the readers compete with the Sentry for the CPU at the same priority, so a writer descheduled even briefly inside the write can leave hundreds of guest threads spinning until a scheduler round gives it the CPU back. Bound the retry: after N reads of an odd count, make the clock_gettime system call instead, which blocks in the Sentry rather than spinning.
+- `net-network-create-netlink-dump`: Network create fails after 70 (✔ fixed). On one engine, after about 70 compose projects (each creates and removes a network) every further network create fails with "netlinkrib invalid argument" until the engine restarts.
 - `ops-release-v0100-gates`: Release gates for v0.10.0 (✔ done · mixed). The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed.
 
 </details>
@@ -628,8 +628,8 @@ Each track has its own page with its tree, node table and per-node details.
 - [platform - platform](roadmap/tracks/platform.md): 111 nodes (88 done, 2 in progress, 8 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 13 nodes (8 done, 3 next, 2 blocked)
-- [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 next)
+- [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
+- [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 40 nodes (37 done, 3 next)
 <!-- END GENERATED: tracks -->
