@@ -214,6 +214,7 @@ gantt
     Honour the host address of -p :net_publish_host_ip, 2026-12-08, 2026-12-23
     Warn about an ignored -p address :net_publish_host_ip_warning, 2026-12-08, 2026-12-23
     Let containers reach host localhost? :net_host_loopback_decision, 2026-12-08, 2026-12-23
+    Network create fails after 70 :net_network_create_netlink_dump, 2026-12-23, 2026-12-23
     section workloads - workloads
     Write the Podman acceptance test :workloads_acceptance_test, 2026-11-26, 2026-11-26
     Podman on gVisor on Linux :workloads_podman_on_gvisor_linux, 2026-11-26, 2026-11-26

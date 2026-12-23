@@ -20,6 +20,7 @@ flowchart TB
     net_udp_publish["⛔ Publish UDP ports"]
     net_publish_host_ip["⛔ Honour the host<br/>address of -p"]
     net_publish_host_ip_warning["○ Warn about an<br/>ignored -p address"]
+    net_network_create_netlink_dump>"⚠ Network create fails<br/>after 70"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
     net_netstack_windows_link ~~~ net_nftables_thread_safety
@@ -32,6 +33,9 @@ flowchart TB
     net_forwarder_api_auth ~~~ net_udp_publish
     net_forwarder_api_auth ~~~ net_publish_host_ip
     net_forwarder_api_auth ~~~ net_publish_host_ip_warning
+    net_udp_publish ~~~ net_network_create_netlink_dump
+    net_publish_host_ip ~~~ net_network_create_netlink_dump
+    net_publish_host_ip_warning ~~~ net_network_create_netlink_dump
     net_netstack_windows_link --> net_port_forwarding
     net_port_forwarding --> net_stale_dnat_after_restart
     net_nftables_thread_safety --> net_stale_dnat_after_restart
@@ -55,6 +59,7 @@ flowchart TB
     class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart,net_forwarder_api_probe,net_forwarder_api_auth succ
     class net_udp_publish,net_publish_host_ip blocked
     class net_publish_host_ip_warning next
+    class net_network_create_netlink_dump finding
 ```
 <!-- END GENERATED: track-net -->
 
@@ -76,6 +81,7 @@ flowchart TB
 | `net-publish-host-ip` | Honour the host address of -p | feature | windows-ci | blocked | unrated | 2026-12-08 |  | net-publish-lan-decision |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `net-publish-host-ip-warning` | Warn about an ignored -p address | feature | windows-ci | next | unrated | 2026-12-08 |  |  |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `net-host-loopback-decision` | Let containers reach host localhost? | owner-decision | owner | next | n/a | 2026-12-08 |  | platform-appcontainer-stubs-default |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
+| `net-network-create-netlink-dump` | Network create fails after 70 | defect | windows-ci | next | unrated | 2026-12-23 |  |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/51228299545 |
 
 ### Details per node
 
@@ -94,6 +100,7 @@ flowchart TB
 | `net-publish-host-ip` | Honour the host address of -p |  |  | podman run -p 192.168.1.5:8080:80 listens on that address when the owner allowed it, and a ::1 listener exists. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, after net-publish-lan-decision. Opt-in for non-loopback addresses; add a [::1] listener (Windows clients may try ::1 first, slowness unverified). Audit row 9. |  |  |  |  |
 | `net-publish-host-ip-warning` | Warn about an ignored -p address |  |  | When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3, small and now (no dependency on the API auth). Today the host IP is silently ignored (code: winnat.Publish tcp4 127.0.0.1). Audit row 9. |  |  |  |  |
 | `net-host-loopback-decision` | Let containers reach host localhost? |  |  | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. | Order decided by owner and advisor 2026-12-08: (1) probe first, (2) security quick wins, (3) common use, (4) larger work. Step 3. Opt-in with a port allowlist, never the default; it re-opens what the AppContainer default closes (stubs reaching host loopback, audit row 3), so it follows platform-appcontainer-stubs-default. HostLoopback is off today and the launcher has no option (ADR 0014, ADR 0018, isolation.md). The workaround is to listen on the host LAN address. Implementation: pp:launcher-host-loopback-option. Audit row 10. 2026-12-10: Order (owner, 2026-12-10): owner decision in the post-v0.8.0 plan (host localhost access). |  |  |  |  |
+| `net-network-create-netlink-dump` | Network create fails after 70 |  |  | On one engine, after about 70 compose projects (each creates and removes a network) every further network create fails with "netlinkrib invalid argument" until the engine restarts. | composecut of ci 51228299545 (podman-portable diag/compose-cut-cp-hang, main exe e0da98bf): native and rewrite both failed every POST /networks/create from iteration 72 with 500 "route ip+net: netlinkrib: invalid argument", after 71 creates and 71 removes that all succeeded. Go's net.Interfaces/InterfaceAddrs read a netlink dump with a 4096-byte buffer (syscall.NetlinkRIB) and fail with EINVAL on a truncated message. The Sentry sends a whole dump as one datagram (pkg/sentry/socket/netlink/socket.go SendResponse; Linux fills each dump datagram to about NLMSG_GOODSIZE, 3776 bytes with 4 KiB pages), so a dump over 4 KiB breaks every Go reader; what grows the dump over the cycles (links, addresses or routes left behind) is open. Reproducer: podman-portable workload netloop (create and rm, then create, run and rm, with link, address and route counts each iteration), native, rewrite and the Linux engine. |  |  |  |  |
 
 ### Folded items per node
 
