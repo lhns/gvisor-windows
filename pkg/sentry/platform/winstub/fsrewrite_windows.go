@@ -61,6 +61,10 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	if x.cls != clsFS {
 		st.fsBad++
 		debugf("unsupported %%fs instruction at %#x", base+uint64(x.off))
+		if profkeys.On {
+			profkeys.Count("winstub %fs site: left as it is, encoding not rewritable, "+fsForm(code[x.off:x.off+x.n]), 0)
+			profkeys.Count(fmt.Sprintf("winstub %%fs site: left as it is, encoding not rewritable: % x", code[x.off:x.off+x.n]), 0)
+		}
 		return
 	}
 	// A jump rel32 reaches the veneer area from code below about 2 GiB; anything
@@ -160,6 +164,9 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	}
 	if cl.taken(x.off, x.off+x.n) {
 		st.fsBad++
+		if profkeys.On {
+			profkeys.Count("winstub %fs site: left as it is, its bytes taken by another window, "+fsForm(code[x.off:x.off+x.n]), 0)
+		}
 		return
 	}
 	as.fsUD2[base+uint64(x.off)] = append([]byte(nil), code[x.off:x.off+x.n]...)
@@ -557,6 +564,7 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 		return false
 	}
 	if profkeys.On {
+		as.fsExposure("rewrite debugger run", rip)
 		if anon {
 			profkeys.Count("winstub %fs debugger run: lazy anonymous text", 0)
 		} else if left {

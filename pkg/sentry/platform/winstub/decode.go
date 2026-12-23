@@ -24,7 +24,9 @@ import (
 
 // classify sets the class of a decoded instruction (b holds its bytes).
 func classify(in x86asm.Inst, b []byte, x *ins) {
-	if fsMemOp(in) {
+	// (hasFSPrefix: the decoder keeps a VEX or EVEX payload among the prefixes, where
+	// a payload byte of 0x64 looks like the %fs prefix)
+	if fsMemOp(in) && hasFSPrefix(b) {
 		x.cls = clsFSBad
 		if rewritableFS(in, b) {
 			x.cls = clsFS

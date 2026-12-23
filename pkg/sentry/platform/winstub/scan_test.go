@@ -208,6 +208,36 @@ func TestFSFaultsWithoutBase(t *testing.T) {
 	}
 }
 
+// TestFSVEXPayload: a VEX or EVEX payload byte of 0x64 is not an %fs prefix (the
+// decoder keeps the payload among the prefixes). The first cases are libjvm's
+// AVX instructions that were taken for %fs sites the patcher could not rewrite
+// (node platform-fs-unrewritten-sites-silent); the last are real %fs ones.
+func TestFSVEXPayload(t *testing.T) {
+	for _, c := range []struct {
+		b    []byte
+		isFS bool
+	}{
+		{[]byte{0xc5, 0x64, 0x54, 0x05, 0x6d, 0x19, 0x08, 0x00}, false},             // vandps rip-relative
+		{[]byte{0xc5, 0x64, 0x55, 0x15, 0x00, 0x96, 0x07, 0x00}, false},             // vandnps rip-relative
+		{[]byte{0xc5, 0x64, 0x56, 0x54, 0x24, 0x40}, false},                         // vorps 0x40(%rsp)
+		{[]byte{0xc5, 0x64, 0x59, 0x3d, 0x72, 0x93, 0x07, 0x00}, false},             // vmulps rip-relative
+		{[]byte{0x62, 0xf1, 0x64, 0x49, 0x56, 0x1d, 0x97, 0x9d, 0x07, 0x00}, false}, // EVEX vorps rip-relative
+		{[]byte{0x62, 0xf1, 0x64, 0x4b, 0x56, 0x1d, 0xec, 0x9b, 0x07, 0x00}, false}, // EVEX vorps rip-relative
+		{[]byte{0x64, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x40, 0, 0, 0}, true},           // vmovups %fs:0x40,%xmm0
+		{[]byte{0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0}, true},                 // mov %fs:0x28,%rax
+	} {
+		b := append(append([]byte(nil), c.b...), make([]byte, 15)...)
+		x, _, ok := step(b, 0)
+		if !ok || x.n != len(c.b) {
+			t.Errorf("% x: step gives ok %v length %d, want %d", c.b, ok, x.n, len(c.b))
+			continue
+		}
+		if fs := x.cls == clsFS || x.cls == clsFSBad; fs != c.isFS {
+			t.Errorf("% x: class %d, an %%fs site: %v, want %v", c.b, x.cls, fs, c.isFS)
+		}
+	}
+}
+
 // TestFSVeneerVEX checks the veneers of VEX-encoded %fs instructions byte for
 // byte (the decoder does not know them all).
 func TestFSVeneerVEX(t *testing.T) {
