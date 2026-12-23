@@ -75,6 +75,10 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run 'TestResponseDatagrams|TestLinkDumpMaster|TestDumpedLinksByMaster' ./pkg/sentry/socket/netlink/ ./pkg/sentry/socket/netlink/route/
+      - name: Tests of the API forwards' accept loop (runsc/winrunsc)
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run 'TestServeForward' ./runsc/winrunsc/
       - name: Init of each package alone
         if: always()
         shell: bash

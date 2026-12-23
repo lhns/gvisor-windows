@@ -40,22 +40,6 @@ func (f *unixForward) start(ld *boot.Loader) error {
 		return fmt.Errorf("listening on %s: %w", f.path, err)
 	}
 	log.Infof("socket %s forwards to %s", f.path, f.target)
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				g, err := f.target.dial(ld)
-				if err != nil {
-					log.Warningf("socket %s: dialing %s: %v", f.path, f.target, err)
-					c.Close()
-					return
-				}
-				winnat.Relay(c, g)
-			}()
-		}
-	}()
+	go serveForward("socket "+f.path, l, relayToGuest("socket "+f.path, f.target, ld))
 	return nil
 }
