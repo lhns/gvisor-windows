@@ -89,14 +89,15 @@ func (as *addressSpace) fsExposure(event string, rip uint64) {
 	if first {
 		profkeys.Count(k+", distinct sites", 0)
 	}
-	if class != "patched text" {
+	if class != "patched text" || !fsFaultsWithoutBase(b) {
 		profkeys.Count(fmt.Sprintf("winstub %%fs exposure bytes: %s, %s: % x", event, class, b), 0)
 	}
 }
 
 // fsStaticScan counts the %fs instructions a linear sweep finds in the code the
 // patcher leaves as it is (look-alikes in data included: an upper bound), by kind
-// of code and form, at most 64 MiB per address space. Called at release.
+// of code and form, with their bytes, at most 64 MiB per address space: whole
+// unpatched views, and the unsure ranges of patched text. Called at release.
 func (as *addressSpace) fsStaticScan() {
 	if as.dead.Load() {
 		return
@@ -111,7 +112,15 @@ func (as *addressSpace) fsStaticScan() {
 		if v.sys || v.prot&protX == 0 {
 			continue
 		}
-		if c := as.fsCodeClass(v.lo); c != "patched text" && c != "stub or veneer" {
+		if v.priv != nil && v.walk == nil && !v.raw && !v.lazy && !as.textData[v.lo].anon {
+			for _, u := range as.textData[v.lo].unsure {
+				if lo, hi := max(v.lo, v.lo+u.lo), min(v.hi, v.lo+u.hi); lo < hi {
+					rs = append(rs, rg{lo, hi, "outside the FDEs (ADR 0042)"})
+				}
+			}
+			continue
+		}
+		if c := as.fsCodeClass(v.lo); c != "stub or veneer" {
 			rs = append(rs, rg{v.lo, v.hi, c})
 		}
 	}
@@ -133,7 +142,9 @@ func (as *addressSpace) fsStaticScan() {
 					continue
 				}
 				x := s.win[s.s]
-				profkeys.Count(fmt.Sprintf("winstub %%fs exposure static: %s, %s", r.class, fsForm(code[x.off:x.off+x.n])), 0)
+				b := code[x.off : x.off+x.n]
+				profkeys.Count(fmt.Sprintf("winstub %%fs exposure static: %s, %s", r.class, fsForm(b)), 0)
+				profkeys.Count(fmt.Sprintf("winstub %%fs exposure static bytes: %s: % x", r.class, b), 0)
 			}
 		}
 	}

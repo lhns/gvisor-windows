@@ -63,6 +63,7 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		debugf("unsupported %%fs instruction at %#x", base+uint64(x.off))
 		if profkeys.On {
 			profkeys.Count("winstub %fs site: left as it is, encoding not rewritable, "+fsForm(code[x.off:x.off+x.n]), 0)
+			profkeys.Count(fmt.Sprintf("winstub %%fs site: left as it is, encoding not rewritable: % x", code[x.off:x.off+x.n]), 0)
 		}
 		return
 	}
