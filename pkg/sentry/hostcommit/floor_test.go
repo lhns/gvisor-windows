@@ -35,10 +35,10 @@ func TestCrossingReleasesThenDropsReserve(t *testing.T) {
 func TestNoSecondReleaseWhileReserveDropped(t *testing.T) {
 	cfg := config{reserve: true, release: true}
 	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	s = run(t, cfg, s, t0.Add(30*time.Second), 0)
+	s = run(t, cfg, s, t0.Add(30*time.Second), 0, actLogBelow)
 	// Back above the floor, but below twice it: the reserve stays dropped, and a
 	// new crossing does not release either.
-	s = run(t, cfg, s, t0.Add(31*time.Second), floor+1, actUncross)
+	s = run(t, cfg, s, t0.Add(31*time.Second), floor+uncrossMargin, actUncross)
 	s = run(t, cfg, s, t0.Add(32*time.Second), floor-1, actCross)
 	if s.reserveHeld {
 		t.Fatal("reserve rebuilt below twice the floor")
@@ -49,20 +49,20 @@ func TestPeriodicReleaseWithoutReserve(t *testing.T) {
 	cfg := config{release: true}
 	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
 	s = run(t, cfg, s, t0.Add(4*time.Second), 0)
-	s = run(t, cfg, s, t0.Add(5*time.Second), 0, actRelease)
+	s = run(t, cfg, s, t0.Add(5*time.Second), 0, actRelease, actLogBelow)
 	run(t, cfg, s, t0.Add(9*time.Second), 0)
 }
 
 func TestReleaseOff(t *testing.T) {
 	cfg := config{reserve: true}
 	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actDropReserve)
-	run(t, cfg, s, t0.Add(time.Minute), 0)
+	run(t, cfg, s, t0.Add(time.Minute), 0, actLogBelow)
 }
 
 func TestRebuildAboveTwiceFloor(t *testing.T) {
 	cfg := config{reserve: true, release: true}
 	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	s = run(t, cfg, s, t0.Add(time.Second), floor, actUncross)
+	s = run(t, cfg, s, t0.Add(time.Second), floor+uncrossMargin, actUncross)
 	s = run(t, cfg, s, t0.Add(2*time.Second), 2*floor)
 	s = run(t, cfg, s, t0.Add(3*time.Second), 2*floor+1, actBuildReserve)
 	if !s.reserveHeld {
@@ -82,10 +82,44 @@ func TestOvershootTracking(t *testing.T) {
 	if !s.since.Equal(t0) {
 		t.Fatalf("since = %v, want %v", s.since, t0)
 	}
-	s = run(t, cfg, s, t0.Add(3*time.Second), floor, actUncross)
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor+uncrossMargin, actUncross)
 	if s.below {
 		t.Fatal("still below after the headroom reached the floor")
 	}
+}
+
+func TestHysteresis(t *testing.T) {
+	cfg := config{}
+	s := run(t, cfg, state{}, t0, floor-1, actCross)
+	s = run(t, cfg, s, t0.Add(time.Second), floor)
+	s = run(t, cfg, s, t0.Add(2*time.Second), floor+uncrossMargin-1)
+	if !s.below {
+		t.Fatal("left the crossing below floor + margin")
+	}
+	// Back below, it is the same crossing: no second actCross.
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor-1)
+	run(t, cfg, s, t0.Add(4*time.Second), floor+uncrossMargin, actUncross)
+}
+
+func TestReleaseRateAcrossCrossingsWithoutReserve(t *testing.T) {
+	cfg := config{release: true}
+	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
+	s = run(t, cfg, s, t0.Add(time.Second), floor+uncrossMargin, actUncross)
+	// Two crossings within 5 s release once.
+	s = run(t, cfg, s, t0.Add(2*time.Second), 0, actCross)
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(6*time.Second), 0, actCross, actRelease)
+	if !s.lastRelease.Equal(t0.Add(6 * time.Second)) {
+		t.Fatalf("lastRelease = %v", s.lastRelease)
+	}
+}
+
+func TestLogWhileBelow(t *testing.T) {
+	cfg := config{}
+	s := run(t, cfg, state{}, t0, 0, actCross)
+	s = run(t, cfg, s, t0.Add(4*time.Second), 0)
+	s = run(t, cfg, s, t0.Add(5*time.Second), 0, actLogBelow)
+	run(t, cfg, s, t0.Add(9*time.Second), 0)
 }
 
 func TestInterval(t *testing.T) {

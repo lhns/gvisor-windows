@@ -17,6 +17,11 @@ const (
 	// releaseEvery is how often the free heap goes back to Windows while below
 	// the floor, when there is no reserve to drop instead.
 	releaseEvery = 5 * time.Second
+	// logEvery is how often a line is logged while below the floor.
+	logEvery = 5 * time.Second
+	// uncrossMargin is how far above the floor the headroom must be to leave
+	// the crossing (hysteresis: commit near the floor jitters by tens of MB).
+	uncrossMargin = 64 << 20
 )
 
 // config is what the environment sets.
@@ -33,8 +38,10 @@ type state struct {
 	// since is when the crossing began; lowest is the lowest headroom in it.
 	since  time.Time
 	lowest int64
-	// lastRelease is when the heap was last released in the crossing.
+	// lastRelease is when the heap was last released (kept across crossings).
 	lastRelease time.Time
+	// lastLog is when the crossing was last logged.
+	lastLog time.Time
 	// reserveHeld is whether the reserve is allocated.
 	reserveHeld bool
 }
@@ -53,6 +60,8 @@ const (
 	actUncross
 	// actBuildReserve: allocate and touch the reserve.
 	actBuildReserve
+	// actLogBelow: log the state of a crossing that goes on.
+	actLogBelow
 )
 
 // step returns the next state and the actions to run, in order, for a sample
@@ -62,14 +71,16 @@ const (
 // the release cannot hand the reserve's spans back to Windows), then the
 // reserve is dropped. While the reserve is dropped nothing is released again,
 // as that would return the reserve's spans; without a reserve the heap is
-// released every releaseEvery while below. The reserve is built again once the
+// released every releaseEvery while below. Without a reserve no release, the
+// one at a crossing included, comes less than releaseEvery after the last. The
+// crossing ends at floor + uncrossMargin. The reserve is built again once the
 // headroom is above twice the floor.
 func step(cfg config, s state, now time.Time, headroom, floor int64) (state, []action) {
 	var acts []action
 	if !s.below && headroom < floor {
-		s.below, s.since, s.lowest = true, now, headroom
+		s.below, s.since, s.lowest, s.lastLog = true, now, headroom, now
 		acts = append(acts, actCross)
-		if cfg.release && (s.reserveHeld || !cfg.reserve) {
+		if cfg.release && (s.reserveHeld || (!cfg.reserve && now.Sub(s.lastRelease) >= releaseEvery)) {
 			s.lastRelease = now
 			acts = append(acts, actRelease)
 		}
@@ -81,12 +92,18 @@ func step(cfg config, s state, now time.Time, headroom, floor int64) (state, []a
 	}
 	if s.below {
 		s.lowest = min(s.lowest, headroom)
-		if headroom >= floor {
+		if headroom >= floor+uncrossMargin {
 			s.below = false
 			acts = append(acts, actUncross)
-		} else if cfg.release && !cfg.reserve && now.Sub(s.lastRelease) >= releaseEvery {
-			s.lastRelease = now
-			acts = append(acts, actRelease)
+		} else {
+			if cfg.release && !cfg.reserve && now.Sub(s.lastRelease) >= releaseEvery {
+				s.lastRelease = now
+				acts = append(acts, actRelease)
+			}
+			if now.Sub(s.lastLog) >= logEvery {
+				s.lastLog = now
+				acts = append(acts, actLogBelow)
+			}
 		}
 	}
 	if cfg.reserve && !s.reserveHeld && headroom > 2*floor {

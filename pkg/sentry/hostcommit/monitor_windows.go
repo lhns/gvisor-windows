@@ -40,24 +40,34 @@ const (
 )
 
 var (
-	modK32                 = windows.NewLazySystemDLL("kernel32.dll")
-	procGetPerformanceInfo = modK32.NewProc("K32GetPerformanceInfo")
+	modK32                = windows.NewLazySystemDLL("kernel32.dll")
+	procGlobalMemoryState = modK32.NewProc("GlobalMemoryStatusEx")
 )
 
-// performanceInformation is PERFORMANCE_INFORMATION (psapi).
-type performanceInformation struct {
-	cb                                                 uint32
-	commitTotal, commitLimit, commitPeak               uintptr
-	physicalTotal, physicalAvailable, systemCache      uintptr
-	kernelTotal, kernelPaged, kernelNonpaged, pageSize uintptr
-	handleCount, processCount, threadCount             uint32
+// memoryStatusEx is MEMORYSTATUSEX.
+type memoryStatusEx struct {
+	length                                      uint32
+	memoryLoad                                  uint32
+	totalPhys, availPhys                        uint64
+	totalPageFile, availPageFile                uint64
+	totalVirtual, availVirtual, availExtVirtual uint64
 }
 
-func readPerf() (performanceInformation, bool) {
-	var pi performanceInformation
-	pi.cb = uint32(unsafe.Sizeof(pi))
-	r, _, _ := procGetPerformanceInfo.Call(uintptr(unsafe.Pointer(&pi)), uintptr(pi.cb))
-	return pi, r != 0
+// memInfo is the system's commit and physical memory, in bytes.
+type memInfo struct {
+	commit, limit, physical uint64
+}
+
+// readMem reads the commit charge and limit with GlobalMemoryStatusEx, which is
+// cheap (GetPerformanceInfo walks every process for its handle counts).
+func readMem() (memInfo, bool) {
+	var ms memoryStatusEx
+	ms.length = uint32(unsafe.Sizeof(ms))
+	r, _, _ := procGlobalMemoryState.Call(uintptr(unsafe.Pointer(&ms)))
+	if r == 0 {
+		return memInfo{}, false
+	}
+	return memInfo{commit: ms.totalPageFile - ms.availPageFile, limit: ms.totalPageFile, physical: ms.totalPhys}, true
 }
 
 // The monitor's state, read by Stats and LimitGrowing.
@@ -105,11 +115,11 @@ func LimitGrowing() bool {
 	if !running.Load() {
 		return false
 	}
-	pi, ok := readPerf()
+	mi, ok := readMem()
 	if !ok {
 		return false
 	}
-	limit := uint64(pi.commitLimit) * uint64(pi.pageSize)
+	limit := mi.limit
 	noteLimit(limit)
 	return limit < uint64(largestBytes.Load()) && time.Since(time.Unix(0, lastGrowth.Load())) < growthWindow
 }
@@ -154,14 +164,14 @@ func Start() {
 	cfg := config{reserve: reserveMB > 0, release: os.Getenv("RUNSC_COMMIT_HEAP_RELEASE") != "0"}
 	base := int64(floorMB) * mib
 
-	pi, ok := readPerf()
+	mi, ok := readMem()
 	if !ok {
-		golog.Printf("commit floor: GetPerformanceInfo failed, no floor")
+		golog.Printf("commit floor: GlobalMemoryStatusEx failed, no floor")
 		return
 	}
-	limit := uint64(pi.commitLimit) * uint64(pi.pageSize)
+	limit := mi.limit
 	curLimit.Store(limit)
-	largest, desc, err := largestLimit(pi)
+	largest, desc, err := largestLimit(mi)
 	if err != nil {
 		golog.Printf("commit floor: the largest commit limit is unknown (%v); using the current limit at each sample", err)
 		largest, desc = 0, "unknown"
@@ -171,30 +181,30 @@ func Start() {
 	golog.Printf("commit floor: largest limit %d MB (%s), current limit %d MB, floor base %d MB, reserve %d MB, heap release %v",
 		largest/mib, desc, limit/mib, floorMB, reserveMB, cfg.release)
 
-	s := state{}
-	if cfg.reserve {
-		buildReserve(reserveMB * mib)
-		s.reserveHeld = true
-	}
-	lowestHeadroom.Store(int64(largest) - int64(uint64(pi.commitTotal)*uint64(pi.pageSize)))
+	lowestHeadroom.Store(int64(largest) - int64(mi.commit))
 	running.Store(true)
-	go monitor(cfg, s, base, reserveMB*mib, largest, err != nil)
+	go monitor(cfg, base, reserveMB*mib, largest, err != nil)
 }
 
 // monitor samples the commit charge until the process ends.
-func monitor(cfg config, s state, base int64, reserveSize int, largest uint64, queryFailed bool) {
+func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFailed bool) {
+	// The reserve is built here, not in runsc's startup path.
+	var s state
+	if cfg.reserve {
+		buildReserve(reserveSize)
+		s.reserveHeld = true
+	}
 	samples := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/gc/heap/live:bytes"}}
 	lastRead := time.Now()
 	var refusedP, refusedE uint64 // counts at the start of the crossing
 	for {
-		pi, ok := readPerf()
+		mi, ok := readMem()
 		if !ok {
 			time.Sleep(slowInterval)
 			continue
 		}
 		now := time.Now()
-		page := uint64(pi.pageSize)
-		commit, limit := uint64(pi.commitTotal)*page, uint64(pi.commitLimit)*page
+		commit, limit := mi.commit, mi.limit
 		noteLimit(limit)
 
 		metrics.Read(samples)
@@ -210,7 +220,7 @@ func monitor(cfg config, s state, base int64, reserveSize int, largest uint64, q
 		headroom := int64(largest) - int64(commit)
 		if (queryFailed || headroom < 2*floor) && now.Sub(lastRead) >= largestRefresh {
 			lastRead = now
-			if l, _, err := largestLimit(pi); err == nil {
+			if l, _, err := largestLimit(mi); err == nil {
 				largest, queryFailed = l, false
 			} else if !queryFailed {
 				queryFailed = true
@@ -254,6 +264,10 @@ func monitor(cfg config, s state, base int64, reserveSize int, largest uint64, q
 					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
 			case actBuildReserve:
 				buildReserve(reserveSize)
+			case actLogBelow:
+				golog.Printf("commit floor: still below after %v: headroom %d MB, lowest %d MB, floor %d MB, refused %d processes and %d extents so far",
+					now.Sub(s.since).Round(time.Millisecond), headroom/mib, s.lowest/mib, floor/mib,
+					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
 			}
 		}
 		time.Sleep(interval(headroom, floor))
@@ -337,14 +351,14 @@ func freeBytes(name string) (uint64, bool) {
 
 // largestLimit returns the largest commit limit the system can reach: physical
 // memory plus each page file at its maximum (where its volume has the room), and
-// a description of its parts. pi is a current sample.
-func largestLimit(pi performanceInformation) (uint64, string, error) {
+// a description of its parts. mi is a current sample.
+func largestLimit(mi memInfo) (uint64, string, error) {
 	pfs, err := queryPageFiles()
 	if err != nil {
 		return 0, "", err
 	}
-	page := uint64(pi.pageSize)
-	sum := uint64(pi.physicalTotal) * page
+	page := uint64(os.Getpagesize())
+	sum := mi.physical
 	desc := fmt.Sprintf("physical %d MB", sum/mib)
 	for _, pf := range pfs {
 		free, known := freeBytes(pf.name)
