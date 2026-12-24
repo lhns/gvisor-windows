@@ -253,6 +253,12 @@ func heapWorker() {
 				what = "reserve drop"
 				dropReserve()
 				runtime.GC()
+				// Does the scavenger return the dropped reserve's spans? Two lines say.
+				for _, d := range []time.Duration{time.Second, 10 * time.Second} {
+					time.AfterFunc(d, func() {
+						golog.Printf("commit floor: %v after the reserve drop's collection: %s, reserve held %d MB", d, heapState(), reserveBytes.Load()/mib)
+					})
+				}
 			case heapBuild:
 				what = "reserve build"
 				buildReserve(j.size)
@@ -317,6 +323,21 @@ func Start() {
 	lowestHeadroom.Store(headroomOf(largest, mi, job))
 	running.Store(true)
 	go monitor(cfg, base, reserveMB*mib, largest, err != nil)
+}
+
+// heapState describes the Go heap's free and returned memory (runtime/metrics),
+// for the log lines of a crossing.
+func heapState() string {
+	s := []metrics.Sample{{Name: "/memory/classes/heap/released:bytes"}, {Name: "/memory/classes/heap/free:bytes"}}
+	metrics.Read(s)
+	var r, f uint64
+	if s[0].Value.Kind() == metrics.KindUint64 {
+		r = s[0].Value.Uint64()
+	}
+	if s[1].Value.Kind() == metrics.KindUint64 {
+		f = s[1].Value.Uint64()
+	}
+	return fmt.Sprintf("heap released %d MB, free %d MB", r/mib, f/mib)
 }
 
 // monitor samples the commit charge until the process ends.
@@ -388,23 +409,23 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 				crossings.Add(1)
 				loggedRefusal.Store(false)
 				below.Store(true)
-				golog.Printf("commit floor: crossed: headroom %d MB, floor %d MB (base %d + heap %d), commit %d MB, limit %d MB, largest limit %d MB",
-					headroom/mib, floor/mib, base/mib, (floor-base)/mib, commit/mib, limit/mib, largest/mib)
+				golog.Printf("commit floor: crossed: headroom %d MB, floor %d MB (base %d + heap %d), commit %d MB, limit %d MB, largest limit %d MB, %s",
+					headroom/mib, floor/mib, base/mib, (floor-base)/mib, commit/mib, limit/mib, largest/mib, heapState())
 			case actRelease:
 				queueHeap(heapJob{kind: heapRelease})
 			case actDropReserve:
 				queueHeap(heapJob{kind: heapDrop})
 			case actUncross:
 				below.Store(false)
-				golog.Printf("commit floor: back above after %v: lowest headroom %d MB, overshoot %d MB past the floor, refused %d processes and %d extents",
+				golog.Printf("commit floor: back above after %v: lowest headroom %d MB, overshoot %d MB past the floor, refused %d processes and %d extents, %s",
 					now.Sub(prev.since).Round(time.Millisecond), prev.lowest/mib, max(0, floor-prev.lowest)/mib,
-					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
+					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE, heapState())
 			case actBuildReserve:
 				queueHeap(heapJob{kind: heapBuild, size: reserveSize})
 			case actLogBelow:
-				golog.Printf("commit floor: still below after %v: headroom %d MB, lowest %d MB, floor %d MB, refused %d processes and %d extents so far",
+				golog.Printf("commit floor: still below after %v: headroom %d MB, lowest %d MB, floor %d MB, refused %d processes and %d extents so far, %s",
 					now.Sub(s.since).Round(time.Millisecond), headroom/mib, s.lowest/mib, floor/mib,
-					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
+					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE, heapState())
 			}
 		}
 		time.Sleep(interval(headroom, floor))
