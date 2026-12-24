@@ -1,6 +1,6 @@
 # 0075. Unrewritten %fs sites with a mapped operand are detected, not closed; JIT code is not trapped at its first run
 
-- Status: Proposed (owner, 2026-12-24; node platform-fs-unrewritten-sites-silent). The number is provisional (0074 is taken by another draft).
+- Status: Accepted (owner, 2026-12-24; node platform-fs-unrewritten-sites-silent)
 - Date: 2026-12-24
 
 ## Context
