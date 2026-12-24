@@ -1,6 +1,6 @@
 # 0076. Which %fs accesses are proven safe after a lost base, and the residual
 
-- Status: Proposed (2026-12-24; node platform-fs-unrewritten-sites-silent)
+- Status: Accepted (owner, 2026-12-24; node platform-fs-unrewritten-sites-silent)
 - Date: 2026-12-24
 - Builds on: ADR 0058 (which sites stay native), ADR 0075 (census and sampler, kept as the evidence)
 
