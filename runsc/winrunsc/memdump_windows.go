@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/gofer/winhost"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub"
 	susage "gvisor.dev/gvisor/pkg/sentry/usage"
@@ -107,6 +108,10 @@ func memCounters(w io.Writer, l *boot.Loader) {
 	n, rel := boot.IdleHeapReleases()
 	en, emb := boot.FileCacheEvictions()
 	fmt.Fprintf(w, "idle heap release: %d times, %d MB free heap returned\n", n, rel)
+	// (all zero when the floor is off: RUNSC_COMMIT_FLOOR_MB=0)
+	c := hostcommit.Stats()
+	fmt.Fprintf(w, "commit floor: crossings %d, heap releases %d, refused processes %d, extents %d, lowest headroom %d MB, headroom %d MB, floor %d MB, largest limit %d MB, reserve %d MB\n",
+		c.Crossings, c.HeapReleases, c.RefusedProcesses, c.RefusedExtents, c.LowestHeadroomMB, c.HeadroomMB, c.FloorMB, c.LargestLimitMB, c.ReserveMB)
 	fmt.Fprintf(w, "idle file cache eviction: %d times, %d MB of cache held before them\n", en, emb)
 	if s := winstub.TextCacheStats(); s != "" {
 		fmt.Fprintf(w, "winstub text cache: %s\n", s)

@@ -1,0 +1,362 @@
+// Copyright 2026 The gvisor-windows authors.
+// Licensed under the Apache License, Version 2.0.
+
+//go:build windows
+
+package hostcommit
+
+import (
+	"encoding/binary"
+	"fmt"
+	golog "log"
+	"math"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	mib = 1 << 20
+
+	defaultFloorMB   = 512
+	defaultReserveMB = 128
+
+	// growthWindow is how recently the current commit limit must have grown for
+	// LimitGrowing.
+	growthWindow = 10 * time.Second
+	// largestRefresh is how often the largest limit is read again while the
+	// headroom is below twice the floor.
+	largestRefresh = time.Minute
+
+	systemPageFileInformationEx = 144
+)
+
+var (
+	modK32                 = windows.NewLazySystemDLL("kernel32.dll")
+	procGetPerformanceInfo = modK32.NewProc("K32GetPerformanceInfo")
+)
+
+// performanceInformation is PERFORMANCE_INFORMATION (psapi).
+type performanceInformation struct {
+	cb                                                 uint32
+	commitTotal, commitLimit, commitPeak               uintptr
+	physicalTotal, physicalAvailable, systemCache      uintptr
+	kernelTotal, kernelPaged, kernelNonpaged, pageSize uintptr
+	handleCount, processCount, threadCount             uint32
+}
+
+func readPerf() (performanceInformation, bool) {
+	var pi performanceInformation
+	pi.cb = uint32(unsafe.Sizeof(pi))
+	r, _, _ := procGetPerformanceInfo.Call(uintptr(unsafe.Pointer(&pi)), uintptr(pi.cb))
+	return pi, r != 0
+}
+
+// The monitor's state, read by Stats and LimitGrowing.
+var (
+	started atomic.Bool
+	running atomic.Bool
+
+	headroomBytes, floorBytes, largestBytes atomic.Int64
+	lowestHeadroom                          atomic.Int64 // since Start
+	reserveBytes                            atomic.Uint64
+	crossings, heapReleases                 atomic.Uint64
+
+	// curLimit is the last commit limit seen and lastGrowth when it last rose
+	// (Unix ns).
+	curLimit   atomic.Uint64
+	lastGrowth atomic.Int64
+)
+
+func fillStats(s *Snapshot) {
+	if !running.Load() {
+		return
+	}
+	s.Running = true
+	s.Crossings = crossings.Load()
+	s.HeapReleases = heapReleases.Load()
+	s.LowestHeadroomMB = lowestHeadroom.Load() / mib
+	s.HeadroomMB = headroomBytes.Load() / mib
+	s.FloorMB = floorBytes.Load() / mib
+	s.LargestLimitMB = largestBytes.Load() / mib
+	s.ReserveMB = reserveBytes.Load() / mib
+}
+
+// noteLimit records the current commit limit, and when it rose.
+func noteLimit(limit uint64) {
+	if old := curLimit.Swap(limit); limit > old {
+		lastGrowth.Store(time.Now().UnixNano())
+	}
+}
+
+// LimitGrowing returns whether the commit limit may still rise to the largest
+// one soon: it is below it and has grown in the last 10 s (a page file grows in
+// steps, and Windows can refuse a commit meanwhile). False if the monitor does
+// not run. It reads the limit anew: it is for failure paths.
+func LimitGrowing() bool {
+	if !running.Load() {
+		return false
+	}
+	pi, ok := readPerf()
+	if !ok {
+		return false
+	}
+	limit := uint64(pi.commitLimit) * uint64(pi.pageSize)
+	noteLimit(limit)
+	return limit < uint64(largestBytes.Load()) && time.Since(time.Unix(0, lastGrowth.Load())) < growthWindow
+}
+
+func envMB(name string, def int) int {
+	if v, ok := os.LookupEnv(name); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return def
+}
+
+// reserve is runsc's reserve of heap: allocated and touched, so that it is
+// committed; dropped at a crossing. Only the monitor goroutine uses it.
+var reserve []byte
+
+func buildReserve(n int) {
+	b := make([]byte, n)
+	for i := 0; i < len(b); i += 4096 {
+		b[i] = 1
+	}
+	reserve = b
+	reserveBytes.Store(uint64(n))
+}
+
+func dropReserve() {
+	reserve = nil
+	reserveBytes.Store(0)
+}
+
+// Start starts the monitor (once; runsc calls it, not the test harnesses).
+// RUNSC_COMMIT_FLOOR_MB (default 512; 0: no floor, no monitor) is the floor's
+// base, RUNSC_COMMIT_RESERVE_MB (128; 0: none) the reserve, and
+// RUNSC_COMMIT_HEAP_RELEASE=0 turns the release of the free heap off.
+func Start() {
+	floorMB := envMB("RUNSC_COMMIT_FLOOR_MB", defaultFloorMB)
+	if floorMB == 0 || !started.CompareAndSwap(false, true) {
+		return
+	}
+	reserveMB := envMB("RUNSC_COMMIT_RESERVE_MB", defaultReserveMB)
+	cfg := config{reserve: reserveMB > 0, release: os.Getenv("RUNSC_COMMIT_HEAP_RELEASE") != "0"}
+	base := int64(floorMB) * mib
+
+	pi, ok := readPerf()
+	if !ok {
+		golog.Printf("commit floor: GetPerformanceInfo failed, no floor")
+		return
+	}
+	limit := uint64(pi.commitLimit) * uint64(pi.pageSize)
+	curLimit.Store(limit)
+	largest, desc, err := largestLimit(pi)
+	if err != nil {
+		golog.Printf("commit floor: the largest commit limit is unknown (%v); using the current limit at each sample", err)
+		largest, desc = 0, "unknown"
+	}
+	largest = max(largest, limit)
+	largestBytes.Store(int64(largest))
+	golog.Printf("commit floor: largest limit %d MB (%s), current limit %d MB, floor base %d MB, reserve %d MB, heap release %v",
+		largest/mib, desc, limit/mib, floorMB, reserveMB, cfg.release)
+
+	s := state{}
+	if cfg.reserve {
+		buildReserve(reserveMB * mib)
+		s.reserveHeld = true
+	}
+	lowestHeadroom.Store(int64(largest) - int64(uint64(pi.commitTotal)*uint64(pi.pageSize)))
+	running.Store(true)
+	go monitor(cfg, s, base, reserveMB*mib, largest, err != nil)
+}
+
+// monitor samples the commit charge until the process ends.
+func monitor(cfg config, s state, base int64, reserveSize int, largest uint64, queryFailed bool) {
+	samples := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/gc/heap/live:bytes"}}
+	lastRead := time.Now()
+	var refusedP, refusedE uint64 // counts at the start of the crossing
+	for {
+		pi, ok := readPerf()
+		if !ok {
+			time.Sleep(slowInterval)
+			continue
+		}
+		now := time.Now()
+		page := uint64(pi.pageSize)
+		commit, limit := uint64(pi.commitTotal)*page, uint64(pi.commitLimit)*page
+		noteLimit(limit)
+
+		metrics.Read(samples)
+		var goal, live uint64
+		if samples[0].Value.Kind() == metrics.KindUint64 {
+			goal = samples[0].Value.Uint64()
+		}
+		if samples[1].Value.Kind() == metrics.KindUint64 {
+			live = samples[1].Value.Uint64()
+		}
+		floor := base + int64(max(goal, live)-live)
+
+		headroom := int64(largest) - int64(commit)
+		if (queryFailed || headroom < 2*floor) && now.Sub(lastRead) >= largestRefresh {
+			lastRead = now
+			if l, _, err := largestLimit(pi); err == nil {
+				largest, queryFailed = l, false
+			} else if !queryFailed {
+				queryFailed = true
+				golog.Printf("commit floor: the largest commit limit is unknown (%v); using the current limit at each sample", err)
+			}
+		}
+		if queryFailed {
+			largest = limit
+		}
+		largest = max(largest, limit)
+		largestBytes.Store(int64(largest))
+		headroom = int64(largest) - int64(commit)
+		headroomBytes.Store(headroom)
+		floorBytes.Store(floor)
+		if headroom < lowestHeadroom.Load() {
+			lowestHeadroom.Store(headroom)
+		}
+
+		var acts []action
+		prev := s
+		s, acts = step(cfg, s, now, headroom, floor)
+		for _, a := range acts {
+			switch a {
+			case actCross:
+				refusedP, refusedE = refusedProcesses.Load(), refusedExtents.Load()
+				crossings.Add(1)
+				loggedRefusal.Store(false)
+				below.Store(true)
+				golog.Printf("commit floor: crossed: headroom %d MB, floor %d MB (base %d + heap %d), commit %d MB, limit %d MB, largest limit %d MB",
+					headroom/mib, floor/mib, base/mib, (floor-base)/mib, commit/mib, limit/mib, largest/mib)
+			case actRelease:
+				debug.FreeOSMemory()
+				heapReleases.Add(1)
+			case actDropReserve:
+				dropReserve()
+				runtime.GC()
+			case actUncross:
+				below.Store(false)
+				golog.Printf("commit floor: back above after %v: lowest headroom %d MB, overshoot %d MB past the floor, refused %d processes and %d extents",
+					now.Sub(prev.since).Round(time.Millisecond), prev.lowest/mib, max(0, floor-prev.lowest)/mib,
+					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
+			case actBuildReserve:
+				buildReserve(reserveSize)
+			}
+		}
+		time.Sleep(interval(headroom, floor))
+	}
+}
+
+// pageFile is one entry of SystemPageFileInformationEx, in pages.
+type pageFile struct {
+	name                  string
+	total, inUse, maximum uint64
+}
+
+// queryPageFiles returns the system's page files.
+func queryPageFiles() ([]pageFile, error) {
+	size := 4096
+	for try := 0; try < 8; try++ {
+		buf := make([]byte, size)
+		var ret uint32
+		err := windows.NtQuerySystemInformation(systemPageFileInformationEx, unsafe.Pointer(&buf[0]), uint32(len(buf)), &ret)
+		if err == windows.STATUS_INFO_LENGTH_MISMATCH {
+			size = max(int(ret), 2*size)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("NtQuerySystemInformation(SystemPageFileInformationEx): %w", err)
+		}
+		return parsePageFiles(buf), nil
+	}
+	return nil, fmt.Errorf("NtQuerySystemInformation(SystemPageFileInformationEx): buffer too small")
+}
+
+// parsePageFiles decodes the x64 SYSTEM_PAGEFILE_INFORMATION_EX entries: next
+// offset u32 @0, total pages @4, in use @8, peak @12, the name's UNICODE_STRING
+// @16 (length u16, buffer pointer @24), minimum @32, maximum @36.
+func parsePageFiles(buf []byte) []pageFile {
+	var pfs []pageFile
+	base := uint64(uintptr(unsafe.Pointer(&buf[0])))
+	for off := 0; off+40 <= len(buf); {
+		e := buf[off:]
+		pf := pageFile{
+			total:   uint64(binary.LittleEndian.Uint32(e[4:])),
+			inUse:   uint64(binary.LittleEndian.Uint32(e[8:])),
+			maximum: uint64(binary.LittleEndian.Uint32(e[36:])),
+		}
+		n := int(binary.LittleEndian.Uint16(e[16:])) / 2
+		// The name's buffer lies after the entries, in buf.
+		if p := binary.LittleEndian.Uint64(e[24:]); p >= base && p-base+uint64(2*n) <= uint64(len(buf)) {
+			u := make([]uint16, n)
+			for i := range u {
+				u[i] = binary.LittleEndian.Uint16(buf[p-base+uint64(2*i):])
+			}
+			pf.name = windows.UTF16ToString(u)
+		}
+		pfs = append(pfs, pf)
+		next := int(binary.LittleEndian.Uint32(e[0:]))
+		if next == 0 {
+			break
+		}
+		off += next
+	}
+	return pfs
+}
+
+// freeBytes returns the free space of the volume of the page file name
+// (`\??\C:\pagefile.sys`).
+func freeBytes(name string) (uint64, bool) {
+	name = strings.TrimPrefix(name, `\??\`)
+	if len(name) < 3 || name[1] != ':' || name[2] != '\\' {
+		return 0, false
+	}
+	p, err := windows.UTF16PtrFromString(name[:3])
+	if err != nil {
+		return 0, false
+	}
+	var avail, total, free uint64
+	if err := windows.GetDiskFreeSpaceEx(p, &avail, &total, &free); err != nil {
+		return 0, false
+	}
+	return avail, true
+}
+
+// largestLimit returns the largest commit limit the system can reach: physical
+// memory plus each page file at its maximum (where its volume has the room), and
+// a description of its parts. pi is a current sample.
+func largestLimit(pi performanceInformation) (uint64, string, error) {
+	pfs, err := queryPageFiles()
+	if err != nil {
+		return 0, "", err
+	}
+	page := uint64(pi.pageSize)
+	sum := uint64(pi.physicalTotal) * page
+	desc := fmt.Sprintf("physical %d MB", sum/mib)
+	for _, pf := range pfs {
+		free, known := freeBytes(pf.name)
+		if !known {
+			free = math.MaxUint64 / 2 // volume unknown: the maximum
+		}
+		c := pageFileLimit(pf.total*page, pf.maximum*page, free)
+		sum += c
+		desc += fmt.Sprintf(" + %s %d MB", pf.name, c/mib)
+		if c != pf.maximum*page {
+			desc += fmt.Sprintf(" (limited by free space, maximum %d MB)", pf.maximum*page/mib)
+		}
+	}
+	return sum, desc, nil
+}

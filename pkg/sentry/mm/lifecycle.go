@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/safecopy"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/limits"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
@@ -114,6 +115,11 @@ func (mm *MemoryManager) abortForkLocked(ctx context.Context, droppedIDs []memma
 // +checklocksexclude:mm.mappingMu
 // +checklocksexclude:mm.activeMu
 func (mm *MemoryManager) Fork(ctx context.Context) (*MemoryManager, error) {
+	// gvisor-windows (ADR 0074): below the host commit floor, no new process. Before
+	// NewAddressSpace, so that spares of the address-space pool cannot satisfy it.
+	if err := hostcommit.NewProcess(); err != nil {
+		return nil, err
+	}
 	// Systrap syscall patching state is address-space state, but the platform
 	// address space is recreated by Fork.
 	mm.activeMu.RLock()

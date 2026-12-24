@@ -1,0 +1,135 @@
+// Copyright 2026 The gvisor-windows authors.
+// Licensed under the Apache License, Version 2.0.
+
+package hostcommit
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+const floor = 600 << 20
+
+var t0 = time.Unix(1000, 0)
+
+func run(t *testing.T, cfg config, s state, now time.Time, headroom int64, want ...action) state {
+	t.Helper()
+	s, got := step(cfg, s, now, headroom, floor)
+	if !slices.Equal(got, want) {
+		t.Fatalf("step(headroom %d MB) actions = %v, want %v", headroom>>20, got, want)
+	}
+	return s
+}
+
+func TestCrossingReleasesThenDropsReserve(t *testing.T) {
+	cfg := config{reserve: true, release: true}
+	s := state{reserveHeld: true}
+	run(t, cfg, s, t0, floor+1)
+	s = run(t, cfg, s, t0, floor-1, actCross, actRelease, actDropReserve)
+	if !s.below || s.reserveHeld {
+		t.Fatalf("state after crossing = %+v", s)
+	}
+}
+
+func TestNoSecondReleaseWhileReserveDropped(t *testing.T) {
+	cfg := config{reserve: true, release: true}
+	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
+	s = run(t, cfg, s, t0.Add(30*time.Second), 0)
+	// Back above the floor, but below twice it: the reserve stays dropped, and a
+	// new crossing does not release either.
+	s = run(t, cfg, s, t0.Add(31*time.Second), floor+1, actUncross)
+	s = run(t, cfg, s, t0.Add(32*time.Second), floor-1, actCross)
+	if s.reserveHeld {
+		t.Fatal("reserve rebuilt below twice the floor")
+	}
+}
+
+func TestPeriodicReleaseWithoutReserve(t *testing.T) {
+	cfg := config{release: true}
+	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
+	s = run(t, cfg, s, t0.Add(4*time.Second), 0)
+	s = run(t, cfg, s, t0.Add(5*time.Second), 0, actRelease)
+	run(t, cfg, s, t0.Add(9*time.Second), 0)
+}
+
+func TestReleaseOff(t *testing.T) {
+	cfg := config{reserve: true}
+	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actDropReserve)
+	run(t, cfg, s, t0.Add(time.Minute), 0)
+}
+
+func TestRebuildAboveTwiceFloor(t *testing.T) {
+	cfg := config{reserve: true, release: true}
+	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
+	s = run(t, cfg, s, t0.Add(time.Second), floor, actUncross)
+	s = run(t, cfg, s, t0.Add(2*time.Second), 2*floor)
+	s = run(t, cfg, s, t0.Add(3*time.Second), 2*floor+1, actBuildReserve)
+	if !s.reserveHeld {
+		t.Fatal("reserve not held after the rebuild")
+	}
+	run(t, cfg, s, t0.Add(4*time.Second), 3*floor)
+}
+
+func TestOvershootTracking(t *testing.T) {
+	cfg := config{}
+	s := run(t, cfg, state{}, t0, floor-10, actCross)
+	s = run(t, cfg, s, t0.Add(time.Second), floor-100)
+	s = run(t, cfg, s, t0.Add(2*time.Second), floor-50)
+	if s.lowest != floor-100 {
+		t.Fatalf("lowest = %d, want %d", s.lowest, floor-100)
+	}
+	if !s.since.Equal(t0) {
+		t.Fatalf("since = %v, want %v", s.since, t0)
+	}
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor, actUncross)
+	if s.below {
+		t.Fatal("still below after the headroom reached the floor")
+	}
+}
+
+func TestInterval(t *testing.T) {
+	for _, c := range []struct {
+		headroom int64
+		want     time.Duration
+	}{
+		{0, fastInterval},
+		{2*floor + fastMargin - 1, fastInterval},
+		{2*floor + fastMargin, slowInterval},
+		{100 << 30, slowInterval},
+	} {
+		if got := interval(c.headroom, floor); got != c.want {
+			t.Errorf("interval(%d) = %v, want %v", c.headroom, got, c.want)
+		}
+	}
+}
+
+func TestPageFileLimit(t *testing.T) {
+	const gb = 1 << 30
+	for _, c := range []struct{ total, max, free, want uint64 }{
+		{2 * gb, 8 * gb, 100 * gb, 8 * gb},
+		{2 * gb, 8 * gb, 3 * gb, 5 * gb},
+		{8 * gb, 8 * gb, 0, 8 * gb},
+	} {
+		if got := pageFileLimit(c.total, c.max, c.free); got != c.want {
+			t.Errorf("pageFileLimit(%d, %d, %d) = %d, want %d", c.total, c.max, c.free, got, c.want)
+		}
+	}
+}
+
+func TestNewProcessRefusedByTestHook(t *testing.T) {
+	defer TestBelowAfter.Store(0)
+	base := processes.Load()
+	TestBelowAfter.Store(int64(base) + 2)
+	for i := 0; i < 2; i++ {
+		if err := NewProcess(); err != nil {
+			t.Fatalf("process %d: %v", i, err)
+		}
+	}
+	if err := NewProcess(); err == nil {
+		t.Fatal("process past TestBelowAfter was let through")
+	}
+	if err := Refuse(); err == nil {
+		t.Fatal("Refuse let a process through below the floor")
+	}
+}

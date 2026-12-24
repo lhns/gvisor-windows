@@ -20,6 +20,7 @@ import (
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/futex"
 	"gvisor.dev/gvisor/pkg/sentry/loader"
@@ -144,6 +145,12 @@ func (t *Task) Stack() *arch.Stack {
 //
 // args.MemoryManager does not need to be set by the caller.
 func (k *Kernel) LoadTaskImage(ctx context.Context, args loader.LoadArgs) (*TaskImage, *auth.Credentials, bool, *syserr.Error) {
+	// gvisor-windows (ADR 0074): below the host commit floor, no new process (not in
+	// NewMemoryManager, which restore and the address-space pool also use).
+	if err := hostcommit.NewProcess(); err != nil {
+		return nil, nil, false, syserr.ErrNoMemory
+	}
+
 	// Prepare a new user address space to load into.
 	m, merr := mm.NewMemoryManager(k, k.mf)
 	if merr != nil {
