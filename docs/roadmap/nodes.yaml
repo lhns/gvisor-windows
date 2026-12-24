@@ -6113,7 +6113,7 @@
   confirmed: 2026-12-24
 
 - id: platform-vdso-raw-alias-test
-  title: vDSO check compares an aliased raw clock with the wrong host clock
+  title: vDSO check misreads aliased raw clock
   track: platform
   kind: defect
   state: next

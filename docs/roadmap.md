@@ -214,7 +214,7 @@ flowchart TB
 | Rare exec that never returns | ⚠ open | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. |
 | Host commit per guest process | ⚠ open | Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it. |
 | Engine stuck at the commit edge | ⚠ open | At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,250 engine processes on a 16 GB runner) the engine can stop answering and stay stuck, with no error and no restart; podman-portable stop and a new start recover it. |
-| vDSO check compares an aliased raw clock with the wrong host clock | ⚠ open | The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right. |
+| vDSO check misreads aliased raw clock | ⚠ open | The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -261,7 +261,7 @@ flowchart TB
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge
-- `platform-vdso-raw-alias-test`: vDSO check compares an aliased raw clock with the wrong host clock
+- `platform-vdso-raw-alias-test`: vDSO check misreads aliased raw clock
 <!-- END GENERATED: ready-now -->
 
 ## Running
