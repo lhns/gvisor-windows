@@ -202,6 +202,8 @@ type addressSpace struct {
 	nEvents, nFSInline, nFSFix           atomic.Uint64
 	nFSRepair, nFSGenuine, nFSRepairFail atomic.Uint64 // %fs bases restored by the repair routine, faults it reported
 	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
+	nFSSample, nFSSampleHit              atomic.Uint64 // native: returns with a poisoned base (ADR 0075), %fs faults they caught
+	nFSSampleCanary                      atomic.Uint64 // of those, at a site the patcher left that a zero base need not fault on
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
 	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
