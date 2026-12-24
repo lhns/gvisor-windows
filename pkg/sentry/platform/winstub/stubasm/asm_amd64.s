@@ -5,8 +5,9 @@
 // sentinel) into the guest address space. They reference nothing but %gs:0x28
 // (TEB.ArbitraryUserPointer = per-thread shared page) and the page itself.
 // Page layout: see stubasm.go. The wrfsbase and xsave/xrstor instructions are patched
-// in the copy (Image) for CPUs without FSGSBASE or XSAVE: wrfsbase is followed by
-// the store of the base to the TEB (TebFS), which stays on without FSGSBASE. Registers rax, rcx, r11 are free at a syscall
+// in the copy (Image) for CPUs without FSGSBASE or XSAVE: wrfsbase writes the CPU's base
+// (PgFSCPU: the guest's, or a poison, ADR 0075), then the guest's base goes to the TEB
+// (TebFS), which stays on without FSGSBASE. Registers rax, rcx, r11 are free at a syscall
 // site (the syscall instruction clobbers them); everything else is saved.
 
 // Wait for state==2: spin, then sleep on the reply event (stubSleeping handshake),
@@ -57,8 +58,10 @@ done: \
 	MOVQ 0x170(R11), R14 \
 	MOVQ 0x178(R11), R15 \
 	MOVQ 0x120(R11), SP \
+	MOVQ 0xA0(R11), AX \
+	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0 \
 	MOVQ 0x10(R11), AX \
-	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0; BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00 \
+	BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00 \
 	MOVQ 0x08(R11), AX \
 	MOVQ 0x18(R11), CX \
 	MOVL $0x246, R11 \
@@ -89,8 +92,10 @@ full: \
 	MOVQ 0x168(R11), R13 \
 	MOVQ 0x170(R11), R14 \
 	MOVQ 0x178(R11), R15 \
+	MOVQ 0xA0(R11), AX \
+	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0 \
 	MOVQ 0x10(R11), AX \
-	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0; BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00 \
+	BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00 \
 	MOVQ 0x08(R11), AX \
 	MOVQ 0x120(R11), SP \
 	MOVQ 0x158(R11), R11 \
@@ -149,8 +154,10 @@ TEXT ·threadEntry(SB),NOSPLIT|NOFRAME,$0-0
 	MOVL 0x88(R11), AX
 	MOVL 0x8C(R11), DX
 	BYTE $0x49; BYTE $0x0F; BYTE $0xAE; BYTE $0xAB; LONG $0x1000
+	MOVQ 0xA0(R11), AX
+	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0
 	MOVQ 0x10(R11), AX
-	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xD0; BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00
+	BYTE $0x65; BYTE $0x48; BYTE $0x89; BYTE $0x04; BYTE $0x25; BYTE $0x90; BYTE $0x14; BYTE $0x00; BYTE $0x00
 	MOVQ 0x108(R11), CX
 	MOVQ 0x110(R11), DX
 	MOVQ 0x118(R11), BX

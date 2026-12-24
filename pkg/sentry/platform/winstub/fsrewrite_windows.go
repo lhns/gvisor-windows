@@ -563,6 +563,12 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	if n == 0 {
 		return false
 	}
+	if as.p.fsPoison && !fsFaultsWithoutBase(b[:n]) {
+		as.mu.Lock()
+		class := as.fsCodeClass(rip)
+		as.mu.Unlock()
+		as.fsCanary("census", rip, class, b[:n])
+	}
 	if profkeys.On {
 		as.fsExposure("rewrite debugger run", rip)
 		if anon {

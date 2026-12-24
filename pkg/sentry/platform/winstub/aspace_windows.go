@@ -169,19 +169,20 @@ type addressSpace struct {
 	// fsPending: stored deltas' fsCache maps not yet in fsCache (see fsCacheMap). A stored
 	// delta is never changed (see the invariant comment in relocApply), so referencing its
 	// map is safe; the maps stay alive until filled or the address space is recycled.
-	fsPending []fsPend
-	fsVen     []*fsVenInfo
-	fsUD2     map[uint64][]byte
-	fsSplit   map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address
-	fsWhy     map[uint64]string // why a %fs instruction stayed ud2, and how often the debugger ran it (diagnostics)
-	fsHits    map[uint64]uint32
-	fsSeen    map[uint64]bool     // GVISOR_PROFSTATS: %fs instructions counted once (fsexposure_windows.go)
-	tails     map[uint64][]byte   // original last bytes of the text ranges mapped, by end address
-	tailExact map[uint64]bool     // the tail starts on an instruction boundary the decoder found
-	heads     map[uint64][]byte   // original first bytes of text mapped with nothing below it, by start address (reseam)
-	textData  map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
-	privs     []*privSection
-	edges     map[uint64]edge
+	fsPending  []fsPend
+	fsVen      []*fsVenInfo
+	fsUD2      map[uint64][]byte
+	fsSplit    map[uint64][]byte // first bytes of %fs instructions that continue in the next piece, by address
+	fsWhy      map[uint64]string // why a %fs instruction stayed ud2, and how often the debugger ran it (diagnostics)
+	fsHits     map[uint64]uint32
+	fsSeen     map[uint64]bool     // GVISOR_PROFSTATS: %fs instructions counted once (fsexposure_windows.go)
+	canarySeen map[uint64]bool     // %fs instructions logged as FS CANARY (fspoison_windows.go)
+	tails      map[uint64][]byte   // original last bytes of the text ranges mapped, by end address
+	tailExact  map[uint64]bool     // the tail starts on an instruction boundary the decoder found
+	heads      map[uint64][]byte   // original first bytes of text mapped with nothing below it, by start address (reseam)
+	textData   map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
+	privs      []*privSection
+	edges      map[uint64]edge
 	// What relocating the patch state must change (textreloc_windows.go).
 	absAt  []absRec
 	relAt  []relRec
@@ -204,6 +205,7 @@ type addressSpace struct {
 	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
 	nFSSample, nFSSampleHit              atomic.Uint64 // native: returns with a poisoned base (ADR 0075), %fs faults they caught
 	nFSSampleCanary                      atomic.Uint64 // of those, at a site the patcher left that a zero base need not fault on
+	sampleAt                             atomic.Int64  // when the sampler last poisoned a return (ns)
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
 	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)

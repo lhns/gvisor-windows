@@ -119,6 +119,8 @@ type thread struct {
 	// from the Sentry or had its %fs base repaired (GVISOR_PROFSTATS: was the base
 	// lost with or without another debug event in between).
 	evMark atomic.Uint64
+	// sampled: its last return got a poisoned %fs base from the sampler (ADR 0075).
+	sampled atomic.Bool
 
 	// drHave: the execute breakpoints programmed in the Windows thread (dr_windows.go);
 	// the stop of the thread (stopMu) guards it.
@@ -665,6 +667,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			return dbgContinue
 		}
 		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 {
+			if t.sampled.Load() && as.fsSampleFault(t, ctx, rip, addr) {
+				return dbgContinue
+			}
 			// Below 64 KiB and in the kernel half nothing is mapped, so a lost base is
 			// likely there; elsewhere only a decoded %fs operand proves it (a bare
 			// operand of 0x2000000 faulted as the guest's own, run 48458053469).
@@ -888,7 +893,7 @@ func (as *addressSpace) preRepairOthers() {
 	}
 	ctx := as.preCtx
 	for _, t := range ts {
-		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 || t.step.armed {
+		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 || t.step.armed || t.sampled.Load() {
 			continue
 		}
 		if !t.stopMu.TryLock() {
