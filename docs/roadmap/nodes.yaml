@@ -6111,3 +6111,23 @@
   plain: podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing.
   notes: 'Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes. 2026-12-24: Published 2026-12-24 as a pre-release (release.yml 51413233407 green, 30 jobs; tag v0.10.0 on podman-portable 68be9593ca, 7 assets, SHA256SUMS match). App check on the owner''s PC (fxsave) passed. Owner re-confirmed with the corrected count (3 of 11 stuck at round 700) and confirmed the rating mixed (2026-12-24). Merge speed gate baseline moved to de51ae726f.'
   confirmed: 2026-12-24
+
+- id: platform-vdso-raw-alias-test
+  title: vDSO check compares an aliased raw clock with the wrong host clock
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-vdso-reader-bound
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right.
+  notes: 'Found 2026-12-24 (ci 51505172067 on fs-poison, job sentry-guests / vdso: ''FAIL odd clock_gettime(monotonic_raw) alias=1: 134727727799 is not the host''s clock (135797131139)''). Not a vDSO bug: ClockMonotonicRaw''s bounded fallback (ADR 0072) and its not-ready fallback call clock_gettime(CLOCK_MONOTONIC_RAW); the Sentry aliases the raw clock (monotonicRawAlias=1) exactly when it has no distinct raw clock, and then kernel.MonotonicRawClock serves that call from the monotonic clock, so the guest gets the same clock either way. The test compared with the host''s CLOCK_MONOTONIC instead of what the system call returns on the host (CLOCK_MONOTONIC_RAW); it passed while the runner''s two clocks were within 1 s. Fix: the fallback is compared with the host clock of the id asked for (branch vdso-raw-alias-test).'
