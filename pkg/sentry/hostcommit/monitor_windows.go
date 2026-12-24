@@ -56,6 +56,56 @@ type memoryStatusEx struct {
 // memInfo is the system's commit and physical memory, in bytes.
 type memInfo struct {
 	commit, limit, physical uint64
+	// avail is ullAvailPageFile: the most this process can still commit (under
+	// a job memory limit, commit is not total - avail any more).
+	avail uint64
+}
+
+// jobLimit is the job memory limit of runsc's job (0: none), read by Start and
+// whenever the largest limit is read again.
+var jobLimit atomic.Uint64
+
+// jobMemoryLimit returns the smaller of the job and per-process memory limits of
+// the job the calling process is in, or 0 if it is in none or neither is set.
+// A nil job handle names the innermost job; limits of outer jobs are not seen.
+func jobMemoryLimit() uint64 {
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+		return 0
+	}
+	var l uint64
+	for _, c := range []struct {
+		flag  uint32
+		limit uintptr
+	}{
+		{windows.JOB_OBJECT_LIMIT_JOB_MEMORY, info.JobMemoryLimit},
+		{windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY, info.ProcessMemoryLimit},
+	} {
+		if info.BasicLimitInformation.LimitFlags&c.flag != 0 && c.limit != 0 && (l == 0 || uint64(c.limit) < l) {
+			l = uint64(c.limit)
+		}
+	}
+	return l
+}
+
+// readJobLimit reads the job limit anew and logs a change.
+func readJobLimit() uint64 {
+	l := jobMemoryLimit()
+	if old := jobLimit.Swap(l); old != l {
+		golog.Printf("commit floor: job memory limit %d MB (0: none): with one, headroom is what runsc may still commit", l/mib)
+	}
+	return l
+}
+
+// headroomOf is the room left against the largest limit, or, under a job memory
+// limit, what this process may still commit (page-file growth is not counted:
+// the floor then engages earlier).
+func headroomOf(largest uint64, mi memInfo, job uint64) int64 {
+	if job > 0 {
+		return int64(mi.avail)
+	}
+	return int64(largest) - int64(mi.commit)
 }
 
 // readMem reads the commit charge and limit with GlobalMemoryStatusEx, which is
@@ -67,7 +117,7 @@ func readMem() (memInfo, bool) {
 	if r == 0 {
 		return memInfo{}, false
 	}
-	return memInfo{commit: ms.totalPageFile - ms.availPageFile, limit: ms.totalPageFile, physical: ms.totalPhys}, true
+	return memInfo{commit: ms.totalPageFile - ms.availPageFile, limit: ms.totalPageFile, physical: ms.totalPhys, avail: ms.availPageFile}, true
 }
 
 // The monitor's state, read by Stats and LimitGrowing.
@@ -112,8 +162,8 @@ func noteLimit(limit uint64) {
 // steps, and Windows can refuse a commit meanwhile). False if the monitor does
 // not run. It reads the limit anew: it is for failure paths.
 func LimitGrowing() bool {
-	if !running.Load() {
-		return false
+	if !running.Load() || jobLimit.Load() > 0 {
+		return false // (a job limit does not grow)
 	}
 	mi, ok := readMem()
 	if !ok {
@@ -178,10 +228,16 @@ func Start() {
 	}
 	largest = max(largest, limit)
 	largestBytes.Store(int64(largest))
-	golog.Printf("commit floor: largest limit %d MB (%s), current limit %d MB, floor base %d MB, reserve %d MB, heap release %v",
-		largest/mib, desc, limit/mib, floorMB, reserveMB, cfg.release)
+	job := jobMemoryLimit()
+	jobLimit.Store(job)
+	jobDesc := "no job memory limit"
+	if job > 0 {
+		jobDesc = fmt.Sprintf("job memory limit %d MB: headroom is what runsc may still commit", job/mib)
+	}
+	golog.Printf("commit floor: largest limit %d MB (%s), current limit %d MB, %s, floor base %d MB, reserve %d MB, heap release %v",
+		largest/mib, desc, limit/mib, jobDesc, floorMB, reserveMB, cfg.release)
 
-	lowestHeadroom.Store(int64(largest) - int64(mi.commit))
+	lowestHeadroom.Store(headroomOf(largest, mi, job))
 	running.Store(true)
 	go monitor(cfg, base, reserveMB*mib, largest, err != nil)
 }
@@ -217,9 +273,10 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 		}
 		floor := base + int64(max(goal, live)-live)
 
-		headroom := int64(largest) - int64(commit)
+		headroom := headroomOf(largest, mi, jobLimit.Load())
 		if (queryFailed || headroom < 2*floor) && now.Sub(lastRead) >= largestRefresh {
 			lastRead = now
+			readJobLimit()
 			if l, _, err := largestLimit(mi); err == nil {
 				largest, queryFailed = l, false
 			} else if !queryFailed {
@@ -232,7 +289,7 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 		}
 		largest = max(largest, limit)
 		largestBytes.Store(int64(largest))
-		headroom = int64(largest) - int64(commit)
+		headroom = headroomOf(largest, mi, jobLimit.Load())
 		headroomBytes.Store(headroom)
 		floorBytes.Store(floor)
 		if headroom < lowestHeadroom.Load() {
