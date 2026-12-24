@@ -17,7 +17,9 @@
 package winstub
 
 import (
+	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -39,6 +41,10 @@ import (
 // 0.27 to 0.41 ms), the order of Windows' own losses of a busy thread's base.
 const fsSampleGap = 100 * time.Millisecond
 
+// fsLoseOn (WINSTUB_FSLOSE=1, tests only): native returns give the CPU a zero base,
+// a lost base at every return, so every %fs site's lost-base path runs.
+var fsLoseOn = os.Getenv("WINSTUB_FSLOSE") == "1"
+
 // fsCPUBase returns the base the stub writes to the CPU on t's return to a guest
 // whose base is base.
 func (as *addressSpace) fsCPUBase(t *thread, base uint64) uint64 {
@@ -46,6 +52,9 @@ func (as *addressSpace) fsCPUBase(t *thread, base uint64) uint64 {
 		return stubasm.FSPoison
 	}
 	t.sampled.Store(false)
+	if fsLoseOn && !as.p.fsRewrite {
+		return 0 // (tests: a lost base at every return; the repair routine reloads PgFS)
+	}
 	if !as.p.fsSample || base == 0 {
 		return base
 	}
@@ -81,21 +90,86 @@ func (as *addressSpace) fsSampleFault(t *thread, ctx *ctxBuf, rip, addr uint64) 
 	as.mu.Lock()
 	class := as.fsCodeClass(rip)
 	as.mu.Unlock()
-	if class != "patched text" && !fsFaultsWithoutBase(b) {
+	bare, ok := fsBare(ctx, b)
+	mapped := !ok || as.fsBareMapped(bare)
+	if mapped {
 		as.nFSSampleCanary.Add(1)
-		as.fsCanary("native sample", rip, class, b)
+		as.fsCanary("native sample", rip, class, b, bare, ok)
 	}
 	if profkeys.On {
-		profkeys.Count("winstub %fs sample: "+class+", "+fsForm(b), 0)
+		profkeys.Count(fmt.Sprintf("winstub %%fs sample: %s, %s, bare operand mapped: %v", class, fsForm(b), mapped), 0)
 	}
 	as.setClass("av: %%fs base poisoned by the sampler (native)")
 	return as.repairFS(t, ctx, rip, addr, true)
 }
 
-// fsCanary logs the first run of an %fs instruction the patcher left whose bare
-// operand may be mapped (ADR 0075): with a zero base it would read or write that
+// fsCensus checks an unrewritten %fs instruction the census trapped (rewrite
+// mode, ADR 0075): its bare operand, the address a zero base gives, must not be
+// mapped, or the instruction runs silently wrong whenever the base is 0.
+func (as *addressSpace) fsCensus(ctx *ctxBuf, rip uint64, b []byte) {
+	bare, ok := fsBare(ctx, b)
+	mapped := !ok || as.fsBareMapped(bare)
+	if profkeys.On {
+		profkeys.Count(fmt.Sprintf("winstub %%fs census: %s, bare operand mapped: %v", fsForm(b), mapped), 0)
+	}
+	if mapped {
+		as.mu.Lock()
+		class := as.fsCodeClass(rip)
+		as.mu.Unlock()
+		as.fsCanary("census", rip, class, b, bare, ok)
+	}
+}
+
+// fsBare returns the bare operand of the %fs access b with the registers of ctx:
+// the address of the access with a zero base. ok is false if b cannot be decoded.
+func fsBare(ctx *ctxBuf, b []byte) (uint64, bool) {
+	r, ok := parseFS(b)
+	if !ok {
+		return 0, false
+	}
+	x := uint64(int64(r.disp))
+	if r.base >= 0 {
+		x += *ctx.u64(ctxRegsOff + uintptr(8*r.base))
+	}
+	if r.index >= 0 {
+		x += *ctx.u64(ctxRegsOff + uintptr(8*r.index)) << r.scale
+	}
+	return x, true
+}
+
+// fsBareMapped reports whether a is committed memory of the stub process (guest,
+// stub or Windows): an access there does not fault.
+func (as *addressSpace) fsBareMapped(a uint64) bool {
+	if a < 0x10000 || a >= 0x8000_0000_0000 {
+		return false
+	}
+	return len(queryCommitted(as.h, a, a+1)) > 0
+}
+
+// fsOddBase counts an %fs fault whose address fits neither a zero base nor the
+// guest's (ADR 0075's premise: Windows only ever drops the base to 0); the first
+// ones are logged with the base the CPU had.
+func (as *addressSpace) fsOddBase(ctx *ctxBuf, rip, addr, base uint64) {
+	if addr == ^uint64(0) {
+		return // (a non-canonical address: #GP reports no address)
+	}
+	b, ok := as.readStub(rip, 15)
+	if !ok || !hasFSPrefix(b) {
+		return
+	}
+	x, ok := fsBare(ctx, b)
+	if !ok || addr == x || addr == x+base {
+		return
+	}
+	if n := as.nFSOddBase.Add(1); n <= 5 {
+		log.Printf("winstub: %%fs fault at %#x with a base that is neither 0 nor the guest's: %#x (guest %#x)", rip, addr-x, base)
+	}
+}
+
+// fsCanary logs the first run of an %fs instruction whose bare operand is mapped
+// or cannot be decoded (ADR 0075): with a zero base it would read or write that
 // address without a fault.
-func (as *addressSpace) fsCanary(by string, rip uint64, class string, b []byte) {
+func (as *addressSpace) fsCanary(by string, rip uint64, class string, b []byte, bare uint64, decoded bool) {
 	as.mu.Lock()
 	if as.canarySeen == nil {
 		as.canarySeen = map[uint64]bool{}
@@ -104,6 +178,10 @@ func (as *addressSpace) fsCanary(by string, rip uint64, class string, b []byte) 
 	as.canarySeen[rip] = true
 	as.mu.Unlock()
 	if first {
-		log.Printf("winstub: FS CANARY (%s): an %%fs instruction at %#x in %s, whose bare operand may be mapped, ran: % x", by, rip, class, b)
+		what := fmt.Sprintf("whose bare operand %#x is mapped", bare)
+		if !decoded {
+			what = "whose operand cannot be decoded"
+		}
+		log.Printf("winstub: FS CANARY (%s): an %%fs instruction at %#x in %s, %s, ran: % x", by, rip, class, what, b)
 	}
 }

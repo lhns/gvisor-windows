@@ -158,8 +158,12 @@ func (as *addressSpace) slot(idx int) *thread {
 	*t.u64(stubasm.PgStkTop) = addr + stubasm.ThreadRegion - 0x100
 	*t.u64(stubasm.PgSpins) = uint64(stubSpin)
 	*t.u64(stubasm.PgXMask) = as.p.xmask
-	if !as.p.fsRewrite {
-		code := stubasm.RepairCode(addr)
+	if !as.p.fsRewrite || as.p.fsPoison {
+		from := uint64(stubasm.PgFS)
+		if as.p.fsPoison {
+			from = stubasm.PgFSCPU // (the census re-poisons, ADR 0075)
+		}
+		code := stubasm.RepairCode(addr, from)
 		copy(unsafe.Slice((*byte)(unsafe.Add(t.page, stubasm.PgRepair)), len(code)), code)
 	}
 	as.slots[idx] = t
@@ -670,6 +674,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			if t.sampled.Load() && as.fsSampleFault(t, ctx, rip, addr) {
 				return dbgContinue
 			}
+			as.fsOddBase(ctx, rip, addr, *t.u64(stubasm.PgFS))
 			// Below 64 KiB and in the kernel half nothing is mapped, so a lost base is
 			// likely there; elsewhere only a decoded %fs operand proves it (a bare
 			// operand of 0x2000000 faulted as the guest's own, run 48458053469).

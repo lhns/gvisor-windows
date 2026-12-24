@@ -285,9 +285,10 @@ func GetcpuCode() []byte {
 }
 
 // RepairCode returns the %fs repair trampoline for the thread page at pg: it
-// restores %fs from the page, then continues at the address in PgRetRIP, keeping
-// every register and flag (S8 method).
-func RepairCode(pg uint64) []byte {
+// writes the CPU's %fs base from the page slot from (PgFS, the guest's base, or
+// PgFSCPU in the census of ADR 0075, which holds the poison), then continues at the
+// address in PgRetRIP, keeping every register and flag (S8 method).
+func RepairCode(pg uint64, from uint64) []byte {
 	u64 := func(v uint64) []byte {
 		b := make([]byte, 8)
 		for i := range b {
@@ -299,7 +300,7 @@ func RepairCode(pg uint64) []byte {
 	c = append(c, 0x48, 0xA3) // mov [scratch], rax
 	c = append(c, u64(pg+PgScratch)...)
 	c = append(c, 0x48, 0xA1) // mov rax, [fs slot]
-	c = append(c, u64(pg+PgFS)...)
+	c = append(c, u64(pg+from)...)
 	c = append(c, 0xF3, 0x48, 0x0F, 0xAE, 0xD0) // wrfsbase rax
 	c = append(c, 0x48, 0xA1)                   // mov rax, [scratch]
 	c = append(c, u64(pg+PgScratch)...)

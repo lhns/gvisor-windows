@@ -206,6 +206,7 @@ type addressSpace struct {
 	nFSSample, nFSSampleHit              atomic.Uint64 // native: returns with a poisoned base (ADR 0075), %fs faults they caught
 	nFSSampleCanary                      atomic.Uint64 // of those, at a site the patcher left that a zero base need not fault on
 	sampleAt                             atomic.Int64  // when the sampler last poisoned a return (ns)
+	nFSOddBase                           atomic.Uint64 // native %fs faults with a base neither 0 nor the guest's (ADR 0075's premise)
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
 	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
