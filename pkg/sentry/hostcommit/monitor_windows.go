@@ -251,7 +251,7 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 		s.reserveHeld = true
 	}
 	samples := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/gc/heap/live:bytes"}}
-	lastRead := time.Now()
+	lastRead, lastJobRead := time.Now(), time.Now()
 	var refusedP, refusedE uint64 // counts at the start of the crossing
 	for {
 		mi, ok := readMem()
@@ -274,9 +274,14 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 		floor := base + int64(max(goal, live)-live)
 
 		headroom := headroomOf(largest, mi, jobLimit.Load())
+		// (a job limit is read once a minute wherever the headroom is: one that
+		// appears is far below the system's, which may keep the headroom high)
+		if now.Sub(lastJobRead) >= largestRefresh {
+			lastJobRead = now
+			readJobLimit()
+		}
 		if (queryFailed || headroom < 2*floor) && now.Sub(lastRead) >= largestRefresh {
 			lastRead = now
-			readJobLimit()
 			if l, _, err := largestLimit(mi); err == nil {
 				largest, queryFailed = l, false
 			} else if !queryFailed {
