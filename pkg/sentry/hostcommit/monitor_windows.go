@@ -27,8 +27,8 @@ import (
 const (
 	mib = 1 << 20
 
-	defaultFloorMB   = 512
-	defaultReserveMB = 128
+	defaultFloorMB   = 640
+	defaultReserveMB = 0
 
 	// growthWindow is how recently the current commit limit must have grown for
 	// LimitGrowing.
@@ -279,8 +279,8 @@ func dropReserve() {
 }
 
 // Start starts the monitor (once; runsc calls it, not the test harnesses).
-// RUNSC_COMMIT_FLOOR_MB (default 512; 0: no floor, no monitor) is the floor's
-// base, RUNSC_COMMIT_RESERVE_MB (128; 0: none) the reserve, and
+// RUNSC_COMMIT_FLOOR_MB (default 640; 0: no floor, no monitor) is the floor's
+// base, RUNSC_COMMIT_RESERVE_MB (0: none, the default; an in-heap reserve if set) the reserve, and
 // RUNSC_COMMIT_HEAP_RELEASE=0 turns the release of the free heap off.
 func Start() {
 	floorMB := envMB("RUNSC_COMMIT_FLOOR_MB", defaultFloorMB)
