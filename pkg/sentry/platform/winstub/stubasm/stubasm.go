@@ -143,7 +143,7 @@ const (
 const (
 	PgState     = 0x00 // uint32: 0 guest running, 1 request pending, 2 reply ready
 	PgReply     = 0x08
-	PgFS        = 0x10 // guest %fs base, written to the CPU on every return
+	PgFS        = 0x10 // guest %fs base, written to the TEB (TebFS) on every return
 	PgRIP       = 0x18 // resume address
 	PgScratch   = 0x20
 	PgRetRIP    = 0x28  // %fs repair trampoline return address
@@ -162,6 +162,7 @@ const (
 	PgRunning   = 0x9C  // uint32: the thread has left ntdll's start-up and entered threadEntry
 	PgWaits     = 0x98  // uint32: how often the stub's wait for a reply returned (diagnostics)
 	PgNtTerm    = 0x90  // ntdll!NtTerminateThread; mode 2 on a reply makes the thread end itself
+	PgFSCPU     = 0xA0  // the %fs base written to the CPU on every return: PgFS, or a poison (ADR 0075)
 	PgRegs      = 0x100 // 16 qwords in hardware order: rax rcx rdx rbx rsp rbp rsi rdi r8..r15
 	PgICBInfo   = 0x1B0 // {version, reserved, callback}: the argument of NtSetInformationProcess
 	PgICBStat   = 0x1C0 // its NTSTATUS
@@ -199,10 +200,17 @@ func copyCode(p unsafe.Pointer) []byte {
 	panic("stubasm: sentinel not found")
 }
 
-// Image lays the routines out at the StubCode offsets. rewrite: the CPU has no
-// FSGSBASE, the guest's %fs base goes to the TEB (TebFS) only, not to the CPU
-// (ADR 0020); otherwise the stub writes both (ADR 0058); fxsave: no XSAVE, the vector state is saved with fxsave64/fxrstor64.
-func Image(rewrite, fxsave bool) []byte {
+// FSPoison is the %fs base of a poisoned return (ADR 0075): any user-half operand
+// plus it is in the kernel half, a negative one non-canonical, so every %fs access
+// that does not go through a veneer faults.
+const FSPoison uint64 = 0xFFFF_8000_0000_0000
+
+// Image lays the routines out at the StubCode offsets. rewrite: the guest's %fs
+// base goes to the TEB (TebFS) only, not to the CPU (ADR 0020), unless poison (the
+// census switch, ADR 0075: the CPU gets PgFSCPU, which then holds FSPoison);
+// otherwise the stub writes both (ADR 0058); fxsave: no XSAVE, the vector state is
+// saved with fxsave64/fxrstor64.
+func Image(rewrite, fxsave, poison bool) []byte {
 	img := image()
 	replace := func(from, to []byte) {
 		n := 0
@@ -217,13 +225,15 @@ func Image(rewrite, fxsave bool) []byte {
 			panic("stubasm: instruction pattern not found")
 		}
 	}
-	if rewrite {
-		// wrfsbase %rax; mov %rax,%gs:TebFS  ->  nop5; mov %rax,%gs:TebFS (wrfsbase
+	if rewrite && !poison {
+		// wrfsbase %rax; mov PgFS(%r11),%rax; mov %rax,%gs:TebFS  ->  nop5; ... (wrfsbase
 		// would #UD without FSGSBASE)
+		load := []byte{0x49, 0x8B, 0x43, PgFS} // mov PgFS(%r11),%rax
 		store := []byte{0x65, 0x48, 0x89, 0x04, 0x25, 0, 0, 0, 0}
 		binary.LittleEndian.PutUint32(store[5:], TebFS)
-		replace(append([]byte{0xF3, 0x48, 0x0F, 0xAE, 0xD0}, store...),
-			append([]byte{0x0F, 0x1F, 0x44, 0x00, 0x00}, store...))
+		tail := append(load, store...)
+		replace(append([]byte{0xF3, 0x48, 0x0F, 0xAE, 0xD0}, tail...),
+			append([]byte{0x0F, 0x1F, 0x44, 0x00, 0x00}, tail...))
 	}
 	if GuestMin != 0x400000 {
 		// The tripwire's lower bound of guest text: cmp $0x400000,%r10.
@@ -275,9 +285,10 @@ func GetcpuCode() []byte {
 }
 
 // RepairCode returns the %fs repair trampoline for the thread page at pg: it
-// restores %fs from the page, then continues at the address in PgRetRIP, keeping
-// every register and flag (S8 method).
-func RepairCode(pg uint64) []byte {
+// writes the CPU's %fs base from the page slot from (PgFS, the guest's base, or
+// PgFSCPU in the census of ADR 0075, which holds the poison), then continues at the
+// address in PgRetRIP, keeping every register and flag (S8 method).
+func RepairCode(pg uint64, from uint64) []byte {
 	u64 := func(v uint64) []byte {
 		b := make([]byte, 8)
 		for i := range b {
@@ -289,7 +300,7 @@ func RepairCode(pg uint64) []byte {
 	c = append(c, 0x48, 0xA3) // mov [scratch], rax
 	c = append(c, u64(pg+PgScratch)...)
 	c = append(c, 0x48, 0xA1) // mov rax, [fs slot]
-	c = append(c, u64(pg+PgFS)...)
+	c = append(c, u64(pg+from)...)
 	c = append(c, 0xF3, 0x48, 0x0F, 0xAE, 0xD0) // wrfsbase rax
 	c = append(c, 0x48, 0xA1)                   // mov rax, [scratch]
 	c = append(c, u64(pg+PgScratch)...)

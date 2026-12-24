@@ -119,6 +119,8 @@ type thread struct {
 	// from the Sentry or had its %fs base repaired (GVISOR_PROFSTATS: was the base
 	// lost with or without another debug event in between).
 	evMark atomic.Uint64
+	// sampled: its last return got a poisoned %fs base from the sampler (ADR 0075).
+	sampled atomic.Bool
 
 	// drHave: the execute breakpoints programmed in the Windows thread (dr_windows.go);
 	// the stop of the thread (stopMu) guards it.
@@ -156,8 +158,12 @@ func (as *addressSpace) slot(idx int) *thread {
 	*t.u64(stubasm.PgStkTop) = addr + stubasm.ThreadRegion - 0x100
 	*t.u64(stubasm.PgSpins) = uint64(stubSpin)
 	*t.u64(stubasm.PgXMask) = as.p.xmask
-	if !as.p.fsRewrite {
-		code := stubasm.RepairCode(addr)
+	if !as.p.fsRewrite || as.p.fsPoison {
+		from := uint64(stubasm.PgFS)
+		if as.p.fsPoison {
+			from = stubasm.PgFSCPU // (the census re-poisons, ADR 0075)
+		}
+		code := stubasm.RepairCode(addr, from)
 		copy(unsafe.Slice((*byte)(unsafe.Add(t.page, stubasm.PgRepair)), len(code)), code)
 	}
 	as.slots[idx] = t
@@ -378,6 +384,10 @@ func (as *addressSpace) start() error {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	Trace("start: CreateProcess done")
+	// An %fs access with a lost base and a TCB offset (below 64 KiB) must fault (ADR 0076).
+	if low := queryUsed(as.h, 0, 0x10000); len(low) > 0 {
+		return fail(fmt.Errorf("the stub process uses %v, below 64 KiB", low))
+	}
 	used := queryUsed(as.h, stubasm.ReserveMin, stubasm.ReserveMax)
 	// What the kernel placed at creation must lie outside the guest range or in
 	// its hole: a Windows build that places it elsewhere would hand the guest
@@ -665,6 +675,10 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			return dbgContinue
 		}
 		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 {
+			if t.sampled.Load() && as.fsSampleFault(t, ctx, rip, addr) {
+				return dbgContinue
+			}
+			as.fsOddBase(ctx, rip, addr, *t.u64(stubasm.PgFS))
 			// Below 64 KiB and in the kernel half nothing is mapped, so a lost base is
 			// likely there; elsewhere only a decoded %fs operand proves it (a bare
 			// operand of 0x2000000 faulted as the guest's own, run 48458053469).
@@ -888,7 +902,7 @@ func (as *addressSpace) preRepairOthers() {
 	}
 	ctx := as.preCtx
 	for _, t := range ts {
-		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 || t.step.armed {
+		if t.state() != 0 || atomic.LoadUint32(t.u32(stubasm.PgRunning)) == 0 || atomic.LoadUint32(t.u32(stubasm.PgStubSlp)) != 0 || *t.u64(stubasm.PgFS) == 0 || t.step.armed || t.sampled.Load() {
 			continue
 		}
 		if !t.stopMu.TryLock() {

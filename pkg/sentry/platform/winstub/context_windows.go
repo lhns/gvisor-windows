@@ -214,6 +214,7 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	}
 	*t.u64(stubasm.PgRIP) = rip
 	*t.u64(stubasm.PgFS) = r.Fs_base
+	*t.u64(stubasm.PgFSCPU) = as.fsCPUBase(t, r.Fs_base)
 	if profkeys.On {
 		t.evMark.Store(as.nEvents.Load())
 	}

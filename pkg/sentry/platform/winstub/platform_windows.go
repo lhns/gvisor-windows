@@ -88,6 +88,10 @@ type Platform struct {
 	// preRepair (native mode): at each debug event, the other threads in guest code
 	// continue through their %fs repair routine (results 3r; WINSTUB_FSPREREPAIR=0 turns it off).
 	preRepair bool
+	// fsPoison (rewrite mode, WINSTUB_FSPOISON=1, CI only): every return gives the CPU
+	// a poisoned %fs base (ADR 0075); fsSample (native mode, WINSTUB_FSSAMPLE=0 turns it
+	// off): one return per fsSampleGap per address space does.
+	fsPoison, fsSample bool
 }
 
 // New creates the platform.
@@ -164,6 +168,13 @@ func New(opts platform.Options) (*Platform, error) {
 	// Translated processes (ADR 0049) need the native %fs mode: they run their
 	// application from a code cache that no rewrite of %fs instructions reaches.
 	mm.TranslatedSupported = !rewrite
+	poison := rewrite && os.Getenv("WINSTUB_FSPOISON") == "1"
+	if poison && !hasFS {
+		log.Printf("winstub: WINSTUB_FSPOISON=1 ignored: the CPU lacks FSGSBASE")
+		poison = false
+	} else if poison {
+		log.Printf("winstub: WINSTUB_FSPOISON=1: every return poisons the %%fs base (census, ADR 0075)")
+	}
 	p := &Platform{
 		sandbox:   sb,
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
@@ -172,13 +183,16 @@ func New(opts platform.Options) (*Platform, error) {
 		fsVeneers: rewrite || envOn("WINSTUB_FSVENEERS", true), // =0: native sites only, as before ADR 0058
 		fpSize:    int(fpSize),
 		stubPath:  stubPath,
-		image:     stubasm.Image(rewrite, fxsave),
+		image:     stubasm.Image(rewrite, fxsave, poison),
 		ntSet:     uint64(pNtSetEvent.Addr()),
 		ntWait:    uint64(pNtWaitSingle.Addr()),
 		ntTerm:    uint64(pNtTerminateThread.Addr()),
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		tripwire:  envOn("WINSTUB_TRIPWIRE", true), // on in releases too (owner, 2026-11-30)
-		preRepair: !rewrite && envOn("WINSTUB_FSPREREPAIR", true),
+		// (the census re-poisons through the pre-repair pass)
+		preRepair: (!rewrite || poison) && envOn("WINSTUB_FSPREREPAIR", true),
+		fsPoison:  poison,
+		fsSample:  !rewrite && envOn("WINSTUB_FSSAMPLE", true),
 	}
 	if dir := os.Getenv("WINSTUB_TEXTCACHE_DIR"); dir != "" && textCacheOn {
 		p.openTextDisk(dir) // (before any patch: it reserves the shared veneers of its entries)

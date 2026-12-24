@@ -105,6 +105,7 @@ func (as *addressSpace) reset() string {
 	defer as.relMu.Unlock()
 	as.mu.Lock()
 	as.fsSeen = nil
+	as.canarySeen = nil
 	as.mu.Unlock()
 	// Every guest thread must be waiting for a reply, in the stub's code: it then
 	// waits on for the next owner (allocThread hands it out with the whole context).

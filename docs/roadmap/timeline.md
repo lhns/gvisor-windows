@@ -117,6 +117,7 @@ gantt
     Text cache bound 384 MB by default :platform_textcache_default_256, 2026-12-08, 2026-12-08
     FP state follows XCR0 in fxsave mode :platform_fxsave_avx_state_lost, 2026-12-08, 2026-12-08
     Lost %fs base can corrupt silently :platform_native_fs_base_lost_silent, 2026-12-14, 2026-12-16
+    Unrewritten %fs sites can corrupt silen… :platform_fs_unrewritten_sites_silent, 2026-12-24, 2026-12-24
     Veneers near each library :platform_native_fs_near_veneers, 2026-12-17, 2026-12-17
     Guests see patches in their code :platform_guest_reads_patched_code, 2026-12-16, 2026-12-24
     Java threads slower since v0.8.0 :platform_java_threads_since_v080, 2026-12-17, 2026-12-18
@@ -296,5 +297,5 @@ gantt
     Release v0.10.0 :ops_release_v0100, 2026-12-24, 2026-12-24
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-fs-unrewritten-sites-silent`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

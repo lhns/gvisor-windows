@@ -563,6 +563,9 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	if n == 0 {
 		return false
 	}
+	if as.p.fsPoison {
+		as.fsCensus(ctx, rip, b[:n])
+	}
 	if profkeys.On {
 		as.fsExposure("rewrite debugger run", rip)
 		if anon {
