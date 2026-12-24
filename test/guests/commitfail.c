@@ -3,8 +3,9 @@
 //   commitfail fork:  the stub of a new process cannot start: fork fails with ENOMEM.
 //   commitfail fault: a child touches 64 MiB of new memory, whose memory-file
 //                     extents cannot be created: the child is killed (SIGKILL).
-//   commitfail floorfork:  the commit floor is crossed (sentryguest -floor-after=1):
-//                     fork, vfork and execve fail with ENOMEM.
+//   commitfail floorfork:  the commit floor is crossed after a warm-up fork
+//                     (sentryguest -floor-after=2; with 1 it would be crossed while
+//                     the guest itself loads): fork, vfork and execve fail with ENOMEM.
 //   commitfail floorfault: the floor is crossed after the child started
 //                     (-floor-after=2): its fault on new memory waits, then the
 //                     child is killed (SIGKILL), not at once.
@@ -72,7 +73,14 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (strcmp(argv[1], "floorfork") == 0) {
-    pid_t p = fork();
+    pid_t p = fork(); // (the warm-up: the floor is crossed once it is let through)
+    if (p == 0) _exit(0);
+    if (p < 0) {
+      say("commitfail floorfork: warm-up fork failed\n");
+      return 1;
+    }
+    waitpid(p, 0, 0);
+    p = fork();
     if (p == 0) _exit(0);
     if (p > 0) waitpid(p, 0, 0);
     if (!enomem("fork", p)) return 1;

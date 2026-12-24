@@ -346,10 +346,10 @@ jobs:
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
-            # floor*: the commit floor (ADR 0074) crossed after 1 or 2 processes, armed from the
+            # floor*: the commit floor (ADR 0074) crossed after 2 processes (the guest and a warm-up fork or the faulting child), armed from the
             # host only; the last case with ready address spaces, as the engine keeps (-aspool).
-            $cases = @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'), @('floorfork', '-floor-after=1'),
-              @('floorfault', '-floor-after=2'), @('floorfork', '-floor-after=1 -aspool=2'))
+            $cases = @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'), @('floorfork', '-floor-after=2'),
+              @('floorfault', '-floor-after=2'), @('floorfork', '-floor-after=2 -aspool=2'))
             foreach ($c in $cases) {
               $o = & ./sentryguest.exe @($c[1] -split ' ') -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
               $rc = $LASTEXITCODE
