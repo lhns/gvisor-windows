@@ -55,7 +55,11 @@ jobs:
           # a page lower: Bun-compiled programs (Claude Code) and uv's Python.
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x200000 -o out/lowbase_asm $G/hello.S
           gcc -nostdlib -static -no-pie -Wl,-Ttext-segment=0x1ff000 -o out/lowbase1ff_asm $G/hello.S
-          docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all'
+          docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq gcc libc6-dev >/dev/null && sh test/guests/build-glibc.sh out all && sh test/guests/build-tlsmat.sh glibc out'
+          # TLS descriptors of a dlopen'd library (ADR 0076), also with Fedora's glibc (Fedora and RHEL build with
+          # -mtls-dialect=gnu2) under /fedora, and with musl.
+          docker run --rm -v "$PWD:/w" -w /w registry.fedoraproject.org/fedora:latest sh -c 'dnf -y -q install gcc glibc-devel binutils >/dev/null && sh test/guests/build-tlsmat.sh fedora out -Wl,--dynamic-linker=/fedora/ld-linux-x86-64.so.2 -Wl,-rpath,/fedora -Wl,--disable-new-dtags && mkdir -p out/fedora && cp -L /lib64/ld-linux-x86-64.so.2 /lib64/libc.so.6 out/fedora/ && rpm -q glibc gcc'
+          docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c 'apk add --no-cache gcc musl-dev binutils >/dev/null && sh test/guests/build-tlsmat.sh musl out'
           # The ptrace guest's expectations hold on Linux itself.
           out/ptrace | tee ptrace-linux.txt; grep -qx 'ptrace ok' ptrace-linux.txt
           out/tracedexit | tee tracedexit-linux.txt; grep -qx 'tracedexit ok' tracedexit-linux.txt
@@ -80,6 +84,7 @@ jobs:
           # The same program unpacked (a control: file text with its sections, not lazy anonymous text).
           cp upx-4.2.4-amd64_linux/upx $R/bin/upx_plain && ./upx-4.2.4-amd64_linux/upx -q -d $R/bin/upx_plain && file $R/bin/upx_plain
           cp out/libplug.so out/libnosep.so $R/lib/
+          cp out/tlsmat_glibc out/tlsmat_fedora out/tlsmat_musl $R/bin/ && cp -a out/lib/tlsmat $R/lib/ && mkdir -p $R/fedora && cp out/fedora/* $R/fedora/
           cp out/ld-musl $R/lib/ld-musl-x86_64.so.1
           ln -s ld-musl-x86_64.so.1 $R/lib/libc.musl-x86_64.so.1
           docker run --rm -v "$PWD:/w" -w /w debian:bookworm sh -c 'apt-get update -qq && apt-get install -y -qq busybox-static >/dev/null && cp /bin/busybox out/busybox'
@@ -218,6 +223,14 @@ jobs:
             # The same packed program three times in one Sentry: the later runs take their pages from the text cache.
             @{n='upx_go_stress_again'; flags=@('-sysmounts'); a=@('/bin/busybox','sh','-c','/bin/gostress_upx >/dev/null && /bin/gostress_upx >/dev/null && /bin/gostress_upx'); out="gostress ok: ticks=20 sum=507500 spun=true procs=4${nl}"; code=0}
           )
+          # TLS descriptors resolved dynamically after a dlopen, in threads created after it (ADR 0076): from patched text
+          # always right, in every leg. The same access copied into anonymous executable memory with its bare operand
+          # mapped: right with the census switch (rewrite legs), wrong without it (the documented residual, known).
+          foreach ($lc in 'glibc', 'fedora', 'musl') {
+            $tcases += @{n="tlsmat_$lc"; a=@("/bin/tlsmat_$lc"); out="tlsmat patched ok dynamic${nl}"; code=0}
+            $tcases += @{n="tlsmat_${lc}_anon_census"; a=@("/bin/tlsmat_$lc", 'anon'); out="tlsmat anon ok${nl}"; code=0; poison=$true; legs=@('rewrite', 'rewrite-fxsave')}
+            $tcases += @{n="tlsmat_${lc}_anon_residual"; a=@("/bin/tlsmat_$lc", 'anon'); out="tlsmat anon wrong${nl}"; code=3; known=$true; legs=@('rewrite', 'rewrite-fxsave')}
+          }
           foreach ($t in $tcases) { $t.tar = $true }
           $cases += $tcases
           $cases += $known
@@ -227,11 +240,13 @@ jobs:
             Set-Leg $leg
             "##### leg $leg" | Tee-Object -Append -FilePath guests-$leg.txt
             foreach ($c in $cases) {
+              if ($c.legs -and $c.legs -notcontains $leg) { continue }
               $a = @("-code=$($c.code)", "-timeout=120s")
               if (-not $c.noout) { $a += "-check", "-out=$($c.out)" }
               if ($c.flags) { $a += $c.flags }
               if ($c.tar) { $a += "-tar=out/rootfs.tar"; $a += $c.a } elseif ($c.img) { $a += "out/$($c.img)" } else { $a += "out/$($c.n)" }
               $env:WINSTUB_FSUD2 = if ($c.fsud2) { '1' } else { '' } # every %fs instruction through the debugger
+              $env:WINSTUB_FSPOISON = if ($c.poison) { '1' } else { '' } # the census switch (ADR 0075)
               $env:WINSTUB_DEBUG = if ($c.debug) { '1' } else { '' } # (diagnosis of upx_tool in the rewrite legs, results 3zg)
               $pass = 0
               for ($it = 0; $it -lt [int]$env:ITER; $it++) {
