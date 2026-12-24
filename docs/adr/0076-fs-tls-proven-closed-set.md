@@ -63,8 +63,12 @@
   - Patched ELF text is closed and tested.
   - JIT and lazy code are closed for the standard TLS models by the ABI argument, gated by the census.
   - The remainder is non-standard %fs use in code that is never patched, which only a hypervisor or translation mode closes (nodes platform-hardware-acceleration, platform-binary-translation-fallback).
-- **Adversarial guests still to build (the second step of the matrix):** glibc and musl, with a dlopen'd `-mtls-dialect=gnu2` library whose TLS exceeds the static surplus, and a thread created after the dlopen that reads and writes.
-  - From patched text it must be right.
-  - Copied into anonymous executable memory it is expected wrong without the census and caught with it. That cell documents the residual.
-  - The test must assert the dynamic resolver really ran: a non-static offset.
+- **Adversarial guests (tlsmat, the second step of the matrix, windows-sentry-guests):**
+  - A library built with `-mtls-dialect=gnu2`, whose 256 KiB TLS block exceeds the static surplus, is dlopen'd. Two threads started before the dlopen and two after it read and write its TLS 100000 times each.
+  - It is built with Debian's glibc, with Fedora's glibc (under /fedora), and with musl. The build checks that the library reaches its TLS through `call *(%rax)` and `%fs:(%rax)`.
+  - From patched text it is right in every leg. With both glibc builds the offset is a dynamic one, checked.
+  - musl's dynamic path is not exercised: musl put the module's TLS within 1 MiB below the thread pointer for every thread, so its build checks the values only.
+  - The same `mov %fs:(%rdi)` load and its store, copied into anonymous executable memory with the bare operand mapped to a sentinel page:
+    - right with the census switch, which logs FS CANARY for both;
+    - wrong on every run without it, in rewrite mode. This is the documented residual, marked known.
 - Measured costs and runs: ADR 0075. This ADR's runs are on branch fs-poison.
