@@ -21,6 +21,7 @@ package pgalloc
 
 import (
 	"fmt"
+	golog "log"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -228,7 +229,7 @@ func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
 		if e := chunk.ext.ensure(chunk.mapping, chunkFR); e != nil {
 			hostCommitFailures.Add(1)
-			log.Warningf("Failed to back %v of MemoryFile: %v", chunkFR, e)
+			golog.Printf("Failed to back %v of MemoryFile: %v", chunkFR, e) // (in the engine log; the Sentry's warnings are not)
 			err = ErrHostCommit
 			return false
 		}

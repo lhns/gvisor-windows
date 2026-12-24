@@ -16,6 +16,7 @@ package kernel
 
 import (
 	"fmt"
+	golog "log"
 	"runtime"
 	"runtime/trace"
 	"time"
@@ -383,7 +384,9 @@ func (app *runApp) execute(t *Task) taskRunState {
 			// The host cannot back the memory (gvisor-windows: out of commit): the
 			// faulting process is killed, as by an OOM kill, and the Sentry goes on.
 			if err == pgalloc.ErrHostCommit {
-				t.Warningf("Killed: the host cannot back the memory of a fault at %#x (out of commit)", addr)
+				// (Go's log: the engine log keeps it, where the Sentry's warnings are not
+				// written; a stuck engine at the commit edge is classified from it.)
+				golog.Printf("Killed: the host cannot back the memory of a fault at %#x (out of commit): %s, pid %d", addr, t.Name(), t.TGIDInRoot())
 				t.tg.SendSignal(SignalInfoPriv(linux.SIGKILL))
 				return (*runApp)(nil)
 			}
