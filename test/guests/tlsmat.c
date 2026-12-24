@@ -1,7 +1,8 @@
 /* TLS descriptors resolved dynamically, after a lost %fs base (ADR 0076).
- * tlsmat patched: four threads created after the dlopen read and write the
- * library's TLS (patched text: the %fs accesses must be rewritten or fault); the
- * offset must be a dynamic one. tlsmat anon: the same access, `mov %fs:(%rdi)`,
+ * tlsmat patched: two threads started before the dlopen and two created after it
+ * read and write the library's TLS (patched text: the %fs accesses must be
+ * rewritten or fault); at least one offset must be a dynamic one (glibc resolves
+ * them all dynamically, musl only for threads that existed at the dlopen). tlsmat anon: the same access, `mov %fs:(%rdi)`,
  * copied into anonymous executable memory, with its bare operand (the offset)
  * mapped to a sentinel page: silent with a zero base unless the census traps it. */
 #define _GNU_SOURCE
@@ -16,6 +17,7 @@
 #define LIBPATH "/lib/tlsmat/libtlsdyn.so"
 #endif
 
+static pthread_barrier_t loaded;
 static long (*get)(void);
 static void (*set)(long);
 static long *(*addr)(void);
@@ -23,6 +25,8 @@ static long wrong, offs[4];
 
 static void *worker(void *arg) {
 	long id = (long)arg;
+	if (id < 2) pthread_barrier_wait(&loaded); /* (started before the dlopen) */
+	if (!get) return 0;
 	for (long i = 0; i < 100000; i++) {
 		long v = i * 8 + id;
 		set(v);
@@ -32,13 +36,26 @@ static void *worker(void *arg) {
 	return 0;
 }
 
+static int load(void) {
+	void *h = dlopen(LIBPATH, RTLD_NOW);
+	if (!h) { printf("dlopen failed: %s\n", dlerror()); return 1; }
+	get = dlsym(h, "tls_get"), set = dlsym(h, "tls_set"), addr = dlsym(h, "tls_addr");
+	if (!get || !set || !addr) { printf("dlsym failed\n"); return 2; }
+	return 0;
+}
+
 static int patched(void) {
 	pthread_t t[4];
-	for (long i = 0; i < 4; i++) pthread_create(&t[i], 0, worker, (void *)i);
+	pthread_barrier_init(&loaded, 0, 3);
+	for (long i = 0; i < 2; i++) pthread_create(&t[i], 0, worker, (void *)i);
+	int rc = load();
+	pthread_barrier_wait(&loaded);
+	if (rc) return rc;
+	for (long i = 2; i < 4; i++) pthread_create(&t[i], 0, worker, (void *)i);
 	for (int i = 0; i < 4; i++) pthread_join(t[i], 0);
-	int dyn = 1;
+	int dyn = 0;
 	for (int i = 0; i < 4; i++)
-		if (offs[i] > -(1L << 20) && offs[i] < 0) dyn = 0; /* within the static TLS below tp */
+		if (offs[i] <= -(1L << 20) || offs[i] >= 0) dyn = 1; /* outside the static TLS below tp */
 	printf("tlsmat patched %s %s\n", wrong ? "wrong" : "ok", dyn ? "dynamic" : "static");
 	if (wrong) fprintf(stderr, "tlsmat: %ld wrong accesses\n", wrong);
 	return wrong || !dyn;
@@ -74,7 +91,6 @@ static void *anon_thread(void *arg) {
 			if (*good != i || *sentinel != -1 || fsread(off) != i) bad++;
 		}
 		printf("tlsmat anon %s\n", bad ? "wrong" : "ok");
-		if (bad) fprintf(stderr, "tlsmat anon: %ld of 10000 wrong (offset %#lx)\n", bad, off);
 		return (void *)(bad ? 3L : 0L);
 	}
 	printf("tlsmat anon unarranged\n");
@@ -82,11 +98,9 @@ static void *anon_thread(void *arg) {
 }
 
 int main(int argc, char **argv) {
-	void *h = dlopen(LIBPATH, RTLD_NOW);
-	if (!h) { printf("dlopen failed: %s\n", dlerror()); return 1; }
-	get = dlsym(h, "tls_get"), set = dlsym(h, "tls_set"), addr = dlsym(h, "tls_addr");
-	if (!get || !set || !addr) { printf("dlsym failed\n"); return 2; }
 	if (argc > 1 && !strcmp(argv[1], "anon")) {
+		int rc = load();
+		if (rc) return rc;
 		pthread_t t;
 		void *r;
 		pthread_create(&t, 0, anon_thread, 0);

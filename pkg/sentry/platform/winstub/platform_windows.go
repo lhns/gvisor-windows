@@ -189,7 +189,8 @@ func New(opts platform.Options) (*Platform, error) {
 		ntTerm:    uint64(pNtTerminateThread.Addr()),
 		ntSetInfo: uint64(pNtSetInfoProcess.Addr()),
 		tripwire:  envOn("WINSTUB_TRIPWIRE", true), // on in releases too (owner, 2026-11-30)
-		preRepair: (!rewrite || poison) && envOn("WINSTUB_FSPREREPAIR", true), // (the census re-poisons through it)
+		// (the census re-poisons through the pre-repair pass)
+		preRepair: (!rewrite || poison) && envOn("WINSTUB_FSPREREPAIR", true),
 		fsPoison:  poison,
 		fsSample:  !rewrite && envOn("WINSTUB_FSSAMPLE", true),
 	}
