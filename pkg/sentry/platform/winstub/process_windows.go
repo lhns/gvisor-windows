@@ -384,6 +384,10 @@ func (as *addressSpace) start() error {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	Trace("start: CreateProcess done")
+	// An %fs access with a lost base and a TCB offset (below 64 KiB) must fault (ADR 0076).
+	if low := queryUsed(as.h, 0, 0x10000); len(low) > 0 {
+		return fail(fmt.Errorf("the stub process uses %v, below 64 KiB", low))
+	}
 	used := queryUsed(as.h, stubasm.ReserveMin, stubasm.ReserveMax)
 	// What the kernel placed at creation must lie outside the guest range or in
 	// its hole: a Windows build that places it elsewhere would hand the guest
