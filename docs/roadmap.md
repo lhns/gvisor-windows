@@ -295,7 +295,7 @@ Generated on 2026-12-24.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 94 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 95 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -396,6 +396,7 @@ Generated on 2026-12-24.
 - `net-network-create-netlink-dump`: Network create fails after 70 (✔ fixed). On one engine, after about 70 compose projects (each creates and removes a network) every further network create fails with "netlinkrib invalid argument" until the engine restarts.
 - `ops-release-v0100`: Release v0.10.0 (✔ done · mixed). podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing.
 - `ops-release-v0100-gates`: Release gates for v0.10.0 (✔ done · mixed). The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed.
+- `platform-vdso-raw-alias-test`: vDSO check misreads aliased raw clock (✔ fixed). The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right.
 
 </details>
 
@@ -619,7 +620,7 @@ Generated on 2026-12-24.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 110 nodes (88 done, 2 in progress, 7 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 111 nodes (89 done, 2 in progress, 7 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)

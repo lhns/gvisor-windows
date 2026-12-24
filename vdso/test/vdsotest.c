@@ -164,8 +164,10 @@ static void all(const char *tag, int want_computed) {
       struct timespec t;
       cgt(ids[i].id, &t);
       snprintf(what, sizeof what, "%s clock_gettime(%s) alias=%d", tag, ids[i].name, alias);
-      // An aliased raw clock is the monotonic clock: the host's raw clock differs.
-      expect(what, ns(&t), want_computed, ids[i].id == CLOCK_MONOTONIC_RAW && alias ? CLOCK_MONOTONIC : ids[i].host);
+      // A fallback makes the system call for the clock asked for, CLOCK_MONOTONIC_RAW even when the page aliases
+      // it (the Sentry then serves that call from its monotonic clock, kernel.MonotonicRawClock): on this host the
+      // raw clock is the comparison, not the monotonic one, which drifts from it by the host's NTP slew.
+      expect(what, ns(&t), want_computed, ids[i].host);
     }
   }
   struct timeval tv;
