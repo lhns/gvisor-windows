@@ -59,7 +59,7 @@ jobs:
           # TLS descriptors of a dlopen'd library (ADR 0076), also with Fedora's glibc (Fedora and RHEL build with
           # -mtls-dialect=gnu2) under /fedora, and with musl.
           docker run --rm -v "$PWD:/w" -w /w registry.fedoraproject.org/fedora:latest sh -c 'dnf -y -q install gcc glibc-devel binutils >/dev/null && sh test/guests/build-tlsmat.sh fedora out -Wl,--dynamic-linker=/fedora/ld-linux-x86-64.so.2 -Wl,-rpath,/fedora -Wl,--disable-new-dtags && mkdir -p out/fedora && cp -L /lib64/ld-linux-x86-64.so.2 /lib64/libc.so.6 out/fedora/ && rpm -q glibc gcc'
-          docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c 'apk add --no-cache gcc musl-dev binutils >/dev/null && sh test/guests/build-tlsmat.sh musl out'
+          docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c 'apk add --no-cache gcc musl-dev binutils >/dev/null && sh test/guests/build-tlsmat.sh musl out -DTLS_ANY_OFFSET'
           # The ptrace guest's expectations hold on Linux itself.
           out/ptrace | tee ptrace-linux.txt; grep -qx 'ptrace ok' ptrace-linux.txt
           out/tracedexit | tee tracedexit-linux.txt; grep -qx 'tracedexit ok' tracedexit-linux.txt
@@ -227,7 +227,7 @@ jobs:
           # always right, in every leg. The same access copied into anonymous executable memory with its bare operand
           # mapped: right with the census switch (rewrite legs), wrong without it (the documented residual, known).
           foreach ($lc in 'glibc', 'fedora', 'musl') {
-            $tcases += @{n="tlsmat_$lc"; a=@("/bin/tlsmat_$lc"); out="tlsmat patched ok dynamic${nl}"; code=0}
+            $tcases += @{n="tlsmat_$lc"; a=@("/bin/tlsmat_$lc"); out="tlsmat patched ok $(if ($lc -eq 'musl') { 'any' } else { 'dynamic' })${nl}"; code=0}
             $tcases += @{n="tlsmat_${lc}_anon_census"; a=@("/bin/tlsmat_$lc", 'anon'); out="tlsmat anon ok${nl}"; code=0; poison=$true; legs=@('rewrite', 'rewrite-fxsave')}
             $tcases += @{n="tlsmat_${lc}_anon_residual"; a=@("/bin/tlsmat_$lc", 'anon'); out="tlsmat anon wrong${nl}"; code=3; known=$true; legs=@('rewrite', 'rewrite-fxsave')}
           }

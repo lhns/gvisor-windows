@@ -56,7 +56,14 @@ static int patched(void) {
 	int dyn = 0;
 	for (int i = 0; i < 4; i++)
 		if (offs[i] <= -(1L << 20) || offs[i] >= 0) dyn = 1; /* outside the static TLS below tp */
+#ifdef TLS_ANY_OFFSET
+	/* musl places a dlopen'd module's TLS within 1 MiB below tp for every thread here: the descriptor
+	 * accesses still run (objdump checks them), but the offset does not tell dynamic from static. */
+	dyn = 1;
+	printf("tlsmat patched %s any\n", wrong ? "wrong" : "ok");
+#else
 	printf("tlsmat patched %s %s\n", wrong ? "wrong" : "ok", dyn ? "dynamic" : "static");
+#endif
 	if (wrong) fprintf(stderr, "tlsmat: %ld wrong accesses\n", wrong);
 	return wrong || !dyn;
 }
