@@ -213,7 +213,6 @@ flowchart TB
 | Re-placing large patched pieces is slow | ⚠ open | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. |
 | Rare exec that never returns | ⚠ open | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. |
 | Host commit per guest process | ⚠ open | Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it. |
-| Host commit of an exec session's conmon | ⚠ open | An exec session's conmon (it stays 5 minutes after its exec) shows 6.3 MB resident in the engine against 1 to 2 MB on Linux. The difference is accounting: the engine maps a library's whole patched text, which counts as resident in every process that maps it but is shared (the text cache). Its own memory is about 0.44 MB (heap, stack, data); its host commit is that plus what any guest process costs (its stub and the Sentry's state for it, about 2 MB). Cut what every process costs rather than conmon itself. |
 | Engine stuck at the commit edge | ⚠ open | At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,250 engine processes on a 16 GB runner) the engine can stop answering and stay stuck, with no error and no restart; podman-portable stop and a new start recover it. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
@@ -260,7 +259,6 @@ flowchart TB
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
-- `platform-conmon-commit`: Host commit of an exec session's conmon
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge
 <!-- END GENERATED: ready-now -->
 
@@ -621,7 +619,7 @@ Generated on 2026-12-24.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 111 nodes (88 done, 2 in progress, 8 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 110 nodes (88 done, 2 in progress, 7 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
