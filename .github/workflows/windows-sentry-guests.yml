@@ -151,7 +151,7 @@ jobs:
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       - uses: ./.github/actions/winbin
-        with: {prebuilt: "${{ inputs.prebuilt }}", targets: sentryguest}
+        with: {prebuilt: "${{ inputs.prebuilt }}", targets: 'sentryguest,commithog'}
       - name: Guests
         shell: pwsh
         run: |
@@ -360,6 +360,28 @@ jobs:
             }
           }
           exit $fail
+      # ADR 0074's hog test, a diagnostic that runs only when named (only=commithog, native leg): commitchurn
+      # under sentryguest -commit-floor and a program that takes the commit (tools/windows/commithog), in a job
+      # with a 3 GiB job memory limit, for each arm of the floor's settings. It never fails the job.
+      - name: Host commit hog
+        if: always() && contains(env.ONLY, 'commithog') && contains(env.LEGS, 'native')
+        shell: pwsh
+        run: |
+          . tools/windows/ci/leg.ps1
+          Set-Leg native
+          Copy-Item C:\ci\bin\commithog.exe commithog.exe
+          foreach ($arm in 'none', 'heap', 'floor768') {
+            foreach ($mode in 'once', 'greedy') {
+              ./tools/windows/ci/commithog.ps1 -Arm $arm -Mode $mode -Log commithog.txt
+            }
+          }
+          exit 0
+      - if: always() && contains(env.ONLY, 'commithog')
+        uses: actions/upload-artifact@v4
+        with:
+          name: commithog
+          path: commithog.txt
+          if-no-files-found: ignore
       - name: Podman-shaped stress
         if: always() && env.ONLY == ''
         shell: pwsh
