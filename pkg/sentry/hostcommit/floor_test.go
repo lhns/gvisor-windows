@@ -32,13 +32,17 @@ func TestCrossingReleasesThenDropsReserve(t *testing.T) {
 	}
 }
 
-func TestReleaseEveryFiveSecondsWithReserve(t *testing.T) {
+func TestNoSecondReleaseWhileReserveDropped(t *testing.T) {
 	cfg := config{reserve: true, release: true}
 	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	// The reserve is dropped, and the heap is still released while below.
-	s = run(t, cfg, s, t0.Add(4*time.Second), 0)
-	s = run(t, cfg, s, t0.Add(5*time.Second), 0, actRelease, actLogBelow)
-	run(t, cfg, s, t0.Add(9*time.Second), 0)
+	s = run(t, cfg, s, t0.Add(30*time.Second), 0, actLogBelow)
+	// Back above the floor, but below twice it: the reserve stays dropped, and a
+	// new crossing does not release either.
+	s = run(t, cfg, s, t0.Add(31*time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(32*time.Second), floor-1, actCross)
+	if s.reserveHeld {
+		t.Fatal("reserve rebuilt below twice the floor")
+	}
 }
 
 func TestPeriodicReleaseWithoutReserve(t *testing.T) {

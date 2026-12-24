@@ -11,10 +11,12 @@ import (
 	golog "log"
 	"math"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -182,55 +184,98 @@ func envMB(name string, def int) int {
 	return def
 }
 
-// reserve is runsc's reserve of commit: committed Windows memory outside the Go
-// heap, never touched (so it has no working set and does not raise the GC goal),
-// freed at a crossing so that the runtime's next growth gets that commit. Only
-// the monitor goroutine uses it.
-var reserve uintptr
+// reserve is runsc's reserve of heap: allocated and touched, so that it is
+// committed; dropped at a crossing. Only the heap worker uses it.
+var reserve []byte
 
-// buildReserve commits the reserve; false if Windows refuses (logged once).
-func buildReserve(n int) bool {
-	addr, err := windows.VirtualAlloc(0, uintptr(n), windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
-	if err != nil {
-		if reserveFailLogged.CompareAndSwap(false, true) {
-			golog.Printf("commit floor: committing the %d MB reserve failed (%v); going on without it until the next rebuild point", n/mib, err)
-		}
-		return false
-	}
-	reserve = addr
-	reserveBytes.Store(uint64(n))
-	return true
+// The heap jobs (release, drop and build the reserve) run on a goroutine of
+// their own, in the order the monitor hands them over: with thousands of
+// goroutines a collection or a release can take minutes, and the monitor must
+// keep sampling meanwhile.
+type heapKind int
+
+const (
+	heapRelease heapKind = iota
+	heapDrop
+	heapBuild
+)
+
+type heapJob struct {
+	kind heapKind
+	size int // heapBuild
 }
 
-var reserveFailLogged atomic.Bool
+var (
+	heapMu    sync.Mutex
+	heapJobs  []heapJob
+	heapWake  = make(chan struct{}, 1)
+	heapBusy  atomic.Int32 // release jobs queued or running
+	heapStart sync.Once
+)
 
-func dropReserve() {
-	if reserve != 0 {
-		windows.VirtualFree(reserve, 0, windows.MEM_RELEASE)
-		reserve = 0
-	}
-	reserveBytes.Store(0)
-}
-
-// heapBusy is whether a release of the free heap is running. It runs on a
-// goroutine of its own: with thousands of goroutines it can take minutes, and
-// the monitor must keep sampling meanwhile. A release is skipped while another
-// runs.
-var heapBusy atomic.Bool
-
-func releaseHeap() {
-	if !heapBusy.CompareAndSwap(false, true) {
+// queueHeap hands a job to the heap worker. A release is skipped while another
+// is queued or running.
+func queueHeap(j heapJob) {
+	heapStart.Do(func() { go heapWorker() })
+	if j.kind == heapRelease && !heapBusy.CompareAndSwap(0, 1) {
 		return
 	}
-	go func() {
-		start := time.Now()
-		debug.FreeOSMemory()
-		heapReleases.Add(1)
-		heapBusy.Store(false)
-		if d := time.Since(start); d > time.Second {
-			golog.Printf("commit floor: heap release took %v", d.Round(time.Millisecond))
+	heapMu.Lock()
+	heapJobs = append(heapJobs, j)
+	heapMu.Unlock()
+	select {
+	case heapWake <- struct{}{}:
+	default:
+	}
+}
+
+func heapWorker() {
+	for range heapWake {
+		for {
+			heapMu.Lock()
+			if len(heapJobs) == 0 {
+				heapMu.Unlock()
+				break
+			}
+			j := heapJobs[0]
+			heapJobs = heapJobs[1:]
+			heapMu.Unlock()
+
+			start := time.Now()
+			var what string
+			switch j.kind {
+			case heapRelease:
+				what = "heap release"
+				debug.FreeOSMemory()
+				heapReleases.Add(1)
+				heapBusy.Store(0)
+			case heapDrop:
+				what = "reserve drop"
+				dropReserve()
+				runtime.GC()
+			case heapBuild:
+				what = "reserve build"
+				buildReserve(j.size)
+			}
+			if d := time.Since(start); d > time.Second {
+				golog.Printf("commit floor: %s took %v", what, d.Round(time.Millisecond))
+			}
 		}
-	}()
+	}
+}
+
+func buildReserve(n int) {
+	b := make([]byte, n)
+	for i := 0; i < len(b); i += 4096 {
+		b[i] = 1
+	}
+	reserve = b
+	reserveBytes.Store(uint64(n))
+}
+
+func dropReserve() {
+	reserve = nil
+	reserveBytes.Store(0)
 }
 
 // Start starts the monitor (once; runsc calls it, not the test harnesses).
@@ -276,10 +321,11 @@ func Start() {
 
 // monitor samples the commit charge until the process ends.
 func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFailed bool) {
-	// The reserve is committed here, off runsc's startup path.
+	// The reserve is built off runsc's startup path, by the heap worker.
 	var s state
 	if cfg.reserve {
-		s.reserveHeld = buildReserve(reserveSize)
+		queueHeap(heapJob{kind: heapBuild, size: reserveSize})
+		s.reserveHeld = true
 	}
 	samples := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/gc/heap/live:bytes"}}
 	lastRead, lastJobRead := time.Now(), time.Now()
@@ -345,16 +391,16 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 				golog.Printf("commit floor: crossed: headroom %d MB, floor %d MB (base %d + heap %d), commit %d MB, limit %d MB, largest limit %d MB",
 					headroom/mib, floor/mib, base/mib, (floor-base)/mib, commit/mib, limit/mib, largest/mib)
 			case actRelease:
-				releaseHeap()
+				queueHeap(heapJob{kind: heapRelease})
 			case actDropReserve:
-				dropReserve()
+				queueHeap(heapJob{kind: heapDrop})
 			case actUncross:
 				below.Store(false)
 				golog.Printf("commit floor: back above after %v: lowest headroom %d MB, overshoot %d MB past the floor, refused %d processes and %d extents",
 					now.Sub(prev.since).Round(time.Millisecond), prev.lowest/mib, max(0, floor-prev.lowest)/mib,
 					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE)
 			case actBuildReserve:
-				s.reserveHeld = buildReserve(reserveSize) // (a failure is tried again at the next sample above twice the floor)
+				queueHeap(heapJob{kind: heapBuild, size: reserveSize})
 			case actLogBelow:
 				golog.Printf("commit floor: still below after %v: headroom %d MB, lowest %d MB, floor %d MB, refused %d processes and %d extents so far",
 					now.Sub(s.since).Round(time.Millisecond), headroom/mib, s.lowest/mib, floor/mib,
