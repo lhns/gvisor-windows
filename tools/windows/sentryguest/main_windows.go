@@ -57,6 +57,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/cgroup2fs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/tmpfs"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -108,7 +109,9 @@ func main() {
 	vdsoHold := flag.Duration("vdsohold", 0, "keep every write of the vDSO's parameter page open this long (kernel.VDSOWriteHold; 0: off)")
 	failStart := flag.Int64("failstart-after", 0, "every address space after this many fails to start, as at the host's commit limit (winstub.TestStartFails; 0: off)")
 	failExtent := flag.Int64("failextent-after", 0, "once this many address spaces were asked for, memory-file extents past 16 more than were live then cannot be created (pgalloc.TestCreateExtentFail; 0: off)")
+	floorAfter := flag.Int64("floor-after", 0, "the host commit floor counts as crossed once this many new processes were let through (hostcommit.TestBelowAfter; 0: off)")
 	flag.Parse()
+	hostcommit.TestBelowAfter.Store(*floorAfter)
 	kernel.ProfStats = kernel.ProfStats || *profStats
 	kernel.VDSOWriteHold = *vdsoHold
 	winstub.TestStartFails.Store(*failStart)

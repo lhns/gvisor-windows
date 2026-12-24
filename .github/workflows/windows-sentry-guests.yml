@@ -340,17 +340,22 @@ jobs:
         run: |
           # ADR 0074's forced test: a stub that cannot start makes fork fail with ENOMEM, and
           # memory-file extents that cannot be created kill the faulting guest process; the
-          # Sentry stays up in both (test/guests/commitfail.c).
+          # Sentry stays up in both; below the commit floor fork, vfork and execve fail with
+          # ENOMEM and a fault waits before its process is killed (test/guests/commitfail.c).
           . tools/windows/ci/leg.ps1
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
-            foreach ($c in @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'))) {
-              $o = & ./sentryguest.exe $c[1] -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
+            # floor*: the commit floor (ADR 0074) crossed after 1 or 2 processes, armed from the
+            # host only; the last case with ready address spaces, as the engine keeps (-aspool).
+            $cases = @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'), @('floorfork', '-floor-after=1'),
+              @('floorfault', '-floor-after=2'), @('floorfork', '-floor-after=1 -aspool=2'))
+            foreach ($c in $cases) {
+              $o = & ./sentryguest.exe @($c[1] -split ' ') -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
               $rc = $LASTEXITCODE
-              "===== commitfail $($c[0]) $leg (exit $rc)" | Tee-Object -Append -FilePath commitfail.txt
+              "===== commitfail $($c[0]) $($c[1]) $leg (exit $rc)" | Tee-Object -Append -FilePath commitfail.txt
               $o | Tee-Object -Append -FilePath commitfail.txt
-              if ($rc -ne 0 -or $o -notmatch "commitfail $($c[0]) ok") { "FAILED: commitfail $($c[0]) in leg $leg (exit $rc)"; $fail = 1 }
+              if ($rc -ne 0 -or $o -notmatch "commitfail $($c[0]) ok") { "FAILED: commitfail $($c[0]) $($c[1]) in leg $leg (exit $rc)"; $fail = 1 }
               else { "COMMITFAIL $($c[0]) $leg ok" }
             }
           }
