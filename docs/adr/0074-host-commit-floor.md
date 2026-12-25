@@ -1,6 +1,6 @@
 # 0074. A host commit floor: guests are refused new memory before runsc runs out
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-25)
 - Date: 2026-12-25
 
 ## Context
