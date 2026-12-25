@@ -75,8 +75,9 @@ func (f *MemoryFile) hostGrow(oldNrChunks, newNrChunks uint64, huge bool, chunks
 }
 
 // hostPrepare makes the pages in fr usable through the mappings; nothing to
-// do on Linux, where they are faulted in on first touch.
-func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error { return nil }
+// do on Linux, where they are faulted in on first touch. guest is whether the
+// pages are new memory of a guest (the host commit floor applies on Windows).
+func (f *MemoryFile) hostPrepare(fr memmap.FileRange, guest bool) error { return nil }
 
 // hostCanPopulate returns whether pre-populating mappings can work.
 func hostCanPopulate() bool { return true }

@@ -211,7 +211,6 @@ flowchart TB
 | Guests see patches in their code | ⚠ open | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). |
 | Re-placing large patched pieces is slow | ⚠ open | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. |
 | Rare exec that never returns | ⚠ open | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. |
-| Host commit per guest process | ⚠ open | Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it. |
 | Engine stuck at the commit edge | ⚠ open | At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,250 engine processes on a 16 GB runner) the engine can stop answering and stay stuck, with no error and no restart; podman-portable stop and a new start recover it. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
@@ -287,13 +286,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-24.
+Generated on 2026-12-25.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 96 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 97 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -396,6 +395,7 @@ Generated on 2026-12-24.
 - `ops-release-v0100-gates`: Release gates for v0.10.0 (✔ done · mixed). The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed.
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently (✔ fixed). An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault.
 - `platform-vdso-raw-alias-test`: vDSO check misreads aliased raw clock (✔ fixed). The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right.
+- `platform-stub-commit-per-process`: Host commit per guest process (✔ fixed). Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
 
 </details>
 
@@ -619,7 +619,7 @@ Generated on 2026-12-24.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 111 nodes (90 done, 2 in progress, 6 next, 1 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 111 nodes (91 done, 1 in progress, 6 next, 1 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 2 next, 3 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)

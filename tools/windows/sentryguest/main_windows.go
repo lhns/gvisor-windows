@@ -57,6 +57,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/cgroup2fs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/tmpfs"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -108,7 +109,13 @@ func main() {
 	vdsoHold := flag.Duration("vdsohold", 0, "keep every write of the vDSO's parameter page open this long (kernel.VDSOWriteHold; 0: off)")
 	failStart := flag.Int64("failstart-after", 0, "every address space after this many fails to start, as at the host's commit limit (winstub.TestStartFails; 0: off)")
 	failExtent := flag.Int64("failextent-after", 0, "once this many address spaces were asked for, memory-file extents past 16 more than were live then cannot be created (pgalloc.TestCreateExtentFail; 0: off)")
+	floorAfter := flag.Int64("floor-after", 0, "the host commit floor counts as crossed once this many new processes were let through (hostcommit.TestBelowAfter; 0: off)")
+	commitFloor := flag.Bool("commit-floor", false, "run the host commit floor's monitor (hostcommit.Start, with the RUNSC_COMMIT_* knobs) and print its counters at exit")
 	flag.Parse()
+	hostcommit.TestBelowAfter.Store(*floorAfter)
+	if *commitFloor {
+		hostcommit.Start()
+	}
 	kernel.ProfStats = kernel.ProfStats || *profStats
 	kernel.VDSOWriteHold = *vdsoHold
 	winstub.TestStartFails.Store(*failStart)
@@ -342,6 +349,11 @@ func main() {
 	}
 	fmt.Printf("sentryguest: exit status %v (code %d, signaled %v), init %v, run %v\n",
 		ws, ws.ExitStatus(), ws.Signaled(), tInit.Round(time.Millisecond), tRun.Round(time.Microsecond))
+	if *commitFloor {
+		c := hostcommit.Stats()
+		fmt.Fprintf(os.Stderr, "commit floor: crossings %d, heap releases %d, refused processes %d, extents %d, lowest headroom %d MB, headroom %d MB, floor %d MB, largest limit %d MB\n",
+			c.Crossings, c.HeapReleases, c.RefusedProcesses, c.RefusedExtents, c.LowestHeadroomMB, c.HeadroomMB, c.FloorMB, c.LargestLimitMB)
+	}
 	bad := false
 	if *checkOut || *wantOut != "" {
 		if string(out) != *wantOut {

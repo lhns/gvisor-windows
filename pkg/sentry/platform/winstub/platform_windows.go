@@ -33,6 +33,7 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/mm"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
@@ -318,6 +319,16 @@ func (p *Platform) newASRetry() (*addressSpace, error) {
 			return as, nil
 		}
 		debugf("NewAddressSpace attempt %d: %v", try+1, err)
+	}
+	// A start can fail while the page file grows (commit refused although the
+	// limit is not at its largest yet, ADR 0074): wait for it, up to 10 s.
+	for start := time.Now(); time.Since(start) < 10*time.Second && hostcommit.LimitGrowing(); {
+		time.Sleep(100 * time.Millisecond)
+		var as *addressSpace
+		if as, err = p.newAS(); err == nil {
+			return as, nil
+		}
+		debugf("NewAddressSpace while the commit limit grows: %v", err)
 	}
 	return nil, err
 }

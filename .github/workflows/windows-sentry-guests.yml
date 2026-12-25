@@ -151,7 +151,7 @@ jobs:
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       - uses: ./.github/actions/winbin
-        with: {prebuilt: "${{ inputs.prebuilt }}", targets: sentryguest}
+        with: {prebuilt: "${{ inputs.prebuilt }}", targets: 'sentryguest,commithog'}
       - name: Guests
         shell: pwsh
         run: |
@@ -340,21 +340,48 @@ jobs:
         run: |
           # ADR 0074's forced test: a stub that cannot start makes fork fail with ENOMEM, and
           # memory-file extents that cannot be created kill the faulting guest process; the
-          # Sentry stays up in both (test/guests/commitfail.c).
+          # Sentry stays up in both; below the commit floor fork, vfork and execve fail with
+          # ENOMEM and a fault waits before its process is killed (test/guests/commitfail.c).
           . tools/windows/ci/leg.ps1
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
-            foreach ($c in @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'))) {
-              $o = & ./sentryguest.exe $c[1] -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
+            # floor*: the commit floor (ADR 0074) crossed after 2 processes (the guest and a warm-up fork or the faulting child), armed from the
+            # host only; the last case with ready address spaces, as the engine keeps (-aspool).
+            $cases = @(@('fork', '-failstart-after=1'), @('fault', '-failextent-after=2'), @('floorfork', '-floor-after=2'),
+              @('floorfault', '-floor-after=2'), @('floorfork', '-floor-after=2 -aspool=2'))
+            foreach ($c in $cases) {
+              $o = & ./sentryguest.exe @($c[1] -split ' ') -timeout=120s out/commitfail $c[0] 2>&1 | Out-String
               $rc = $LASTEXITCODE
-              "===== commitfail $($c[0]) $leg (exit $rc)" | Tee-Object -Append -FilePath commitfail.txt
+              "===== commitfail $($c[0]) $($c[1]) $leg (exit $rc)" | Tee-Object -Append -FilePath commitfail.txt
               $o | Tee-Object -Append -FilePath commitfail.txt
-              if ($rc -ne 0 -or $o -notmatch "commitfail $($c[0]) ok") { "FAILED: commitfail $($c[0]) in leg $leg (exit $rc)"; $fail = 1 }
+              if ($rc -ne 0 -or $o -notmatch "commitfail $($c[0]) ok") { "FAILED: commitfail $($c[0]) $($c[1]) in leg $leg (exit $rc)"; $fail = 1 }
               else { "COMMITFAIL $($c[0]) $leg ok" }
             }
           }
           exit $fail
+      # ADR 0074's hog test, a diagnostic that runs only when named (only=commithog, native leg): commitchurn
+      # under sentryguest -commit-floor and a program that takes the commit (tools/windows/commithog), in a job
+      # with a 3 GiB job memory limit, for each arm of the floor's settings. It never fails the job.
+      - name: Host commit hog
+        if: always() && contains(env.ONLY, 'commithog') && contains(env.LEGS, 'native')
+        shell: pwsh
+        run: |
+          . tools/windows/ci/leg.ps1
+          Set-Leg native
+          Copy-Item C:\ci\bin\commithog.exe commithog.exe
+          foreach ($arm in 'none', 'floor768') {
+            foreach ($mode in 'once', 'greedy') {
+              ./tools/windows/ci/commithog.ps1 -Arm $arm -Mode $mode -Log commithog.txt
+            }
+          }
+          exit 0
+      - if: always() && contains(env.ONLY, 'commithog')
+        uses: actions/upload-artifact@v4
+        with:
+          name: commithog
+          path: commithog.txt
+          if-no-files-found: ignore
       - name: Podman-shaped stress
         if: always() && env.ONLY == ''
         shell: pwsh

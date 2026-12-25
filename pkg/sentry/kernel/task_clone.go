@@ -23,6 +23,7 @@ import (
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/nsfs"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck"
@@ -78,6 +79,13 @@ func (t *Task) Clone(args *linux.CloneArgs) (ThreadID, *SyscallControl, error) {
 	// space.
 	if args.Flags&(linux.CLONE_SIGHAND|linux.CLONE_VM) == linux.CLONE_SIGHAND {
 		return 0, nil, linuxerr.EINVAL
+	}
+	// gvisor-windows (ADR 0074): vfork shares the address space, so it never
+	// reaches mm.Fork; it is still a new process, refused below the host commit floor.
+	if args.Flags&linux.CLONE_VFORK != 0 {
+		if err := hostcommit.Refuse(); err != nil {
+			return 0, nil, err
+		}
 	}
 
 	// CLONE_SIGHAND and CLONE_CLEAR_SIGHAND are mutually exclusive.

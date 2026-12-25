@@ -29,6 +29,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/rootfs"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/tcpip/nftables"
 	"gvisor.dev/gvisor/runsc/boot"
@@ -203,6 +204,7 @@ func runCmd(args []string) int {
 		return fatalf("starting the container: %v", err)
 	}
 	l.ReleaseHeapWhenIdle()
+	hostcommit.Start()
 	if pf != nil {
 		if err := pf.start(l); err != nil {
 			return fatalf("%v", err)
