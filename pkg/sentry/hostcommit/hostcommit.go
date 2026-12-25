@@ -11,6 +11,7 @@
 package hostcommit
 
 import (
+	"fmt"
 	golog "log" // the engine log keeps Go's log; the Sentry's warnings are not written there
 	"sync/atomic"
 
@@ -86,6 +87,13 @@ type Snapshot struct {
 	LargestLimitMB   int64
 	// JobCommitMB is the commit of runsc's job, read while a job memory limit is set.
 	JobCommitMB uint64
+}
+
+// String is the counters line of the memory dump and sentryguest -commit-floor
+// (tools/windows/ci/commithog.ps1 reads it).
+func (c Snapshot) String() string {
+	return fmt.Sprintf("commit floor: crossings %d, heap releases %d, refused processes %d, extents %d, lowest headroom %d MB, headroom %d MB, floor %d MB, largest limit %d MB",
+		c.Crossings, c.HeapReleases, c.RefusedProcesses, c.RefusedExtents, c.LowestHeadroomMB, c.HeadroomMB, c.FloorMB, c.LargestLimitMB)
 }
 
 // Stats returns the counters and the last sample.

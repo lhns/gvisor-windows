@@ -350,9 +350,7 @@ func main() {
 	fmt.Printf("sentryguest: exit status %v (code %d, signaled %v), init %v, run %v\n",
 		ws, ws.ExitStatus(), ws.Signaled(), tInit.Round(time.Millisecond), tRun.Round(time.Microsecond))
 	if *commitFloor {
-		c := hostcommit.Stats()
-		fmt.Fprintf(os.Stderr, "commit floor: crossings %d, heap releases %d, refused processes %d, extents %d, lowest headroom %d MB, headroom %d MB, floor %d MB, largest limit %d MB\n",
-			c.Crossings, c.HeapReleases, c.RefusedProcesses, c.RefusedExtents, c.LowestHeadroomMB, c.HeadroomMB, c.FloorMB, c.LargestLimitMB)
+		fmt.Fprintln(os.Stderr, hostcommit.Stats())
 	}
 	bad := false
 	if *checkOut || *wantOut != "" {
