@@ -77,7 +77,13 @@ func DumpState(w io.Writer) {
 		fmt.Fprintf(w, "winstub: address space pid %d dead=%v last debug event: %v; TerminateThread fallbacks: %d\n", as.wpid, as.dead.Load(), as.lastEvent.Load(), as.nTermFallback.Load())
 		fmt.Fprintf(w, "  counts: debug events %d, %%fs run by the debugger %d, stops moved out of veneers %d, replaced threads %d, %%fs repairs %d (reported as faults %d, reloaded ahead of a fault %d)\n", as.nEvents.Load(), as.nFSInline.Load(), as.nFSFix.Load(), as.nThreadReplaced.Load(), as.nFSRepair.Load(), as.nFSGenuine.Load(), as.nFSPreRepair.Load())
 		if as.p.tripwire {
-			fmt.Fprintf(w, "  tripwire: NtSetInformationProcess status %#x\n", uint32(*as.slots[0].u64(stubasm.PgICBStat)))
+			// (an address space being torn down may have no first thread: the dump of
+			// a stall below the commit floor met one and panicked, cleanstorm 51767407263)
+			as.tmu.Lock()
+			if len(as.slots) > 0 && as.slots[0] != nil && as.slots[0].page != nil {
+				fmt.Fprintf(w, "  tripwire: NtSetInformationProcess status %#x\n", uint32(*as.slots[0].u64(stubasm.PgICBStat)))
+			}
+			as.tmu.Unlock()
 		}
 		as.dumpFSSites(w)
 		as.tmu.Lock()
