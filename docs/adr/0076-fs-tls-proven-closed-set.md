@@ -46,7 +46,11 @@
     - descriptors relaxed to local-exec and to initial-exec;
     - the 32-bit, 8-bit and store forms of the dynamic case.
 - **Unrewritten code (JIT, shared executable, lazy, outside the FDEs, unrewritable encodings): closed for the standard TLS models by the ABI argument, and gated by the census.**
-  - In rewrite mode with `WINSTUB_FSPOISON=1`, every unrewritten %fs instruction that runs traps. The census checks its bare operand with the guest's registers.
+  - In rewrite mode with `WINSTUB_FSPOISON=1`, an unrewritten %fs instruction that runs traps, and the census checks its bare operand with the guest's registers.
+  - It is a detector, not a guarantee. When Windows drops the poisoned base on a context switch, the thread runs at base 0 until its next return or debug event, and a run in that window is missed.
+    - Measured: 2 missed runs in 539520 trapped ones (TestFSPoisonCensus 20 times in each of three legs, windows-platform 51838015014). Each miss was single, ended by the next return, which poisons again.
+    - A site that runs k times escapes the census only if all k runs fall in such windows. The gate needs one trap per site, so it holds for any site a workload runs more than a few times.
+    - (Correction of 2026-12-25: this ADR first said every such instruction traps.)
   - A mapped or undecodable one is an FS CANARY. An FS CANARY or FS TRIPWIRE fails the census run, which is podman-portable's fs-census over the all and hard sets, weekly.
   - Outside the FDEs (ADR 0042), sites are left as they are and are handled only when they fault; the census covers the ones that run.
 - **Not done:** rewriting JIT pages at an exec transition. It is measured too slow and is unsound (ADR 0075). Data look-alikes such as `64 01 00` are byte-identical to real 32-bit register forms, so only traps are sound for code that is never patched.
