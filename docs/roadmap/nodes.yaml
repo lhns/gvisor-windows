@@ -5952,7 +5952,10 @@
   kind: defect
   state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - docs/adr/0074-host-commit-floor.md
+  - https://github.com/lhns/podman-portable/actions/runs/51784587708
+  - https://github.com/lhns/gvisor-windows/actions/runs/51681594309
   verdict_quote: ''
   headline: ''
   depends_on: []
