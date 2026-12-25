@@ -403,6 +403,9 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 	}
 	samples := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/gc/heap/live:bytes"}}
 	lastRead, lastJobRead := time.Now(), time.Now()
+	// minuteStart and minuteCrossings: the crossings of the current minute, logged
+	// when there were any (a floor that flaps shows as several a minute).
+	minuteStart, minuteCrossings := time.Now(), crossings.Load()
 	var refusedP, refusedE uint64 // counts at the start of the crossing
 	for {
 		mi, ok := readMem()
@@ -454,7 +457,7 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 
 		var acts []action
 		prev := s
-		s, acts = step(cfg, s, now, headroom, floor)
+		s, acts = step(cfg, s, now, headroom, floor, floor-base)
 		for _, a := range acts {
 			switch a {
 			case actCross:
@@ -480,6 +483,12 @@ func monitor(cfg config, base int64, reserveSize int, largest uint64, queryFaile
 					now.Sub(s.since).Round(time.Millisecond), headroom/mib, s.lowest/mib, floor/mib,
 					refusedProcesses.Load()-refusedP, refusedExtents.Load()-refusedE, heapState())
 			}
+		}
+		if now.Sub(minuteStart) >= time.Minute {
+			if n := crossings.Load() - minuteCrossings; n > 0 {
+				golog.Printf("commit floor: %d crossings in the last minute (%d in all)", n, crossings.Load())
+			}
+			minuteStart, minuteCrossings = now, crossings.Load()
 		}
 		time.Sleep(interval(headroom, floor))
 	}

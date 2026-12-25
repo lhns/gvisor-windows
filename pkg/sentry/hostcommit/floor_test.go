@@ -15,7 +15,7 @@ var t0 = time.Unix(1000, 0)
 
 func run(t *testing.T, cfg config, s state, now time.Time, headroom int64, want ...action) state {
 	t.Helper()
-	s, got := step(cfg, s, now, headroom, floor)
+	s, got := step(cfg, s, now, headroom, floor, 0)
 	if !slices.Equal(got, want) {
 		t.Fatalf("step(headroom %d MB) actions = %v, want %v", headroom>>20, got, want)
 	}
@@ -38,7 +38,7 @@ func TestNoSecondReleaseWhileReserveDropped(t *testing.T) {
 	s = run(t, cfg, s, t0.Add(30*time.Second), 0, actLogBelow)
 	// Back above the floor, but below twice it: the reserve stays dropped, and a
 	// new crossing does not release either.
-	s = run(t, cfg, s, t0.Add(31*time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(31*time.Second), floor+minUncrossMargin, actUncross)
 	s = run(t, cfg, s, t0.Add(32*time.Second), floor-1, actCross)
 	if s.reserveHeld {
 		t.Fatal("reserve rebuilt below twice the floor")
@@ -62,7 +62,7 @@ func TestReleaseOff(t *testing.T) {
 func TestRebuildAboveTwiceFloor(t *testing.T) {
 	cfg := config{reserve: true, release: true}
 	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	s = run(t, cfg, s, t0.Add(time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(time.Second), floor+minUncrossMargin, actUncross)
 	s = run(t, cfg, s, t0.Add(2*time.Second), 2*floor)
 	s = run(t, cfg, s, t0.Add(3*time.Second), 2*floor+1, actBuildReserve)
 	if !s.reserveHeld {
@@ -82,7 +82,7 @@ func TestOvershootTracking(t *testing.T) {
 	if !s.since.Equal(t0) {
 		t.Fatalf("since = %v, want %v", s.since, t0)
 	}
-	s = run(t, cfg, s, t0.Add(3*time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor+minUncrossMargin, actUncross)
 	if s.below {
 		t.Fatal("still below after the headroom reached the floor")
 	}
@@ -92,22 +92,22 @@ func TestHysteresis(t *testing.T) {
 	cfg := config{}
 	s := run(t, cfg, state{}, t0, floor-1, actCross)
 	s = run(t, cfg, s, t0.Add(time.Second), floor)
-	s = run(t, cfg, s, t0.Add(2*time.Second), floor+uncrossMargin-1)
+	s = run(t, cfg, s, t0.Add(2*time.Second), floor+minUncrossMargin-1)
 	if !s.below {
 		t.Fatal("left the crossing below floor + margin")
 	}
 	// Back below, it is the same crossing: no second actCross.
 	s = run(t, cfg, s, t0.Add(3*time.Second), floor-1)
-	run(t, cfg, s, t0.Add(4*time.Second), floor+uncrossMargin, actUncross)
+	run(t, cfg, s, t0.Add(4*time.Second), floor+minUncrossMargin, actUncross)
 }
 
 func TestReleaseRateAcrossCrossingsWithoutReserve(t *testing.T) {
 	cfg := config{release: true}
 	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
-	s = run(t, cfg, s, t0.Add(time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(time.Second), floor+minUncrossMargin, actUncross)
 	// Two crossings within 5 s release once.
 	s = run(t, cfg, s, t0.Add(2*time.Second), 0, actCross)
-	s = run(t, cfg, s, t0.Add(3*time.Second), floor+uncrossMargin, actUncross)
+	s = run(t, cfg, s, t0.Add(3*time.Second), floor+minUncrossMargin, actUncross)
 	s = run(t, cfg, s, t0.Add(6*time.Second), 0, actCross, actRelease)
 	if !s.lastRelease.Equal(t0.Add(6 * time.Second)) {
 		t.Fatalf("lastRelease = %v", s.lastRelease)
@@ -186,5 +186,24 @@ func TestLimitedHeadroom(t *testing.T) {
 		if got := limitedHeadroom(c.sys, c.jobLimit, c.jobCommit, c.procLimit, c.procC); got != c.want {
 			t.Errorf("%s: limitedHeadroom = %d, want %d", c.name, got, c.want)
 		}
+	}
+}
+
+func TestUncrossMarginFollowsHeapTerm(t *testing.T) {
+	if got := uncrossMargin(0); got != minUncrossMargin {
+		t.Errorf("uncrossMargin(0) = %d MB, want %d", got>>20, minUncrossMargin>>20)
+	}
+	if got := uncrossMargin(2 << 30); got != 512<<20 {
+		t.Errorf("uncrossMargin(2 GiB) = %d MB, want 512", got>>20)
+	}
+	cfg := config{}
+	t0 := time.Unix(1000, 0)
+	heap := int64(2 << 30)
+	s, _ := step(cfg, state{}, t0, floor-1, floor, heap)
+	if s, acts := step(cfg, s, t0.Add(time.Second), floor+minUncrossMargin, floor, heap); !s.below || slices.Contains(acts, actUncross) {
+		t.Fatalf("left the floor at +256 MB with a 2 GiB heap term: %v", acts)
+	}
+	if s, acts := step(cfg, s, t0.Add(time.Second), floor+512<<20, floor, heap); s.below || !slices.Contains(acts, actUncross) {
+		t.Fatalf("did not leave the floor at +512 MB with a 2 GiB heap term: %v", acts)
 	}
 }

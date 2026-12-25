@@ -19,10 +19,15 @@ const (
 	releaseEvery = 5 * time.Second
 	// logEvery is how often a line is logged while below the floor.
 	logEvery = 5 * time.Second
-	// uncrossMargin is how far above the floor the headroom must be to leave
-	// the crossing (hysteresis: commit near the floor jitters by tens of MB).
-	uncrossMargin = 64 << 20
+	// minUncrossMargin is the least of uncrossMargin.
+	minUncrossMargin = 256 << 20
 )
+
+// uncrossMargin is how far above the floor the headroom must be to leave the
+// crossing: at least minUncrossMargin, and a quarter of the floor's heap term,
+// which swings with every GC goal (with 64 MiB the floor flapped 3 to 8 times a
+// round in cleanstorm 51682321242).
+func uncrossMargin(heap int64) int64 { return max(minUncrossMargin, heap/4) }
 
 // config is what the environment sets.
 type config struct {
@@ -73,9 +78,9 @@ const (
 // as that would return the reserve's spans; without a reserve the heap is
 // released every releaseEvery while below. Without a reserve no release, the
 // one at a crossing included, comes less than releaseEvery after the last. The
-// crossing ends at floor + uncrossMargin. The reserve is built again once the
+// crossing ends at floor + uncrossMargin(heap), heap being the floor's heap term. The reserve is built again once the
 // headroom is above twice the floor.
-func step(cfg config, s state, now time.Time, headroom, floor int64) (state, []action) {
+func step(cfg config, s state, now time.Time, headroom, floor, heap int64) (state, []action) {
 	var acts []action
 	if !s.below && headroom < floor {
 		s.below, s.since, s.lowest, s.lastLog = true, now, headroom, now
@@ -92,7 +97,7 @@ func step(cfg config, s state, now time.Time, headroom, floor int64) (state, []a
 	}
 	if s.below {
 		s.lowest = min(s.lowest, headroom)
-		if headroom >= floor+uncrossMargin {
+		if headroom >= floor+uncrossMargin(heap) {
 			s.below = false
 			acts = append(acts, actUncross)
 		} else {
