@@ -20,16 +20,19 @@
 package pgalloc
 
 import (
+	"errors"
 	"fmt"
 	golog "log"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 )
 
@@ -113,7 +116,7 @@ func (f *MemoryFile) hostGrow(oldNrChunks, newNrChunks uint64, huge bool, chunks
 // Sentry's own stays read-write.
 func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
 	if TestCreateExtentFail != nil && TestCreateExtentFail(extentsCreated.Load()-extentsReleased.Load()) {
-		return fmt.Errorf("creating an extent section: injected failure (TestCreateExtentFail)")
+		return errInjectedExtentFail
 	}
 	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_EXECUTE_READWRITE, 0, extentSize, nil)
 	if err != nil {
@@ -131,6 +134,10 @@ func (x *hostExtents) createExtent(mapping uintptr, e uint64) error {
 	extentsCreated.Add(1)
 	return nil
 }
+
+// errInjectedExtentFail is the failure TestCreateExtentFail makes; unlike a real
+// one, it is not waited out while the page file grows.
+var errInjectedExtentFail = errors.New("creating an extent section: injected failure (TestCreateExtentFail)")
 
 // TestCreateExtentFail, when set (test harnesses only: sentryguest), is asked
 // before every extent section is created, with the number of extents live; true
@@ -155,8 +162,9 @@ func (x *hostExtents) releaseExtent(mapping uintptr, e uint64) {
 }
 
 // ensure creates the sections of the extents that fr (a range of the chunk
-// with this mapping) touches and that have none.
-func (x *hostExtents) ensure(mapping uintptr, fr memmap.FileRange) error {
+// with this mapping) touches and that have none. For a guest's memory, below the
+// host commit floor it creates none and returns ErrCommitFloor.
+func (x *hostExtents) ensure(mapping uintptr, fr memmap.FileRange, guest bool) error {
 	for e := (fr.Start & chunkMask) >> extentShift; e <= ((fr.End-1)&chunkMask)>>extentShift; e++ {
 		if atomic.LoadUintptr(&x.sec[e]) != 0 {
 			continue
@@ -164,6 +172,11 @@ func (x *hostExtents) ensure(mapping uintptr, fr memmap.FileRange) error {
 		x.mu.Lock()
 		var err error
 		if x.sec[e] == 0 {
+			if guest && hostcommit.Below() {
+				x.mu.Unlock()
+				hostcommit.RefusedExtent()
+				return ErrCommitFloor
+			}
 			err = x.createExtent(mapping, e)
 		}
 		x.mu.Unlock()
@@ -186,7 +199,7 @@ func (c *chunkInfo) hostEnsure(fr memmap.FileRange) {
 	if c.ext == nil {
 		return
 	}
-	if err := c.ext.ensure(c.mapping, fr); err != nil {
+	if err := c.ext.ensure(c.mapping, fr, false); err != nil {
 		panic(fmt.Sprintf("cannot back %v of the MemoryFile with memory: %v", fr, err))
 	}
 }
@@ -221,13 +234,28 @@ func (f *MemoryFile) hostDestroy() {
 // extents read as zero. The callers that can fail (Allocate, MapInternal,
 // Sections) back their range here first, so that hostEnsure, which cannot
 // return an error, finds it backed.
-func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
+//
+// guest is whether the pages are new memory of a guest: below the host commit
+// floor no extent is created for it and ErrCommitFloor is returned (ADR 0074).
+// A section that cannot be created while the commit limit is still growing
+// (the page file grows in steps) is tried again for up to commitRetryMax.
+func (f *MemoryFile) hostPrepare(fr memmap.FileRange, guest bool) error {
 	if !f.host.enabled {
 		return nil
 	}
 	var err error
 	f.forEachChunk(fr, func(chunk *chunkInfo, chunkFR memmap.FileRange) bool {
-		if e := chunk.ext.ensure(chunk.mapping, chunkFR); e != nil {
+		e := chunk.ext.ensure(chunk.mapping, chunkFR, guest)
+		for start := time.Now(); e != nil && e != ErrCommitFloor && e != errInjectedExtentFail &&
+			time.Since(start) < commitRetryMax && hostcommit.LimitGrowing(); {
+			time.Sleep(commitRetryInterval)
+			e = chunk.ext.ensure(chunk.mapping, chunkFR, guest)
+		}
+		if e == ErrCommitFloor {
+			err = e
+			return false
+		}
+		if e != nil {
 			hostCommitFailures.Add(1)
 			golog.Printf("Failed to back %v of MemoryFile: %v", chunkFR, e) // (in the engine log; the Sentry's warnings are not)
 			err = ErrHostCommit
@@ -238,12 +266,17 @@ func (f *MemoryFile) hostPrepare(fr memmap.FileRange) error {
 	return err
 }
 
+const (
+	commitRetryMax      = 10 * time.Second
+	commitRetryInterval = 100 * time.Millisecond
+)
+
 // hostCanPopulate returns false: hostPrepare commits the pages, and there is
 // no pre-faulting call that is worth its cost here.
 func hostCanPopulate() bool { return false }
 
 func (f *MemoryFile) commitFile(fr memmap.FileRange) error {
-	return f.hostPrepare(fr)
+	return f.hostPrepare(fr, false)
 }
 
 // decommitFile makes the pages in fr read as zero and returns their memory to
@@ -395,7 +428,7 @@ type SectionRange struct {
 // intersects. Offsets and lengths are multiples of the page size if fr is
 // page-aligned, which is all MapViewOfFile3 with placeholders needs (S2).
 func (f *MemoryFile) Sections(fr memmap.FileRange) ([]SectionRange, error) {
-	if err := f.hostPrepare(fr); err != nil {
+	if err := f.hostPrepare(fr, false); err != nil {
 		return nil, err
 	}
 	var srs []SectionRange

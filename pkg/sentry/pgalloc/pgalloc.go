@@ -569,6 +569,12 @@ var ErrMemCgLimit = errors.New(errno.ENOMEM, "memory cgroup limit reached")
 // goes on (node platform-stub-commit-per-process).
 var ErrHostCommit = errors.New(errno.ENOMEM, "the host cannot back the memory file (out of commit)")
 
+// ErrCommitFloor is returned by Allocate when the host commit floor is crossed
+// and the range needs a memory-file extent that has no section (gvisor-windows
+// ADR 0074, Windows only). A fault that gets it waits for the floor and retries,
+// then kills its thread group; a syscall gets ENOMEM.
+var ErrCommitFloor = errors.New(errno.ENOMEM, "below the host commit floor")
+
 // MemCgCharger accounts the memory of a MemoryFile to memory cgroups and
 // enforces their limits. Both methods are called with MemoryFile and
 // MemoryManager locks held (Uncharge with MemoryFile.mu), so they must not
@@ -712,6 +718,10 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 		}
 	}
 
+	// gvisor-windows (ADR 0074): the host commit floor applies to the memory of
+	// guests, not to pages the Sentry itself allocates.
+	guest := opts.Kind == usage.Anonymous || opts.Kind == usage.PageCache || opts.Kind == usage.Tmpfs || opts.Kind == usage.Ramdiskfs
+
 	fr, err := f.findAllocatableAndMarkUsed(&alloc)
 	if err != nil {
 		if charger != nil {
@@ -725,7 +735,7 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 
 	// gvisor-windows: pages of a Windows section must be committed before they
 	// are touched; this is a no-op on Linux.
-	if err := f.hostPrepare(fr); err != nil {
+	if err := f.hostPrepare(fr, guest); err != nil {
 		f.DecRef(fr)
 		return memmap.FileRange{}, err
 	}
@@ -774,7 +784,7 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 
 		// gvisor-windows: the host backs the range now (extent sections), where a
 		// failure can still be returned.
-		if err := f.hostPrepare(fr); err != nil {
+		if err := f.hostPrepare(fr, guest); err != nil {
 			f.DecRef(fr)
 			return memmap.FileRange{}, err
 		}
@@ -1697,7 +1707,7 @@ func (f *MemoryFile) MapInternal(fr memmap.FileRange, at hostarch.AccessType) (s
 	}
 
 	// gvisor-windows: back the range first, where a failure can be returned.
-	if err := f.hostPrepare(fr); err != nil {
+	if err := f.hostPrepare(fr, false); err != nil {
 		return safemem.BlockSeq{}, err
 	}
 	chunks := ((fr.End + chunkMask) / chunkSize) - (fr.Start / chunkSize)

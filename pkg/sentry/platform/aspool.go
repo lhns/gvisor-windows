@@ -2,7 +2,11 @@
 
 package platform
 
-import "sync"
+import (
+	"sync"
+
+	"gvisor.dev/gvisor/pkg/sentry/hostcommit"
+)
 
 // poolPlatform hands out address spaces that were created in advance.
 type poolPlatform struct {
@@ -55,6 +59,9 @@ func (p *poolPlatform) NewAddressSpace(opts AddressSpaceOptions) (AddressSpace, 
 
 // refillLocked starts the creation of the missing spares.
 func (p *poolPlatform) refillLocked() {
+	if hostcommit.Below() {
+		return // below the host commit floor (ADR 0074): no new spares
+	}
 	for len(p.ready)+p.pending < p.spares {
 		p.pending++
 		go func() {

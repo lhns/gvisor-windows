@@ -10,7 +10,7 @@ $env:CGO_ENABLED = '0'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $progs = [ordered]@{
   runsc = './runsc'; runsctest = './tools/windows/runsctest'; sentryguest = './tools/windows/sentryguest'
-  ttydrive = './tools/windows/podman/ttydrive'; sentrysmoke = './tools/windows/sentrysmoke'
+  ttydrive = './tools/windows/podman/ttydrive'; sentrysmoke = './tools/windows/sentrysmoke'; commithog = './tools/windows/commithog'
 }
 $tests = [ordered]@{
   winstub = './pkg/sentry/platform/winstub'; winhost = './pkg/sentry/fsimpl/gofer/winhost'

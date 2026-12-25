@@ -757,6 +757,11 @@ type Task struct {
 	// or 0. Only used by the task goroutine.
 	memCgWaitSince int64 `state:"nosave"`
 
+	// commitFloorWaitSince is the monotonic time at which the task first waited
+	// for the host commit floor in its current fault (see waitForCommitFloor), or
+	// 0. Only used by the task goroutine.
+	commitFloorWaitSince int64 `state:"nosave"`
+
 	// userCounters is a pointer to a set of user counters.
 	//
 	// The userCounters pointer is exclusive to the task goroutine, but the

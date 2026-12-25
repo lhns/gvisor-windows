@@ -124,7 +124,7 @@ gantt
     Patched-text cache on disk :platform_patch_cache_disk, 2026-12-18, 2026-12-18
     Same text pieces every start :platform_lazy_piece_ends, 2026-12-19, 2026-12-19
     Stubs spin under heavy exec load :platform_stub_spin_under_exec_load, 2026-12-19, 2026-12-21
-    Host commit per guest process :active, platform_stub_commit_per_process, 2026-12-20, 2026-12-25
+    Host commit per guest process :platform_stub_commit_per_process, 2026-12-20, 2026-12-25
     Bounded vDSO clock-read retry :platform_vdso_reader_bound, 2026-12-21, 2026-12-21
     Fast length path in the scan :platform_fast_scan_decoder, 2026-12-18, 2026-12-21
     vDSO check misreads aliased raw clock :platform_vdso_raw_alias_test, 2026-12-24, 2026-12-24

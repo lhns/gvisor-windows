@@ -372,6 +372,19 @@ func (app *runApp) execute(t *Task) taskRunState {
 				// The fault was handled appropriately.
 				// We can resume running the application.
 				t.memCgWaitSince = 0
+				t.commitFloorWaitSince = 0
+				return (*runApp)(nil)
+			}
+
+			// The fault needs a new memory-file extent below the host commit floor
+			// (gvisor-windows ADR 0074): wait for the floor to clear, then kill the
+			// faulting thread group as on a real commit failure.
+			if err == pgalloc.ErrCommitFloor {
+				if t.waitForCommitFloor() {
+					return (*runApp)(nil)
+				}
+				golog.Printf("Killed: below the host commit floor for %v, a fault at %#x: %s, pid %d", commitFloorMaxWait, addr, t.Name(), t.TGIDInRoot())
+				t.tg.SendSignal(SignalInfoPriv(linux.SIGKILL))
 				return (*runApp)(nil)
 			}
 
@@ -537,5 +550,30 @@ func (t *Task) waitForMemCgOOM() bool {
 		return false
 	}
 	t.BlockWithTimeout(nil, true, memCgFaultWait)
+	return true
+}
+
+// commitFloorWait is the interval at which a task whose fault needs a new
+// extent below the host commit floor retries it; commitFloorMaxWait bounds the
+// wait.
+const (
+	commitFloorWait    = 100 * time.Millisecond
+	commitFloorMaxWait = 10 * time.Second
+)
+
+// waitForCommitFloor sleeps for a short interval, interruptible (a SIGKILL is
+// taken), and returns true so that the fault is retried; false once the wait has
+// gone on for commitFloorMaxWait.
+//
+// Preconditions: The caller must be running on the task goroutine.
+func (t *Task) waitForCommitFloor() bool {
+	now := time.Now().UnixNano()
+	if t.commitFloorWaitSince == 0 {
+		t.commitFloorWaitSince = now
+	} else if now-t.commitFloorWaitSince > int64(commitFloorMaxWait) {
+		t.commitFloorWaitSince = 0
+		return false
+	}
+	t.BlockWithTimeout(nil, true, commitFloorWait)
 	return true
 }
