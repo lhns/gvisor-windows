@@ -6,9 +6,9 @@
   hog's peak) and the logs; sets the exit code to 0 either way (a diagnostic).
   Run from the directory with sentryguest.exe, commithog.exe and out\commitchurn.
 .PARAMETER Arm
-  none (floor 640 MiB, no reserve), heap (floor 640, in-heap reserve 128) or floor768.
+  none (floor 640 MiB) or floor768 (floor 768 MiB).
 #>
-param([Parameter(Mandatory)][ValidateSet('none', 'heap', 'floor768')][string]$Arm,
+param([Parameter(Mandatory)][ValidateSet('none', 'floor768')][string]$Arm,
       [Parameter(Mandatory)][ValidateSet('once', 'greedy')][string]$Mode,
       [string]$Log = 'commithog.txt', [int]$LimitMB = 3072)
 $ErrorActionPreference = 'Stop'
@@ -54,9 +54,8 @@ public static class HogJob {
 "@
 
 switch ($Arm) {
-  'none' { $env:RUNSC_COMMIT_FLOOR_MB = '640'; $env:RUNSC_COMMIT_RESERVE_MB = '0' }
-  'heap' { $env:RUNSC_COMMIT_FLOOR_MB = '640'; $env:RUNSC_COMMIT_RESERVE_MB = '128' }
-  'floor768' { $env:RUNSC_COMMIT_FLOOR_MB = '768'; $env:RUNSC_COMMIT_RESERVE_MB = '0' }
+  'none' { $env:RUNSC_COMMIT_FLOOR_MB = '640' }
+  'floor768' { $env:RUNSC_COMMIT_FLOOR_MB = '768' }
 }
 
 # The inner script starts sentryguest, and 5 s later commithog, so that the program that holds the commit

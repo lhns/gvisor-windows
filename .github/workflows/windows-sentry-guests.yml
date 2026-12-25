@@ -370,7 +370,7 @@ jobs:
           . tools/windows/ci/leg.ps1
           Set-Leg native
           Copy-Item C:\ci\bin\commithog.exe commithog.exe
-          foreach ($arm in 'none', 'heap', 'floor768') {
+          foreach ($arm in 'none', 'floor768') {
             foreach ($mode in 'once', 'greedy') {
               ./tools/windows/ci/commithog.ps1 -Arm $arm -Mode $mode -Log commithog.txt
             }

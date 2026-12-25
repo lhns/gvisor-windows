@@ -22,30 +22,16 @@ func run(t *testing.T, cfg config, s state, now time.Time, headroom int64, want 
 	return s
 }
 
-func TestCrossingReleasesThenDropsReserve(t *testing.T) {
-	cfg := config{reserve: true, release: true}
-	s := state{reserveHeld: true}
-	run(t, cfg, s, t0, floor+1)
-	s = run(t, cfg, s, t0, floor-1, actCross, actRelease, actDropReserve)
-	if !s.below || s.reserveHeld {
+func TestCrossingReleases(t *testing.T) {
+	cfg := config{release: true}
+	run(t, cfg, state{}, t0, floor+1)
+	s := run(t, cfg, state{}, t0, floor-1, actCross, actRelease)
+	if !s.below {
 		t.Fatalf("state after crossing = %+v", s)
 	}
 }
 
-func TestNoSecondReleaseWhileReserveDropped(t *testing.T) {
-	cfg := config{reserve: true, release: true}
-	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	s = run(t, cfg, s, t0.Add(30*time.Second), 0, actLogBelow)
-	// Back above the floor, but below twice it: the reserve stays dropped, and a
-	// new crossing does not release either.
-	s = run(t, cfg, s, t0.Add(31*time.Second), floor+minUncrossMargin, actUncross)
-	s = run(t, cfg, s, t0.Add(32*time.Second), floor-1, actCross)
-	if s.reserveHeld {
-		t.Fatal("reserve rebuilt below twice the floor")
-	}
-}
-
-func TestPeriodicReleaseWithoutReserve(t *testing.T) {
+func TestPeriodicRelease(t *testing.T) {
 	cfg := config{release: true}
 	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
 	s = run(t, cfg, s, t0.Add(4*time.Second), 0)
@@ -54,21 +40,9 @@ func TestPeriodicReleaseWithoutReserve(t *testing.T) {
 }
 
 func TestReleaseOff(t *testing.T) {
-	cfg := config{reserve: true}
-	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actDropReserve)
+	cfg := config{}
+	s := run(t, cfg, state{}, t0, 0, actCross)
 	run(t, cfg, s, t0.Add(time.Minute), 0, actLogBelow)
-}
-
-func TestRebuildAboveTwiceFloor(t *testing.T) {
-	cfg := config{reserve: true, release: true}
-	s := run(t, cfg, state{reserveHeld: true}, t0, 0, actCross, actRelease, actDropReserve)
-	s = run(t, cfg, s, t0.Add(time.Second), floor+minUncrossMargin, actUncross)
-	s = run(t, cfg, s, t0.Add(2*time.Second), 2*floor)
-	s = run(t, cfg, s, t0.Add(3*time.Second), 2*floor+1, actBuildReserve)
-	if !s.reserveHeld {
-		t.Fatal("reserve not held after the rebuild")
-	}
-	run(t, cfg, s, t0.Add(4*time.Second), 3*floor)
 }
 
 func TestOvershootTracking(t *testing.T) {
@@ -101,7 +75,7 @@ func TestHysteresis(t *testing.T) {
 	run(t, cfg, s, t0.Add(4*time.Second), floor+minUncrossMargin, actUncross)
 }
 
-func TestReleaseRateAcrossCrossingsWithoutReserve(t *testing.T) {
+func TestReleaseRateAcrossCrossings(t *testing.T) {
 	cfg := config{release: true}
 	s := run(t, cfg, state{}, t0, 0, actCross, actRelease)
 	s = run(t, cfg, s, t0.Add(time.Second), floor+minUncrossMargin, actUncross)
