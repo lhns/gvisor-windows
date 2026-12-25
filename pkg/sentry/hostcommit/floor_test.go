@@ -167,3 +167,24 @@ func TestNewProcessRefusedByTestHook(t *testing.T) {
 		t.Fatal("Refuse let a process through below the floor")
 	}
 }
+
+func TestLimitedHeadroom(t *testing.T) {
+	const gb = 1 << 30
+	for _, c := range []struct {
+		name                                  string
+		sys                                   int64
+		jobLimit, jobCommit, procLimit, procC uint64
+		want                                  int64
+	}{
+		{"no limit", 16 * gb, 0, 0, 0, 0, 16 * gb},
+		{"job below the system", 16 * gb, 3 * gb, 2 * gb, 0, 0, gb},
+		{"system below the job", gb, 3 * gb, gb, 0, 0, gb},
+		{"job over its limit", 16 * gb, 3 * gb, 4 * gb, 0, 0, -gb},
+		{"process limit", 16 * gb, 0, 0, 2 * gb, gb / 2, 3 * gb / 2},
+		{"both limits", 16 * gb, 3 * gb, gb, 2 * gb, 1900 << 20, 100 << 20},
+	} {
+		if got := limitedHeadroom(c.sys, c.jobLimit, c.jobCommit, c.procLimit, c.procC); got != c.want {
+			t.Errorf("%s: limitedHeadroom = %d, want %d", c.name, got, c.want)
+		}
+	}
+}

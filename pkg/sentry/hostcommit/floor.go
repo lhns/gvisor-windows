@@ -122,6 +122,21 @@ func interval(headroom, floor int64) time.Duration {
 	return slowInterval
 }
 
+// limitedHeadroom is the smaller of the system's headroom sys and, under a job
+// memory limit jobLimit, the job's (limit less its commit) and, under a
+// per-process limit procLimit, this process's (limit less its private commit). A
+// limit of 0 is not set. Sizes are in bytes.
+func limitedHeadroom(sys int64, jobLimit, jobCommit, procLimit, procCommit uint64) int64 {
+	h := sys
+	if jobLimit > 0 {
+		h = min(h, int64(jobLimit)-int64(jobCommit))
+	}
+	if procLimit > 0 {
+		h = min(h, int64(procLimit)-int64(procCommit))
+	}
+	return h
+}
+
 // pageFileLimit is how much commit a page file adds at most: its maximum size,
 // or, if the volume has less free space than the growth to it needs, its
 // current size and that free space. Sizes are in bytes.

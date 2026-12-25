@@ -89,7 +89,7 @@ $sgOut = Read-Text "$dir/sg.out"; $sgErr = Read-Text "$dir/sg.err"; $hogOut = Re
 $code = (Read-Text "$dir/sg.code").Trim()
 $churn = if ($sgOut -match '(commitchurn done[^\r\n]*)') { $Matches[1] } else { 'no "commitchurn done"' }
 $stats = if ($sgErr -match '(commit floor: crossings[^\r\n]*)') { $Matches[1] } else { 'no commit floor counters' }
-$peak = if ($hogOut -match 'peak (\d+) MB') { "$($Matches[1]) MB" } else { 'unknown' }
+$peak = if ($hogOut -match 'done, peak (\d+) MB') { "$($Matches[1]) MB" } elseif ($hogOut -match 'after the first phase, peak (\d+) MB') { "$($Matches[1]) MB (first phase)" } elseif ($hogOut -match 'holds (\d+) MB after the first phase') { "$($Matches[1]) MB (first phase)" } else { 'unknown' }
 $bad = @()
 if ($code -ne '0') { $bad += "sentryguest exit '$code'" }
 if ($sgOut -notmatch 'commitchurn done') { $bad += 'no commitchurn done' }

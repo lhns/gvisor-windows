@@ -85,6 +85,8 @@ type Snapshot struct {
 	FloorMB          int64
 	LargestLimitMB   int64
 	ReserveMB        uint64
+	// JobCommitMB is the commit of runsc's job, read while a job memory limit is set.
+	JobCommitMB uint64
 }
 
 // Stats returns the counters and the last sample.
