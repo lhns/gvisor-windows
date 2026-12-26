@@ -475,6 +475,14 @@ func (vfs *VirtualFilesystem) CheckClonePrivateMount(ctx context.Context, creds 
 //
 // Preconditions: mnt must be disconnected.
 func (vfs *VirtualFilesystem) ConnectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation) error {
+	return vfs.connectMountAt(ctx, creds, mnt, target, false /* newMount */)
+}
+
+// connectMountAt implements ConnectMountAt. If newMount is true, mnt comes
+// from mount(2) of a filesystem, and is refused with EBUSY on top of the root
+// of a mount of the same filesystem, as in fs/namespace.c:do_add_mount()
+// ("Refuse the same filesystem on the same mount point").
+func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation, newMount bool) error {
 	// We can't hold vfs.mountMu while calling FilesystemImpl methods due to
 	// lock ordering.
 	vd, err := vfs.GetDentryAt(ctx, creds, target, &GetDentryOptions{})
@@ -491,6 +499,11 @@ func (vfs *VirtualFilesystem) ConnectMountAt(ctx context.Context, creds *auth.Cr
 		mp.dentry.mu.Unlock()
 		vfs.delayDecRef(mp)
 		return linuxerr.EINVAL
+	}
+	if newMount && mp.mount.fs == mnt.fs && mp.dentry == mp.mount.root {
+		mp.dentry.mu.Unlock()
+		vfs.delayDecRef(mp)
+		return linuxerr.EBUSY
 	}
 	if mp.dentry == mnt.root {
 		mp.dentry.mu.Unlock()
@@ -1049,7 +1062,7 @@ func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentia
 	}
 	mnt := newMount(vfs, fs, root, nil /* mntns */, &checked)
 	defer mnt.DecRef(ctx)
-	if err := vfs.ConnectMountAt(ctx, creds, mnt, target); err != nil {
+	if err := vfs.connectMountAt(ctx, creds, mnt, target, true /* newMount */); err != nil {
 		return nil, err
 	}
 	return mnt, nil
