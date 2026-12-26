@@ -115,7 +115,8 @@ func (fd *controlFD) Release(context.Context) {}
 
 // Ioctl implements vfs.FileDescriptionImpl.Ioctl, for LOOP_CTL_*
 // (drivers/block/loop.c:loop_control_ioctl()). They need no capability; the
-// device node's permissions decide who can open it.
+// device node's permissions decide who can open it. ADD and GET_FREE return the
+// index, REMOVE returns 0.
 func (fd *controlFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, args arch.SyscallArguments) (uintptr, error) {
 	idx := int64(args[2].Int())
 	switch args[1].Uint() {
@@ -129,7 +130,7 @@ func (fd *controlFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, a
 		if idx < 0 {
 			return 0, linuxerr.EINVAL
 		}
-		return uintptr(idx), fd.reg.remove(ctx, uint32(idx))
+		return 0, fd.reg.remove(ctx, uint32(idx))
 	case loopCtlGetFree:
 		d, err := fd.reg.getFree(ctx)
 		if err != nil {
@@ -290,6 +291,11 @@ func (fd *deviceFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, ar
 	case loopClrFD:
 		return 0, d.clear(ctx)
 	case loopSetStatus64:
+		// drivers/block/loop.c:lo_ioctl(): a device opened read-only needs
+		// capable(CAP_SYS_ADMIN), in the initial user namespace.
+		if !fd.vfsfd.IsWritable() && !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
+			return 0, linuxerr.EPERM
+		}
 		var raw [loopInfo64Size]byte
 		if _, err := t.CopyInBytes(arg.Pointer(), raw[:]); err != nil {
 			return 0, err
@@ -303,17 +309,17 @@ func (fd *deviceFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, ar
 		_, err = t.CopyOutBytes(arg.Pointer(), raw[:])
 		return 0, err
 	case loopSetBlockSize:
-		if !fd.vfsfd.IsWritable() && !t.Credentials().HasCapabilityIn(linux.CAP_SYS_ADMIN, t.MountNamespace().Owner) {
+		if !fd.vfsfd.IsWritable() && !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, linuxerr.EPERM
 		}
 		return 0, d.setBlockSize(arg.Uint())
 	case loopSetDirectIO:
-		if !fd.vfsfd.IsWritable() && !t.Credentials().HasCapabilityIn(linux.CAP_SYS_ADMIN, t.MountNamespace().Owner) {
+		if !fd.vfsfd.IsWritable() && !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, linuxerr.EPERM
 		}
 		return 0, d.setDirectIO(arg.Uint() != 0)
 	case loopSetCapacity:
-		if !fd.vfsfd.IsWritable() && !t.Credentials().HasCapabilityIn(linux.CAP_SYS_ADMIN, t.MountNamespace().Owner) {
+		if !fd.vfsfd.IsWritable() && !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, linuxerr.EPERM
 		}
 		return 0, d.setCapacity(ctx)
@@ -337,7 +343,7 @@ func (fd *deviceFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, ar
 		return 0, err
 	case blkFlsBuf:
 		// Nothing is cached below the page cache of the filesystem on top.
-		if !t.Credentials().HasCapabilityIn(linux.CAP_SYS_ADMIN, t.MountNamespace().Owner) {
+		if !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, linuxerr.EACCES
 		}
 		return 0, nil
@@ -345,7 +351,7 @@ func (fd *deviceFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, ar
 		_, err := primitive.CopyUint64Out(t, arg.Pointer(), uint64(d.Info().ReadAheadKB)*2)
 		return 0, err
 	case blkRASet:
-		if !t.Credentials().HasCapabilityIn(linux.CAP_SYS_ADMIN, t.MountNamespace().Owner) {
+		if !t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, linuxerr.EACCES
 		}
 		d.SetReadAheadKB(int(arg.Uint()) / 2)

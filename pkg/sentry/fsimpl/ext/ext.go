@@ -113,6 +113,11 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 	)
 	switch data := opts.InternalData.(type) {
 	case nil:
+		// ext4 is not FS_USERNS_MOUNT: fs/super.c mount_capable() asks for
+		// CAP_SYS_ADMIN in the initial user namespace, before the source is read.
+		if !creds.HasRootCapability(linux.CAP_SYS_ADMIN) {
+			return nil, nil, linuxerr.EPERM
+		}
 		src, err := loop.OpenSource(ctx, vfsObj, creds, source)
 		if err != nil {
 			return nil, nil, err

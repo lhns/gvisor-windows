@@ -394,6 +394,14 @@ func XattrReadNeedsFilePermission(name string) bool {
 //   - Writes in the security namespace need CAP_SYS_ADMIN (plain xattrs, no
 //     LSM), except "security.capability" (file capabilities).
 func CheckXattrPermissions(creds *auth.Credentials, ats AccessTypes, mode linux.FileMode, kuid auth.KUID, name string) error {
+	return CheckXattrPermissionsIn(creds, ats, mode, kuid, name, nil)
+}
+
+// CheckXattrPermissionsIn is CheckXattrPermissions for a filesystem owned by
+// the user namespace fsNS (nil: the root one): writes in the security
+// namespace need CAP_SYS_ADMIN there, as the native kernel was seen to allow
+// root of a user namespace on a tmpfs it mounted itself.
+func CheckXattrPermissionsIn(creds *auth.Credentials, ats AccessTypes, mode linux.FileMode, kuid auth.KUID, name string, fsNS *auth.UserNamespace) error {
 	switch {
 	case strings.HasPrefix(name, linux.XATTR_TRUSTED_PREFIX):
 		// The trusted.* namespace can only be accessed by privileged
@@ -427,7 +435,10 @@ func CheckXattrPermissions(creds *auth.Credentials, ats AccessTypes, mode linux.
 			return nil
 		}
 		// Other names: security/commoncap.c:cap_inode_setxattr().
-		if creds.HasRootCapability(linux.CAP_SYS_ADMIN) {
+		if fsNS == nil {
+			fsNS = creds.UserNamespace.Root()
+		}
+		if creds.HasCapabilityIn(linux.CAP_SYS_ADMIN, fsNS) {
 			return nil
 		}
 		return linuxerr.EPERM
