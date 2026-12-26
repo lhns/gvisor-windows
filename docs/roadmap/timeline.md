@@ -163,6 +163,7 @@ gantt
     Absolute sleep looked early (test) :sentry_abs_sleep_wakes_early, 2026-12-18, 2026-12-18
     Linux parity fixes Android's init needs :sentry_android_parity, 2026-12-26, 2026-12-26
     Loop devices and read-only ext4 :active, sentry_loop_ext4, 2026-12-26, 2026-12-26
+    Real eBPF in the Sentry :active, sentry_ebpf, 2026-12-26, 2026-12-26
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -303,5 +304,5 @@ gantt
     Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-ebpf`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
