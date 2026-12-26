@@ -35,6 +35,8 @@ jobs:
       - run: go vet -p 2 ./pkg/tcpip/winnat/
   linux-parity:
     uses: ./.github/workflows/linux-parity.yml
+  linux-binder:
+    uses: ./.github/workflows/linux-binder.yml
   gofmt:
     runs-on: ubuntu-latest
     steps:

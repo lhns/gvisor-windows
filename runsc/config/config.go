@@ -432,6 +432,9 @@ type Config struct {
 	// TPUProxy enables support for TPUs.
 	TPUProxy bool `flag:"tpuproxy"`
 
+	// Binder enables binderfs and the Android binder driver in the Sentry.
+	Binder bool `flag:"binder"`
+
 	// RDMAProxy enables RDMA support for containers with
 	// /dev/infiniband/uverbs* devices. It currently gates only the RDMA
 	// device sysfs topology; the verbs device proxy that makes it usable is

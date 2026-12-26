@@ -1,0 +1,205 @@
+# Binder in the Sentry (ADR 0077): binderfs and the driver, judged by the native
+# kernel's driver. Gates: kernel binderfs selftest (M1), AOSP
+# binderDriverInterfaceTest (M2), and the cases in test/binder/cases, each run
+# natively (the control) and under runsc from this tree with --binder.
+# Called by ci.yml; runs on its own for pushes to android-* branches.
+name: linux-binder
+on:
+  push:
+    branches: ['android-*']
+    paths: ["pkg/**", "runsc/**", "test/binder/**", ".github/workflows/linux-binder.yml"]
+  workflow_call:
+  workflow_dispatch:
+concurrency:
+  group: linux-binder-${{ github.ref }}-${{ github.event_name == 'workflow_call' && 'ci' || 'solo' }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  KCOMMIT: a79543c10b2022bbe6bc557a4c2f945f3b959e9e  # mainline 7.4+, 2026-12-24
+  AOSPCOMMIT: 4f463a6b1de9198963dc6aff74154a504ba3f8f6  # frameworks/native main, 2026-12-26
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Test programs (static) and uapi headers
+        run: |
+          set -eux; mkdir -p out b/inc/linux/android b/tests bin
+          sudo apt-get update -qq && sudo apt-get install -y -qq libgtest-dev libcap-dev >/dev/null
+          R=https://raw.githubusercontent.com/torvalds/linux/$KCOMMIT
+          for f in binder binderfs; do curl -sfL -o b/inc/linux/android/$f.h $R/include/uapi/linux/android/$f.h; done
+          curl -sfL -o b/kselftest_harness.h $R/tools/testing/selftests/kselftest_harness.h
+          curl -sfL -o b/kselftest.h $R/tools/testing/selftests/kselftest.h
+          curl -sfL -o b/binderfs_test.c $R/tools/testing/selftests/filesystems/binderfs/binderfs_test.c
+          G=https://android.googlesource.com/platform/frameworks/native/+/$AOSPCOMMIT
+          curl -sfL "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
+          echo "kernel $KCOMMIT" > out/sources.txt; echo "aosp frameworks/native $AOSPCOMMIT" >> out/sources.txt
+          cp test/binder/binder_module.h b/
+          # uapi binder.h marks binder_handle_cookie __packed, which only the kernel defines
+          P="-D__packed=__attribute__((__packed__))"
+          gcc -O1 -static -pthread "$P" -Ib/inc -Ib -o bin/binderfs_test b/binderfs_test.c
+          g++ -O1 -static -std=gnu++17 -fpermissive -pthread "$P" -Itest/binder/shim -Ib/inc -Ib -o bin/binderDriverInterfaceTest b/tests/binderDriverInterfaceTest.cpp -lgtest
+          gcc -O1 -static "$P" -Ib/inc -o bin/ctxmgr test/binder/ctxmgr.c
+          gcc -O1 -static -o bin/mountchk test/binder/mountchk.c
+          mkdir -p bin/cases
+          for c in test/binder/cases/*.c; do
+            [ -e "$c" ] || continue
+            gcc -O1 -static -pthread "$P" -Ib/inc -Itest/parity -Itest/binder -o "bin/cases/$(basename "$c" .c)" "$c"
+          done
+          ls -la bin bin/cases
+      - name: runsc from this tree
+        run: |
+          set -eux; W=$(mktemp -d)
+          wget -q -O "$W/g.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)/gvisor.tar.bz2"
+          sudo mkdir -p /opt/gv && sudo tar -xjf "$W/g.tar.bz2" -C /opt/gv
+          CGO_ENABLED=0 go build -o "$W/runsc" ./runsc
+          CGO_ENABLED=0 go build -o "$W/gvisor_sentry" ./runsc/cmd/sentry
+          sudo cp "$W/runsc" /opt/gv/runsc && sudo cp "$W/gvisor_sentry" /opt/gv/gvisor-bin/gvisor_sentry
+          sudo chmod -R a+rx /opt/gv; /opt/gv/runsc --version
+          tar -czf gv.tgz -C /opt gv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binder-build
+          path: |
+            bin
+            gv.tgz
+            out/sources.txt
+
+  # M1 gate: the kernel's binderfs selftest passes 3 of 3, skipping none,
+  # natively and under runsc --binder; without --binder a binderfs mount is ENODEV.
+  binderfs:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder}
+      - uses: actions/download-artifact@v4
+        with: {name: binder-build}
+      - name: Setup (runsc, binder on the runner)
+        run: |
+          set -eux; mkdir -p out; chmod +x bin/*
+          sudo tar -xzf gv.tgz -C /opt
+          sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
+          echo '{"runtimes":{"runsc":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap","--binder","--debug","--debug-log=/tmp/runsc/"]},"runsc-nobinder":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker pull -q ubuntu:24.04
+          sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          # Ubuntu 24.04 blocks unprivileged user namespaces by AppArmor (binderfs_test_unprivileged needs one)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: binderfs_test natively (control)
+        run: |
+          sudo ./bin/binderfs_test 2>&1 | tee out/native-binderfs_test.txt
+          grep -a '# Totals' out/native-binderfs_test.txt
+          grep -aq '# Totals: pass:3 fail:0 xfail:0 xpass:0 skip:0 error:0' out/native-binderfs_test.txt
+      - name: binderfs_test under runsc --binder
+        run: |
+          docker run --rm --runtime=runsc --privileged -v "$PWD/bin:/t:ro" ubuntu:24.04 /t/binderfs_test 2>&1 | tee out/runsc-binderfs_test.txt
+          grep -a '# Totals' out/runsc-binderfs_test.txt
+          grep -aq '# Totals: pass:3 fail:0 xfail:0 xpass:0 skip:0 error:0' out/runsc-binderfs_test.txt
+      - name: Mount without --binder is ENODEV
+        run: |
+          docker run --rm --runtime=runsc-nobinder --privileged -v "$PWD/bin:/t:ro" ubuntu:24.04 sh -c 'mkdir -p /mnt/b && /t/mountchk /mnt/b' 2>&1 | tee out/runsc-nobinder-mount.txt
+      - name: Collect
+        if: always()
+        run: |
+          sudo chown -R "$USER" /tmp/runsc || true
+          mkdir -p rl; for f in /tmp/runsc/*; do [ -f "$f" ] && head -c 20000000 "$f" > "rl/$(basename "$f")"; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: binderfs, path: "out\nrl"}
+
+  # M2 gate (red until the driver exists): AOSP binderDriverInterfaceTest against
+  # a minimal context manager. 20 pass natively; under runsc the 3 freeze cases skip.
+  driver-interface:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder}
+      - uses: actions/download-artifact@v4
+        with: {name: binder-build}
+      - name: Setup (runsc, binder on the runner)
+        run: |
+          set -eux; mkdir -p out; chmod +x bin/*
+          sudo tar -xzf gv.tgz -C /opt
+          sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
+          echo '{"runtimes":{"runsc":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap","--binder","--debug","--debug-log=/tmp/runsc/"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker pull -q ubuntu:24.04
+          sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+      - name: binderDriverInterfaceTest natively (control)
+        run: |
+          sudo sh -c './bin/ctxmgr /dev/binder > /tmp/ctx.out 2> /tmp/ctx.err &'; sleep 1; cat /tmp/ctx.out
+          rc=0; sudo ./bin/binderDriverInterfaceTest > out/native-bdit.txt 2>&1 || rc=$?
+          sudo pkill ctxmgr || true; cat /tmp/ctx.err >> out/native-bdit.txt
+          cat out/native-bdit.txt; echo "exit $rc"
+          grep -aq '^\[  PASSED  \] 20 tests' out/native-bdit.txt && ! grep -aq 'FAILED  \]' out/native-bdit.txt
+      - name: binderDriverInterfaceTest under runsc --binder
+        run: |
+          rc=0
+          docker run --rm --runtime=runsc --privileged -v "$PWD/bin:/t:ro" ubuntu:24.04 sh -c '
+            set -x
+            mkdir -p /dev/binderfs && mount -t binder binder /dev/binderfs && ls -la /dev/binderfs /dev/binderfs/features
+            ln -s /dev/binderfs/binder /dev/binder
+            /t/ctxmgr /dev/binder & sleep 1
+            /t/binderDriverInterfaceTest; echo "bdit exit $?"' > out/runsc-bdit.txt 2>&1 || rc=$?
+          cat out/runsc-bdit.txt; echo "exit $rc"
+          grep -aq '^\[  PASSED  \] 17 tests' out/runsc-bdit.txt && grep -aq '^\[  SKIPPED \] 3 tests' out/runsc-bdit.txt && ! grep -aq 'FAILED  \]' out/runsc-bdit.txt
+      - name: Collect
+        if: always()
+        run: |
+          sudo chown -R "$USER" /tmp/runsc || true
+          mkdir -p rl; for f in /tmp/runsc/*; do [ -f "$f" ] && head -c 20000000 "$f" > "rl/$(basename "$f")"; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: driver-interface, path: "out\nrl"}
+
+  # Every test/binder/cases/*.c (parity.h: exit 0 pass, 77 skip): natively as root
+  # on the runner's binder_linux, then under runsc --binder. A case mounts its own
+  # binderfs in a new mount namespace. Fails if a case fails natively (wrong test)
+  # or passes natively and not under runsc. No cases passes.
+  cases:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder}
+      - uses: actions/download-artifact@v4
+        with: {name: binder-build}
+      - name: Setup (runsc, binder on the runner)
+        run: |
+          set -eux; mkdir -p out; chmod -R +x bin
+          sudo tar -xzf gv.tgz -C /opt
+          echo '{"runtimes":{"runsc":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap","--binder"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker pull -q ubuntu:24.04
+          sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Cases, natively and under runsc
+        run: |
+          shopt -s nullglob; bad=0
+          word() { case $1 in 0) echo pass ;; 77) echo skip ;; 124) echo timeout ;; *) echo "fail($1)" ;; esac; }
+          printf '%-32s %-10s %-10s %s\n' case native runsc verdict | tee out/summary.txt
+          for c in bin/cases/*; do
+            n=$(basename "$c"); a=0; b=0
+            sudo timeout 300 "$c" > "out/$n.native.txt" 2>&1 || a=$?
+            timeout 300 docker run --rm --runtime=runsc --privileged -v "$PWD/bin/cases:/t:ro" ubuntu:24.04 "/t/$n" > "out/$n.runsc.txt" 2>&1 || b=$?
+            v=ok
+            if [ $a != 0 ] && [ $a != 77 ]; then v="BAD: fails natively"; bad=1
+            elif [ $a = 0 ] && [ $b != 0 ]; then v="GAP: runsc differs"; bad=1
+            elif [ $a = 77 ]; then v="(native skip)"; fi
+            printf '%-32s %-10s %-10s %s\n' "$n" "$(word $a)" "$(word $b)" "$v" | tee -a out/summary.txt
+          done
+          for f in out/*.txt; do case $f in */summary.txt|*/setup-binder.txt) continue;; esac; echo "--- $f"; head -40 "$f"; done
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: cases, path: out}
