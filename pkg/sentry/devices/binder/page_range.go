@@ -172,7 +172,9 @@ func (p *pageRange) stopUsingRange(startPage, endPage int) {}
 
 // spans returns the memory-file ranges backing bytes [off, off+n) of the
 // mapping, or EFAULT if the range leaves the mapping or touches a page that
-// was never allocated (Rust: iterate()).
+// was never allocated (Rust: iterate()). The ranges are pinned with a
+// reference, so a concurrent release cannot free them mid-copy; the caller
+// must unpin them.
 func (p *pageRange) spans(off, n uint64) ([]memmap.FileRange, error) {
 	if n == 0 {
 		return nil, nil
@@ -198,7 +200,17 @@ func (p *pageRange) spans(off, n uint64) ([]memmap.FileRange, error) {
 		frs = append(frs, memmap.FileRange{Start: fr.Start + inPage, End: fr.Start + inPage + l})
 		off += l
 	}
+	for _, fr := range frs {
+		p.mf.IncRef(fr, p.memCgID)
+	}
 	return frs, nil
+}
+
+// unpin drops the references spans took.
+func (p *pageRange) unpin(frs []memmap.FileRange) {
+	for _, fr := range frs {
+		p.mf.DecRef(fr)
+	}
 }
 
 // blocks maps the memory-file ranges for writing or reading by the Sentry.
@@ -220,6 +232,7 @@ func (p *pageRange) write(off uint64, src []byte) error {
 	if err != nil {
 		return err
 	}
+	defer p.unpin(frs)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
@@ -241,6 +254,7 @@ func (p *pageRange) read(off uint64, dst []byte) error {
 	if err != nil {
 		return err
 	}
+	defer p.unpin(frs)
 	seqs, err := p.blocks(frs, hostarch.Read)
 	if err != nil {
 		return err
@@ -261,6 +275,7 @@ func (p *pageRange) fillZero(off, n uint64) error {
 	if err != nil {
 		return err
 	}
+	defer p.unpin(frs)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
@@ -282,6 +297,7 @@ func (p *pageRange) copyFromUser(ctx context.Context, io usermem.IO, off uint64,
 	if err != nil {
 		return err
 	}
+	defer p.unpin(frs)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
@@ -306,7 +322,8 @@ func (p *pageRange) copyFromUser(ctx context.Context, io usermem.IO, off uint64,
 
 // release returns all pages to the memory file and makes later use fail. Called
 // when the process is released, after the guest's mapping holds no reference to
-// the file.
+// the file. Copies in flight keep their pages until they finish (spans pins
+// them).
 func (p *pageRange) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -373,8 +390,12 @@ func (p *pageRange) Translate(ctx context.Context, required, optional memmap.Map
 		src := memmap.MappableRange{Start: page * hostarch.PageSize, End: (page + 1) * hostarch.PageSize}
 		if n := len(ts); n > 0 && ts[n-1].Offset+ts[n-1].Source.Length() == fr.Start {
 			ts[n-1].Source.End = src.End
+		} else if end >= required.End {
+			// A translation must overlap required: past it, only extend.
+			break
 		} else {
-			ts = append(ts, memmap.Translation{Source: src, File: p.mf, Offset: fr.Start, Perms: hostarch.Read})
+			// The vma may be executable (only Write is cleared at mmap).
+			ts = append(ts, memmap.Translation{Source: src, File: p.mf, Offset: fr.Start, Perms: hostarch.ReadExecute})
 		}
 		end = src.End
 	}

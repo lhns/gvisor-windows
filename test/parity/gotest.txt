@@ -2,3 +2,4 @@
 ./pkg/sentry/devices/binder/rangealloc
 ./pkg/abi/linux
 ./pkg/sentry/fsimpl/binderfs
+./pkg/sentry/devices/binder
