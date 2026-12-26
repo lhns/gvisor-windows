@@ -62,6 +62,11 @@ type Env struct {
 	// AllocRingbuf allocates the shared memory of a ring buffer whose data
 	// area is dataSize bytes (Spec.MaxEntries). Only RINGBUF uses it.
 	AllocRingbuf func(dataSize uint64) (RingbufMemory, error)
+
+	// NetDevExists reports whether the sandbox's network stack has a device
+	// with this ifindex. Only DEVMAP_HASH uses it (userspace updates); nil
+	// means no device exists.
+	NetDevExists func(ifindex int32) bool
 }
 
 // Map is the syscall-side view of a map. Buffers use the userspace layout:
