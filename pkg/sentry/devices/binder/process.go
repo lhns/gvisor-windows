@@ -121,6 +121,20 @@ func newProcess(ctx *Context, k *kernel.Kernel, tg *kernel.ThreadGroup) *Process
 	return p
 }
 
+// flush is Process::flush (the flush file operation, a close(2) of the fd):
+// threads waiting in a read return to userspace.
+func (p *Process) flush() {
+	p.mu.Lock()
+	ths := make([]*Thread, 0, len(p.threads))
+	for _, th := range p.threads {
+		ths = append(ths, th)
+	}
+	p.mu.Unlock()
+	for _, th := range ths {
+		th.exitLooper()
+	}
+}
+
 // release is called when the file is closed (Process::release followed by the
 // deferred release the kernel runs on a workqueue; here synchronously).
 func (p *Process) release() { p.deferredRelease() }
@@ -343,6 +357,9 @@ func (p *Process) getCurrentThread(t *kernel.Task) (*Thread, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if th, ok := p.threads[id]; ok {
+		// A tid can be reused by a new task after the old one exited without
+		// BINDER_THREAD_EXIT: always use the calling task.
+		th.task = t
 		return th, nil
 	}
 	th := newThread(id, p, t)

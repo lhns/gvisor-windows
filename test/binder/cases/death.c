@@ -80,10 +80,10 @@ int main(void) {
   struct binder_extended_error ee;
   CHECK(txn_outcome(fd, h1, SRV_EMPTY, NULL, 0, NULL, 0, -1, &r) == BR_DEAD_REPLY, "transaction to a dead node");
   CHECK_OK(ext_error(fd, &ee));
-  CHECK(ee.command == BR_DEAD_REPLY, "extended error command %u", ee.command);
+  CHECK(ee.command == BR_DEAD_REPLY && ee.param == -EINVAL, "extended error command %u param %d", ee.command, ee.param);
   CHECK(txn_outcome(fd, 0, SRV_EMPTY, NULL, 0, NULL, 0, -1, &r) == BR_DEAD_REPLY, "transaction to the dead context manager");
   CHECK_OK(ext_error(fd, &ee));
-  CHECK(ee.command == BR_DEAD_REPLY, "extended error command %u", ee.command);
+  CHECK(ee.command == BR_DEAD_REPLY && ee.param == -EINVAL, "extended error command %u param %d", ee.command, ee.param);
 
   PARITY_DONE();
 }

@@ -66,6 +66,12 @@ func (fd *FD) Release(context.Context) {
 	fd.proc.release()
 }
 
+// OnClose implements vfs.FileDescriptionImpl.OnClose (Rust: flush).
+func (fd *FD) OnClose(context.Context) error {
+	fd.proc.flush()
+	return nil
+}
+
 // EventRegister implements waiter.Waitable.EventRegister.
 func (fd *FD) EventRegister(e *waiter.Entry) error {
 	fd.proc.poll.EventRegister(e)

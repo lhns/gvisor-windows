@@ -471,8 +471,6 @@ func (c *critIncrWrapper) cancel() {
 	if !ds.hasPushedNode {
 		ds.hasPushedNode = true
 		_ = o.pushWorkLocked(n)
-	} else {
-		ds.hasStrongZero2one = false
 	}
 }
 

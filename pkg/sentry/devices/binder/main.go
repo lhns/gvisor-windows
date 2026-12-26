@@ -17,7 +17,6 @@ package binder
 import (
 	"sync/atomic"
 
-	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -198,5 +197,3 @@ func (d *deliverCode) doWork(_ *Thread, w *returnWriter) (bool, error) {
 
 func (d *deliverCode) cancel()                {}
 func (d *deliverCode) shouldSyncWakeup() bool { return false }
-
-var _ = linux.BR_OK

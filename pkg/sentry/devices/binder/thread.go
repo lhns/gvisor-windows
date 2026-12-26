@@ -19,7 +19,6 @@ import (
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
-	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sync"
 )
@@ -467,8 +466,7 @@ func (th *Thread) topOfTransactionStack() (*Transaction, error) {
 	return nil, nil
 }
 
-// exitLooper is Thread::exit_looper (the flush of a close(2): not wired up, the
-// Sentry has no per-close hook).
+// exitLooper is Thread::exit_looper (the flush of a close(2)).
 func (th *Thread) exitLooper() {
 	th.mu.Lock()
 	notify := th.inner.looperFlags&looperWaiting != 0
@@ -527,5 +525,3 @@ func (e *threadError) doWork(_ *Thread, w *returnWriter) (bool, error) {
 
 func (e *threadError) cancel()                { e.queued.Store(false) }
 func (e *threadError) shouldSyncWakeup() bool { return false }
-
-var _ = hostarch.PageSize
