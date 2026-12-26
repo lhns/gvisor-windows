@@ -393,6 +393,12 @@ jobs:
     if: ${{ contains(github.event.head_commit.message, '[ebpf-census]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # noperf: perf_event_open fails with ENODEV (as in the Sentry today) through
+        # seccomp: does Android boot and keep lmkd without its tracepoint programs?
+        leg: [full, noperf]
     env:
       IMG: redroid/redroid:15.0.0_64only-250627
       GH_TOKEN: ${{ github.token }}
@@ -422,7 +428,12 @@ jobs:
           sudo sysctl -w kernel.bpf_stats_enabled=1
           sudo bpftrace -q -o "$OUT/bpf-trace.txt" $E/bpf.bt & BPF=$!
           sleep 8
-          docker run -d --name rd --privileged "$IMG" $RDARGS
+          SEC=""
+          if [ ${{ matrix.leg }} = noperf ]; then
+            echo '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["perf_event_open"],"action":"SCMP_ACT_ERRNO","errnoRet":19}]}' > /tmp/noperf.json
+            SEC="--security-opt seccomp=/tmp/noperf.json"
+          fi
+          docker run -d --name rd --privileged $SEC "$IMG" $RDARGS
           ok=0
           for i in $(seq 1 90); do
             [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { ok=1; break; }
@@ -430,20 +441,24 @@ jobs:
             sleep 5
           done
           echo "boot_completed=$ok" | tee "$OUT/timeline.txt"
+          docker exec -e PATH=$APATH rd /system/bin/logcat -d -b all > "$OUT/logcat-at-boot.txt" 2>&1 || true
           docker exec -e PATH=$APATH rd /system/bin/sh -c 'am start -W -n com.android.settings/.Settings' > "$OUT/am-start.txt" 2>&1 || true
           sleep 20
+          for c in 'pidof lmkd system_server netd' 'getprop init.svc.lmkd' 'getprop sys.boot_completed' 'dumpsys meminfo -h >/dev/null; echo meminfo=$?'; do
+            echo "\$ $c"; docker exec -e PATH=$APATH rd /system/bin/sh -c "$c" 2>&1
+          done | tee "$OUT/health.txt"
           sudo kill -INT $BPF; sleep 5
           exit $((1 - ok))
       - name: Collect
         if: always()
         run: |
-          sudo -E bash $E/collect.sh "$OUT" rd /tmp/bt/bpftool
+          [ ${{ matrix.leg }} = full ] && sudo -E bash $E/collect.sh "$OUT" rd /tmp/bt/bpftool
           timeout 120 docker exec -e PATH=$APATH rd /system/bin/logcat -d -b all > "$OUT/logcat.txt" 2>&1 || true
-          grep -E 'NetBpfLoad|BpfLoader|bpfloader|LibBpfLoader|TrafficController|BpfNetMaps|lmkd.*bpf|MemEvents' "$OUT/logcat.txt" > "$OUT/logcat-bpf.txt" || true
+          cat "$OUT/logcat-at-boot.txt" "$OUT/logcat.txt" | grep -E 'NetBpfLoad|BpfLoader|bpfloader|LibBpfLoader|TrafficController|BpfNetMaps|lmkd|MemEvents|memevents|perf_event' | sort -u > "$OUT/logcat-bpf.txt" || true
           docker rm -f rd || true
           sudo chown -R "$USER" "$OUT"
       - name: Report
-        if: always()
+        if: always() && matrix.leg == 'full'
         run: |
           python3 -I $E/analyze.py report "$OUT/elf" /usr/include/linux/bpf.h "$OUT/layouts.txt" "$OUT/prog-show.json" \
             "$OUT/prog-show-pinned.json" "$OUT/map-show.json" "$OUT/xlated" "$OUT/logcat-bpf.txt" \
@@ -454,4 +469,4 @@ jobs:
           head -c 20000 "$OUT/report.md"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: ebpf, path: out}
+        with: {name: 'ebpf-${{ matrix.leg }}', path: out}

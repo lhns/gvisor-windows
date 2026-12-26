@@ -165,6 +165,26 @@ def scan(insns, relmap, hnames):
     return r
 
 
+def u32sec(e, name, default):
+    sec = e.sec(name)
+    return struct.unpack_from('<I', e.raw(sec))[0] if sec and sec['size'] >= 4 else default
+
+
+# Field offsets of Android 15's struct bpf_map_def / bpf_prog_def
+# (packages/modules/Connectivity staticlibs/native/bpf_headers/include/bpf/bpf_map_def.h).
+def mapdef(raw, o, size):
+    w = struct.unpack_from('<12I', raw, o) if size >= 48 else struct.unpack_from('<5I', raw, o) + (0,) * 7
+    bits = raw[o + 113] if size > 113 else 0
+    return dict(type=w[0], key=w[1], value=w[2], max=w[3], flags=w[4], blmin=w[8], blmax=w[9] or 0x10000,
+                min_kver=w[10], max_kver=w[11] or 0xffffffff, bits=bits)
+
+
+def progdef(raw, o, size):
+    uid, gid, mn, mx = struct.unpack_from('<4I', raw, o)
+    blmin, blmax = struct.unpack_from('<2I', raw, o + 20) if size >= 28 else (0, 0x10000)
+    return dict(min_kver=mn, max_kver=mx, optional=raw[o + 16], bits=raw[o + 17], blmin=blmin, blmax=blmax or 0x10000)
+
+
 def objs(elfdir):
     for p in sorted(glob.glob(os.path.join(elfdir, '**', '*.o'), recursive=True)):
         try:
@@ -183,38 +203,48 @@ def tplist(elfdir):
                 print('%s/%s' % (m.group(1), m.group(2)))
 
 
-def kver_ranges(logcat):
-    r = {}
-    for m in re.finditer(r'cs\[\d+\]\.name:(\S+) min_kver:([0-9a-f]+) \.max_kver:([0-9a-f]+) \(kvers:([0-9a-f]+)\)',
-                         open(logcat, errors='replace').read() if os.path.exists(logcat) else ''):
-        r[m.group(1)] = (int(m.group(2), 16), int(m.group(3), 16), int(m.group(4), 16))
-    return r
+LOADER_VER = 0x2e  # NetBpfLoad's version in this image (logcat: "BpfLoader version 0x0002e")
+IGN_USERDEBUG, IGN_X86_64 = 1 << 2, 1 << 6
+KVERS = [(4, 19, 0), (5, 4, 0), (5, 10, 0), (5, 15, 0), (6, 1, 0), (6, 6, 0)]
 
 
-def report(elfdir, bpf_h, lay_path, prog_json, pinned_json, map_json, xdir, logcat, loaders):
-    hn, st, lay, kv = helpers(bpf_h), sec_types(loaders), layouts(lay_path), kver_ranges(logcat)
-    print('# eBPF census report\n')
-    print('helpers known from %s: %d; section prefixes: %d; layouts: %s\n' % (
-        bpf_h, len(hn), len(st), ', '.join('%s(%d)' % (k, len(v)) for k, v in sorted(lay.items()))))
-    progs = []
-    print('## ELF objects\n')
+def kv(t):
+    return (t[0] << 24) | (t[1] << 16) | t[2]
+
+
+def load_elfs(elfdir, hn, st):
+    """Programs and maps with their loader conditions (Android 15 loaders' rules)."""
+    progs, maps, info = [], [], []
     for p, e in objs(elfdir):
+        rel = os.path.relpath(p, elfdir)
+        mainline = rel.startswith('apex')
         names = [s['name'] for s in e.secs]
+        obj_ok = True
+        if mainline:
+            lo, hi = u32sec(e, 'bpfloader_min_ver', 0), u32sec(e, 'bpfloader_max_ver', 0x10000)
+            obj_ok = lo <= LOADER_VER < hi and u32sec(e, 'netbpfload_min_ver', 0) <= LOADER_VER
+        msz, psz = u32sec(e, 'size_of_bpf_map_def', 0), u32sec(e, 'size_of_bpf_prog_def', 0)
+        text = e.sec('.text')
         lic = e.sec('license')
-        print('- %s: %d sections; license=%r; critical=%s; BTF=%s BTF.ext=%s .maps=%s; maps=%d progs-defs=%d' % (
-            os.path.relpath(p, elfdir), len(names), cstr(e.raw(lic), 0) if lic else None,
+        info.append('- %s: loader-accepted=%s license=%r critical=%s BTF=%s BTF.ext=%s .maps=%s .text=%d bytes, map_def=%s prog_def=%s' % (
+            rel, obj_ok, cstr(e.raw(lic), 0) if lic else None,
             cstr(e.raw(e.sec('critical')), 0) if e.sec('critical') else '-',
-            '.BTF' in names, '.BTF.ext' in names, '.maps' in names,
-            sum(1 for y in e.syms if e.sec('maps') and y['shndx'] == e.sec('maps')['i'] and y['size']),
-            sum(1 for y in e.syms if e.sec('progs') and y['shndx'] == e.sec('progs')['i'])))
-        msec = e.sec('maps')
+            '.BTF' in names, '.BTF.ext' in names, '.maps' in names, text['size'] if text else 0, msz or '-', psz or '-'))
+        obj = re.sub(r'@.*$', '', os.path.basename(p)[:-2])
+        msec, psec = e.sec('maps'), e.sec('progs')
         if msec:
             raw = e.raw(msec)
             for y in e.syms:
                 if y['shndx'] == msec['i'] and y['size'] >= 20:
-                    w = struct.unpack_from('<5I', raw, y['value'])
-                    print('    map %s: type=%d key=%d value=%d max=%d flags=%#x (def size %d)' % ((y['name'],) + w + (y['size'],)))
-        obj = re.sub(r'@.*$', '', os.path.basename(p)[:-2])
+                    m = mapdef(raw, y['value'], y['size'])
+                    m.update(name=y['name'], obj=obj, path=rel, mainline=mainline, obj_ok=obj_ok)
+                    maps.append(m)
+        pdefs = {}
+        if psec:
+            raw = e.raw(psec)
+            for y in e.syms:
+                if y['shndx'] == psec['i'] and y['size'] >= 16:
+                    pdefs[y['name']] = progdef(raw, y['value'], y['size'])
         for s in e.secs:
             if not (s['flags'] & SHF_EXECINSTR) or not s['size'] or s['name'] == '.text':
                 continue
@@ -225,121 +255,183 @@ def report(elfdir, bpf_h, lay_path, prog_json, pinned_json, map_json, xdir, logc
                 if rs['type'] == SHT_REL and rs['info'] == s['i']:
                     rr = e.raw(rs)
                     for o in range(0, len(rr) - 15, 16):
-                        ro, info = struct.unpack_from('<QQ', rr, o)
-                        y = e.syms[info >> 32] if (info >> 32) < len(e.syms) else None
+                        ro, inf = struct.unpack_from('<QQ', rr, o)
+                        y = e.syms[inf >> 32] if (inf >> 32) < len(e.syms) else None
                         if y:
                             tgt = e.secs[y['shndx']]['name'] if 0 < y['shndx'] < len(e.secs) else 'UNDEF'
                             relmap[ro // 8] = '%s:%s' % (tgt, y['name'])
             ty = next(((t, a) for pre, t, a in st if s['name'].startswith(pre)), ('?', '?'))
+            fn = next((y['name'] for y in e.syms if y['shndx'] == s['i'] and (y['info'] & 0xf) == 2), None)
             r = scan(insns, relmap, hn)
-            r.update(obj=obj, path=os.path.relpath(p, elfdir), sec=s['name'], type=ty[0], attach=ty[1])
-            r['pin'] = 'prog_%s_%s' % (obj, re.sub(r'\$.*$', '', s['name']).replace('/', '_'))
-            r['kver'] = kv.get(s['name'].replace('/', '_'))
+            r.update(obj=obj, path=rel, sec=s['name'], type=ty[0], attach=ty[1], mainline=mainline, obj_ok=obj_ok,
+                     pin='prog_%s_%s' % (obj, re.sub(r'\$.*$', '', s['name']).replace('/', '_')),
+                     d=pdefs.get('%s_def' % fn) if fn else None)
             progs.append(r)
-    pinned = {}
+    return progs, maps, info
+
+
+def selected(x, k):
+    """Would the loader load this program or map on kernel version k (userdebug, x86_64)?"""
+    if not x['obj_ok']:
+        return False
+    d = x.get('d', x)
+    if d is None:
+        return True
+    if not d['min_kver'] <= k < d['max_kver']:
+        return False
+    if x['mainline'] and (not d['blmin'] <= LOADER_VER < d['blmax'] or d['bits'] & (IGN_USERDEBUG | IGN_X86_64)):
+        return False
+    return True
+
+
+def pick(progs, k):
+    """Selected programs, first section per pin: the loader reuses an existing pin for later variants."""
+    out, seen = [], set()
+    for r in progs:
+        if selected(r, k) and r['pin'] not in seen:
+            seen.add(r['pin'])
+            out.append(r)
+    return out
+
+
+def ctxnames(r, lay):
+    L = lay.get(CTX.get(r['type'], ''), None)
+    f = (lambda o: field(L, o)) if L else (lambda o: '+%d' % o)
+    return sorted({f(o) + '/%d' % sz for o, sz in r['reads']}), sorted({f(o) + '/%d' % sz for o, sz in r['writes']}), \
+        ({'data', 'data_end'} <= {f(o) for o, _ in r['reads']})
+
+
+def union(sel, lay, hn, title):
+    print('\n## %s (%d programs)\n' % (title, len(sel)))
+    hid = {v: k for k, v in hn.items()}
+    byh = collections.defaultdict(set)
+    for r in sel:
+        for h in r['helpers']:
+            byh[h].add(r['type'])
+    print('helpers (%d): ' % len(byh) + '; '.join('%s#%s [%s]' % (h, hid.get(h, '?'), ','.join(sorted(t)))
+                                                 for h, t in sorted(byh.items(), key=lambda x: hid.get(x[0], 999))))
+    print('\ntypes: ' + ', '.join('%s %d' % x for x in sorted(collections.Counter(r['type'] for r in sel).items())))
+    print('attach (loader expected_attach_type): ' + ', '.join('%s %d' % x for x in sorted(collections.Counter(r['attach'] for r in sel).items())))
+    ctx = collections.defaultdict(lambda: [set(), set()])
+    for r in sel:
+        rd, wr, _ = ctxnames(r, lay)
+        c = CTX.get(r['type'], r['type'] + '(raw offsets)')
+        ctx[c][0].update(rd)
+        ctx[c][1].update(wr)
+    for c, (rd, wr) in sorted(ctx.items()):
+        print('ctx %s: read {%s} write {%s}' % (c, ' '.join(sorted(rd)), ' '.join(sorted(wr))))
+    tot = collections.Counter()
+    for r in sel:
+        for k in ('bpf2bpf', 'kfunc', 'ldabs', 'jmp32'):
+            tot[k] += r[k]
+        for a in r['atomics']:
+            tot['atomic:' + a] += r['atomics'][a]
+        tot['tail_call'] += r['helpers'].get('tail_call', 0)
+        tot['direct_packet_access_progs'] += ctxnames(r, lay)[2]
+    print('features: ' + ', '.join('%s=%d' % x for x in sorted(tot.items())))
+    print('max insns (ELF): %d; total insns: %d' % (max([r['n'] for r in sel] or [0]), sum(r['n'] for r in sel)))
+
+
+def report(elfdir, bpf_h, lay_path, prog_json, pinned_json, map_json, xdir, logcat, loaders):
+    hn, st, lay = helpers(bpf_h), sec_types(loaders), layouts(lay_path)
+    progs, maps, info = load_elfs(elfdir, hn, st)
+    print('# eBPF census report\n')
+    print('helpers in %s: %d; loader section prefixes: %d; ctx layouts: %s' % (
+        bpf_h, len(hn), len(st), ', '.join('%s(%d)' % (k, len(v)) for k, v in sorted(lay.items()) if k in CTX.values())))
+    print('\n## ELF objects\n')
+    print('\n'.join(info))
+
+    pinned, pin_by_id = {}, {}
     try:
         for q in json.load(open(pinned_json)):
+            pin_by_id[q['id']] = q.get('pinned', [])
             for pp in q.get('pinned', []):
                 pinned[os.path.basename(pp)] = q
     except Exception as e:  # noqa: BLE001
         print('# pinned json: %s' % e)
+    kernel = None
+    m = re.search(r'kvers:([0-9a-f]+)', open(logcat, errors='replace').read() if os.path.exists(logcat) else '')
+    if m:
+        kernel = int(m.group(1), 16)
+    kernel = kernel or kv((7, 0, 0))
 
-    def loaded(r):
-        if r['pin'] not in pinned:
-            return False
-        if r['kver']:
-            lo, hi, k = r['kver']
-            return lo <= k < hi
-        return True
+    # Validate the selection model against what the runner actually pinned.
+    pred = pick(progs, kernel)
+    predpins = collections.Counter(r['pin'] for r in pred)
+    actual = {n for n in pinned if n.startswith('prog_')}
+    print('\n## Selection model vs runner (kernel %#x)\n' % kernel)
+    print('predicted programs %d (distinct pins %d), pinned programs %d' % (len(pred), len(predpins), len(actual)))
+    print('predicted, not pinned: %s' % sorted(set(predpins) - actual))
+    print('pinned, not predicted: %s' % sorted(actual - set(predpins)))
+    print('pins predicted twice: %s' % sorted(p for p, c in predpins.items() if c > 1))
+    predmaps = [x for x in maps if selected(x, kernel)]
+    print('predicted maps %d: %s' % (len(predmaps), ', '.join('%s %d' % c for c in sorted(collections.Counter(x['type'] for x in predmaps).items()))))
 
-    print('\n## Programs (ELF sections; L = loaded on the runner kernel)\n')
-    print('| L | object | section | type | attach (loader) | insns | helpers | ctx reads | ctx writes | maps | other |')
-    print('|---|---|---|---|---|---|---|---|---|---|---|')
-    for r in progs:
-        L = lay.get(CTX.get(r['type'], ''), None)
-        reads = sorted({field(L, o) + '/%d' % sz for o, sz in r['reads']}) if L else sorted('+%d/%d' % x for x in r['reads'])
-        writes = sorted({field(L, o) + '/%d' % sz for o, sz in r['writes']}) if L else sorted('+%d/%d' % x for x in r['writes'])
-        other = []
-        for k in ('bpf2bpf', 'kfunc', 'ldabs', 'jmp32'):
-            if r[k]:
-                other.append('%s=%d' % (k, r[k]))
+    print('\n## Programs loaded on the runner (ELF scan)\n')
+    print('| object | section | type | attach (loader) | insns | helpers | ctx reads | ctx writes | maps | other | kver | optional |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|')
+    for r in pred:
+        rd, wr, dpa = ctxnames(r, lay)
+        other = ['%s=%d' % (k, r[k]) for k in ('bpf2bpf', 'kfunc', 'ldabs', 'jmp32') if r[k]]
         if r['atomics']:
             other.append('atomics=' + ','.join(sorted(r['atomics'])))
-        names = {field(L, o) for o, _ in r['reads']} if L else set()
-        if {'data', 'data_end'} <= names:
+        if dpa:
             other.append('direct-packet-access')
-        r['readnames'], r['writenames'] = reads, writes
-        print('| %s | %s | %s | %s | %s | %d | %s | %s | %s | %s | %s |' % (
-            'L' if loaded(r) else '', r['path'], r['sec'], r['type'], r['attach'], r['n'],
-            ' '.join('%s(%d)' % kv2 for kv2 in sorted(r['helpers'].items())),
-            ' '.join(reads), ' '.join(writes), ' '.join(sorted(m.split(':')[1] for m in r['maps'])), ' '.join(other)))
+        d = r['d'] or {}
+        print('| %s | %s | %s | %s | %d | %s | %s | %s | %s | %s | %s | %s |' % (
+            r['path'], r['sec'], r['type'], r['attach'], r['n'],
+            ' '.join('%s(%d)' % x for x in sorted(r['helpers'].items())), ' '.join(rd), ' '.join(wr),
+            ' '.join(sorted(m2.split(':')[1] for m2 in r['maps'])), ' '.join(other),
+            '[%x,%x)' % (d.get('min_kver', 0), d.get('max_kver', 0)) if d else '-', d.get('optional', '-')))
 
-    for scope, sel in (('loaded', [r for r in progs if loaded(r)]), ('all sections', progs)):
-        print('\n## Union over %s programs (%d)\n' % (scope, len(sel)))
-        byh = collections.defaultdict(set)
-        for r in sel:
-            for h in r['helpers']:
-                byh[h].add(r['type'])
-        hid = {v: k for k, v in hn.items()}
-        print('helpers (%d): ' % len(byh) + '; '.join('%s#%s [%s]' % (h, hid.get(h, '?'), ','.join(sorted(t))) for h, t in sorted(byh.items(), key=lambda x: hid.get(x[0], 999))))
-        byt = collections.Counter(r['type'] for r in sel)
-        print('\ntypes: ' + ', '.join('%s %d' % kv2 for kv2 in sorted(byt.items())))
-        ctx = collections.defaultdict(lambda: [set(), set()])
-        for r in sel:
-            c = CTX.get(r['type'], r['type'] + '(raw)')
-            ctx[c][0].update(r['readnames'])
-            ctx[c][1].update(r['writenames'])
-        for c, (rd, wr) in sorted(ctx.items()):
-            print('\nctx %s: read {%s} write {%s}' % (c, ' '.join(sorted(rd)), ' '.join(sorted(wr))))
-        tot = collections.Counter()
-        for r in sel:
-            for k in ('bpf2bpf', 'kfunc', 'ldabs', 'jmp32'):
-                tot[k] += r[k]
-            for a in r['atomics']:
-                tot['atomic:' + a] += r['atomics'][a]
-            tot['tail_call'] += r['helpers'].get('tail_call', 0)
-        print('\nfeatures: ' + ', '.join('%s=%d' % kv2 for kv2 in sorted(tot.items())))
-        print('max insns: %d' % max([r['n'] for r in sel] or [0]))
+    union(pred, lay, hn, 'Union, runner kernel')
+    for t in KVERS:
+        sel = pick(progs, kv(t))
+        ms = [x for x in maps if selected(x, kv(t))]
+        print('\n### kernel %d.%d.%d: %d programs, %d maps (%s)' % (t + (len(sel), len(ms), ', '.join(
+            '%d:%d' % c for c in sorted(collections.Counter(x['type'] for x in ms).items())))))
+        hs = set(h for r in sel for h in r['helpers'])
+        hs0 = set(h for r in pred for h in r['helpers'])
+        print('types: ' + ', '.join('%s %d' % x for x in sorted(collections.Counter(r['type'] for r in sel).items())))
+        print('helpers beyond runner set: %s; runner helpers not used: %s' % (sorted(hs - hs0), sorted(hs0 - hs)))
+    union([r for r in progs if r['obj_ok']], lay, hn, 'Union, every section of loader-accepted objects (any kernel)')
 
-    print('\n## Loaded programs (kernel view)\n')
+    print('\n## Loaded programs (kernel view, pinned in the container)\n')
     try:
         pj = json.load(open(prog_json))
     except Exception as e:  # noqa: BLE001
         pj = []
         print('# prog json: %s' % e)
-    pin_by_id = {}
-    try:
-        for q in json.load(open(pinned_json)):
-            pin_by_id[q['id']] = q.get('pinned', [])
-    except Exception:  # noqa: BLE001
-        pass
-    print('| id | type | name | xlated insns | verified_insns | run_cnt | run_time_ns | maps | helpers (xlated) | pinned | pids |')
-    print('|---|---|---|---|---|---|---|---|---|---|---|')
+    print('| id | type | name | xlated insns | run_cnt | run_time_ns | maps | xlated calls | pinned |')
+    print('|---|---|---|---|---|---|---|---|---|')
     for q in pj:
+        if q.get('id') not in pin_by_id:
+            continue
         xl = os.path.join(xdir, '%d.txt' % q['id'])
-        calls = collections.Counter(re.findall(r'call (\w+)#', open(xl).read())) if os.path.exists(xl) else {}
-        b2b = len(re.findall(r'call pc[+-]', open(xl).read())) if os.path.exists(xl) else 0
-        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s%s | %s | %s |' % (
-            q.get('id'), q.get('type'), q.get('name', ''), q.get('bytes_xlated', 0) // 8, q.get('verified_insns', ''),
+        txt = open(xl).read() if os.path.exists(xl) else ''
+        calls = collections.Counter(re.findall(r'call (\S+?)#', txt))
+        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+            q.get('id'), q.get('type'), q.get('name', ''), q.get('bytes_xlated', 0) // 8,
             q.get('run_cnt', ''), q.get('run_time_ns', ''), ','.join(map(str, q.get('map_ids', []))),
-            ' '.join('%s(%d)' % kv2 for kv2 in sorted(calls.items())), ' bpf2bpf=%d' % b2b if b2b else '',
-            ' '.join(pin_by_id.get(q.get('id'), [])), ' '.join('%s(%s)' % (x.get('comm'), x.get('pid')) for x in q.get('pids', []))))
-    print('\n## Maps (kernel view)\n')
+            ' '.join('%s(%d)' % x for x in sorted(calls.items())), ' '.join(pin_by_id.get(q['id'], []))))
+    print('\n## Maps (kernel view, pinned in the container)\n')
     try:
-        mj = json.load(open(map_json))
+        mj = {q['id']: q for q in json.load(open(map_json))}
+        mp = json.load(open(pinned_json.replace('prog-show', 'map-show')))
     except Exception as e:  # noqa: BLE001
-        mj = []
+        mj, mp = {}, []
         print('# map json: %s' % e)
-    print('| id | type | name | key | value | max_entries | flags | bytes_memlock | frozen | pids |')
-    print('|---|---|---|---|---|---|---|---|---|---|')
+    print('| id | type | name | key | value | max_entries | flags | bytes_memlock | pinned |')
+    print('|---|---|---|---|---|---|---|---|---|')
     c = collections.Counter()
-    for q in mj:
+    for q in mp:
+        if not q.get('pinned'):
+            continue
         c[q.get('type')] += 1
-        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
             q.get('id'), q.get('type'), q.get('name', ''), q.get('bytes_key'), q.get('bytes_value'),
-            q.get('max_entries'), q.get('flags'), q.get('bytes_memlock'), q.get('frozen', ''),
-            ' '.join('%s(%s)' % (x.get('comm'), x.get('pid')) for x in q.get('pids', []))))
-    print('\nmap types: ' + ', '.join('%s %d' % kv2 for kv2 in sorted(c.items())))
+            q.get('max_entries'), q.get('flags'), mj.get(q['id'], q).get('bytes_memlock'), ' '.join(q.get('pinned'))))
+    print('\npinned map types: ' + ', '.join('%s %d' % x for x in sorted(c.items())))
 
 
 if __name__ == '__main__':
