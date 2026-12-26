@@ -218,6 +218,9 @@ flowchart TB
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu. |
 | Audit shared pages as hostile input | ○ next | We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted. |
 | Android binder in the Sentry | ▶ in progress | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor dropped its only binder code, a BINDER_VERSION stub, in 2019. |
+| Linux parity fixes Android's init needs | ▶ in progress | Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc. |
+| Loop devices and read-only ext4 | ▶ in progress | Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified. |
+| Real eBPF in the Sentry | ○ next | An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -258,6 +261,7 @@ flowchart TB
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge
+- `sentry-ebpf`: Real eBPF in the Sentry
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -268,6 +272,8 @@ flowchart TB
 - `platform-windows-security-boundary`: A real security boundary on Windows
 - `sentry-binder`: Android binder in the Sentry
 - `ops-release-v0110-gates`: Release gates for v0.11.0
+- `sentry-android-parity`: Linux parity fixes Android's init needs
+- `sentry-loop-ext4`: Loop devices and read-only ext4
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -624,7 +630,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 111 nodes (91 done, 1 in progress, 6 next, 1 blocked, 10 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 33 nodes (28 done, 1 in progress, 2 next, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 36 nodes (28 done, 3 in progress, 3 next, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

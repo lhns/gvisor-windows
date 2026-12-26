@@ -1,6 +1,6 @@
 # 0078. Loop devices and a read-only ext4 in the Sentry, for APEX activation
 
-- Status: Proposed (2026-12-26; route chosen by the owner, 2026-12-26; part of ADR 0077's milestone 0)
+- Status: Accepted (owner, 2026-12-26; route chosen by the owner, 2026-12-26; part of ADR 0077's milestone 0)
 - Date: 2026-12-26
 
 ## Context

@@ -5665,7 +5665,10 @@
   - https://github.com/lhns/gvisor-windows/actions/runs/51875985173
   verdict_quote: ''
   headline: ''
-  depends_on: []
+  depends_on:
+  - sentry-android-parity
+  - sentry-loop-ext4
+  - sentry-ebpf
   replaced_by: []
   lane: windows-ci
   start: 2026-12-26
@@ -5673,7 +5676,7 @@
   folded: []
   overview: false
   plain: Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor dropped its only binder code, a BINDER_VERSION stub, in 2019.
-  notes: 'Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android''s shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs. 2026-12-26: Started 2026-12-26 (owner, in parallel with v0.11.0): census and design, ADR 0077 Proposed on branch adr-binder; implementation waits for acceptance. Census (workflow binder-census, branch binder-census): redroid 15.0.0_64only boots natively on the runner (kernel 7.0.0-1020-azure, C binder_linux) in 18 s and starts Settings (51879571043). Binder used: WRITE_READ plus 9 small ioctls; 16 BC and 10 BR commands; all five object kinds incl. fds and scatter-gather (HIDL); no security contexts or freeze notifications; about 64,000 transactions. Mainline (7.4, a79543c1) has only the Rust driver; the port source is Rust, the native control C 7.0. Under stock and tree runsc init dies before any binder call: fsetxattr(security.selinux) on tmpfs EOPNOTSUPP, init''s fatal path, reboot ENOSYS loop. Non-binder prerequisites outweigh binder: APEX loop-mounts (33 APEXes as ext4), eBPF (63 programs, maps, bpffs), memfd MFD_NOEXEC_SEAL and F_SEAL_FUTURE_WRITE, /dev/kmsg, reboot in a pid namespace; later dma-heap, SOCK_DIAG, PSI, userfaultfd (ART has a fallback). Android 16 needs ashmem ioctls on memfd (Android kernels only): no native control, 15 is the development target. Tests: binderfs_test 3/3 and a libbinder-free binderDriverInterfaceTest 20/20 natively; under stock runsc binderfs_test 2/3 (2 skipped), driver test none run (51881024519). 2026-12-26: Probe (binder-census job probe, rounds 1-9, 51883619574..51934957149; tree runsc with CI-only stubs, never merged): without binder init gets to post-fs and blocks on vdc waiting for servicemanager. Fatal gaps before that, in order: security.* xattrs; kptr_restrict and mmap_rnd_bits sysctls; in-sandbox cgroup v1 (runsc --in-sandbox-cgroup=v2); sysfs remount over /sys must be EBUSY; APEX activation (owner 2026-12-26: loop devices + read-only ext4, ADR 0078, restores upstream''s removed ext driver 24487496a3; as shipped no dynamic binary runs, unpacked every service runs until binder); PR_SET_SECUREBITS lock bits; uevent netlink multicast; PSI for lmkd; /dev/hw_random. After binder: eBPF is fatal (netbpfload reboot_on_failure; 63 programs of 11 types, 63 maps of 6 types, bpffs pins), owner decision pending. Owner 2026-12-26: Android 15 first; security.* xattrs generally.'
+  notes: 'Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android''s shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs. 2026-12-26: Started 2026-12-26 (owner, in parallel with v0.11.0): census and design, ADR 0077 Proposed on branch adr-binder; implementation waits for acceptance. Census (workflow binder-census, branch binder-census): redroid 15.0.0_64only boots natively on the runner (kernel 7.0.0-1020-azure, C binder_linux) in 18 s and starts Settings (51879571043). Binder used: WRITE_READ plus 9 small ioctls; 16 BC and 10 BR commands; all five object kinds incl. fds and scatter-gather (HIDL); no security contexts or freeze notifications; about 64,000 transactions. Mainline (7.4, a79543c1) has only the Rust driver; the port source is Rust, the native control C 7.0. Under stock and tree runsc init dies before any binder call: fsetxattr(security.selinux) on tmpfs EOPNOTSUPP, init''s fatal path, reboot ENOSYS loop. Non-binder prerequisites outweigh binder: APEX loop-mounts (33 APEXes as ext4), eBPF (63 programs, maps, bpffs), memfd MFD_NOEXEC_SEAL and F_SEAL_FUTURE_WRITE, /dev/kmsg, reboot in a pid namespace; later dma-heap, SOCK_DIAG, PSI, userfaultfd (ART has a fallback). Android 16 needs ashmem ioctls on memfd (Android kernels only): no native control, 15 is the development target. Tests: binderfs_test 3/3 and a libbinder-free binderDriverInterfaceTest 20/20 natively; under stock runsc binderfs_test 2/3 (2 skipped), driver test none run (51881024519). 2026-12-26: Probe (binder-census job probe, rounds 1-9, 51883619574..51934957149; tree runsc with CI-only stubs, never merged): without binder init gets to post-fs and blocks on vdc waiting for servicemanager. Fatal gaps before that, in order: security.* xattrs; kptr_restrict and mmap_rnd_bits sysctls; in-sandbox cgroup v1 (runsc --in-sandbox-cgroup=v2); sysfs remount over /sys must be EBUSY; APEX activation (owner 2026-12-26: loop devices + read-only ext4, ADR 0078, restores upstream''s removed ext driver 24487496a3; as shipped no dynamic binary runs, unpacked every service runs until binder); PR_SET_SECUREBITS lock bits; uevent netlink multicast; PSI for lmkd; /dev/hw_random. After binder: eBPF is fatal (netbpfload reboot_on_failure; 63 programs of 11 types, 63 maps of 6 types, bpffs pins), owner decision pending. Owner 2026-12-26: Android 15 first; security.* xattrs generally. 2026-12-26: Owner 2026-12-26: ADR 0077 and ADR 0078 accepted; real eBPF (ADR 0079 to draft). Milestones 1-2 (binderfs, binder core) start; milestones 3+ wait on sentry-android-parity, sentry-loop-ext4 and sentry-ebpf.'
 
 - id: platform-guest-reads-patched-code
   title: Guests see patches in their code
@@ -6188,3 +6191,60 @@
   overview: false
   plain: 'The v0.11.0 candidate (podman-portable e0e6480b9f, pinned to 370605f79f) runs every release gate of v0.10.0: ci in all modes and Linux, isolation probes, all workloads, agent-workspace, the release speed gate with the 60-minute stress, and a check-by-check comparison with v0.10.0.'
   notes: 'Results doc docs/results/3zk-v0110-release-verdict.md. windows-profile release gate and 60-min stress: 51878675442 (windows = 370605f79f, the pin). Freeze on windows until the tag, roadmap pushes excepted.'
+
+- id: sentry-android-parity
+  title: Linux parity fixes Android's init needs
+  track: sentry
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-26
+  end: ''
+  folded: []
+  overview: false
+  plain: Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc.
+  notes: 'ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0.'
+
+- id: sentry-loop-ext4
+  title: Loop devices and read-only ext4
+  track: sentry
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-26
+  end: ''
+  folded: []
+  overview: false
+  plain: Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified.
+  notes: 'ADR 0078 (accepted 2026-12-26): restores upstream''s removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc.'
+
+- id: sentry-ebpf
+  title: Real eBPF in the Sentry
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work.
+  notes: 'Owner 2026-12-26: real eBPF, not a no-op; its own ADR (0079) is drafted and accepted before it is built. Census: 63 programs of 11 types, 63 maps, 123 pins, 15 cgroup attaches, 5 tracepoint perf events; netbpfload reboots on any failure.'
