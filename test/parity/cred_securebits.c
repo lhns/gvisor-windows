@@ -139,8 +139,12 @@ static int t_ambient_ok(void) {
   syscall(SYS_capget, &h, d);
   d[0].inheritable |= 1u << CAP_NET_RAW;
   if (syscall(SYS_capset, &h, d) != 0) return 1;
-  return prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0) == 0 ? 0
-                                                                              : 2;
+  if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0) == 0) return 0;
+  unsigned long long eff, prm;
+  caps(&eff, &prm);
+  printf("ambient raise: errno %d CapEff %llx CapPrm %llx\n", errno, eff, prm);
+  fflush(stdout);
+  return 2;
 }
 
 // Exec'd helper: NOROOT|LOCKED persisted (KEEP_CAPS cleared) and root got no
