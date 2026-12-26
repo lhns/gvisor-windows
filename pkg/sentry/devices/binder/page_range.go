@@ -172,43 +172,43 @@ func (p *pageRange) stopUsingRange(startPage, endPage int) {}
 
 // spans returns the memory-file ranges backing bytes [off, off+n) of the
 // mapping, or EFAULT if the range leaves the mapping or touches a page that
-// was never allocated (Rust: iterate()). The ranges are pinned with a
-// reference, so a concurrent release cannot free them mid-copy; the caller
-// must unpin them.
-func (p *pageRange) spans(off, n uint64) ([]memmap.FileRange, error) {
+// was never allocated (Rust: iterate()). It also returns the whole pages they
+// lie in, pinned with a reference so a concurrent release cannot free them
+// mid-copy; the caller must unpin them.
+func (p *pageRange) spans(off, n uint64) (frs, pins []memmap.FileRange, err error) {
 	if n == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	end := off + n
 	if end < off || end > p.size() {
-		return nil, linuxerr.EFAULT
+		return nil, nil, linuxerr.EFAULT
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.released {
-		return nil, linuxerr.EFAULT
+		return nil, nil, linuxerr.EFAULT
 	}
-	var frs []memmap.FileRange
 	for off < end {
 		page := off / hostarch.PageSize
 		inPage := off % hostarch.PageSize
 		fr := p.pages[page]
 		if fr.Length() == 0 {
-			return nil, linuxerr.EFAULT
+			return nil, nil, linuxerr.EFAULT
 		}
 		l := min(end-off, hostarch.PageSize-inPage)
 		frs = append(frs, memmap.FileRange{Start: fr.Start + inPage, End: fr.Start + inPage + l})
+		pins = append(pins, fr)
 		off += l
 	}
-	for _, fr := range frs {
+	for _, fr := range pins {
 		p.mf.IncRef(fr, p.memCgID)
 	}
-	return frs, nil
+	return frs, pins, nil
 }
 
 // unpin drops the references spans took.
-func (p *pageRange) unpin(frs []memmap.FileRange) {
-	for _, fr := range frs {
+func (p *pageRange) unpin(pins []memmap.FileRange) {
+	for _, fr := range pins {
 		p.mf.DecRef(fr)
 	}
 }
@@ -228,11 +228,11 @@ func (p *pageRange) blocks(frs []memmap.FileRange, at hostarch.AccessType) ([]sa
 
 // write copies src to the mapping at off. The pages must be in use.
 func (p *pageRange) write(off uint64, src []byte) error {
-	frs, err := p.spans(off, uint64(len(src)))
+	frs, pins, err := p.spans(off, uint64(len(src)))
 	if err != nil {
 		return err
 	}
-	defer p.unpin(frs)
+	defer p.unpin(pins)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
@@ -250,11 +250,11 @@ func (p *pageRange) write(off uint64, src []byte) error {
 // read copies len(dst) bytes at off of the mapping to dst. The pages must be
 // in use.
 func (p *pageRange) read(off uint64, dst []byte) error {
-	frs, err := p.spans(off, uint64(len(dst)))
+	frs, pins, err := p.spans(off, uint64(len(dst)))
 	if err != nil {
 		return err
 	}
-	defer p.unpin(frs)
+	defer p.unpin(pins)
 	seqs, err := p.blocks(frs, hostarch.Read)
 	if err != nil {
 		return err
@@ -271,11 +271,11 @@ func (p *pageRange) read(off uint64, dst []byte) error {
 
 // fillZero zeroes n bytes at off. The pages must be in use.
 func (p *pageRange) fillZero(off, n uint64) error {
-	frs, err := p.spans(off, n)
+	frs, pins, err := p.spans(off, n)
 	if err != nil {
 		return err
 	}
-	defer p.unpin(frs)
+	defer p.unpin(pins)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
@@ -293,11 +293,11 @@ func (p *pageRange) fillZero(off, n uint64) error {
 // pages must be in use. mu is not held while reading the sender's memory: it
 // may be the same address space as the mapping, whose faults take mu.
 func (p *pageRange) copyFromUser(ctx context.Context, io usermem.IO, off uint64, addr hostarch.Addr, n uint64) error {
-	frs, err := p.spans(off, n)
+	frs, pins, err := p.spans(off, n)
 	if err != nil {
 		return err
 	}
-	defer p.unpin(frs)
+	defer p.unpin(pins)
 	seqs, err := p.blocks(frs, hostarch.Write)
 	if err != nil {
 		return err
