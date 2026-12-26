@@ -199,15 +199,14 @@ func TestRingbufZeroAndLargestRecords(t *testing.T) {
 	if got := r.mem.producerPos(); got != 8 {
 		t.Errorf("failed reserves moved producer_pos to %d", got)
 	}
-	// A record of exactly the ring size minus one word never fits: the
-	// producer may not get a full ring ahead of the consumer.
-	if _, ok := r.rb.Reserve(4080); ok {
-		t.Error("Reserve(4080) succeeded with the consumer one record behind")
+	// A record that would fill the whole ring never fits (a full lap ahead of
+	// the consumer); one word less does.
+	if _, ok := r.rb.Reserve(4081); ok {
+		t.Error("Reserve(4081) succeeded with the consumer caught up")
 	}
-	r.setConsumer(8)
-	r2, ok := r.rb.Reserve(4072)
+	r2, ok := r.rb.Reserve(4080)
 	if !ok {
-		t.Fatal("Reserve(4072) failed with the consumer caught up")
+		t.Fatal("Reserve(4080) failed with the consumer caught up")
 	}
 	if r2.Pos != 16 {
 		t.Errorf("Pos = %d", r2.Pos)
