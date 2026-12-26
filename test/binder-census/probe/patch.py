@@ -128,6 +128,22 @@ STUBS = {
                     '\t\t\tbusy := vd.mount.root == vd.dentry && vd.mount.fs.FilesystemType().Name() == "sysfs"\n'
                     '\t\t\tvd.DecRef(ctx)\n'
                     '\t\t\tif busy {\n\t\t\t\treturn nil, linuxerr.EBUSY\n\t\t\t}\n\t\t}\n\t}\n')],
+    # Round 7 (51930856173, flat): with APEXes active, init's service setup
+    # aborts every capability-holding service (logd, lmkd, surfaceflinger,
+    # HALs): prctl(PR_SET_SECUREBITS) with the *_LOCKED bits is EPERM.
+    # Probe: accept the lock bits (locks not enforced).
+    'securebits': [('pkg/sentry/kernel/task_identity.go',
+                    '\tsupported := uint64(linux.SECBIT_KEEP_CAPS | linux.SECBIT_NO_SETUID_FIXUP)\n',
+                    '\tsupported := uint64(linux.SECBIT_KEEP_CAPS | linux.SECBIT_NO_SETUID_FIXUP | 0x2 | 0x8 | 0x20 | 0x80) // probe stub: *_LOCKED accepted, not enforced\n')],
+    # ueventd aborts: "Could not open uevent socket" (bind with all groups is
+    # EOPNOTSUPP; netd's rtnetlink groups too). Probe: unsupported groups dropped.
+    'nlgroups': [('pkg/sentry/socket/netlink/socket.go',
+                  'func (s *Socket) joinGroups(groups uint64) *syserr.Error {\n\tif groups&supportedGroups != groups {\n\t\treturn syserr.ErrNotSupported\n\t}\n',
+                  'func (s *Socket) joinGroups(groups uint64) *syserr.Error {\n\tgroups &= supportedGroups // probe stub: unsupported groups dropped\n')],
+    # prng_seeder hangs forever: no /dev/hw_random (misc 10:183). Probe: random bytes.
+    'hwrng': [('pkg/sentry/devices/memdev/memdev.go',
+               '\t\turandomDevMinor: {randomDevice{}, "urandom"},\n',
+               '\t\turandomDevMinor: {randomDevice{}, "urandom"},\n\t\t183:             {randomDevice{}, "hw_random"}, // probe stub (Linux: misc 10:183)\n')],
 }
 
 def main():
