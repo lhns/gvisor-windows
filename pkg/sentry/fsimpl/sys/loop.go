@@ -17,6 +17,7 @@ package sys
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 
@@ -40,53 +41,71 @@ import (
 // exists while the device is bound. The devices come and go at run time, so
 // these directories are synchronized with the loop registry whenever they are
 // looked up or opened.
+//
+// Checkpoint: the directories hold no closures, only what is needed to build
+// their children again (dynSource), so they save as they are; a restored
+// registry has the same devices, all unbound (see package loop).
 
 // childSpec describes a child that a dynDir should have. A child is replaced
 // when its key changes.
 type childSpec struct {
-	key  any
+	key  specKey
 	make func() kernfs.Inode
 }
 
-// dynDir is a directory whose children follow want().
+// specKey identifies a child: the device it belongs to and whether it is a
+// directory (as opposed to a file or link).
+//
+// +stateify savable
+type specKey struct {
+	dev   *loop.Device
+	isDir bool
+}
+
+// dynSource says which children a dynDir has.
+type dynSource interface {
+	children(ctx context.Context, d *dynDir) map[string]childSpec
+}
+
+// dynDir is a directory whose children follow src.
+//
+// +stateify savable
 type dynDir struct {
 	dir
-	fs   *filesystem
-	want func() map[string]childSpec
+	fs    *filesystem
+	creds *auth.Credentials
+	src   dynSource
 
 	// mu protects have.
-	mu   sync.Mutex
-	have map[string]any
+	mu   sync.Mutex `state:"nosave"`
+	have map[string]specKey
 }
 
 var _ kernfs.Inode = (*dynDir)(nil)
 
-func (fs *filesystem) newDynDir(ctx context.Context, creds *auth.Credentials, want func() map[string]childSpec) *dynDir {
+func (fs *filesystem) newDynDir(ctx context.Context, creds *auth.Credentials, src dynSource) *dynDir {
 	d := &dynDir{}
-	fs.initDynDir(ctx, creds, d, want)
+	fs.initDynDir(ctx, creds, d, src)
 	return d
 }
 
-func (fs *filesystem) initDynDir(ctx context.Context, creds *auth.Credentials, d *dynDir, want func() map[string]childSpec) {
-	d.fs, d.want, d.have = fs, want, make(map[string]any)
+func (fs *filesystem) initDynDir(ctx context.Context, creds *auth.Credentials, d *dynDir, src dynSource) {
+	d.fs, d.creds, d.src, d.have = fs, creds, src, make(map[string]specKey)
 	d.InodeAttrs.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), linux.ModeDirectory|defaultSysDirMode)
 	d.OrderedChildren.Init(kernfs.OrderedChildrenOptions{})
 	d.InitRefs()
 }
 
-// sync makes the children of d those in d.want().
+// sync makes the children of d those that d.src names.
 func (d *dynDir) sync(ctx context.Context) {
-	want := d.want()
+	want := d.src.children(ctx, d)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for name, key := range d.have {
 		if w, ok := want[name]; !ok || w.key != key {
-			if d.OrderedChildren.RemoveStatic(ctx, name) == nil {
-				// Names are only ever directories or symlinks here; a removed
-				// directory takes its link.
-				if _, isDir := key.(dirKey); isDir {
-					d.DecLinks()
-				}
+			if d.OrderedChildren.RemoveStatic(ctx, name) == nil && key.isDir {
+				// A removed directory takes its link.
+				d.DecLinks()
 			}
 			delete(d.have, name)
 		}
@@ -100,9 +119,6 @@ func (d *dynDir) sync(ctx context.Context) {
 		d.have[name] = w.key
 	}
 }
-
-// dirKey marks the key of a child that is a directory.
-type dirKey struct{ key any }
 
 // Lookup implements kernfs.Inode.Lookup.
 func (d *dynDir) Lookup(ctx context.Context, name string) (kernfs.Inode, error) {
@@ -119,25 +135,26 @@ func (d *dynDir) Open(ctx context.Context, rp *vfs.ResolvingPath, kd *kernfs.Den
 // HasChildren implements kernfs.Inode.HasChildren.
 func (d *dynDir) HasChildren() bool { return true }
 
-// attrFile is a file whose content is get() and which, if set is not nil,
-// can be written.
+// attrFile is the attribute name of dev; see attrGet and attrSet.
+//
+// +stateify savable
 type attrFile struct {
 	implStatFS
 	kernfs.DynamicBytesFile
 
-	get func() string
-	set func(string) error
+	dev  *loop.Device
+	name string
 }
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (f *attrFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	buf.WriteString(f.get())
+	buf.WriteString(attrGet(f.dev, f.name))
 	return nil
 }
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 func (f *attrFile) Write(ctx context.Context, fd *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
-	if f.set == nil {
+	if !attrWritable(f.name) {
 		return 0, linuxerr.EACCES
 	}
 	buf := make([]byte, min(src.NumBytes(), 256))
@@ -145,24 +162,95 @@ func (f *attrFile) Write(ctx context.Context, fd *vfs.FileDescription, src userm
 	if err != nil {
 		return 0, err
 	}
-	if err := f.set(strings.TrimSpace(string(buf[:n]))); err != nil {
+	if err := attrSet(f.dev, f.name, strings.TrimSpace(string(buf[:n]))); err != nil {
 		return 0, err
 	}
 	return int64(n), nil
 }
 
-func (fs *filesystem) newAttr(ctx context.Context, creds *auth.Credentials, get func() string, set func(string) error) kernfs.Inode {
-	f := &attrFile{get: get, set: set}
+func (fs *filesystem) newAttr(ctx context.Context, creds *auth.Credentials, dev *loop.Device, name string) kernfs.Inode {
+	f := &attrFile{dev: dev, name: name}
 	mode := defaultSysMode
-	if set != nil {
+	if attrWritable(name) {
 		mode = 0644
 	}
 	f.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), f, mode)
 	return f
 }
 
+func b2s(b bool) string {
+	if b {
+		return "1\n"
+	}
+	return "0\n"
+}
+
+// attrGet returns the content of attribute name (a path below the device
+// directory) of dev.
+func attrGet(dev *loop.Device, name string) string {
+	info := dev.Info()
+	switch name {
+	case "dev":
+		return fmt.Sprintf("%d:%d\n", loop.Major, dev.Index())
+	case "size":
+		return fmt.Sprintf("%d\n", info.SizeBytes/512)
+	case "ro":
+		return b2s(info.ReadOnly)
+	case "removable", "queue/rotational":
+		return "0\n"
+	case "queue/read_ahead_kb":
+		return fmt.Sprintf("%d\n", info.ReadAheadKB)
+	case "queue/nr_requests", "mq/0/nr_tags":
+		return fmt.Sprintf("%d\n", info.NrRequests)
+	case "queue/scheduler":
+		return "[none] mq-deadline kyber bfq\n"
+	case "queue/logical_block_size":
+		return fmt.Sprintf("%d\n", info.BlockSize)
+	case "loop/backing_file":
+		return info.BackingFile + "\n"
+	case "loop/offset":
+		return fmt.Sprintf("%d\n", info.Offset)
+	case "loop/sizelimit":
+		return fmt.Sprintf("%d\n", info.SizeLimit)
+	case "loop/autoclear":
+		return b2s(info.Autoclear)
+	case "loop/partscan":
+		return b2s(info.PartScan)
+	case "loop/dio":
+		return b2s(info.DirectIO)
+	}
+	return ""
+}
+
+func attrWritable(name string) bool {
+	switch name {
+	case "queue/read_ahead_kb", "queue/nr_requests", "queue/scheduler":
+		return true
+	}
+	return false
+}
+
+// attrSet writes a writable attribute of dev.
+func attrSet(dev *loop.Device, name, val string) error {
+	if name == "queue/scheduler" {
+		return nil
+	}
+	v, err := strconv.Atoi(val)
+	if err != nil || v < 0 {
+		return linuxerr.EINVAL
+	}
+	if name == "queue/read_ahead_kb" {
+		dev.SetReadAheadKB(v)
+	} else {
+		dev.SetNrRequests(v)
+	}
+	return nil
+}
+
 // loopDevDir is /sys/devices/virtual/block/loopN. It is not valid once the
 // device is removed.
+//
+// +stateify savable
 type loopDevDir struct {
 	dynDir
 	dev *loop.Device
@@ -173,107 +261,110 @@ func (d *loopDevDir) Valid(ctx context.Context, parent *kernfs.Dentry, name stri
 	return d.dev.Exists()
 }
 
-// intSetter returns a setter for a decimal attribute.
-func intSetter(set func(int)) func(string) error {
-	return func(s string) error {
-		v, err := strconv.Atoi(s)
-		if err != nil || v < 0 {
-			return linuxerr.EINVAL
+// devSource names the children of loopN (path "") and of its subdirectories
+// queue, mq, mq/0 and loop (path is the directory below loopN).
+//
+// +stateify savable
+type devSource struct {
+	dev  *loop.Device
+	path string
+}
+
+func (s *devSource) children(ctx context.Context, d *dynDir) map[string]childSpec {
+	fs, creds := d.fs, d.creds
+	attr := func(names ...string) map[string]childSpec {
+		m := make(map[string]childSpec)
+		for _, n := range names {
+			full := path.Join(s.path, n)
+			m[n] = childSpec{key: specKey{dev: s.dev}, make: func() kernfs.Inode { return fs.newAttr(ctx, creds, s.dev, full) }}
 		}
-		set(v)
-		return nil
+		return m
 	}
+	sub := func(m map[string]childSpec, name string) {
+		full := path.Join(s.path, name)
+		m[name] = childSpec{key: specKey{dev: s.dev, isDir: true}, make: func() kernfs.Inode {
+			return fs.newDynDir(ctx, creds, &devSource{dev: s.dev, path: full})
+		}}
+	}
+	switch s.path {
+	case "":
+		m := attr("dev", "size", "ro", "removable")
+		m["uevent"] = childSpec{key: specKey{dev: s.dev}, make: func() kernfs.Inode { return fs.newLoopUeventFile(ctx, creds, s.dev) }}
+		sub(m, "queue")
+		sub(m, "mq")
+		if s.dev.Info().Bound {
+			sub(m, "loop")
+		}
+		return m
+	case "queue":
+		return attr("read_ahead_kb", "nr_requests", "scheduler", "logical_block_size", "rotational")
+	case "mq":
+		m := map[string]childSpec{}
+		sub(m, "0")
+		return m
+	case "mq/0":
+		return attr("nr_tags")
+	case "loop":
+		return attr("backing_file", "offset", "sizelimit", "autoclear", "partscan", "dio")
+	}
+	return nil
 }
 
 func (fs *filesystem) newLoopDevDir(ctx context.Context, creds *auth.Credentials, dev *loop.Device) kernfs.Inode {
-	attr := func(get func() string, set func(string) error) childSpec {
-		return childSpec{key: 0, make: func() kernfs.Inode { return fs.newAttr(ctx, creds, get, set) }}
-	}
-	sub := func(children map[string]childSpec) childSpec {
-		return childSpec{key: dirKey{0}, make: func() kernfs.Inode {
-			return fs.newDynDir(ctx, creds, func() map[string]childSpec { return children })
-		}}
-	}
-	sectors := func() string { return fmt.Sprintf("%d\n", dev.Info().SizeBytes/512) }
-	loopAttrs := func() map[string]childSpec {
-		info := dev.Info
-		b2s := func(b bool) string {
-			if b {
-				return "1\n"
-			}
-			return "0\n"
-		}
-		return map[string]childSpec{
-			"backing_file": attr(func() string { return info().BackingFile + "\n" }, nil),
-			"offset":       attr(func() string { return fmt.Sprintf("%d\n", info().Offset) }, nil),
-			"sizelimit":    attr(func() string { return fmt.Sprintf("%d\n", info().SizeLimit) }, nil),
-			"autoclear":    attr(func() string { return b2s(info().Autoclear) }, nil),
-			"partscan":     attr(func() string { return b2s(info().PartScan) }, nil),
-			"dio":          attr(func() string { return b2s(info().DirectIO) }, nil),
-		}
-	}
 	d := &loopDevDir{dev: dev}
-	fs.initDynDir(ctx, creds, &d.dynDir, func() map[string]childSpec {
-		m := map[string]childSpec{
-			"dev":  attr(func() string { return fmt.Sprintf("%d:%d\n", loop.Major, dev.Index()) }, nil),
-			"size": attr(sectors, nil),
-			"ro": attr(func() string {
-				if dev.Info().ReadOnly {
-					return "1\n"
-				}
-				return "0\n"
-			}, nil),
-			"removable": attr(func() string { return "0\n" }, nil),
-			"queue": sub(map[string]childSpec{
-				"read_ahead_kb":      attr(func() string { return fmt.Sprintf("%d\n", dev.Info().ReadAheadKB) }, intSetter(dev.SetReadAheadKB)),
-				"nr_requests":        attr(func() string { return fmt.Sprintf("%d\n", dev.Info().NrRequests) }, intSetter(dev.SetNrRequests)),
-				"scheduler":          attr(func() string { return "[none] mq-deadline kyber bfq\n" }, func(string) error { return nil }),
-				"logical_block_size": attr(func() string { return fmt.Sprintf("%d\n", dev.Info().BlockSize) }, nil),
-				"rotational":         attr(func() string { return "0\n" }, nil),
-			}),
-			"mq": sub(map[string]childSpec{
-				"0": sub(map[string]childSpec{
-					"nr_tags": attr(func() string { return fmt.Sprintf("%d\n", dev.Info().NrRequests) }, nil),
-				}),
-			}),
-		}
-		if dev.Info().Bound {
-			m["loop"] = sub(loopAttrs())
-		}
-		return m
-	})
-	// A loop directory exists only while bound, so its key follows the state.
+	fs.initDynDir(ctx, creds, &d.dynDir, &devSource{dev: dev})
 	return d
 }
 
-// newLoopBlockDir returns a directory of the loop devices: for each device
-// childFor(dev) is the entry.
-func (fs *filesystem) newLoopBlockDir(ctx context.Context, creds *auth.Credentials, vfsObj *vfs.VirtualFilesystem, childFor func(*loop.Device) kernfs.Inode, isDir bool) kernfs.Inode {
-	return fs.newDynDir(ctx, creds, func() map[string]childSpec {
-		m := make(map[string]childSpec)
-		for _, dev := range loop.Devices(vfsObj) {
-			dev := dev
-			var key any = dev
-			if isDir {
-				key = dirKey{dev}
+// newLoopUeventFile returns the uevent file of dev.
+func (fs *filesystem) newLoopUeventFile(ctx context.Context, creds *auth.Credentials, dev *loop.Device) kernfs.Inode {
+	f := &ueventFile{devpath: dev.DevPath(), subsystem: "block", loopDev: dev}
+	f.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), f, 0644)
+	return f
+}
+
+// Kinds of listSource: the directories of all loop devices.
+const (
+	listClass   = iota // /sys/class/block: links to devices/virtual/block
+	listSys            // /sys/block: links
+	listVirtual        // /sys/devices/virtual/block: the device directories
+)
+
+// listSource names the children of a directory of the loop devices.
+//
+// +stateify savable
+type listSource struct {
+	kind int
+}
+
+func (s *listSource) children(ctx context.Context, d *dynDir) map[string]childSpec {
+	fs, creds := d.fs, d.creds
+	m := make(map[string]childSpec)
+	for _, dev := range loop.Devices(fs.VFSFilesystem().VirtualFilesystem()) {
+		dev := dev
+		name := fmt.Sprintf("loop%d", dev.Index())
+		switch s.kind {
+		case listVirtual:
+			m[name] = childSpec{key: specKey{dev: dev, isDir: true}, make: func() kernfs.Inode { return fs.newLoopDevDir(ctx, creds, dev) }}
+		default:
+			target := "../devices/virtual/block/" + name
+			if s.kind == listClass {
+				target = "../../devices/virtual/block/" + name
 			}
-			m[fmt.Sprintf("loop%d", dev.Index())] = childSpec{key: key, make: func() kernfs.Inode { return childFor(dev) }}
+			m[name] = childSpec{key: specKey{dev: dev}, make: func() kernfs.Inode {
+				return kernfs.NewStaticSymlink(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), target)
+			}}
 		}
-		return m
-	})
+	}
+	return m
 }
 
 // addLoopBlockDirs adds the loop block devices to /sys/class/block and
-// /sys/devices/virtual/block; the caller puts newLoopBlockDir's result at
+// /sys/devices/virtual/block; the caller puts newSysBlockDir's result at
 // /sys/block.
-func (fs *filesystem) addLoopBlockDirs(ctx context.Context, creds *auth.Credentials, vfsObj *vfs.VirtualFilesystem, classSub, devicesSub map[string]kernfs.Inode) {
-	link := func(prefix string) func(*loop.Device) kernfs.Inode {
-		return func(dev *loop.Device) kernfs.Inode {
-			return kernfs.NewStaticSymlink(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), fmt.Sprintf("%sdevices/virtual/block/loop%d", prefix, dev.Index()))
-		}
-	}
-	classSub["block"] = fs.newLoopBlockDir(ctx, creds, vfsObj, link("../../"), false)
-	blockDir := fs.newLoopBlockDir(ctx, creds, vfsObj, func(dev *loop.Device) kernfs.Inode { return fs.newLoopDevDir(ctx, creds, dev) }, true)
+func (fs *filesystem) addLoopBlockDirs(ctx context.Context, creds *auth.Credentials, classSub, devicesSub map[string]kernfs.Inode) {
+	classSub["block"] = fs.newDynDir(ctx, creds, &listSource{kind: listClass})
+	blockDir := fs.newDynDir(ctx, creds, &listSource{kind: listVirtual})
 	if v, ok := devicesSub["virtual"].(*dir); ok {
 		// /sys/devices/virtual exists for the DMI entries.
 		v.IncLinks(v.OrderedChildren.Populate(map[string]kernfs.Inode{"block": blockDir}))
@@ -283,8 +374,6 @@ func (fs *filesystem) addLoopBlockDirs(ctx context.Context, creds *auth.Credenti
 }
 
 // newSysBlockDir returns /sys/block.
-func (fs *filesystem) newSysBlockDir(ctx context.Context, creds *auth.Credentials, vfsObj *vfs.VirtualFilesystem) kernfs.Inode {
-	return fs.newLoopBlockDir(ctx, creds, vfsObj, func(dev *loop.Device) kernfs.Inode {
-		return kernfs.NewStaticSymlink(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), fmt.Sprintf("../devices/virtual/block/loop%d", dev.Index()))
-	}, false)
+func (fs *filesystem) newSysBlockDir(ctx context.Context, creds *auth.Credentials) kernfs.Inode {
+	return fs.newDynDir(ctx, creds, &listSource{kind: listSys})
 }

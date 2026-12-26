@@ -77,7 +77,7 @@ func OpenSource(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.
 	if reg == nil {
 		return nil, linuxerr.ENXIO
 	}
-	d, err := reg.getOrProbe(stat.RdevMinor)
+	d, err := reg.getOrProbe(ctx, stat.RdevMinor)
 	if err != nil {
 		return nil, err
 	}

@@ -2,3 +2,4 @@
 ./pkg/sentry/fsimpl/ext
 ./pkg/sentry/fsimpl/ext/disklayout
 ./pkg/sentry/psi
+./pkg/sentry/devices/loop

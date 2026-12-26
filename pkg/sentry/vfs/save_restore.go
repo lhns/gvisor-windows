@@ -108,6 +108,9 @@ type FilesystemImplStackDepth interface {
 
 // PrepareSave prepares all filesystems for serialization.
 func (vfs *VirtualFilesystem) PrepareSave(ctx context.Context, opts PrepareSaveOptions) error {
+	if err := vfs.prepareSaveDevices(ctx); err != nil {
+		return err
+	}
 	fss := vfs.GetFilesystems()
 	defer func() {
 		for _, fs := range fss {

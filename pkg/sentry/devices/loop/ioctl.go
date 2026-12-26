@@ -82,6 +82,8 @@ const (
 var le = binary.LittleEndian
 
 // controlDevice implements vfs.Device for /dev/loop-control.
+//
+// +stateify savable
 type controlDevice struct {
 	reg *registry
 }
@@ -98,6 +100,7 @@ func (c *controlDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dent
 	return &fd.vfsfd, nil
 }
 
+// +stateify savable
 type controlFD struct {
 	vfsfd vfs.FileDescription
 	vfs.FileDescriptionDefaultImpl
@@ -117,7 +120,7 @@ func (fd *controlFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, a
 	idx := int64(args[2].Int())
 	switch args[1].Uint() {
 	case loopCtlAdd:
-		d, err := fd.reg.add(idx)
+		d, err := fd.reg.add(ctx, idx)
 		if err != nil {
 			return 0, err
 		}
@@ -128,7 +131,7 @@ func (fd *controlFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, a
 		}
 		return uintptr(idx), fd.reg.remove(ctx, uint32(idx))
 	case loopCtlGetFree:
-		d, err := fd.reg.getFree()
+		d, err := fd.reg.getFree(ctx)
 		if err != nil {
 			return 0, err
 		}
@@ -139,6 +142,8 @@ func (fd *controlFD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, a
 }
 
 // deviceFD is a file description of a loop block device.
+//
+// +stateify savable
 type deviceFD struct {
 	vfsfd vfs.FileDescription
 	vfs.FileDescriptionDefaultImpl
@@ -429,12 +434,15 @@ func (d *Device) configure(ctx context.Context, t *kernel.Task, fdnum int32, blo
 	}
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.bound != nil {
+		d.mu.Unlock()
 		return linuxerr.EBUSY
 	}
 	d.bound = b
+	d.diskseq.Store(d.reg.diskseq.Add(1))
+	d.mu.Unlock()
 	owned = false
+	d.uevent(ctx, "change")
 	return nil
 }
 
@@ -474,6 +482,7 @@ func (d *Device) clear(ctx context.Context) error {
 	old := d.unbindLocked()
 	d.mu.Unlock()
 	old.file.DecRef(ctx)
+	d.unbound(ctx)
 	return nil
 }
 

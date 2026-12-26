@@ -22,6 +22,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/sentry/devices/loop"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -52,6 +53,9 @@ type ueventFile struct {
 	// devname, major and minor are set for devices with a device node.
 	devname      string
 	major, minor uint32
+	// loopDev, if set, supplies the environment instead (a loop device's
+	// DISKSEQ changes).
+	loopDev *loop.Device
 }
 
 var _ vfs.WritableDynamicBytesSource = (*ueventFile)(nil)
@@ -66,6 +70,9 @@ func (fs *filesystem) newUeventFile(ctx context.Context, creds *auth.Credentials
 // env returns the device-specific part of the uevent environment, as
 // dev_uevent adds it.
 func (f *ueventFile) env() []string {
+	if f.loopDev != nil {
+		return f.loopDev.UeventEnv()
+	}
 	var env []string
 	if f.devname != "" {
 		env = append(env, fmt.Sprintf("MAJOR=%d", f.major), fmt.Sprintf("MINOR=%d", f.minor), "DEVNAME="+f.devname)

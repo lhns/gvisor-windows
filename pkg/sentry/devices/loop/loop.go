@@ -28,6 +28,11 @@
 //
 // A filesystem driver reads from a loop device through OpenSource.
 //
+// Checkpoint: devices without a binding save and restore as they are. A bound
+// device holds a file description and a context, which cannot be saved, so
+// PrepareSave refuses a checkpoint while any device is bound (a mounted
+// ext filesystem holds a bound device, so it is covered too).
+//
 // Lock order:
 //
 //	registry.mu
@@ -35,11 +40,13 @@
 package loop
 
 import (
+	goContext "context"
 	"fmt"
 	"io"
 	"sort"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -73,11 +80,15 @@ const (
 )
 
 // registry is the set of loop devices of one VFS (one sandbox).
+//
+// +stateify savable
 type registry struct {
 	vfsObj *vfs.VirtualFilesystem
 
-	mu   sync.Mutex
+	mu   sync.Mutex `state:"nosave"`
 	devs map[uint32]*Device
+	// diskseq is the last DISKSEQ handed out (block/genhd.c: diskseq).
+	diskseq atomicbitops.Uint64
 }
 
 var (
@@ -95,17 +106,8 @@ func registryFor(vfsObj *vfs.VirtualFilesystem) *registry {
 // devices are registered when they are added.
 func Register(vfsObj *vfs.VirtualFilesystem) error {
 	reg := &registry{vfsObj: vfsObj, devs: make(map[uint32]*Device)}
-	registriesMu.Lock()
-	registries[vfsObj] = reg
-	registriesMu.Unlock()
-	// Opening any loop node creates the device (loop_probe()); 7:0 is
-	// registered for its name in /proc/devices.
-	vfsObj.RegisterDeviceProber(vfs.BlockDevice, Major, func(minor uint32) vfs.Device {
-		if minor > maxLoopIndex {
-			return nil
-		}
-		return &blockDevice{reg: reg, idx: minor}
-	})
+	reg.attach()
+	// 7:0 is registered for its name in /proc/devices.
 	if err := vfsObj.RegisterDevice(vfs.BlockDevice, Major, 0, &blockDevice{reg: reg, idx: 0}, &vfs.RegisterDeviceOptions{GroupName: "loop"}); err != nil {
 		return err
 	}
@@ -116,12 +118,54 @@ func Register(vfsObj *vfs.VirtualFilesystem) error {
 	})
 }
 
-// add creates the loop device idx. If idx is negative, the lowest free index
-// is used. Returns EEXIST if it exists.
-func (r *registry) add(idx int64) (*Device, error) {
+// attach makes r the registry of its VFS. Opening any loop node creates the
+// device (loop_probe()), which the prober does. Neither is saved, so restore
+// attaches again.
+func (r *registry) attach() {
+	registriesMu.Lock()
+	registries[r.vfsObj] = r
+	registriesMu.Unlock()
+	r.vfsObj.RegisterDeviceProber(vfs.BlockDevice, Major, func(minor uint32) vfs.Device {
+		if minor > maxLoopIndex {
+			return nil
+		}
+		return &blockDevice{reg: r, idx: minor}
+	})
+}
+
+// afterLoad is called by stateify.
+func (r *registry) afterLoad(goContext.Context) { r.attach() }
+
+// PrepareSave implements vfs.DeviceSaveExtension.PrepareSave for block
+// device 7:0, which stands for the registry.
+func (bd *blockDevice) PrepareSave(context.Context) error {
+	return bd.reg.prepareSave()
+}
+
+func (r *registry) prepareSave() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.addLocked(idx)
+	for _, d := range r.devs {
+		d.mu.Lock()
+		bound := d.bound != nil
+		d.mu.Unlock()
+		if bound {
+			return fmt.Errorf("loop%d is bound to a file: checkpoint is not supported while a loop device is bound or an ext filesystem is mounted from one", d.idx)
+		}
+	}
+	return nil
+}
+
+// add creates the loop device idx. If idx is negative, the lowest free index
+// is used. Returns EEXIST if it exists.
+func (r *registry) add(ctx context.Context, idx int64) (*Device, error) {
+	r.mu.Lock()
+	d, err := r.addLocked(idx)
+	r.mu.Unlock()
+	if err == nil {
+		d.uevent(ctx, "add")
+	}
+	return d, err
 }
 
 // addLocked never calls the VFS: the device registry of the VFS is read-locked
@@ -140,6 +184,7 @@ func (r *registry) addLocked(idx int64) (*Device, error) {
 		return nil, linuxerr.EEXIST
 	}
 	d := &Device{reg: r, idx: uint32(idx), blockSize: 512, readAheadKB: 128, nrRequests: 128}
+	d.diskseq.Store(r.diskseq.Add(1))
 	r.devs[uint32(idx)] = d
 	return d, nil
 }
@@ -147,25 +192,32 @@ func (r *registry) addLocked(idx int64) (*Device, error) {
 // remove removes the loop device idx: ENODEV if there is none, EBUSY if it is
 // bound or open.
 func (r *registry) remove(ctx context.Context, idx uint32) error {
+	d, err := r.removeLocked(idx)
+	if err == nil {
+		d.uevent(ctx, "remove")
+	}
+	return err
+}
+
+func (r *registry) removeLocked(idx uint32) (*Device, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d := r.devs[idx]
 	if d == nil {
-		return linuxerr.ENODEV
+		return nil, linuxerr.ENODEV
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.bound != nil || d.openers > 0 {
-		return linuxerr.EBUSY
+		return nil, linuxerr.EBUSY
 	}
 	delete(r.devs, idx)
-	return nil
+	return d, nil
 }
 
 // getFree returns the lowest unbound device, adding one if there is none.
-func (r *registry) getFree() (*Device, error) {
+func (r *registry) getFree(ctx context.Context) (*Device, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	idxs := make([]uint32, 0, len(r.devs))
 	for i := range r.devs {
 		idxs = append(idxs, i)
@@ -177,10 +229,16 @@ func (r *registry) getFree() (*Device, error) {
 		free := d.bound == nil
 		d.mu.Unlock()
 		if free {
+			r.mu.Unlock()
 			return d, nil
 		}
 	}
-	return r.addLocked(-1)
+	d, err := r.addLocked(-1)
+	r.mu.Unlock()
+	if err == nil {
+		d.uevent(ctx, "add")
+	}
+	return d, err
 }
 
 // getOrProbe returns the loop device idx, adding it if it does not exist:
@@ -188,13 +246,18 @@ func (r *registry) getFree() (*Device, error) {
 // major creates it. The block devices of the loop major resolve to the
 // registry through the prober registered in Register, so a removed device can
 // be added again without touching the VFS.
-func (r *registry) getOrProbe(idx uint32) (*Device, error) {
+func (r *registry) getOrProbe(ctx context.Context, idx uint32) (*Device, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if d := r.devs[idx]; d != nil {
+		r.mu.Unlock()
 		return d, nil
 	}
-	return r.addLocked(int64(idx))
+	d, err := r.addLocked(int64(idx))
+	r.mu.Unlock()
+	if err == nil {
+		d.uevent(ctx, "add")
+	}
+	return d, err
 }
 
 func (r *registry) get(idx uint32) *Device {
@@ -249,14 +312,21 @@ type loopStat struct {
 }
 
 // Device is a loop device.
+//
+// +stateify savable
 type Device struct {
 	reg *registry
 	idx uint32
 
 	// mu protects the fields below.
-	mu sync.Mutex
-	// bound is nil if the device is unbound.
-	bound *binding
+	mu sync.Mutex `state:"nosave"`
+	// bound is nil if the device is unbound. It is always nil in a
+	// checkpoint (see prepareSave).
+	bound *binding `state:"nosave"`
+	// diskseq is DISKSEQ of the uevent environment: a number from the
+	// registry at creation, replaced at each LOOP_CONFIGURE (as
+	// disk_force_media_change does in Linux).
+	diskseq atomicbitops.Uint64
 	// openers counts open file descriptions of the device and holds of
 	// filesystems mounted from it.
 	openers int
@@ -316,6 +386,8 @@ func (d *Device) Exists() bool { return d.reg.get(d.idx) == d }
 
 // blockDevice implements vfs.Device for the block major 7: it resolves the
 // minor to the current loop device of that index.
+//
+// +stateify savable
 type blockDevice struct {
 	reg *registry
 	idx uint32
@@ -323,7 +395,7 @@ type blockDevice struct {
 
 // Open implements vfs.Device.Open.
 func (bd *blockDevice) Open(ctx context.Context, mnt *vfs.Mount, vfsd *vfs.Dentry, opts vfs.OpenOptions) (*vfs.FileDescription, error) {
-	d, err := bd.reg.getOrProbe(bd.idx)
+	d, err := bd.reg.getOrProbe(ctx, bd.idx)
 	if err != nil {
 		return nil, err
 	}
@@ -348,6 +420,7 @@ func (d *Device) drop(ctx context.Context) {
 	d.mu.Unlock()
 	if old != nil {
 		old.file.DecRef(ctx)
+		d.unbound(ctx)
 	}
 }
 

@@ -62,6 +62,27 @@ type Device interface {
 	Open(ctx context.Context, mnt *Mount, d *Dentry, opts OpenOptions) (*FileDescription, error)
 }
 
+// DeviceSaveExtension is an optional extension to Device for devices that
+// cannot be saved in every state: VirtualFilesystem.PrepareSave calls it and a
+// checkpoint fails with the error it returns.
+type DeviceSaveExtension interface {
+	PrepareSave(ctx context.Context) error
+}
+
+// prepareSaveDevices calls PrepareSave of the registered devices that have it.
+func (vfs *VirtualFilesystem) prepareSaveDevices(ctx context.Context) error {
+	vfs.devicesMu.RLock()
+	defer vfs.devicesMu.RUnlock()
+	for _, rd := range vfs.devices {
+		if ext, ok := rd.dev.(DeviceSaveExtension); ok {
+			if err := ext.PrepareSave(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // +stateify savable
 type registeredDevice struct {
 	dev  Device
