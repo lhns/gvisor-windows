@@ -1,13 +1,13 @@
 # Branch cleanup, 2026-12-26
 
-Node `ops-cleanup-v0110`. Deleted remote branches that were merged (their head is in gvisor-windows `windows` or podman-portable `main`; `stub-commit` and `healthcheck-one-call` by identical patches). Restore one with `git push origin <sha>:refs/heads/<name>`.
+Node `ops-cleanup-v0110`. Deleted remote branches that were merged, and (below) finished diagnosis branches (their head is in gvisor-windows `windows` or podman-portable `main`; `stub-commit` and `healthcheck-one-call` by identical patches). Restore one with `git push origin <sha>:refs/heads/<name>`.
 
-Kept, unmerged (owner to decide):
+Also deleted, unmerged, by the owner's decision (2026-12-26): finished diagnosis branches whose results are in the roadmap (podman-portable `diag/compose-cut-cp-hang`, `exec-hang-diag`, `exec-hang-nocatatonit`, `healthcheck-probe-timing`, `idle-profile-diag`, `limits-rep/*`, `linux-ab/*`, `teardown-cost2`, `teardown-cost3`, `teardown/*`; gvisor-windows `java-threads-ab`, `java-threads-ab2`, `slow-start`, `stub-spin-livelock`, `win-call-cpu`). They are in the table below.
+
+Kept:
 - podman-portable `edge-stuck-diag` and the 15 `edge-stuck-data-*`: diagnosis and data of the open node platform-commit-edge-stuck-engine.
-- podman-portable `diag/compose-cut-cp-hang` (cploop of engine-win-api-hang-after-cp), `exec-hang-diag`, `exec-hang-nocatatonit`, `healthcheck-probe-timing`, `idle-profile-diag`, `limits-rep/*`, `linux-ab/*`, `teardown-cost2`, `teardown-cost3`, `teardown/*`: diagnosis branches whose results are recorded in the roadmap.
-- podman-portable `api-not-reachable-tcp`, `diag-cache`, `dir-fsync`, `gv-bump`, `nat-dump-test`, `vm-reserve`: kept on 2026-12-10 (docs/branch-cleanup-2026-12-10.md).
-- gvisor-windows `java-threads-ab`, `java-threads-ab2` (appspeed Java heap diagnosis), `slow-start`, `stub-spin-livelock`, `win-call-cpu`, `cluster-20261207.4`: unmerged diagnosis or experiment branches.
-- gvisor-windows `dr-spike`, `pr-17083`, `stdin-hang-guest`, `upstream-merge-2026-11-30`: kept on 2026-12-10.
+- gvisor-windows `cluster-20261207.4`.
+- Everything kept on 2026-12-10 (docs/branch-cleanup-2026-12-10.md): podman-portable `api-not-reachable-tcp`, `diag-cache`, `dir-fsync`, `gv-bump`, `nat-dump-test`, `vm-reserve`; gvisor-windows `dr-spike`, `pr-17083`, `stdin-hang-guest`, `upstream-merge-2026-11-30`.
 - Upstream mirror branches (`master`, `go`, `release/*`, `test/*`, `dependabot/*`, `pgo/*`) are not ours.
 
 | repo | branch | head |
@@ -52,3 +52,30 @@ Kept, unmerged (owner to decide):
 | podman-portable | `teardown-cost` | 40924b96795b40b1c725a424e784e22c1372d246 |
 | podman-portable | `textcache-option` | 09ce67c7f11bd95a56ffbcca28e2a052a28d1b53 |
 | podman-portable | `zombie-red` | c557d30c1f53382faacc4cbb090282449871bd8c |
+| podman-portable | `diag/compose-cut-cp-hang` | cc86aeee9f5447904ca3cb694069468686620f0d |
+| podman-portable | `exec-hang-diag` | 2e98a7ccc344c435fd0d2a581bf00106cbe7a2df |
+| podman-portable | `exec-hang-nocatatonit` | cf323afedd674ca926a49e081cc05199de8c8543 |
+| podman-portable | `healthcheck-probe-timing` | 01909e21b5d549cb75ed35dbb635682f441d15a3 |
+| podman-portable | `idle-profile-diag` | 9fa050f02e9ef4d318e9e96115271117c56ae1c0 |
+| podman-portable | `limits-rep/e0da98` | 0e23703a6930b2194ec02dc9a3cf85912d4f77ae |
+| podman-portable | `limits-rep/vdso` | b491b7bca49d7c43d37b5cd04495a7770213f8e0 |
+| podman-portable | `linux-ab/adr0064` | ba16a6d0138863554080d4d63839d52bb295e88d |
+| podman-portable | `linux-ab/cputime-entries` | 401dbd2b7086064fb3c5bd37669859175b104787 |
+| podman-portable | `linux-ab/cputime-final` | 9b9a73fba906eee925332abf9fa1d22af9c0e053 |
+| podman-portable | `linux-ab/cputime-final-8` | 99127f772c0a6c18098cc936a256f7ec63606c0e |
+| podman-portable | `linux-ab/digest-memo` | 6600cb8ab3889dd13da36b2af67e5e57bb273d6b |
+| podman-portable | `teardown-cost2` | b0595cf4727b749b33aaa55a814f3167e74f6cba |
+| podman-portable | `teardown-cost3` | ce824f8add82ca0aa987026efcfceeeac67ef8b3 |
+| podman-portable | `teardown/base` | 361ed32497e84c81ef191d61b410df6e95ac0d3d |
+| podman-portable | `teardown/cgroup` | 4bee06558852b63c456fd4a902dd3abe3d338500 |
+| podman-portable | `teardown/fastpath` | f12ecb8fe227f826f31e779435ee5751630d3013 |
+| podman-portable | `teardown/main-fp` | 429bfd7b7b101504165fb792fc861552de7ebbda |
+| podman-portable | `teardown/main-work` | b2406ba0099a2f65ba4084871abf72f1a7e16f34 |
+| podman-portable | `teardown/main-work2` | 7ea2f0d5867f59872beffae03940b1c7a43659d8 |
+| podman-portable | `teardown/profile` | 4d8776a30b2e06df16651ba4b5cd40ce80f196c3 |
+| podman-portable | `teardown/split` | c0f032009bbf1ebd0fdf971c7fc7acdfa24419a8 |
+| gvisor-windows | `java-threads-ab` | 318d9d3919752b50fcb58cc344b521ffcec6e1cb |
+| gvisor-windows | `java-threads-ab2` | 318d9d3919752b50fcb58cc344b521ffcec6e1cb |
+| gvisor-windows | `slow-start` | 51ae92e0f27fc9346d184ed5a1c8fb3b1568e81b |
+| gvisor-windows | `stub-spin-livelock` | af22f0791782f1845cf604d94c041e0b96790ad2 |
+| gvisor-windows | `win-call-cpu` | 8081400ef48ee92f741291779a37245fd74f7e89 |
