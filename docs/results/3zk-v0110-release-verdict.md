@@ -1,6 +1,6 @@
 # 3zk: v0.11.0 release verdict
 
-Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail against v0.10.0; at cleanstorm's round 700 the engine still stalls for about 4 minutes in every leg, but it answered again in all of them (none stuck, none died: the commit floor holds); the stall's cause is open and ships as a known issue.
+Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail against v0.10.0; at cleanstorm's round 700 the engine still stops answering in every leg, but it answered again in all of them (none stuck, none died; the commit floor refused processes and killed cleanups instead); the stall's cause is open and ships as a known issue.
 
 Details: in the gate run all 3 cleanstorm legs stalled at round 700 (classed memory) and answered again within 240 s with the holder container running; REPEATS_PENDING. In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
 
@@ -12,7 +12,7 @@ Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f3
 
 ## Known issues (for the release notes and podman-portable docs/limits.md)
 
-- **The engine stalls at about 700 busy execs** (gw:platform-commit-edge-stuck-engine): on a 16 GB machine, about 700 execs whose cleanups fire together (about 1,100 engine processes) make the Windows engine stop answering for about 4 minutes, with host commit near its limit. The commit floor (ADR 0074) prevents the out-of-memory death and in this release's gates the engine answered again every time (below), but the stall's cause is not found. If it does not come back, run `podman-portable stop` and start again.
+- **The engine stalls at about 700 busy execs** (gw:platform-commit-edge-stuck-engine): on a 16 GB machine, about 700 execs whose cleanups fire together (about 1,100 engine processes) make the Windows engine stop answering (no answer within 120 s; it answered again at the next probe, 240 s later), with host commit near its limit. The commit floor (ADR 0074) prevents the out-of-memory death and in this release's gates the engine answered again every time (below), but the stall's cause is not found. If it does not come back, run `podman-portable stop` and start again.
 - **Another program that takes the host's commit to the last page still ends the engine** out of memory: the floor protects the engine only against its own guests.
 - **A rare exec that never returns** (gw:platform-exec-never-returns-rare): once in 38 acceptance runs of v0.9.0's build, an exec printed its output and never returned while the engine stayed healthy. Not seen in this release's gates; CI snapshots the engine if it happens.
 - **API hang after `podman cp`, seen once** (pp:engine-win-api-hang-after-cp): on a build before v0.9.0. Not reproduced since. The API forwards now keep accepting after a failed accept and log the error (d3af8e0b00), so a repeat would leave a trace. Not seen in this release's gates.
@@ -83,7 +83,8 @@ Round 700 is reported, not gated. It also had 0 engine deaths in every leg.
 
 At the stall:
 - runsc was alive and had used 0.8 to 1.3 cores, the stubs 0.2 to 1.1 cores (851 to 1,100 stub processes);
-- there was no out-of-commit line in runsc's log, and the classification was memory in every leg;
+- there was no out-of-commit failure in runsc's log, and the classification was memory in every leg;
+- the commit floor engaged in every leg, per the engine log. In rewrite it refused 6 processes and 54 extents and was back above after 2.6 s (3 crossings). In rewrite-fxsave it killed 2 `podman` cleanup processes after 10 s below the floor and refused 27 processes and 3,304 extents (back above after 20.4 s). In native it killed 3 `podman` cleanup processes. In rewrite, the floor's first crossing (02:26:07) came after info had stopped answering (02:25:29): the stall starts before the floor engages, as docs/limits.md says;
 - every leg answered again at the recovery probe, 240 s after the window.
 
 The difference from v0.10.0: no leg stayed stuck. In v0.10.0's stuck legs the stubs held 3.9 to 4.0 cores and runsc got almost none; here runsc kept running. The stall itself is still there and its cause is open (gw:platform-commit-edge-stuck-engine).
@@ -103,13 +104,13 @@ Every check of every workload job, by mode, compared with the v0.10.0 gate runs 
   - netloop: 12, all pass.
   - the fedora workload's rows: engine-alive-at-end pass, fedora-tools info pass, in each hard leg and Linux.
 - **CPU feature rows moved with the runner, not the engine.**
-  - The AVX-512 vecstate and binary-v512 rows ran in rewrite-fxsave this time and were skipped in native, the reverse of v0.10.0.
-  - They are skipped where the host CPU lacks AVX-512.
+  - The AVX-512 vecstate and binary-v512 rows ran in rewrite and rewrite-fxsave this time; in v0.10.0 they ran in native and rewrite.
+  - Skip reason, native leg this time and rewrite-fxsave then: `not exercised: the host CPU lacks the feature (exit 132)`. Each mode's job lands on its own runner.
   - Every row that ran passed.
 - **Ungated sqlite concurrency rows varied as before:**
   - native: autocommit-share and two-writers went from info-FAIL to info-PASS;
   - rewrite-fxsave: two-writers went from info-PASS to info-FAIL.
-- **Isolation table:** identical to v0.10.0 row by row except the info row `info.fw.rules-count`. It reads 198 / 55 / 55 / 55 / 55 / 217 (linux-podman, linux-engine, the three Windows modes, podman 5.7) against 198 / 124 / 124 / 124 / 124 / 217. Our engine now holds fewer firewall rules when the probes count them. That fits the netlink fix (netavark removes empty bridges again and their rules with them), but the cause is not checked; the row is not gated.
+- **Isolation table:** identical to v0.10.0 row by row except the info row `info.fw.rules-count`. It reads 198 / 55 / 55 / 55 / 55 / 217 (linux-podman, linux-engine, the three Windows modes, podman 5.7) against 198 / 124 / 124 / 124 / 124 / 217. Not gated. In v0.10.0 the probe's nft dump still held chains for six probe networks (`nv_*_10_89_0_0` to `10_89_5_0`) next to the default network's. This time it holds only the default network's chain. So netavark now removes a network's rules with the network. That fits the netlink fix (IFLA_MASTER: netavark removes empty bridges again), which netloop's flat counts show from the link side.
 
 ## Speed (CI)
 
@@ -137,7 +138,7 @@ pgstart (same run), container start to pg_isready, median of 14 (not a gated row
 | this release | 5.33 s (1.93x) | 5.63 s (2.03x) | 5.67 s (2.05x) | 2.77 s |
 | v0.10.0 | 5.87 s (3.43x) | 6.38 s (3.73x) | 6.52 s (3.81x) | 1.71 s |
 
-**Every ratio against runsc rose except the flush rows, pgstart and the first start. The runners changed again; the engine did not slow down.**
+**Every ratio against runsc got worse except the flush rows, pgstart and the first start. The runners changed again; the same-runner merge gate shows the engine did not slow down.**
 - **Runners:** the Windows runner moved from AMD EPYC 9V45 to Intel Xeon Platinum 8573C; Linux runsc ran on an AMD EPYC 9V74.
 - **Linux runsc in this run:**
   - pgbench -S 12,996 tps, against 19,741 in v0.10.0's run;
@@ -148,9 +149,9 @@ pgstart (same run), container start to pg_isready, median of 14 (not a gated row
 |---|---|---|
 | pgbench -S | -44% (31,664 to 17,783 tps) | -46% (30,321 to 16,419 tps) |
 | TPC-B off | -51% (4,120 to 2,038 tps) | -54% (4,134 to 1,914 tps) |
-| java -version | 1.79x slower (41.2 to 73.7 s) | 2.5x slower (0.18 to 0.45 s) |
+| java -version | not a control: 73.7 s, the v0.3.0 leg is broken for Java | 2.5x slower (0.18 to 0.45 s) |
 
-java -version moved more than the control.
+For java -version there is no control in this run. The same engine code ran it in 0.23 s on an AMD EPYC 9V74 runner (merge gate below) and in 0.45 s on this Xeon 8573C runner, while their CPU loops were almost equal. That is an effect of the runner model that the CPU loop does not capture.
 - **Same-runner check:** the merge speed gate (ADR 0052) compares each engine merge with v0.10.0's engine (baseline de51ae726f) on one runner. It found java -version at 0.23 s against 0.23 s native and 0.32 against 0.28 s rewrite (bound 1.45x), at the last merge before the candidate: cleanup-v0110, windows-profile 51864756279, 0 FAIL.
 - **Earlier engine merges since v0.10.0** also had 0 FAIL in their merge gates: commit floor 51784578609, fs-poison 51505179151, fs-canary 51425498250.
 - So the engine's own speed against v0.10.0 is unchanged within the merge gate's bounds. The raw ratios here describe this pair of runners.
