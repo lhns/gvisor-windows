@@ -1,0 +1,25 @@
+// eBPF census: every bpf(2) command, perf_event_open, PERF_EVENT_IOC_SET_BPF
+// and SO_ATTACH_{FILTER,BPF} with result and caller (comm, pid, uid).
+// Stored values are offset by 1 so that command 0 (BPF_MAP_CREATE) is non-zero.
+tracepoint:syscalls:sys_enter_bpf { @c[tid] = args->cmd + 1; }
+tracepoint:syscalls:sys_exit_bpf /@c[tid]/ {
+  printf("bpf comm=%s pid=%d uid=%d cmd=%d ret=%d\n", comm, pid, uid, @c[tid] - 1, args->ret);
+  delete(@c[tid]);
+}
+tracepoint:syscalls:sys_exit_perf_event_open {
+  printf("perf_event_open comm=%s pid=%d uid=%d ret=%d\n", comm, pid, uid, args->ret);
+}
+// PERF_EVENT_IOC_SET_BPF = _IOW('$', 8, __u32)
+tracepoint:syscalls:sys_enter_ioctl /args->cmd == 0x40042408/ { @i[tid] = 1; }
+tracepoint:syscalls:sys_exit_ioctl /@i[tid]/ {
+  printf("ioctl_set_bpf comm=%s pid=%d uid=%d ret=%d\n", comm, pid, uid, args->ret);
+  delete(@i[tid]);
+}
+// SOL_SOCKET: SO_ATTACH_FILTER 26, SO_DETACH_FILTER 27, SO_ATTACH_BPF 50
+tracepoint:syscalls:sys_enter_setsockopt /args->level == 1 && (args->optname == 26 || args->optname == 27 || args->optname == 50)/ {
+  @s[tid] = args->optname;
+}
+tracepoint:syscalls:sys_exit_setsockopt /@s[tid]/ {
+  printf("setsockopt comm=%s pid=%d uid=%d optname=%d ret=%d\n", comm, pid, uid, @s[tid], args->ret);
+  delete(@s[tid]);
+}

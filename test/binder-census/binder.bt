@@ -1,0 +1,9 @@
+// Binder driver tracepoints, counted in the kernel: commands, returns,
+// object translations, scatter-gather buffers. Kept apart from syscalls.bt so
+// a field-name mismatch here cannot cost the syscall census.
+tracepoint:binder:* { @ev[probe] = count(); }
+tracepoint:binder:binder_command { @bc[args->cmd] = count(); }
+tracepoint:binder:binder_return { @br[args->cmd] = count(); }
+tracepoint:binder:binder_ioctl { @ioctl[args->cmd] = count(); }
+tracepoint:binder:binder_transaction { @txn[args->reply, args->flags & 0x1] = count(); }
+tracepoint:binder:binder_transaction_alloc_buf { @sg[args->extra_buffers_size > 0, args->offsets_size > 0] = count(); }
