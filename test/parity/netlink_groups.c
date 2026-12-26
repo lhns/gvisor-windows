@@ -42,6 +42,27 @@ static long list_word(int fd) {
   return w[0];
 }
 
+// NETLINK_LIST_MEMBERSHIPS reports the protocol's group count rounded up to whole u32s, and copies
+// only the words that fit the buffer.
+static void list_len(int proto, socklen_t want, const char *name) {
+  int fd = mk(proto);
+  CHECK_OK(add(fd, 1));
+  unsigned w[4] = {0xdead, 0xdead, 0xdead, 0xdead};
+  socklen_t l = sizeof(w);
+  CHECK_OK(getsockopt(fd, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, w, &l));
+  CHECK(l == want, "%s list optlen %u want %u", name, l, want);
+  CHECK(w[0] == 1 && w[1] == (want > 4 ? 0u : 0xdead), "%s words %x %x", name, w[0], w[1]);
+  w[0] = w[1] = 0xdead;
+  l = 4;
+  CHECK_OK(getsockopt(fd, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, w, &l));
+  CHECK(l == want && w[0] == 1 && w[1] == 0xdead, "%s short: optlen %u w %x %x", name, l, w[0], w[1]);
+  w[0] = 0xdead;
+  l = 3;
+  CHECK_OK(getsockopt(fd, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, w, &l));
+  CHECK(l == want && w[0] == 0xdead, "%s tiny: optlen %u w %x", name, l, w[0]);
+  close(fd);
+}
+
 static void proto_basics(int proto, const char *name) {
   printf("-- %s\n", name);
   int fd = mk(proto);
@@ -96,6 +117,9 @@ static void unprivileged(int proto, int priv_group, const char *name) {
 int main(void) {
   proto_basics(NETLINK_KOBJECT_UEVENT, "uevent");
   proto_basics(NETLINK_ROUTE, "route");
+
+  list_len(NETLINK_KOBJECT_UEVENT, 4, "uevent");
+  list_len(NETLINK_ROUTE, 8, "route");
 
   // High rtnetlink groups.
   int fd = mk(NETLINK_ROUTE);
