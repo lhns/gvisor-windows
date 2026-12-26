@@ -1,0 +1,250 @@
+name: binder-census
+# Census for node sentry-binder (ADR draft adr-binder): what redroid needs from
+# binder and from the rest of the kernel, on a stock Ubuntu runner; where stock
+# and tree runsc stop; binder conformance tests as a control. Linux runners only.
+on:
+  push:
+    branches: ['binder-census', 'binder-census/**']
+    paths: ['.github/workflows/binder-census.yml', 'test/binder-census/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMG: redroid/redroid:16.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+  KCOMMIT: a79543c10b2022bbe6bc557a4c2f945f3b959e9e  # mainline 7.4+, 2026-12-24
+  OUT: ${{ github.workspace }}/out
+  APATH: /product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
+
+jobs:
+  # Native boot, light tracing: binder ftrace events + debugfs stats (list a),
+  # every system call of the container by bpftrace (list b), boot times.
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder-census}
+      - name: Binder on the runner
+        run: mkdir -p "$OUT" && sudo bash test/binder-census/setup-binder.sh 2>&1 | tee "$OUT/setup-binder.txt"
+      - name: Tools and image
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bpftrace >/dev/null || true
+          docker pull -q "$IMG"; docker image inspect "$IMG" > "$OUT/image-inspect.json"
+      - name: Boot redroid (traced by ftrace + bpftrace)
+        continue-on-error: true
+        run: |
+          set -x
+          T=/sys/kernel/tracing; [ -d $T/events ] || T=/sys/kernel/debug/tracing
+          sudo ls $T/events/binder > "$OUT/ftrace-binder-events.txt" || true
+          sudo sh -c "echo 0 > $T/tracing_on; echo > $T/trace; echo 131072 > $T/buffer_size_kb; echo 1 > $T/events/binder/enable; echo 1 > $T/tracing_on" || true
+          sudo sh -c "cat $T/trace_pipe | gzip -1 > $OUT/ftrace.txt.gz" & FTP=$!
+          sudo bpftrace -q -o "$OUT/syscalls-bpf.txt" test/binder-census/syscalls.bt & BPF=$!
+          sleep 8
+          t0=$(date +%s.%N)
+          docker run -d --name rd --privileged "$IMG" $RDARGS
+          ID=$(docker inspect -f '{{.Id}}' rd)
+          ok=0
+          for i in $(seq 1 120); do
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { ok=1; break; }
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || break
+            sleep 5
+          done
+          t1=$(date +%s.%N)
+          echo "boot_completed=$ok seconds=$(echo "$t1 - $t0" | bc)" | tee "$OUT/timeline.txt"
+          docker exec -e PATH=$APATH rd /system/bin/sh -c 'pm list packages' > "$OUT/packages.txt" 2>&1 || true
+          docker exec -e PATH=$APATH rd /system/bin/sh -c 'am start -W -n com.android.settings/.Settings' 2>&1 | tee "$OUT/am-start.txt" || true
+          sleep 15
+          docker exec -e PATH=$APATH rd /system/bin/sh -c 'dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|ResumedActivity" | head' 2>&1 | tee -a "$OUT/am-start.txt" || true
+          # cgroup ids of the container (and of cgroups Android created below it)
+          CG=$(sudo find /sys/fs/cgroup -type d -name "*$ID*" | head -1); echo "cgroup $CG"
+          sudo find "$CG" -type d -exec stat -c '%i %n' {} \; > "$OUT/cgroup-ids.txt" || true
+          sudo cat /sys/kernel/debug/binder/stats > "$OUT/binder-stats-debugfs.txt" 2>&1 || true
+          sudo cat /dev/binderfs/binder_logs/stats > "$OUT/binder-stats-binderfs.txt" 2>&1 || true
+          sudo cat /sys/kernel/debug/binder/state > "$OUT/binder-state.txt" 2>&1 || true
+          sudo sh -c "echo 0 > $T/tracing_on" || true
+          sudo kill -INT $BPF; sleep 5; sudo pkill -f "cat $T/trace_pipe" || true; wait $FTP || true
+          exit $((1 - ok))
+      - name: Collect from the container
+        if: always()
+        run: |
+          d=$OUT/android; mkdir -p $d
+          for c in 'getprop' 'ps -A -o PID,PPID,USER,NAME' 'mount' 'cat /proc/self/mountinfo' 'ls -laR /dev' \
+                   'cat /proc/filesystems' 'service list' 'cat /proc/cgroups' 'ls -la /dev/binderfs /dev/binderfs/binder_logs' \
+                   'cat /dev/binderfs/binder_logs/stats' 'find / -xdev -name "*binder*Test*" -o -xdev -path "*nativetest*" -maxdepth 4' \
+                   'getenforce' 'ls -la /sys/fs/selinux' 'cat /proc/self/status'; do
+            f=$(echo "$c" | tr -c 'a-zA-Z0-9' _ | cut -c1-60)
+            timeout 60 docker exec -e PATH=$APATH rd /system/bin/sh -c "$c" > "$d/$f.txt" 2>&1 || true
+          done
+          timeout 120 docker exec -e PATH=$APATH rd /system/bin/logcat -d -b all > "$d/logcat.txt" 2>&1 || true
+          docker logs rd > "$d/docker-logs.txt" 2>&1 || true
+          docker inspect rd > "$d/inspect.json" 2>&1 || true
+          sudo dmesg > "$OUT/dmesg.txt" || true
+          docker rm -f rd || true
+          sudo chown -R "$USER" "$OUT"
+      - name: Summaries
+        if: always()
+        run: |
+          S=test/binder-census/summarize.py
+          python3 $S ftrace "$OUT/ftrace.txt.gz" > "$OUT/summary-ftrace.txt" 2>&1 || true
+          python3 $S bpf "$OUT/syscalls-bpf.txt" "$OUT/cgroup-ids.txt" /usr/include/x86_64-linux-gnu/asm/unistd_64.h > "$OUT/summary-syscalls.txt" 2>&1 || true
+          head -c 3000 "$OUT/summary-ftrace.txt"; head -60 "$OUT/summary-syscalls.txt"; cat "$OUT/timeline.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: native, path: out}
+
+  # Native boot with init and every descendant under strace (paths, mounts,
+  # devices, sockets, failures); slow, so timing is not meaningful here.
+  strace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder-census}
+      - name: Binder on the runner
+        run: mkdir -p "$OUT" && sudo bash test/binder-census/setup-binder.sh > "$OUT/setup-binder.txt" 2>&1
+      - name: Docker runtime under strace
+        run: |
+          strace -V | head -1
+          sudo install -m 755 test/binder-census/runc-strace /usr/local/bin/runc-strace
+          sudo mkdir -p /tmp/st
+          echo '{"runtimes":{"straced":{"path":"/usr/local/bin/runc-strace"}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker; docker info --format '{{json .Runtimes}}'
+          docker pull -q "$IMG"
+      - name: Boot redroid under strace
+        continue-on-error: true
+        run: |
+          t0=$(date +%s)
+          docker run -d --name rd --privileged --runtime=straced "$IMG" $RDARGS
+          ok=0
+          for i in $(seq 1 330); do
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { ok=1; break; }
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || break
+            sleep 10
+          done
+          echo "boot_completed=$ok seconds=$(( $(date +%s) - t0 ))" | tee "$OUT/timeline.txt"
+          if [ $ok = 1 ]; then
+            timeout 600 docker exec -e PATH=$APATH rd /system/bin/sh -c 'am start -W -n com.android.settings/.Settings' 2>&1 | tee "$OUT/am-start.txt" || true
+            sleep 30
+          fi
+          docker exec -e PATH=$APATH rd /system/bin/logcat -d -b all > "$OUT/logcat.txt" 2>&1 || true
+          docker rm -f rd; sleep 10; sudo pkill strace || true; sleep 3
+          ls -la /tmp/st; sudo chown -R "$USER" /tmp/st
+          exit $((1 - ok))
+      - name: Summary
+        if: always()
+        run: |
+          python3 test/binder-census/summarize.py strace /tmp/st/trace > "$OUT/summary-strace.txt" 2>&1 || true
+          gzip -c /tmp/st/trace > "$OUT/strace.txt.gz" || true
+          head -c 4000 "$OUT/summary-strace.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: strace, path: out}
+
+  # redroid under runsc (systrap): stock release and this tree. Expected to stop
+  # early (no binder); the Sentry's own strace says where and what else fails.
+  runsc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [stock, tree]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        if: matrix.which == 'tree'
+        with: {go-version-file: go.mod}
+      - name: Install runsc (${{ matrix.which }})
+        run: |
+          mkdir -p "$OUT"; W=$(mktemp -d)
+          wget -q -O "$W/g.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)/gvisor.tar.bz2"
+          sudo mkdir -p /opt/gv && sudo tar -xjf "$W/g.tar.bz2" -C /opt/gv
+          if [ "${{ matrix.which }}" = tree ]; then
+            CGO_ENABLED=0 go build -o /tmp/runsc-tree ./runsc && CGO_ENABLED=0 go build -o /tmp/gvisor_sentry-tree ./runsc/cmd/sentry
+            sudo cp /tmp/runsc-tree /opt/gv/runsc; sudo cp /tmp/gvisor_sentry-tree /opt/gv/gvisor-bin/gvisor_sentry
+          fi
+          sudo chmod -R a+rx /opt/gv; /opt/gv/runsc --version | tee "$OUT/runsc-version.txt"
+          sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
+          echo '{"runtimes":{"runsc":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap","--debug","--debug-log=/tmp/runsc/","--strace"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker pull -q "$IMG"
+      - name: Boot redroid under runsc
+        continue-on-error: true
+        run: |
+          docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          for i in $(seq 1 60); do
+            docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' rd | tee "$OUT/state.txt"
+            grep -q true "$OUT/state.txt" || break
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null)" = 1 ] && { echo BOOTED | tee -a "$OUT/state.txt"; break; }
+            sleep 5
+          done
+          timeout 30 docker exec -e PATH=$APATH rd /system/bin/sh -c 'getprop; ps -A; mount; ls -la /dev' > "$OUT/inside.txt" 2>&1 || true
+          docker logs rd > "$OUT/docker-logs.txt" 2>&1 || true
+          docker rm -f rd || true
+      - name: Summary
+        if: always()
+        run: |
+          sudo chown -R "$USER" /tmp/runsc || true
+          python3 test/binder-census/summarize.py runsc /tmp/runsc > "$OUT/summary-runsc.txt" 2>&1 || true
+          grep -h -E ' X (mount|ioctl|openat|socket|mknodat|unshare|setns|bpf|prctl|keyctl|userfaultfd|memfd_create)\(.*errno=' /tmp/runsc/*boot* 2>/dev/null | sed 's/^[^]]*] //' | head -400 > "$OUT/runsc-failed-calls-first.txt" || true
+          tar -czf "$OUT/runsc-logs.tgz" -C /tmp runsc || true
+          head -c 5000 "$OUT/summary-runsc.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runsc-${{ matrix.which }}
+          path: out
+
+  # Conformance control: kernel binderfs selftest and AOSP's
+  # binderDriverInterfaceTest (libbinder-free build) natively, then under runsc.
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder-census}
+      - name: Build tests (static)
+        run: |
+          set -x; mkdir -p "$OUT" b/inc/linux/android b/tests bin
+          sudo apt-get update -qq && sudo apt-get install -y -qq libgtest-dev libcap-dev >/dev/null
+          R=https://raw.githubusercontent.com/torvalds/linux/$KCOMMIT
+          for f in binder binderfs; do curl -sfL -o b/inc/linux/android/$f.h $R/include/uapi/linux/android/$f.h; done
+          curl -sfL -o b/kselftest_harness.h $R/tools/testing/selftests/kselftest_harness.h
+          curl -sfL -o b/kselftest.h $R/tools/testing/selftests/kselftest.h
+          curl -sfL -o b/binderfs_test.c $R/tools/testing/selftests/filesystems/binderfs/binderfs_test.c
+          G=https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main
+          curl -sfL "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
+          curl -sfL "https://android.googlesource.com/platform/frameworks/native/+log/refs/heads/main/libs/binder/tests/binderDriverInterfaceTest.cpp?format=JSON&n=1" | tail -n +2 | python3 -c 'import json,sys; print("aosp", json.load(sys.stdin)["log"][0]["commit"])' | tee "$OUT/sources.txt" || true
+          echo "kernel $KCOMMIT" >> "$OUT/sources.txt"
+          cp test/binder-census/binder_module.h b/
+          gcc -O1 -static -pthread -Ib/inc -Ib -o bin/binderfs_test b/binderfs_test.c
+          g++ -O1 -static -std=c++17 -pthread -Itest/binder-census/shim -Ib/inc -Ib -o bin/binderDriverInterfaceTest b/tests/binderDriverInterfaceTest.cpp -lgtest
+          gcc -O1 -static -Ib/inc -o bin/ctxmgr test/binder-census/ctxmgr.c
+          ls -la bin
+      - name: Native (control)
+        continue-on-error: true
+        run: |
+          sudo bash test/binder-census/setup-binder.sh > "$OUT/setup-binder.txt" 2>&1
+          sudo ./bin/binderfs_test 2>&1 | tee "$OUT/native-binderfs_test.txt"
+          sudo sh -c './bin/ctxmgr /dev/binder > /tmp/ctx.out 2> /tmp/ctx.err &'; sleep 1; cat /tmp/ctx.out
+          sudo ./bin/binderDriverInterfaceTest 2>&1 | tee "$OUT/native-binderDriverInterfaceTest.txt"
+          sudo pkill ctxmgr; cat /tmp/ctx.err >> "$OUT/native-binderDriverInterfaceTest.txt"
+      - name: Under stock runsc (red baseline)
+        continue-on-error: true
+        run: |
+          W=$(mktemp -d)
+          wget -q -O "$W/g.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)/gvisor.tar.bz2"
+          sudo mkdir -p /opt/gv && sudo tar -xjf "$W/g.tar.bz2" -C /opt/gv && sudo chmod -R a+rx /opt/gv
+          echo '{"runtimes":{"runsc":{"path":"/opt/gv/runsc","runtimeArgs":["--platform=systrap"]}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker run --rm --runtime=runsc --privileged -v "$PWD/bin:/t:ro" ubuntu:24.04 sh -c '
+            /t/binderfs_test; echo "binderfs_test exit $?"
+            mkdir -p /dev/binderfs; mount -t binder binder /dev/binderfs; echo "mount binderfs exit $?"; ls -la /dev/binderfs
+            ln -s /dev/binderfs/binder /dev/binder; /t/ctxmgr & sleep 1; /t/binderDriverInterfaceTest; echo "bdit exit $?"' 2>&1 | tee "$OUT/runsc-tests.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: tests, path: out}
