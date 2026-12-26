@@ -426,6 +426,10 @@ jobs:
         continue-on-error: true
         run: |
           sudo sysctl -w kernel.bpf_stats_enabled=1
+          # netd's accounting and data saver rules need legacy iptables and xt_bpf (-m bpf --object-pinned)
+          for m in ip_tables iptable_filter iptable_raw iptable_mangle iptable_nat ip6_tables ip6table_filter ip6table_raw ip6table_mangle ip6table_nat xt_bpf xt_owner xt_mark xt_MARK xt_policy xt_connmark xt_comment xt_state xt_conntrack xt_length xt_quota xt_NFLOG xt_tcpmss; do
+            sudo modprobe $m 2>&1 | tail -1
+          done; lsmod | grep -E 'xt_bpf|ip_tables|ip6_tables' | tee "$OUT/modules.txt"
           sudo bpftrace -q -o "$OUT/bpf-trace.txt" $E/bpf.bt & BPF=$!
           sleep 8
           SEC=""
