@@ -1,1 +1,2 @@
 # Go packages whose unit tests linux-parity runs (go test, CGO_ENABLED=0, Linux), one per line.
+pkg/sentry/devices/binder/rangealloc
