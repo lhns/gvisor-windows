@@ -34,7 +34,6 @@ type pinInode struct {
 	kernfs.InodeNotAnonymous
 	kernfs.InodeNotDirectory
 	kernfs.InodeNotSymlink
-	kernfs.InodeTemporary
 	kernfs.InodeWatches
 	kernfs.InodeFSOwned
 
@@ -42,6 +41,12 @@ type pinInode struct {
 }
 
 var _ kernfs.Inode = (*pinInode)(nil)
+
+// Keep implements kernfs.Inode.Keep: the entries of a directory live in the tree
+// until they are unlinked.
+func (*pinInode) Keep() bool {
+	return true
+}
 
 // newPin returns a pin of obj with one reference (the directory entry's). It
 // is owned by the creator, mode as given (bpf_obj_do_pin).

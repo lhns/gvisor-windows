@@ -42,7 +42,6 @@ type dirInode struct {
 	kernfs.InodeAttrs
 	kernfs.InodeNotAnonymous
 	kernfs.InodeNotSymlink
-	kernfs.InodeTemporary
 	kernfs.InodeWatches
 	kernfs.OrderedChildren
 	kernfs.InodeFSOwned
@@ -52,6 +51,12 @@ type dirInode struct {
 }
 
 var _ kernfs.Inode = (*dirInode)(nil)
+
+// Keep implements kernfs.Inode.Keep: the entries of a directory live in the tree
+// until they are unlinked.
+func (*dirInode) Keep() bool {
+	return true
+}
 
 // Lookup implements kernfs.Inode.Lookup (bpf_lookup).
 func (d *dirInode) Lookup(ctx context.Context, name string) (kernfs.Inode, error) {
