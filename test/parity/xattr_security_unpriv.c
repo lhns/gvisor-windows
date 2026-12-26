@@ -1,7 +1,7 @@
-// security.* xattrs without privilege, natively decided: Linux (commoncap.c
-// cap_inode_setxattr) asks capable(CAP_SYS_ADMIN) for writes, so root of a user
-// namespace is refused too, on a tmpfs it mounted itself as well as on the
-// parent's. Reads need nothing.
+// security.* xattrs without privilege, natively decided: writes need
+// CAP_SYS_ADMIN in the user namespace that owns the filesystem. Root of a user
+// namespace may write on a tmpfs it mounted itself but not on the parent's;
+// uid 65534 and uid 0 without CAP_SYS_ADMIN are refused. Reads need nothing.
 #define _GNU_SOURCE
 #include <sys/mount.h>
 #include <sys/xattr.h>
@@ -11,32 +11,38 @@
 static const char kFoo[] = "security.foo";
 static const char kSel[] = "security.selinux";
 
-static void check_file(const char *path, const char *what, int has_keep) {
+// The file belongs to a tmpfs of the initial user namespace: every leg is refused.
+static void check_refused(const char *path, const char *what) {
   char b[16];
   printf("-- %s %s\n", leg_name[leg], what);
-  OP(W(EPERM, EPERM, EPERM), setxattr(path, kFoo, "no", 2, 0));
-  OP(W(EPERM, EPERM, EPERM), setxattr(path, kSel, "no", 2, 0));
-  OP(W(EPERM, EPERM, EPERM), lsetxattr(path, kFoo, "no", 2, XATTR_CREATE));
-  OP(W(EPERM, EPERM, EPERM), removexattr(path, kFoo));
-  if (has_keep) {
-    CHECK(getxattr(path, kFoo, b, sizeof b) == 4 && memcmp(b, "keep", 4) == 0, "get after refused set");
-    CHECK(listxattr(path, NULL, 0) > 0, "list");
-  } else {
-    CHECK_ERRNO(getxattr(path, kFoo, b, sizeof b), ENODATA);
-  }
+  OP(EPERM, setxattr(path, kFoo, "no", 2, 0));
+  OP(EPERM, setxattr(path, kSel, "no", 2, 0));
+  OP(EPERM, lsetxattr(path, kFoo, "no", 2, XATTR_CREATE));
+  OP(EPERM, removexattr(path, kFoo));
+  CHECK(getxattr(path, kFoo, b, sizeof b) == 4 && memcmp(b, "keep", 4) == 0, "get after refused set");
+  CHECK(listxattr(path, NULL, 0) > 0, "list");
 }
 
 static void body(void) {
   // The parent's tmpfs, a file owned by the uid this leg runs as (mapped to 0
   // in the user namespace).
-  check_file("/tmp/pt/f", "parent tmpfs, own file", 1);
+  check_refused("/tmp/pt/f", "parent tmpfs, own file");
   if (leg == LEG_USERNS) {
+    // Native result: CAP_SYS_ADMIN in the user namespace that owns the
+    // superblock is what counts, so root of a tmpfs it mounted itself may write.
+    char b[16];
     OP(0, mount("tmpfs", "/tmp/ut", "tmpfs", 0, ""));
     int fd = creat("/tmp/ut/f", 0644);
     OP(0, fd);
     close(fd);
-    check_file("/tmp/ut/f", "own tmpfs", 0);
-    // security.capability keeps its rule: no CAP_SYS_ADMIN is asked.
+    printf("-- userns own tmpfs\n");
+    OP(0, setxattr("/tmp/ut/f", kFoo, "mine", 4, XATTR_CREATE));
+    OP(0, setxattr("/tmp/ut/f", kSel, "u:object_r:x:s0", 15, 0));
+    OP(EEXIST, lsetxattr("/tmp/ut/f", kFoo, "no", 2, XATTR_CREATE));
+    CHECK(getxattr("/tmp/ut/f", kFoo, b, sizeof b) == 4 && memcmp(b, "mine", 4) == 0, "get own");
+    OP(0, removexattr("/tmp/ut/f", kFoo));
+    OP(ENODATA, removexattr("/tmp/ut/f", kFoo));
+    // security.capability keeps its rule.
     OP(0, setxattr("/tmp/ut/f", "security.capability", "\x01\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", 20, 0));
   }
 }
