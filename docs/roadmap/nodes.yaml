@@ -6262,7 +6262,7 @@
   title: Real eBPF in the Sentry
   track: sentry
   kind: feature
-  state: next
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6270,9 +6270,29 @@
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
+  start: 2026-12-26
   end: ''
   folded: []
   overview: false
   plain: An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work.
-  notes: 'Owner 2026-12-26: real eBPF, not a no-op; its own ADR (0079) is drafted and accepted before it is built. Census: 63 programs of 11 types, 63 maps, 123 pins, 15 cgroup attaches, 5 tracepoint perf events; netbpfload reboots on any failure.'
+  notes: 'Owner 2026-12-26: real eBPF, not a no-op; ADR 0079 (Proposed, branch adr-ebpf) must be accepted before it is built. Census (binder-census job ebpf, runs 51980214607, 51981417654, 51981988845, 51983941223): Android makes 62 loads (61 pinned, 1 rejected natively too) of 10 types, 63 maps of 6 types, 123 pins, 14 cgroup attaches (netd), 5 tracepoint perf events (tolerated when ENODEV), 23 helpers, netd''s xt_bpf iptables rules; the 63/15 counted runc''s CGROUP_DEVICE loads. 2026-12-26: Owner 2026-12-26: ADR 0079 accepted (tc/XDP/tracepoints load-only; android option reports a provisional 6.6.0; unprivileged loads EPERM; CGROUP_DEVICE store-only; --ebpf refused for multi-container sandboxes without separate cgroup subtrees; 64 MiB cap). Build started on the Linux engine.'
+
+- id: sentry-ebpf-tc-attach
+  title: Real eBPF traffic-control attach
+  track: sentry
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - sentry-ebpf
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching.
+  notes: Follow-up named by the owner when accepting ADR 0079 (2026-12-26).
