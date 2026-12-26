@@ -1,6 +1,6 @@
 # 3zk: v0.11.0 release verdict
 
-Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail; at cleanstorm's ungated round 700 the engine stayed stuck in 1 of 9 legs (v0.10.0: 3 of 11), none died; the owner's fxsave healthcheck is slower (87 vs 52 s); both are known issues.
+Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail; at cleanstorm's round 700 the engine stayed stuck in 1 of 9 legs, classed memory so not gated (v0.10.0: 3 of 11), none died; the owner's fxsave healthcheck is slower (87 vs 52 s).
 
 Details: round 700 on this engine, 9 legs (the gate run and two repeats): 1 without a stall, 7 stalled and answered again at the recovery probe with the holder container running, 1 stayed stuck (rewrite, 160553504531: stubs at 3.9 cores, runsc at 0.0, as in v0.10.0's stuck legs; the script stopped the engine). In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
 
@@ -16,7 +16,7 @@ App check on the owner's PC (rewrite-fxsave, the only fxsave coverage; 2026-12-2
 
 Against v0.10.0 on the same PC: healthcheck 52, burst 140, postgres after a container restart 18. **The healthcheck step is slower (87 against 52 s)**, as first seen on main at 1ca2fda (86 s). The owner had asked to treat that as noise unless the release check showed it. It does, so it is listed as an open regression on the owner's fxsave setup, not reproduced in CI (Open, below). The container restart of postgres is also slower (53 against 18 s).
 
-Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f314044550 is the candidate e0e6480b9f (= pin-post070, ci 51877319342 green) plus one docs-only commit (`git diff --stat e0e6480b9f..f314044550`: `docs/limits.md`, `docs/roadmap.md`, `docs/roadmap/*`), so the tag can sit on the tested tree. gvisor-windows `windows` was 370605f79f when the speed gate was dispatched, and afterwards gained roadmap commits only.
+Builds: the gates ran on podman-portable f314044550 (main at the time), pinning gvisor-windows 370605f79f. f314044550 is the candidate e0e6480b9f (= pin-post070, ci 51877319342 green) plus one docs-only commit (`docs/limits.md`, `docs/roadmap.md`, `docs/roadmap/*`). The release commit is f314044550 plus docs-only commits written from these results (`git diff --stat f314044550..` touches only `docs/limits.md`, `docs/roadmap/nodes.yaml`, `docs/roadmap.md` and `docs/roadmap/tracks/*`), so the engine, launcher and workflows are the gated ones. gvisor-windows `windows` was 370605f79f when the speed gate was dispatched and afterwards gained roadmap and results commits only.
 
 **FP mode in CI:** as in 3zi and 3zj, the runners' OS enables XSAVE, so every leg labelled rewrite-fxsave ran xsave (ADR 0056); only the app check covers the fxsave path.
 
@@ -33,7 +33,7 @@ Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f3
   - healthcheck probes cost about 160 ms native and 280 to 290 ms in the rewrite modes, against 140 to 170 ms on Linux runsc;
   - the Linux engine's teardown costs about 5 to 7.5x the CPU of stock Podman per operation (owner decision engine-teardown-cost-decision in podman-portable's roadmap).
 - **Unrewritten `%fs` sites, narrowed** (ADR 0076): patched program text is closed and tested. Unrewritten code is closed for the standard TLS models and gated by the weekly census, which misses about 2 runs in 540,000. The remainder is non-standard `%fs` use in code that is never patched.
-- **Healthcheck slower on the owner's fxsave PC** (open regression, not reproduced in CI): in the app check the healthcheck step took 87 s against 52 s with v0.10.0, and the postgres container restart 53 s against 18 s.
+- **Healthcheck slower on the owner's fxsave PC** (pp:engine-win-healthcheck-slower-fxsave; open regression, not reproduced in CI): in the app check the healthcheck step took 87 s against 52 s with v0.10.0, and the postgres container restart 53 s against 18 s.
 - **Compose output cut** (workloads-compose-output-cut, parked: compose's die-event race): not seen in these gates.
 - **The Windows CPU cap overshoots** over short windows (accepted).
 
@@ -84,7 +84,7 @@ In the gate run (51879319121) every leg's gated checks passed; the 6 repeat legs
 - **no-engine-death in rounds 200 and 400: 0 engine logs with a panic or fatal error in every leg**;
 - engine alive at the end.
 
-Round 700 is reported, not gated. It also had 0 engine deaths in every leg.
+At round 700, wedge, starvation and death are reported, not gated; no-livelock is gated in every round but fails only on a stall classed livelock, and a stall with host commit above 95% is classed memory first. Round 700 had 0 engine deaths in every leg.
 
 | leg (job) | burst 700 | worst info, rounds 200 / 400 | round 700 | commit at the stall | recovery |
 |---|---|---|---|---|---|
@@ -115,10 +115,10 @@ The stuck leg:
 - 10 hot stub threads, each about 4 s of user CPU in 10 s. None was polling an odd vDSO count.
 - 11 minutes later it was the same: stubs 3.97 cores, runsc 0.00.
 - The commit floor crossed only once, at 10:19 during the memdump, so the floor had not engaged before the stall.
-- Round 700 is not gated (host commit). The leg's gated checks passed, and engine-alive-at-end passed after the stop.
+- **Why it did not fail a gate:** its CPU picture is a livelock (stubs over 3 cores, runsc under 0.5), the same as v0.10.0's gated red. But host commit was at 97% (30,843 of 31,757 MB), above the script's 95% memory line, so the stall was classed memory (`memory+livelock-cpu`). no-livelock fails only on a livelock class, and the wedge is reported, not gated, at round 700. v0.10.0's red leg differed only in sitting 165 MB under that line. The leg's other checks passed; engine-alive-at-end passed after the stop.
 - The stacks file (stacks-700.stacks.txt) is in the job's artifact.
 
-- **Commit floor:** it engaged in every leg that stalled and answered again (kills of podman cleanup processes: 0 to 3 per leg; 23 in the leg without a stall).
+- **Commit floor:** per the engine log it engaged in 6 of the 7 legs that stalled and answered again (not in 160553504515), with 0 to 3 kills of podman cleanup processes each; the leg without a stall had 23 kills.
 - **Rounds 200 and 400:** they passed in all 9 legs with 0 engine deaths.
 - **Against v0.10.0:** 1 of 9 stuck against 3 of 11; with legs this few the difference is not significant.
 
