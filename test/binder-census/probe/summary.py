@@ -6,6 +6,8 @@ import collections, re, sys
 NUM = re.compile(r'\d+')
 kmsg, execs, fails, devopen = [], collections.Counter(), collections.Counter(), collections.Counter()
 started, exited, first_reboot = [], [], None
+import os
+if len(sys.argv) < 2 or not os.path.exists(sys.argv[1]): sys.exit('no boot log')
 for line in open(sys.argv[1], errors='replace'):
     if 'PROBE reboot' in line and first_reboot is None:
         first_reboot = line.strip()[:300]
@@ -48,8 +50,8 @@ for line in open(sys.argv[1], errors='replace'):
         fails[(name, e.group(1) if e else ret[:30], a)] += 1
 out = [f'first reboot: {first_reboot}',
        f'services started ({len(set(started))} distinct, {len(started)} starts): ' + ', '.join(sorted(set(started))),
-       '\n== service exits (first 80)'] + exited[:80] + \
-      ['\n== kmsg, last 120 lines'] + kmsg[-120:] + \
+       '\n== service exits (first 120)'] + exited[:120] + \
+      ['\n== kmsg without backtrace frames, first 400 lines'] + [k for k in kmsg if not re.search(r'#\d+ pc |InitFatalReboot|Reboot ending|reboot call returned', k)][:400] + \
       ['\n== execve failures'] + [f'{c:>6} {k}' for k, c in execs.most_common() if k[1] != 'ok'][:60] + \
       [f'\nexecve ok: {sum(c for k, c in execs.items() if k[1] == "ok")}',
        '\n== failed opens under /dev /sys /proc /apex /linkerconfig'] + [f'{c:>6} {k}' for k, c in devopen.most_common(80)] + [

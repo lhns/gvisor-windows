@@ -6,9 +6,16 @@
 set -euo pipefail
 src=$1 dst=$2; W=$(mktemp -d)
 c=$(docker create "$src" /init)
-for d in /system/etc/init /vendor/etc/init /system_ext/etc/init /product/etc/init; do
-  mkdir -p "$W/root$(dirname "$d")"
-  docker cp "$c:$d" "$W/root$(dirname "$d")/" 2>/dev/null || true
+# /vendor, /product, /system_ext may be symlinks into /system: resolve them,
+# since COPY cannot write through a symlink.
+real() {
+  local top=${1#/}; top=${top%%/*} rest=${1#/*/} l
+  l=$(docker cp "$c:/$top" - 2>/dev/null | tar -tv 2>/dev/null | head -1)
+  case "$l" in l*) t=${l##* -> }; t=${t#/}; echo "/$t/$rest" ;; *) echo "$1" ;; esac
+}
+for d in /system/etc/init /vendor/etc/init /system_ext/etc/init /product/etc/init /odm/etc/init; do
+  r=$(real "$d"); mkdir -p "$W/root$(dirname "$r")"
+  docker cp "$c:$r" "$W/root$(dirname "$r")/" 2>/dev/null && echo "copied $d as $r" || true
 done
 docker rm "$c" >/dev/null
 n=0
