@@ -49,6 +49,7 @@ import (
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/cpuid"
 	"gvisor.dev/gvisor/pkg/devutil"
+	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/eventchannel"
 	"gvisor.dev/gvisor/pkg/fdnotifier"
@@ -173,6 +174,10 @@ type Kernel struct {
 
 	// mf provides application memory.
 	mf *pgalloc.MemoryFile `state:"nosave"`
+
+	// ebpf is the eBPF state of the sandbox, nil unless --ebpf (ADR 0079).
+	// eBPF objects are not checkpointed.
+	ebpf *ebpf.Registry `state:"nosave"`
 
 	// See InitKernelArgs for the meaning of these fields.
 	featureSet           cpuid.FeatureSet

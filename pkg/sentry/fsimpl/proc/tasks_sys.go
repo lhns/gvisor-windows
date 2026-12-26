@@ -226,7 +226,7 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 		// These directories only contain subdirectories.
 		return nil
 	case "kernel":
-		return map[string]kernfs.Inode{
+		files := map[string]kernfs.Inode{
 			"cap_last_cap": fs.newInode(ctx, root, 0444, newStaticFile(fmt.Sprintf("%d\n", linux.CAP_LAST_CAP))),
 			"hostname":     fs.newInode(ctx, root, 0444, &hostnameData{}),
 			// kptr_restrict, mmap_rnd_bits and mmap_rnd_compat_bits only hold
@@ -251,6 +251,10 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 			"ostype":             fs.newInode(ctx, root, 0444, newStaticFile(version.LinuxSysname)),
 			"version":            fs.newInode(ctx, root, 0444, newStaticFile(version.LinuxVersion)),
 		}
+		if reg := k.EBPF(); reg != nil {
+			files["unprivileged_bpf_disabled"] = fs.newInode(ctx, root, 0644, &unprivBPFFile{reg: reg})
+		}
+		return files
 	case "kernel/random":
 		return map[string]kernfs.Inode{
 			"boot_id": fs.newInode(ctx, root, 0444, newStaticFile(k.BootID()+"\n")),

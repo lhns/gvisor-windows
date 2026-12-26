@@ -100,17 +100,45 @@ func bpfProgLoad(t *kernel.Task, attr *linux.BPFAttrProgLoad) (uintptr, error) {
 
 	unverifiedProg := ebpf.NewUnverifiedProgram(instructions)
 
-	// TODO: assign each eBPF program an independent ID.
-	//
-	// The ID must be recycled when an eBPF program is destroyed, so this will
-	// require programs to be refcounted.
-	prog, err := unverifiedProg.Validate(0, progType)
+	// With --ebpf, programs are objects: they have an ID, a name and a
+	// reference count. Without it they have none.
+	reg := t.Kernel().EBPF()
+	var id ebpf.BPFID
+	var name [linux.BPF_OBJ_NAME_LEN]byte
+	var gpl bool
+	if reg != nil {
+		var err error
+		if name, err = objNameCopy(attr.ProgName[:]); err != nil {
+			return 0, err
+		}
+		license, err := t.CopyInString(hostarch.Addr(attr.License), 127)
+		if err != nil {
+			return 0, err
+		}
+		gpl = licenseIsGPLCompatible(license)
+		rawID, err := reg.AllocProgID()
+		if err != nil {
+			return 0, err
+		}
+		id = ebpf.BPFID(rawID)
+	}
+	prog, err := unverifiedProg.Validate(id, progType)
 	if err != nil {
+		if reg != nil {
+			reg.FreeProgID(uint32(id))
+		}
 		return 0, err
+	}
+	if reg != nil {
+		creds := t.Credentials()
+		uid := creds.UserNamespace.MapFromKUID(creds.RealKUID).OrOverflow()
+		prog.Own(reg, name, t.Kernel().MonotonicClock().Now().Nanoseconds(), uint32(uid), gpl)
+		// The fd takes its own reference; drop the creator's.
+		defer prog.DecRef()
 	}
 
 	// Make a file descriptor referring to the newly-loaded program
-	file, err := ebpffd.New(t, t.Kernel().VFS(), uint32(linux.O_RDWR), &prog)
+	file, err := ebpffd.New(t, t.Kernel().VFS(), uint32(linux.O_RDWR), prog)
 	if err != nil {
 		return 0, err
 	}
@@ -308,6 +336,11 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 				Flags: flags,
 			}
 			slot.Progs = append(slot.Progs, newProg)
+			if t.Kernel().EBPF() != nil {
+				// The cgroup holds the program until it is detached, which
+				// bpf(2) cannot do yet.
+				prog.IncRef()
+			}
 			slot.Flags = slotFlags
 			slot.Revision++
 
@@ -327,6 +360,16 @@ func Bpf(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *k
 	cmd := args[0].Int()
 	attrAddr := args[1].Pointer()
 	size := args[2].Uint()
+
+	if reg := t.Kernel().EBPF(); reg != nil {
+		// bpf_check_uarg_tail_zero comes first, for every command.
+		if _, err := bpfObjectsAttr(t, attrAddr, size); err != nil {
+			return 0, nil, err
+		}
+		if ret, handled, err := bpfObjects(t, reg, cmd, attrAddr, size); handled {
+			return ret, nil, err
+		}
+	}
 
 	// Copy in BPF attr struct from userspace
 	attr, err := copyInBPFAttr(t, cmd, attrAddr, int(size))
@@ -350,6 +393,9 @@ func Bpf(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *k
 
 	default:
 		// Unsupported command.
+		if t.Kernel().EBPF() != nil && (cmd < 0 || cmd > linux.BPF_PROG_ASSOC_STRUCT_OPS) {
+			return 0, nil, linuxerr.EINVAL
+		}
 		if !t.HasRootCapability(linux.CAP_SYS_ADMIN) {
 			return 0, nil, linuxerr.EPERM
 		}
