@@ -1,6 +1,7 @@
 // binder mmap rules (binder_mmap, binder_alloc_mmap_handler; Rust Process::mmap):
 // read-only only, one mapping per open file, only the opening process, and the
 // mapping is not inherited by fork (VM_DONTCOPY).
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/android/binder.h>
 #include <sched.h>
