@@ -169,7 +169,8 @@ func newThread(id int32, p *Process, t *kernel.Task) *Thread {
 	th := &Thread{id: id, process: p, task: t, wake: make(chan struct{}, 1)}
 	th.inner.replyWork = newThreadError()
 	th.inner.returnWork = newThreadError()
-	th.inner.extendedError = linux.BinderExtendedError{ID: uint32(nextDebugID()), Command: linux.BR_OK}
+	// The C driver starts with id 0 (Rust numbers the first errors).
+	th.inner.extendedError = linux.BinderExtendedError{Command: linux.BR_OK}
 	return th
 }
 
