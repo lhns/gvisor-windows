@@ -8,7 +8,7 @@ func TestValidateKernelRelease(t *testing.T) {
 			t.Errorf("validateKernelRelease(%q) = %v, want nil", v, err)
 		}
 	}
-	long := "1.1." + string(make([]byte, 0))
+	long := "1.1."
 	for i := 0; i < 60; i++ {
 		long += "1"
 	}

@@ -1769,8 +1769,6 @@ func (p SidecarReleasePolicy) Applies() bool {
 	return p == SidecarReleaseAlways || (p == SidecarReleaseIfReleaseBuild && IsReleaseVersion(version.Version()))
 }
 
-// releaseVersionRE matches the version strings of production release builds:
-// a `release-` or `g<lowercase>-` prefix, then the release date.
 var kernelReleaseRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // validateKernelRelease checks a --kernel-release value. utsname fields are 65
@@ -1785,6 +1783,8 @@ func validateKernelRelease(v string) error {
 	return nil
 }
 
+// releaseVersionRE matches the version strings of production release builds:
+// a `release-` or `g<lowercase>-` prefix, then the release date.
 var releaseVersionRE = regexp.MustCompile(`^(?:release|g[a-z]*)-\d{8}(?:\.\d+)?$`)
 
 // IsReleaseVersion returns whether ver is a tagged-release version string.
