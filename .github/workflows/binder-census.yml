@@ -23,7 +23,7 @@ env:
 
 jobs:
   pick:
-    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -37,7 +37,7 @@ jobs:
   # Native boot, light tracing: binder tracepoints (bpftrace, ftrace instance)
   # + debugfs stats (list a), every system call of the container (list b).
   native:
-    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -134,7 +134,7 @@ jobs:
   # Native boot with init and every descendant under strace (paths, mounts,
   # devices, sockets, failures); slow, so timing is not meaningful here.
   strace:
-    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -188,7 +188,7 @@ jobs:
   # redroid under runsc (systrap): stock release and this tree. Expected to stop
   # early (no binder); the Sentry's own strace says where and what else fails.
   runsc:
-    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -256,7 +256,7 @@ jobs:
   # Conformance control: kernel binderfs selftest and AOSP's
   # binderDriverInterfaceTest (libbinder-free build) natively, then under runsc.
   tests:
-    if: ${{ !contains(github.event.head_commit.message, '[probe-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[probe-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -314,7 +314,7 @@ jobs:
   # redroid 15 with its APEXes loop-mounted as shipped, or unpacked into
   # directories (probe/flatten.sh). Records how far init gets without binder.
   probe:
-    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') && !contains(github.event.head_commit.message, '[ebpf-census]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -385,3 +385,73 @@ jobs:
         with:
           name: probe-${{ matrix.apex }}-logs
           path: probe-logs.tgz
+
+  # eBPF census for ADR 0079 (only on [ebpf-census]): redroid 15 natively with
+  # bpf(2)/perf/SO_ATTACH_* traced; bpftool's view of programs, maps, attaches
+  # and pins; a static scan of every BPF ELF object in the image.
+  ebpf:
+    if: ${{ contains(github.event.head_commit.message, '[ebpf-census]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IMG: redroid/redroid:15.0.0_64only-250627
+      GH_TOKEN: ${{ github.token }}
+      E: test/binder-census/ebpf
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test/binder-census}
+      - name: Binder on the runner
+        run: mkdir -p "$OUT" && sudo bash test/binder-census/setup-binder.sh > "$OUT/setup-binder.txt" 2>&1
+      - name: Tools, sources, image
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bpftrace llvm clang jq >/dev/null || true
+          gh release download -R libbpf/bpftool -p 'bpftool-*-amd64.tar.gz' -D /tmp/bt && tar -xzf /tmp/bt/*.tar.gz -C /tmp/bt && chmod +x /tmp/bt/bpftool
+          /tmp/bt/bpftool version | tee "$OUT/bpftool-version.txt"; file /tmp/bt/bpftool
+          mkdir -p "$OUT/src"; G=https://android.googlesource.com/platform
+          curl -sfL "$G/packages/modules/Connectivity/+/refs/heads/android15-release/netbpfload/loader.cpp?format=TEXT" | base64 -d > "$OUT/src/netbpfload-loader.cpp"
+          curl -sfL "$G/packages/modules/Connectivity/+/refs/heads/android15-release/netbpfload/NetBpfLoad.cpp?format=TEXT" | base64 -d > "$OUT/src/NetBpfLoad.cpp"
+          curl -sfL "$G/system/bpf/+/refs/heads/android15-release/loader/Loader.cpp?format=TEXT" | base64 -d > "$OUT/src/bpfloader-Loader.cpp"
+          wc -l "$OUT"/src/*
+          printf '#include <linux/bpf.h>\nint s[] = {sizeof(struct __sk_buff), sizeof(struct xdp_md), sizeof(struct bpf_sock), sizeof(struct bpf_sock_addr), sizeof(struct bpf_sockopt), sizeof(struct bpf_cgroup_dev_ctx), sizeof(struct bpf_sock_ops)};\n' > /tmp/l.c
+          clang -I/usr/include/x86_64-linux-gnu -Xclang -fdump-record-layouts -fsyntax-only /tmp/l.c > "$OUT/layouts.txt" 2>&1 || true
+          grep -c Dumping "$OUT/layouts.txt" || true
+          docker pull -q "$IMG"
+      - name: Boot redroid natively (bpf syscalls traced)
+        continue-on-error: true
+        run: |
+          sudo sysctl -w kernel.bpf_stats_enabled=1
+          sudo bpftrace -q -o "$OUT/bpf-trace.txt" $E/bpf.bt & BPF=$!
+          sleep 8
+          docker run -d --name rd --privileged "$IMG" $RDARGS
+          ok=0
+          for i in $(seq 1 90); do
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { ok=1; break; }
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || break
+            sleep 5
+          done
+          echo "boot_completed=$ok" | tee "$OUT/timeline.txt"
+          docker exec -e PATH=$APATH rd /system/bin/sh -c 'am start -W -n com.android.settings/.Settings' > "$OUT/am-start.txt" 2>&1 || true
+          sleep 20
+          sudo kill -INT $BPF; sleep 5
+          exit $((1 - ok))
+      - name: Collect
+        if: always()
+        run: |
+          sudo -E bash $E/collect.sh "$OUT" rd /tmp/bt/bpftool
+          timeout 120 docker exec -e PATH=$APATH rd /system/bin/logcat -d -b all > "$OUT/logcat.txt" 2>&1 || true
+          grep -E 'NetBpfLoad|BpfLoader|bpfloader|LibBpfLoader|TrafficController|BpfNetMaps|lmkd.*bpf|MemEvents' "$OUT/logcat.txt" > "$OUT/logcat-bpf.txt" || true
+          docker rm -f rd || true
+          sudo chown -R "$USER" "$OUT"
+      - name: Report
+        if: always()
+        run: |
+          python3 -I $E/analyze.py report "$OUT/elf" /usr/include/linux/bpf.h "$OUT/layouts.txt" "$OUT/prog-show.json" \
+            "$OUT/prog-show-pinned.json" "$OUT/map-show.json" "$OUT/xlated" "$OUT/logcat-bpf.txt" \
+            "$OUT/src/netbpfload-loader.cpp" "$OUT/src/bpfloader-Loader.cpp" > "$OUT/report.md" 2>&1 || true
+          awk '{print $1, $5}' "$OUT/bpf-trace.txt" | sort | uniq -c | sort -rn > "$OUT/bpf-trace-summary.txt" || true
+          for d in llvm-objdump-18 llvm-objdump; do command -v $d >/dev/null && { O=$d; break; }; done
+          find "$OUT/elf" -name '*.o' | while read f; do echo "== $f"; $O -h "$f"; $O -d --no-show-raw-insn "$f"; done > "$OUT/objdump.txt" 2>&1 || true
+          head -c 20000 "$OUT/report.md"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ebpf, path: out}
