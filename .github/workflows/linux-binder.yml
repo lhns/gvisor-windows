@@ -32,12 +32,12 @@ jobs:
           set -eux; mkdir -p out b/inc/linux/android b/tests bin
           sudo apt-get update -qq && sudo apt-get install -y -qq libgtest-dev libcap-dev >/dev/null
           R=https://raw.githubusercontent.com/torvalds/linux/$KCOMMIT
-          for f in binder binderfs; do curl -sfL -o b/inc/linux/android/$f.h $R/include/uapi/linux/android/$f.h; done
-          curl -sfL -o b/kselftest_harness.h $R/tools/testing/selftests/kselftest_harness.h
-          curl -sfL -o b/kselftest.h $R/tools/testing/selftests/kselftest.h
-          curl -sfL -o b/binderfs_test.c $R/tools/testing/selftests/filesystems/binderfs/binderfs_test.c
+          for f in binder binderfs; do curl -sfL --retry 3 --retry-all-errors -o b/inc/linux/android/$f.h $R/include/uapi/linux/android/$f.h; done
+          curl -sfL --retry 3 --retry-all-errors -o b/kselftest_harness.h $R/tools/testing/selftests/kselftest_harness.h
+          curl -sfL --retry 3 --retry-all-errors -o b/kselftest.h $R/tools/testing/selftests/kselftest.h
+          curl -sfL --retry 3 --retry-all-errors -o b/binderfs_test.c $R/tools/testing/selftests/filesystems/binderfs/binderfs_test.c
           G=https://android.googlesource.com/platform/frameworks/native/+/$AOSPCOMMIT
-          curl -sfL "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
+          curl -sfL --retry 3 --retry-all-errors "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
           echo "kernel $KCOMMIT" > out/sources.txt; echo "aosp frameworks/native $AOSPCOMMIT" >> out/sources.txt
           cp test/binder/binder_module.h b/
           # uapi binder.h marks binder_handle_cookie __packed, which only the kernel defines
