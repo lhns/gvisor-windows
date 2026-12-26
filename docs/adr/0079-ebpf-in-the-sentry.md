@@ -5,7 +5,7 @@
 - Builds on: ADR 0077 (owner decision of 2026-12-26: real eBPF, not a no-op), ADR 0078
 
 ## Context
-- **Census.** Workflow `binder-census`, job `ebpf` (commit marker `[ebpf-census]`), runs 51980214607, 51981417654 and 51981988845. Each run boots redroid 15 (BP1A.250505.005.D1, userdebug, tethering module 352090000) natively on an ubuntu-24.04 runner whose kernel reports 7.0. Sources of the numbers:
+- **Census.** Workflow `binder-census`, job `ebpf` (commit marker `[ebpf-census]`), runs 51980214607, 51981417654, 51981988845 and 51983941223. Each run boots redroid 15 (BP1A.250505.005.D1, userdebug, tethering module 352090000) natively on an ubuntu-24.04 runner whose kernel reports 7.0. Sources of the numbers:
   - bpftrace on `bpf(2)`, `perf_event_open`, `PERF_EVENT_IOC_SET_BPF` and `SO_ATTACH_*`;
   - bpftool 7.8.1 on the host and inside the container, for pinned paths;
   - a static scan of every BPF ELF object in the image (`test/binder-census/ebpf/analyze.py`). Helper names come from the runner's uapi `bpf.h`, section types from the Android 15 loaders' tables, context field names from clang record layouts of the uapi structs. Nothing is written from memory.
@@ -22,7 +22,7 @@
   - android15-release's NetBpfLoad.cpp returns 1 on a failed `bpf_jit_enable` open. This image's netbpfload does not, so the image is the reference, not that source.
   - Requirements on the kernel: at least 4.19 (warnings below 4.19.236 and for non-LTS versions); 64-bit; BPF_OBJ_PIN and OBJ_GET; rename (RENAME_NOREPLACE), chmod and chown inside bpffs; BPF_PROG_QUERY.
   - No BPF_LINK, no BTF_LOAD (`btf_fd` is 0 everywhere even though every object carries `.BTF`), no CO-RE (`.BTF.ext` absent), no kfuncs.
-  - A selection model of these rules, applied to the image's ELF objects, predicts the runner's 61 pins exactly. The two programs it predicts but that are not pinned are explained: `uprobe_update_device_idle_temp_allowlist` fails with EACCES natively (an unlinked `.text` call; optional), and `fuse/media` is skipped because the Android-kernel-only `/sys/fs/fuse/bpf_prog_type_fuse` is absent.
+  - A selection model of these rules, applied to the image's ELF objects, predicts the runner's 61 pins exactly. The two programs it predicts but that are not pinned are explained: `uprobe_update_device_idle_temp_allowlist` fails with EACCES natively (verifier log: "invalid … context access off=248 size=8", beyond x86-64 `pt_regs`; optional), and `fuse/media` is skipped because the Android-kernel-only `/sys/fs/fuse/bpf_prog_type_fuse` is absent.
 - **What Android loads** (runner kernel; identical for every reported version from 5.15 up):
   - **62 load attempts, 61 programs pinned, plus 1 rejection that Linux also makes.** ADR 0077's "63 programs, 15 attaches" counted runc's two CGROUP_DEVICE loads and its device attach, all on the docker scope; Android loads no CGROUP_DEVICE program.
 
@@ -32,7 +32,7 @@
     | CGROUP_SOCK | 2 | yes | INET_SOCK_CREATE, INET_SOCK_RELEASE |
     | CGROUP_SOCK_ADDR | 8 | yes | INET4/6_BIND, INET4/6_CONNECT, UDP4/6_SENDMSG, UDP4/6_RECVMSG |
     | CGROUP_SOCKOPT | 2 | yes (2,762 getsockopt runs) | GETSOCKOPT, SETSOCKOPT |
-    | SOCKET_FILTER | 11 | 1: healthd's uevent filter (SO_ATTACH_BPF on NETLINK_KOBJECT_UEVENT) | 4 xt_bpf programs, 5 memevents test, 1 ringbuf test |
+    | SOCKET_FILTER | 11 | 1: healthd's uevent filter (SO_ATTACH_BPF on NETLINK_KOBJECT_UEVENT) and the 4 xt_bpf programs in netd's iptables rules | 5 memevents test, 1 ringbuf test |
     | SCHED_CLS | 12 | no (no tc filter at boot) | clat, DSCP, tethering offload |
     | SCHED_ACT | 1 | no | |
     | XDP | 4 | no | tethering (2-instruction stubs) |
@@ -86,7 +86,11 @@
   - `bpf_sock` and `xdp_md` are passed to helpers only;
   - tracepoint records and `pt_regs` are read at raw offsets (formats recorded per tracepoint).
 - **Tolerance (negative control, leg `noperf`).** With `perf_event_open` failing with ENODEV (as in the Sentry today, enforced by seccomp), boot completes and lmkd keeps running. lmkd logs "memevent failed to attach … No such device" and drops to its PSI path, and AMS's oom event attach fails silently.
-- **xt_bpf.** netd puts four SOCKET_FILTER programs in iptables (`-m bpf --object-pinned`: per-interface accounting and the data-saver penalty and happy boxes). The batch also needs `xt_quota2`, an Android-only kernel module. With legacy iptables and xt_bpf loaded on the runner, the batch fails at `quota2` and no `-m bpf` rule exists. The native control on a mainline kernel therefore never uses xt_bpf, and the Sentry (no quota2) would behave the same.
+- **xt_bpf.** netd puts four SOCKET_FILTER programs in iptables with `-m bpf --object-pinned`:
+  - `bw_raw_PREROUTING` and `bw_mangle_POSTROUTING`: per-interface accounting;
+  - `bw_penalty_box` (REJECT) and `bw_happy_box` (RETURN): data saver's per-app deny and allow lists.
+  - On a runner without legacy iptables none of this exists. With legacy iptables, xt_bpf and REJECT loaded (run 51983941223), the rules are installed, and after boot the accounting matches count 52/64 IPv4 and 11/24 IPv6 packets. Only netd's quota2 alert rule fails (an Android-only module).
+  - So xt_bpf is part of what natively runs. The earlier "unreachable" reading (run 51981988845) was wrong: there, REJECT was not loaded.
 - **Native expectations, for the gates.**
   - `dumpsys netstats` shows per-uid rx/tx counters (uids 0, 1000, 1020, 1051, 1073).
   - `dumpsys connectivity trafficcontroller` dumps the maps: owner rules (BACKGROUND_MATCH, HAPPY_BOX_MATCH), the uid permission map, and `sDataSaverEnabledMap: true` after `cmd netpolicy set restrict-background true`.
@@ -103,7 +107,7 @@
   - `/proc/sys/kernel/unprivileged_bpf_disabled` is absent.
 
 ## Decision
-- **Scope is the census.** It covers the 10 program types above, the 6 map types, the 23 helpers and the 11 commands. Attach covers the 14 cgroup attach types plus SO_ATTACH_BPF (and SO_DETACH_BPF) on sockets.
+- **Scope is the census.** It covers the 10 program types above, the 6 map types, the 23 helpers and the 11 commands. Attach covers the 14 cgroup attach types, SO_ATTACH_BPF (and SO_DETACH_BPF) on sockets, and the iptables `bpf` match (xt_bpf).
   - Also in scope, because the programs are useless without them: `getsockopt(SO_COOKIE)`, which returns the same lazily assigned cookie (netd's socket tagging keys `cookie_tag_map` by it), and `statfs` on bpffs returning BPF_FS_MAGIC.
   - netlink SOCK_DIAG, which netd uses to destroy sockets when firewall rules change, is ADR 0077 milestone 4's netlink item, not this ADR. Until it lands, existing sockets of a newly blocked uid are not reset, but their packets are still dropped by the cgroup programs.
   - All 62 loads must give the native result: 61 accepted, and the uprobe rejected with EACCES.
@@ -112,7 +116,7 @@
     - unknown program or map type: EINVAL;
     - a helper not in the set: EINVAL from the verifier, logged as "unknown func";
     - a context field without a runtime accessor: EACCES, with the field named in the log.
-  - CGROUP_DEVICE keeps today's behaviour (store-only); Android does not use it.
+  - CGROUP_DEVICE keeps today's behaviour (store-only, never run). Android does not use it; runc's device program in the census is the host's. The owner listed it among the hooks, so it is an Open item.
 - **Opt-in.** `--ebpf` (default off). podman-portable's `android` engine option sets it next to `--binder`.
   - Without the flag, behaviour is exactly today's.
   - With it, the `bpf` filesystem type is registered and the commands above are handled.
@@ -122,7 +126,7 @@
   - The census compares at 5.15 and later (63 programs). At the Sentry's 4.19.0, Android would load 42: no ringbufs, no sockopt and no sock-release programs.
 - **Who may call bpf(2).** As `__sys_bpf`:
   - Capabilities are checked against the sandbox's root user namespace, as Linux checks `capable()` against init_user_ns. Root in a user namespace the guest created does not count.
-  - With `unprivileged_bpf_disabled` set, every command needs CAP_BPF or CAP_SYS_ADMIN. With 0 (Android writes 0), map commands and OBJ_GET on fds or pins the caller may access are open to everyone. That is how system_server (uid 1000) reads pinned maps.
+  - As `kernel/bpf/syscall.c` at a79543c1: the sysctl gates only MAP_CREATE and PROG_LOAD (CAP_BPF needed when it is non-zero). Every other command depends on having the fd or bpffs access plus its own capability check (for example CAP_SYS_ADMIN for the ID commands). That is how system_server (uid 1000) uses pinned maps. BPF tokens are out of scope.
 - **Verifier.** A Go port of `kernel/bpf/verifier.c`'s logic, limited to what these programs need. Same accept/reject and the same errno as Linux for every census program and for the ported test cases.
   - **Kept:**
     - `check_cfg`: reachability; back-edges allowed for privileged loads (bounded loops);
@@ -136,9 +140,9 @@
     - LD_ABS/LD_IND rules; 32/64-bit atomic add on map values;
     - state pruning (`is_state_visited`, liveness, precision marking) and loop detection;
     - the 1M processed-instruction limit (BPF_COMPLEXITY_LIMIT_INSNS) and the state-count limit;
-    - the `*_is_valid_access` tables for the ten program types.
+    - the `*_is_valid_access` tables for the ten program types. The KPROBE context is `pt_regs` of the guest architecture (168 bytes on x86-64), which is why the census uprobe reading offset 248 is rejected with EACCES, as natively.
   - **Left out:**
-    - bpf-to-bpf calls, tail calls, kfuncs, BTF and CO-RE. `check_subprogs`' detection of pseudo calls is kept so that such a program is rejected as Linux rejects it: the natively rejected uprobe has an unlinked `.text` call and must get EACCES;
+    - bpf-to-bpf calls, tail calls, kfuncs, BTF and CO-RE: a pseudo call or kfunc call is rejected (EINVAL) instead of verified;
     - spin locks, timers, kptrs, dynptrs, iterators, arenas;
     - the unprivileged verifier mode: pointer-leak rules and the Spectre v1/v4 sanitation patches. PROG_LOAD requires CAP_BPF or CAP_SYS_ADMIN (plus CAP_NET_ADMIN or CAP_PERFMON per type, as Linux). Unprivileged SOCKET_FILTER and CGROUP_SKB loads are EPERM even when the sysctl is 0. No Android user exists, and the mode exists to resist speculation and kernel-pointer leaks, which have different stakes in an interpreter;
     - JIT-related rewrites.
@@ -191,7 +195,7 @@
     - published per cgroup and attach type as an atomic pointer.
   - Android moves apps into `uid_X/pid_Y` cgroups created after netd attaches at the root, so the inheritance is what makes app traffic visible.
   - A socket holds a reference to its cgroup from creation.
-  - Attach targets are the caller's cgroups. In a multi-container sandbox netd's "root" is its own container's cgroup-namespace root, so siblings are not affected. The memory cap and IDs are per sandbox.
+  - Attach targets are cgroups the caller can name. In a multi-container sandbox, netd's "root" should be its own container's cgroup-namespace root. Whether the Sentry's cgroup2 gives each container a separate subtree is unchecked (see Open). The memory cap and IDs are per sandbox.
   - **Locking.** Hooks run under netstack endpoint locks. Socket BPF state (uid, cookie, cgroup) is read with atomics only, `fchown` updates the uid atomically, and helpers never call back into netstack.
   - **Socket BPF state.** Each inet socket gets, at creation:
     - its cgroup2: the creator's; accepted sockets inherit the listener's, as `sk_cgrp_data` does;
@@ -209,7 +213,8 @@
     - **tc and XDP** (SCHED_CLS, SCHED_ACT, XDP). Natively nothing attaches them at boot; they serve clat (IPv6-only networks), DSCP policies and tethering, none of which a container uses today. Netlink tc filters with a BPF program fail as on a kernel without cls_bpf.
     - **Tracepoints and uprobes.** `perf_event_open` stays ENODEV; there is no tracefs. The negative control shows Android tolerates it. The Sentry has no reclaim, kswapd or OOM victim marking, so the five tracepoints would never fire.
     - Helpers reachable only from these types (skb_store_bytes, l3/l4_csum_replace, csum_update, redirect, skb_change_proto/head, skb_pull_data, skb_adjust_room, probe_read_str) have verifier prototypes and no run-time body: a call aborts the run as a defect. They are implemented with their hook if one is ever needed.
-  - **xt_bpf** is not implemented: it is unreachable natively on mainline kernels (quota2, see Context).
+  - **xt_bpf:** a `bpf` match (revision 1; modes pinned path and fd, as `net/netfilter/xt_bpf.c`) in the Sentry's iptables (`pkg/sentry/socket/netfilter` and the netstack matcher). It runs the SOCKET_FILTER program over the packet, and non-zero means match. On egress (mangle POSTROUTING) the packet has its socket, so `get_socket_uid` works; at raw PREROUTING it has none, as on Linux. iptables' existing no-rules fast path covers the no-cost rule.
+    - Depends on the Sentry's iptables supporting netd's tables and chains (raw, mangle POSTROUTING, MARK, policy, REJECT). Whatever it lacks is a separate netfilter gap, found by milestone 4's comparison.
 - **sysctl.** `/proc/sys/kernel/unprivileged_bpf_disabled` with Linux semantics: per sandbox, default 2 (as BPF_UNPRIV_DEFAULT_OFF kernels; changeable, so netbpfload's write of 0 succeeds), writable with CAP_SYS_ADMIN, and 1 is sticky. `net.core.bpf_jit_*` stays absent, as in any non-init netns.
 - **Performance budget.**
   - No cost for containers without programs. Without `--ebpf` the hook sites are not reached past the atomic check, and with `--ebpf` and nothing attached each site costs one atomic load.
@@ -239,6 +244,7 @@
   | `pkg/sentry/syscalls/linux/sys_ebpf.go` | `kernel/bpf/syscall.c` |
   | `pkg/sentry/fsimpl/bpffs` | `kernel/bpf/inode.c` |
   | cgroup attach, effective arrays, run | `kernel/bpf/cgroup.c` |
+  | iptables `bpf` match | `net/netfilter/xt_bpf.c` |
 
   The kernel code is GPL-2.0 and this tree is Apache-2.0; the owner checks licences separately (not a merge gate).
 
@@ -257,17 +263,19 @@
      - SO_COOKIE equal to `bpf_get_socket_cookie`;
      - ingress drop for TCP and UDP, and the egress errno;
      - the mark;
+     - an iptables `-m bpf --object-pinned` rule that matches and one that does not;
      - spill/fill of pointers in the interpreter fuzz target.
 4. **Android.** redroid 15 under tree runsc with `--binder --ebpf`.
    - netbpfload and bpfloader exit as natively (`bpf.progs_loaded=1`), with the same 61 program and 62 map pins: names, types, and mode, uid and gid of every pin. OBJ_GET with RDONLY as uid 1000 behaves as natively.
    - Accounting: N bytes generated from a known app uid appear for that uid in `dumpsys netstats` within a tolerance that covers GSO segmentation differences. Bytes tagged with TrafficStats appear under their tag.
    - Firewall: an owner-chain rule (for example a uid in a restricted chain) drops that uid's traffic and only that uid's. A uid without INTERNET permission gets EPERM from `socket(2)`.
-   - Data saver: the map toggles. Enforcement matches native: Android 15 blocks background traffic on metered networks through the xt_bpf penalty box, which the native control on mainline never installs (quota2), and redroid's network is unmetered. If a metered network can be simulated natively, add the blocked/allowlisted pair.
+   - iptables: netd's `-m bpf` rules are installed and their packet counters move, as natively. The native job loads legacy iptables, xt_bpf and REJECT.
+   - Data saver: the map toggles. A uid put in the penalty box (or a background uid with data saver on a metered network, if one can be simulated natively) is rejected, and an allowlisted uid is not. Compared natively and under runsc.
    - Compared with the native job's output.
 5. **Windows modes**, as in ADR 0077 milestone 6.
 - **Size.** Large.
   - Verifier: about 9,000 to 12,000 lines (verifier.c is about 25,000; less than half is in scope).
-  - Everything else: interpreter 1,000; maps and ringbuf 3,000; helpers and context tables 2,500; syscalls, bpffs and IDs 2,500; hooks and socket state 1,500.
+  - Everything else: interpreter 1,000; maps and ringbuf 3,000; helpers and context tables 2,500; syscalls, bpffs and IDs 2,500; hooks, socket state and xt_bpf 1,800.
   - Tests: 8,000 to 10,000, including the ported selftests.
   - Total about 20,000 lines plus tests, the largest single item of milestone 4.
 
@@ -279,7 +287,7 @@
 - **Wrapping an existing userspace eBPF VM** (for example a Go or C port of ubpf/rbpf): none carries Linux's verifier semantics, which decide whether Android's loads succeed. CGO is off.
 
 ## Consequences
-- Android's netd, system_server and healthd get working per-app traffic accounting, the per-app firewall (owner rules, INTERNET permission) and the data saver state, with the same programs as natively. Behind `--ebpf`; default engines are unchanged.
+- Android's netd, system_server and healthd get working per-app traffic accounting, the per-app firewall (owner rules, INTERNET permission) and data saver (the map and the xt_bpf penalty and happy boxes), with the same programs as natively. Behind `--ebpf`; default engines are unchanged.
 - Guest-supplied code runs in the Sentry: a new attack surface, bounded by the checked interpreter, budgets and caps, and fuzzed.
 - tc, XDP, tracepoint and uprobe programs load but cannot attach, as on a kernel without those hooks. Each becomes its own small follow-up when a consumer appears: clat on IPv6-only networks, tethering, lmkd's memevents.
 - New CI: `[ebpf-census]` stays as the native reference, and the census loader case and hook parity cases join linux-parity.
@@ -290,6 +298,8 @@
   - Recommendation: 6.6.0, so the native and runsc runs load the same programs.
 - **tc/XDP and tracepoints:** accept "load, not attach" as above, or ask for clsact/cls_bpf, or for tracefs with the five tracepoints (perf events that never fire).
 - **Unprivileged loads:** EPERM regardless of the sysctl (proposed), or the unprivileged verifier mode.
+- **CGROUP_DEVICE:** stays store-only (proposed: neither Android nor the census needs it), or becomes real enforcement of device access by the same verifier and interpreter. That would affect nested container runtimes in the sandbox.
+- **Multi-container sandboxes:** confirm that each container's cgroup-namespace root is a separate cgroup2 subtree in the Sentry; otherwise refuse `--ebpf` with more than one container.
 - **The memory cap default** (64 MiB) and whether it should follow the container memory limit.
 - **Uncertain until built:**
   - how much of verifier.c's pruning and precision code is needed for the two looping programs to verify within the limit;
