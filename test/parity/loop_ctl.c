@@ -213,7 +213,8 @@ int main(void) {
   CHECK_OK(getstatus(fd, &li));
   CHECK(li.lo_flags & LO_FLAGS_READ_ONLY, "apexd flags %x", li.lo_flags);
   CHECK(li.lo_flags & LO_FLAGS_AUTOCLEAR, "apexd flags %x", li.lo_flags);
-  printf("OBSERVE apexd configure: flags %x crypt name %s\n", li.lo_flags, li.lo_crypt_name);
+  // Linux 6.x does not keep lo_crypt_name.
+  CHECK(li.lo_crypt_name[0] == 0, "crypt name %s", li.lo_crypt_name);
   CHECK(lu_size(fd) == 65536, "apexd size");
   CHECK_OK(ioctl(fd, BLKSSZGET, &ssz));
   CHECK(ssz == 4096, "apexd BLKSSZGET %d", ssz);
