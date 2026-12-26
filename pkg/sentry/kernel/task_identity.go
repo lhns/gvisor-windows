@@ -499,53 +499,40 @@ func (t *Task) DropBoundingCapability(cp linux.Capability) error {
 // SetKeepCaps will set the keep capabilities flag PR_SET_KEEPCAPS.
 //
 // Preconditions: The caller must be running on the task goroutine.
-func (t *Task) SetKeepCaps(k bool) {
+func (t *Task) SetKeepCaps(k bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.Credentials().SecureExtra&linux.SECBIT_KEEP_CAPS_LOCKED != 0 {
+		return linuxerr.EPERM
+	}
 	creds := t.Credentials().Fork() // The credentials object is immutable. See doc for creds.
 	creds.KeepCaps = k
 	t.creds.Store(creds)
+	return nil
 }
 
-// PrivilegedSecureBits is the set of securebits that are privileged.
-const PrivilegedSecureBits = linux.SECBIT_KEEP_CAPS | linux.SECBIT_NO_SETUID_FIXUP
-
-// SetSecurebits sets the securebits flags of the task.
+// SetSecurebits sets the securebits flags of the task, following
+// commoncap.c:cap_task_prctl(PR_SET_SECUREBITS).
 //
 // Preconditions: The caller must be running on the task goroutine.
 func (t *Task) SetSecurebits(arg2 uint64) error {
-	supported := uint64(linux.SECBIT_KEEP_CAPS | linux.SECBIT_NO_SETUID_FIXUP)
-	if (arg2 & ^supported) != 0 {
+	if arg2&^uint64(linux.SECURE_ALL_BITS|linux.SECURE_ALL_LOCKS) != 0 {
 		return linuxerr.EPERM
 	}
-
-	if !t.HasSelfCapability(linux.CAP_SETPCAP) {
-		creds := t.Credentials()
-		var oldSec uint64
-		if creds.KeepCaps {
-			oldSec |= linux.SECBIT_KEEP_CAPS
-		}
-		if creds.NoSetUIDFixup {
-			oldSec |= linux.SECBIT_NO_SETUID_FIXUP
-		}
-
-		// Linux EPERMs if the value is unchanged for unprivileged callers.
-		changed := oldSec ^ arg2
-		if changed == 0 {
-			return linuxerr.EPERM
-		}
-
-		if changed&PrivilegedSecureBits != 0 {
-			return linuxerr.EPERM
-		}
-	}
-
 	t.mu.Lock()
-	creds := t.Credentials().Fork()
-	creds.KeepCaps = (arg2 & linux.SECBIT_KEEP_CAPS) != 0
-	creds.NoSetUIDFixup = (arg2 & linux.SECBIT_NO_SETUID_FIXUP) != 0
+	defer t.mu.Unlock()
+	creds := t.Credentials()
+	old := creds.Securebits()
+	new := uint32(arg2)
+	// A locked bit may not change, and a lock may not be cleared.
+	if ((old&linux.SECURE_ALL_LOCKS)>>1)&(old^new) != 0 ||
+		old&linux.SECURE_ALL_LOCKS&^new != 0 ||
+		!creds.HasSelfCapability(linux.CAP_SETPCAP) {
+		return linuxerr.EPERM
+	}
+	creds = creds.Fork()
+	creds.SetSecurebits(new)
 	t.creds.Store(creds)
-	t.mu.Unlock()
 	return nil
 }
 
@@ -585,7 +572,7 @@ func (t *Task) RaiseAmbientCapability(cp linux.Capability) error {
 	// "A capability can be added to the ambient set (PR_CAP_AMBIENT_RAISE) only
 	// if it is already present in both the permitted and inheritable capability
 	// sets of the thread." - capabilities(7)
-	if cs&creds.PermittedCaps == 0 || cs&creds.InheritableCaps == 0 {
+	if cs&creds.PermittedCaps == 0 || cs&creds.InheritableCaps == 0 || creds.SecureExtra&linux.SECBIT_NO_CAP_AMBIENT_RAISE != 0 {
 		return linuxerr.EPERM
 	}
 	creds = creds.Fork()
