@@ -229,7 +229,7 @@ int main(void) {
   errno = 0;
   int r = mount(dev, MNT, "ext4", MS_RDONLY, NULL);
   printf("OBSERVE mount of an unbound loop device: %d errno %d\n", r, r < 0 ? errno : 0);
-  CHECK(r == -1, "mount of an unbound loop device");
+  CHECK_ERRNO(mount(dev, MNT, "ext4", MS_RDONLY, NULL), EIO);  // reading the superblock fails
   int devfd = open(dev, O_RDWR | O_CLOEXEC);
   int back = open("/t/ext4_loop_mount", O_RDONLY | O_CLOEXEC);  // the test binary itself
   CHECK_OK(lu_configure(devfd, back, 0, 0, LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR, 0, NULL));

@@ -24,6 +24,16 @@ static int getstatus(int fd, struct loop_info64 *li) {
   return ioctl(fd, LOOP_GET_STATUS64, li);
 }
 
+// On a real host, udev may hold a new loop device open for a moment, which
+// defers LOOP_CLR_FD to its last close (as for a mounted device): wait.
+static void wait_cleared(int fd) {
+  struct loop_info64 li;
+  for (int i = 0; i < 100; i++) {
+    if (getstatus(fd, &li) < 0 && errno == ENXIO) return;
+    usleep(50000);
+  }
+}
+
 static void wait_unbound(const char *dev) {
   for (int i = 0; i < 100; i++) {
     int fd = open(dev, O_RDONLY);
@@ -149,6 +159,7 @@ int main(void) {
 
   // LOOP_CLR_FD.
   CHECK_OK(ioctl(fd, LOOP_CLR_FD, 0));
+  wait_cleared(fd);
   CHECK_ERRNO(getstatus(fd, &li), ENXIO);
   CHECK(lu_size(fd) == 0, "size after CLR_FD");
   CHECK_ERRNO(ioctl(fd, LOOP_SET_BLOCK_SIZE, 4096), ENXIO);
@@ -167,6 +178,7 @@ int main(void) {
   CHECK(lu_size(fd) == 32768, "legacy size %llu", (unsigned long long)lu_size(fd));
   CHECK(pread(fd, got, 512, 0) == 512 && memcmp(got, data + 8192, 512) == 0, "legacy content");
   CHECK_OK(ioctl(fd, LOOP_CLR_FD, 0));
+  wait_cleared(fd);
   close(back);
 
   // AUTOCLEAR: the last close unbinds.
@@ -180,8 +192,20 @@ int main(void) {
   wait_unbound(dev);
 
   // REMOVE once nothing holds the device.
-  CHECK_OK(ioctl(cfd, LOOP_CTL_REMOVE, idx));
-  CHECK_ERRNO(open(dev, O_RDONLY), ENXIO);
+  int removed = -1;
+  for (int i = 0; i < 100 && removed < 0; i++) {
+    removed = ioctl(cfd, LOOP_CTL_REMOVE, idx);
+    if (removed < 0) usleep(50000);
+  }
+  CHECK_OK(removed);
+  // Linux (up to 6.8 at least) creates a loop device when its node is opened
+  // (loop_probe): observed, and cleaned up.
+  int probe = open(dev, O_RDONLY);
+  printf("OBSERVE open of a removed loop device: %d errno %d\n", probe, probe < 0 ? errno : 0);
+  if (probe >= 0) {
+    close(probe);
+    ioctl(cfd, LOOP_CTL_REMOVE, idx);
+  }
   close(cfd);
   unlink(dev);
   unlink(IMG);
