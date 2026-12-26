@@ -3254,6 +3254,7 @@ func (f *atomicInt32File) StateFields() []string {
 		"val",
 		"min",
 		"max",
+		"needSysAdmin",
 	}
 }
 
@@ -3266,6 +3267,7 @@ func (f *atomicInt32File) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(1, &f.val)
 	stateSinkObject.SaveInt32(2, &f.min)
 	stateSinkObject.SaveInt32(3, &f.max)
+	stateSinkObject.SaveBool(4, &f.needSysAdmin)
 }
 
 func (f *atomicInt32File) afterLoad(context.Context) {}
@@ -3276,6 +3278,7 @@ func (f *atomicInt32File) StateLoad(ctx context.Context, stateSourceObject state
 	stateSourceObject.Load(1, &f.val)
 	stateSourceObject.LoadInt32(2, &f.min)
 	stateSourceObject.LoadInt32(3, &f.max)
+	stateSourceObject.LoadBool(4, &f.needSysAdmin)
 }
 
 func (f *fileNrData) StateTypeName() string {
@@ -3332,6 +3335,133 @@ func (s *yamaPtraceScope) afterLoad(context.Context) {}
 func (s *yamaPtraceScope) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &s.DynamicBytesFile)
 	stateSourceObject.Load(1, &s.level)
+}
+
+func (f *pressureFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.pressureFile"
+}
+
+func (f *pressureFile) StateFields() []string {
+	return []string{
+		"DynamicBytesFile",
+		"res",
+	}
+}
+
+func (f *pressureFile) beforeSave() {}
+
+// +checklocksignore
+func (f *pressureFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.DynamicBytesFile)
+	stateSinkObject.SaveInt(1, (*int)(&f.res))
+}
+
+func (f *pressureFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *pressureFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.DynamicBytesFile)
+	stateSourceObject.LoadInt(1, (*int)(&f.res))
+}
+
+func (fd *pressureFD) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.pressureFD"
+}
+
+func (fd *pressureFD) StateFields() []string {
+	return []string{
+		"DynamicBytesFD",
+		"res",
+		"privileged",
+		"queue",
+	}
+}
+
+func (fd *pressureFD) beforeSave() {}
+
+// +checklocksignore
+func (fd *pressureFD) StateSave(stateSinkObject state.Sink) {
+	fd.beforeSave()
+	stateSinkObject.Save(0, &fd.DynamicBytesFD)
+	stateSinkObject.SaveInt(1, (*int)(&fd.res))
+	stateSinkObject.SaveBool(2, &fd.privileged)
+	stateSinkObject.Save(3, &fd.queue)
+}
+
+func (fd *pressureFD) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (fd *pressureFD) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &fd.DynamicBytesFD)
+	stateSourceObject.LoadInt(1, (*int)(&fd.res))
+	stateSourceObject.LoadBool(2, &fd.privileged)
+	stateSourceObject.Load(3, &fd.queue)
+}
+
+func (f *kmsgFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.kmsgFile"
+}
+
+func (f *kmsgFile) StateFields() []string {
+	return []string{
+		"DynamicBytesFile",
+		"k",
+	}
+}
+
+func (f *kmsgFile) beforeSave() {}
+
+// +checklocksignore
+func (f *kmsgFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.DynamicBytesFile)
+	stateSinkObject.Save(1, &f.k)
+}
+
+func (f *kmsgFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *kmsgFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.DynamicBytesFile)
+	stateSourceObject.Load(1, &f.k)
+}
+
+func (fd *kmsgFD) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.kmsgFD"
+}
+
+func (fd *kmsgFD) StateFields() []string {
+	return []string{
+		"vfsfd",
+		"FileDescriptionDefaultImpl",
+		"LockFD",
+		"k",
+		"inode",
+	}
+}
+
+func (fd *kmsgFD) beforeSave() {}
+
+// +checklocksignore
+func (fd *kmsgFD) StateSave(stateSinkObject state.Sink) {
+	fd.beforeSave()
+	stateSinkObject.Save(0, &fd.vfsfd)
+	stateSinkObject.Save(1, &fd.FileDescriptionDefaultImpl)
+	stateSinkObject.Save(2, &fd.LockFD)
+	stateSinkObject.Save(3, &fd.k)
+	stateSinkObject.Save(4, &fd.inode)
+}
+
+func (fd *kmsgFD) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (fd *kmsgFD) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &fd.vfsfd)
+	stateSourceObject.Load(1, &fd.FileDescriptionDefaultImpl)
+	stateSourceObject.Load(2, &fd.LockFD)
+	stateSourceObject.Load(3, &fd.k)
+	stateSourceObject.Load(4, &fd.inode)
 }
 
 func init() {
@@ -3435,4 +3565,8 @@ func init() {
 	state.RegisterNoHooks((*atomicInt32File)(nil))
 	state.RegisterNoHooks((*fileNrData)(nil))
 	state.RegisterNoHooks((*yamaPtraceScope)(nil))
+	state.RegisterNoHooks((*pressureFile)(nil))
+	state.RegisterNoHooks((*pressureFD)(nil))
+	state.RegisterNoHooks((*kmsgFile)(nil))
+	state.RegisterNoHooks((*kmsgFD)(nil))
 }

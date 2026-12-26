@@ -32,6 +32,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
+	"gvisor.dev/gvisor/pkg/sentry/psi"
 )
 
 // A taskRunState is a reified state in the task state machine. See README.md
@@ -549,7 +550,10 @@ func (t *Task) waitForMemCgOOM() bool {
 		t.memCgWaitSince = 0
 		return false
 	}
+	// The wait is memory pressure stall time (/proc/pressure/memory).
+	start := time.Now()
 	t.BlockWithTimeout(nil, true, memCgFaultWait)
+	psi.Stall(psi.Memory, start, time.Now())
 	return true
 }
 
@@ -574,6 +578,9 @@ func (t *Task) waitForCommitFloor() bool {
 		t.commitFloorWaitSince = 0
 		return false
 	}
+	// The wait is memory pressure stall time (/proc/pressure/memory).
+	start := time.Now()
 	t.BlockWithTimeout(nil, true, commitFloorWait)
+	psi.Stall(psi.Memory, start, time.Now())
 	return true
 }

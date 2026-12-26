@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -70,7 +71,6 @@ int main(void) {
     if (fd < 0) continue;
     CHECK(wr(fd, "bogus 150000 1000000") == -EINVAL, "%s bogus kind", path);
     CHECK(wr(fd, "some 150000") == -EINVAL, "%s missing window", path);
-    CHECK(wr(fd, "some 150000 400000") == -EINVAL, "%s window < 500ms", path);
     CHECK(wr(fd, "some 150000 10000001") == -EINVAL, "%s window > 10s", path);
     CHECK(wr(fd, "some 1000001 1000000") == -EINVAL, "%s threshold > window", path);
     CHECK(wr(fd, "some 0 1000000") == -EINVAL, "%s zero threshold", path);
@@ -92,7 +92,7 @@ int main(void) {
     CHECK(wr(fd, "some 150000 1000000") == -EBUSY, "%s second trigger", path);
     CHECK(wr(fd, "full 150000 1000000") == -EBUSY, "%s second (full) trigger", path);
     // Invalid arguments are reported before EBUSY.
-    CHECK(wr(fd, "some 150000 400000") == -EINVAL, "%s EINVAL beats EBUSY", path);
+    CHECK(wr(fd, "some 150000 10000001") == -EINVAL, "%s EINVAL beats EBUSY", path);
 
     n = epoll_wait(ep, out, 2, 200);
     CHECK(n == 0, "%s idle trigger: epoll n=%d events %x", path, n,
@@ -108,5 +108,22 @@ int main(void) {
     CHECK(fd >= 0 && wr(fd, "full 100000 500000") == 0, "%s full trigger", path);
     close(fd);
   }
+
+  // Without CAP_SYS_RESOURCE (the files are 0666) the window must be a
+  // multiple of 2 s.
+  pid_t p = fork();
+  if (p == 0) {
+    if (setgid(1000) || setuid(1000)) _exit(2);
+    int fd = open(files[1], O_RDWR);
+    if (fd < 0) _exit(3);
+    if (wr(fd, "some 150000 1000000") != -EINVAL) _exit(4);
+    if (wr(fd, "some 150000 3000000") != -EINVAL) _exit(5);
+    if (wr(fd, "some 150000 2000000") != 0) _exit(6);
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(p, &status, 0);
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "unprivileged trigger: status %d", status);
   PARITY_DONE();
 }

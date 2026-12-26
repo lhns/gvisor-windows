@@ -32,6 +32,8 @@ func Register(vfsObj *vfs.VirtualFilesystem) error {
 		fullDevMinor:    {fullDevice{}, "full"},
 		randomDevMinor:  {randomDevice{}, "random"},
 		urandomDevMinor: {randomDevice{}, "urandom"},
+		// No Pathname: /dev/kmsg is made by the guest's init (mknod).
+		kmsgDevMinor: {kmsgDevice{}, ""},
 	} {
 		if err := vfsObj.RegisterDevice(vfs.CharDevice, linux.MEM_MAJOR, minor, spec.dev, &vfs.RegisterDeviceOptions{
 			GroupName: "mem",
@@ -41,5 +43,8 @@ func Register(vfsObj *vfs.VirtualFilesystem) error {
 			return err
 		}
 	}
-	return nil
+	// Misc, with no /dev node either.
+	return vfsObj.RegisterDevice(vfs.CharDevice, linux.MISC_MAJOR, hwrngDevMinor, hwrngDevice{}, &vfs.RegisterDeviceOptions{
+		GroupName: "misc",
+	})
 }
