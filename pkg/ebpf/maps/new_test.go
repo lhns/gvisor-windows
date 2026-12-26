@@ -362,8 +362,12 @@ func TestValueSizeUser(t *testing.T) {
 		if m.Spec() != c.s {
 			t.Errorf("Spec() = %+v, want %+v", m.Spec(), c.s)
 		}
-		if m.Flags() != c.s.Flags {
-			t.Errorf("Flags() = %#x, want %#x", m.Flags(), c.s.Flags)
+		wantFlags := c.s.Flags
+		if c.s.Type == linux.BPF_MAP_TYPE_DEVMAP_HASH {
+			wantFlags |= linux.BPF_F_RDONLY_PROG
+		}
+		if m.Flags() != wantFlags {
+			t.Errorf("Flags() = %#x, want %#x", m.Flags(), wantFlags)
 		}
 		m.Release()
 	}
