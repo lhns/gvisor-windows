@@ -231,6 +231,122 @@ func (fd *zeroFD) StateLoad(ctx context.Context, stateSourceObject state.Source)
 	stateSourceObject.Load(3, &fd.NoLockFD)
 }
 
+func (k *kmsgDevice) StateTypeName() string {
+	return "pkg/sentry/devices/memdev.kmsgDevice"
+}
+
+func (k *kmsgDevice) StateFields() []string {
+	return []string{}
+}
+
+func (k *kmsgDevice) beforeSave() {}
+
+// +checklocksignore
+func (k *kmsgDevice) StateSave(stateSinkObject state.Sink) {
+	k.beforeSave()
+}
+
+func (k *kmsgDevice) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (k *kmsgDevice) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+}
+
+func (fd *kmsgFD) StateTypeName() string {
+	return "pkg/sentry/devices/memdev.kmsgFD"
+}
+
+func (fd *kmsgFD) StateFields() []string {
+	return []string{
+		"vfsfd",
+		"FileDescriptionDefaultImpl",
+		"DentryMetadataFileDescriptionImpl",
+		"NoLockFD",
+		"k",
+		"seq",
+	}
+}
+
+func (fd *kmsgFD) beforeSave() {}
+
+// +checklocksignore
+func (fd *kmsgFD) StateSave(stateSinkObject state.Sink) {
+	fd.beforeSave()
+	stateSinkObject.Save(0, &fd.vfsfd)
+	stateSinkObject.Save(1, &fd.FileDescriptionDefaultImpl)
+	stateSinkObject.Save(2, &fd.DentryMetadataFileDescriptionImpl)
+	stateSinkObject.Save(3, &fd.NoLockFD)
+	stateSinkObject.Save(4, &fd.k)
+	stateSinkObject.SaveUint64(5, &fd.seq)
+}
+
+func (fd *kmsgFD) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (fd *kmsgFD) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &fd.vfsfd)
+	stateSourceObject.Load(1, &fd.FileDescriptionDefaultImpl)
+	stateSourceObject.Load(2, &fd.DentryMetadataFileDescriptionImpl)
+	stateSourceObject.Load(3, &fd.NoLockFD)
+	stateSourceObject.Load(4, &fd.k)
+	stateSourceObject.LoadUint64(5, &fd.seq)
+}
+
+func (h *hwrngDevice) StateTypeName() string {
+	return "pkg/sentry/devices/memdev.hwrngDevice"
+}
+
+func (h *hwrngDevice) StateFields() []string {
+	return []string{}
+}
+
+func (h *hwrngDevice) beforeSave() {}
+
+// +checklocksignore
+func (h *hwrngDevice) StateSave(stateSinkObject state.Sink) {
+	h.beforeSave()
+}
+
+func (h *hwrngDevice) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (h *hwrngDevice) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+}
+
+func (fd *hwrngFD) StateTypeName() string {
+	return "pkg/sentry/devices/memdev.hwrngFD"
+}
+
+func (fd *hwrngFD) StateFields() []string {
+	return []string{
+		"vfsfd",
+		"FileDescriptionDefaultImpl",
+		"DentryMetadataFileDescriptionImpl",
+		"NoLockFD",
+	}
+}
+
+func (fd *hwrngFD) beforeSave() {}
+
+// +checklocksignore
+func (fd *hwrngFD) StateSave(stateSinkObject state.Sink) {
+	fd.beforeSave()
+	stateSinkObject.Save(0, &fd.vfsfd)
+	stateSinkObject.Save(1, &fd.FileDescriptionDefaultImpl)
+	stateSinkObject.Save(2, &fd.DentryMetadataFileDescriptionImpl)
+	stateSinkObject.Save(3, &fd.NoLockFD)
+}
+
+func (fd *hwrngFD) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (fd *hwrngFD) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &fd.vfsfd)
+	stateSourceObject.Load(1, &fd.FileDescriptionDefaultImpl)
+	stateSourceObject.Load(2, &fd.DentryMetadataFileDescriptionImpl)
+	stateSourceObject.Load(3, &fd.NoLockFD)
+}
+
 func init() {
 	state.RegisterNoHooks((*fullDevice)(nil))
 	state.RegisterNoHooks((*fullFD)(nil))
@@ -240,4 +356,8 @@ func init() {
 	state.RegisterNoHooks((*randomFD)(nil))
 	state.RegisterNoHooks((*zeroDevice)(nil))
 	state.RegisterNoHooks((*zeroFD)(nil))
+	state.RegisterNoHooks((*kmsgDevice)(nil))
+	state.RegisterNoHooks((*kmsgFD)(nil))
+	state.RegisterNoHooks((*hwrngDevice)(nil))
+	state.RegisterNoHooks((*hwrngFD)(nil))
 }

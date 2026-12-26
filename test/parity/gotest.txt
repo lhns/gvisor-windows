@@ -3,3 +3,4 @@
 ./pkg/abi/linux
 ./pkg/sentry/fsimpl/binderfs
 ./pkg/sentry/devices/binder
+./pkg/sentry/psi

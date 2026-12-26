@@ -33,6 +33,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
+	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -85,6 +86,12 @@ type filesystem struct {
 	// empty, the DMI directories are not created.
 	productName string
 	root        *dir
+
+	// netns and rootDentry let a second mount in the same network namespace
+	// share this filesystem (see sharedFilesystems). Not saved: after a
+	// restore the registry starts empty, so only sharing is lost.
+	netns      *inet.Namespace `state:"nosave"`
+	rootDentry *kernfs.Dentry  `state:"nosave"`
 }
 
 // Name implements vfs.FilesystemType.Name.
@@ -95,8 +102,46 @@ func (FilesystemType) Name() string {
 // Release implements vfs.FilesystemType.Release.
 func (FilesystemType) Release(ctx context.Context) {}
 
+// sharedFilesystems maps a network namespace to its sysfs, which has one
+// superblock per netns (fs/kernfs/mount.c:kernfs_get_tree reuses it). Sharing
+// is what lets vfs refuse a sysfs mounted on a sysfs root (EBUSY, as in
+// fs/namespace.c:do_add_mount). Entries are weak: Release removes them.
+var (
+	sharedMu          sync.Mutex
+	sharedFilesystems = map[*inet.Namespace]*filesystem{}
+)
+
+// netNamespace returns the network namespace the mounting task is in, or the
+// root one for the kernel's own mounts.
+func netNamespace(ctx context.Context, k *kernel.Kernel) *inet.Namespace {
+	if t := kernel.TaskFromContext(ctx); t != nil {
+		return t.NetworkNamespace()
+	}
+	return k.RootNetworkNamespace()
+}
+
+// getShared returns a new reference to netns's sysfs, or nil if it has none
+// (or it is being destroyed).
+func getShared(netns *inet.Namespace) (*vfs.Filesystem, *vfs.Dentry) {
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	fs := sharedFilesystems[netns]
+	if fs == nil || !fs.VFSFilesystem().TryIncRef() {
+		return nil, nil
+	}
+	fs.rootDentry.IncRef()
+	return fs.VFSFilesystem(), fs.rootDentry.VFSDentry()
+}
+
 // GetFilesystem implements vfs.FilesystemType.GetFilesystem.
 func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Credentials, source string, opts vfs.GetFilesystemOptions) (*vfs.Filesystem, *vfs.Dentry, error) {
+	k := kernel.KernelFromContext(ctx)
+	netns := netNamespace(ctx, k)
+	if fs, root := getShared(netns); fs != nil {
+		// Mount options and internal data only matter for the first mount, as
+		// for a reused superblock in Linux.
+		return fs, root, nil
+	}
 	devMinor, err := vfsObj.GetAnonBlockDevMinor()
 	if err != nil {
 		return nil, nil, err
@@ -115,11 +160,11 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 
 	fs := &filesystem{
 		devMinor: devMinor,
+		netns:    netns,
 	}
 	fs.MaxCachedDentries = maxCachedDentries
 	fs.VFSFilesystem().Init(vfsObj, &fsType, fs)
 
-	k := kernel.KernelFromContext(ctx)
 	fsDirChildren := make(map[string]kernfs.Inode)
 	// Create an empty directory to serve as the mount point for cgroupfs when
 	// cgroups are available. This emulates Linux behaviour, see
@@ -244,8 +289,12 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 		"power":    fs.newDir(ctx, creds, defaultSysDirMode, nil),
 	})
 	fs.root = root.(*dir)
-	var rootD kernfs.Dentry
+	rootD := new(kernfs.Dentry)
 	rootD.InitRoot(&fs.Filesystem, root)
+	fs.rootDentry = rootD
+	sharedMu.Lock()
+	sharedFilesystems[netns] = fs
+	sharedMu.Unlock()
 	return fs.VFSFilesystem(), rootD.VFSDentry(), nil
 }
 
@@ -412,6 +461,11 @@ func (fs *filesystem) mirrorIOMMUGroups(ctx context.Context, creds *auth.Credent
 
 // Release implements vfs.FilesystemImpl.Release.
 func (fs *filesystem) Release(ctx context.Context) {
+	sharedMu.Lock()
+	if sharedFilesystems[fs.netns] == fs {
+		delete(sharedFilesystems, fs.netns)
+	}
+	sharedMu.Unlock()
 	fs.Filesystem.VFSFilesystem().VirtualFilesystem().PutAnonBlockDevMinor(fs.devMinor)
 	fs.Filesystem.Release(ctx)
 }
@@ -601,6 +655,7 @@ func (d *lazyDir) children(ctx context.Context) map[string]kernfs.Inode {
 	}
 	return map[string]kernfs.Inode{
 		"topology": d.fs.newDir(ctx, d.creds, defaultSysDirMode, topology),
+		"uevent":   d.fs.newUeventFile(ctx, d.creds, fmt.Sprintf("/devices/system/cpu/cpu%d", cpu), "cpu", "", 0, 0),
 	}
 }
 
@@ -759,3 +814,6 @@ func (fs *filesystem) newErrorFile(ctx context.Context, creds *auth.Credentials,
 	ef.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), ef, mode)
 	return ef
 }
+
+// SharedSuperblock implements vfs.SharedSuperblockType.
+func (FilesystemType) SharedSuperblock() bool { return true }

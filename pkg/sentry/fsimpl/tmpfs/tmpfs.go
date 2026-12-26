@@ -248,7 +248,7 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 	allowXattrPrefix := map[string]struct{}{
 		linux.XATTR_TRUSTED_PREFIX: {},
 		linux.XATTR_USER_PREFIX:    {},
-		// Only the "security.capability" xattr is supported.
+		// Any security.* name (no LSM); writes are checked in vfs.
 		linux.XATTR_SECURITY_PREFIX: {},
 		// Only the system.posix_acl_access and system.posix_acl_default
 		// xattrs are supported.
@@ -898,6 +898,13 @@ func (i *inode) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs.
 	mode := linux.FileMode(i.mode.Load())
 	if err := vfs.CheckSetStat(ctx, creds, opts, mode, i.accessACL.Load(), auth.KUID(i.uid.Load()), auth.KGID(i.gid.Load())); err != nil {
 		return err
+	}
+	if stat.Mask&linux.STATX_MODE != 0 {
+		if rf, ok := i.impl.(*regularFile); ok {
+			if err := rf.checkChmodSeals(mode, linux.FileMode(stat.Mode)); err != nil {
+				return err
+			}
+		}
 	}
 	if opts.NeedWritePerm {
 		// truncate(2), unlike ftruncate(2), acquires write access to the file

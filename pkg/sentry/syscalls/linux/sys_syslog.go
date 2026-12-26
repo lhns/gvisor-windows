@@ -48,7 +48,8 @@ func Syslog(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr,
 
 		log := t.Kernel().Syslog().Log()
 		if len(log) > size {
-			log = log[:size]
+			// Like Linux, the newest bytes.
+			log = log[len(log)-size:]
 		}
 
 		n, err := t.CopyOutBytes(buf, log)
