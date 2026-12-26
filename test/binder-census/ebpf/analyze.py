@@ -264,6 +264,7 @@ def load_elfs(elfdir, hn, st):
             fn = next((y['name'] for y in e.syms if y['shndx'] == s['i'] and (y['info'] & 0xf) == 2), None)
             r = scan(insns, relmap, hn)
             r.update(obj=obj, path=rel, sec=s['name'], type=ty[0], attach=ty[1], mainline=mainline, obj_ok=obj_ok,
+                     crit=cstr(e.raw(e.sec('critical')), 0) if e.sec('critical') else '',
                      pin='prog_%s_%s' % (obj, re.sub(r'\$.*$', '', s['name']).replace('/', '_')),
                      d=pdefs.get('%s_def' % fn) if fn else None)
             progs.append(r)
@@ -332,6 +333,25 @@ def union(sel, lay, hn, title):
     print('max insns (ELF): %d; total insns: %d' % (max([r['n'] for r in sel] or [0]), sum(r['n'] for r in sel)))
 
 
+def kdiff(progs, a, b):
+    """Programs (by pin) selected at reported version a vs b, and pins whose chosen variant differs."""
+    pa = {r['pin']: r for r in pick(progs, kv(a))}
+    pb = {r['pin']: r for r in pick(progs, kv(b))}
+    va, vb = '%d.%d.%d' % a, '%d.%d.%d' % b
+    print('\n## Program diff %s vs %s\n' % (va, vb))
+    print('%s: %d pins; %s: %d pins; %s subset of %s: %s' % (va, len(pa), vb, len(pb), va, vb, set(pa) <= set(pb)))
+    print('\n| change | pin | section at %s | section at %s | type | attach (loader) | kver | optional | critical |' % (va, vb))
+    print('|---|---|---|---|---|---|---|---|---|')
+    for pin in sorted(set(pa) | set(pb), key=lambda p: ((pb.get(p) or pa.get(p))['path'], p)):
+        x, y = pa.get(pin), pb.get(pin)
+        ch = 'only ' + vb if not x else 'only ' + va if not y else 'variant' if x['sec'] != y['sec'] else 'same'
+        r = y or x
+        d = r['d'] or {}
+        print('| %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+            ch, pin, x['sec'] if x else '-', y['sec'] if y else '-', r['type'], r['attach'],
+            '[%x,%x)' % (d.get('min_kver', 0), d.get('max_kver', 0)) if d else '-', d.get('optional', '-'), r['crit'] or '-'))
+
+
 def report(elfdir, bpf_h, lay_path, prog_json, pinned_json, map_json, xdir, logcat, loaders):
     hn, st, lay = helpers(bpf_h), sec_types(loaders), layouts(lay_path)
     progs, maps, info = load_elfs(elfdir, hn, st)
@@ -394,6 +414,7 @@ def report(elfdir, bpf_h, lay_path, prog_json, pinned_json, map_json, xdir, logc
         hs0 = set(h for r in pred for h in r['helpers'])
         print('types: ' + ', '.join('%s %d' % x for x in sorted(collections.Counter(r['type'] for r in sel).items())))
         print('helpers beyond runner set: %s; runner helpers not used: %s' % (sorted(hs - hs0), sorted(hs0 - hs)))
+    kdiff(progs, KVERS[0], KVERS[-1])
     union([r for r in progs if r['obj_ok']], lay, hn, 'Union, every section of loader-accepted objects (any kernel)')
 
     print('\n## Loaded programs (kernel view, pinned in the container)\n')
