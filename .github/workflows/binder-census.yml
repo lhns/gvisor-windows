@@ -220,7 +220,9 @@ jobs:
       - name: Boot redroid under runsc
         continue-on-error: true
         run: |
-          docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe-bb:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          sleep 45
+          timeout 60 docker exec rd /probe-bb sh -c 'cat /proc/self/mountinfo; echo ---; ls -la /sys/fs /sys/fs/cgroup | head -40; echo ---; mkdir /sys/fs/cgroup; echo "mkdir cgroup root: $?"; mkdir /sys/fs/cgroup/probe; echo "mkdir child: $?"; rmdir /sys/fs/cgroup/probe; cat /proc/self/cgroup; echo ---; /probe-bb ps -o pid,comm 2>/dev/null | head -60' > "$OUT/diag.txt" 2>&1 || true
           for i in $(seq 1 60); do
             docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' rd | tee "$OUT/state.txt"
             grep -q true "$OUT/state.txt" || break
@@ -337,7 +339,7 @@ jobs:
           CGO_ENABLED=0 go build -o /tmp/runsc-tree ./runsc && CGO_ENABLED=0 go build -o /tmp/gvisor_sentry-tree ./runsc/cmd/sentry
           sudo cp /tmp/runsc-tree /opt/gv/runsc; sudo cp /tmp/gvisor_sentry-tree /opt/gv/gvisor-bin/gvisor_sentry; sudo chmod -R a+rx /opt/gv
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
-          SC=execve,execveat,write,writev,openat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill
+          SC=execve,execveat,write,writev,openat,mkdirat,mkdir,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill
           echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--in-sandbox-cgroup=v2\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
@@ -351,7 +353,9 @@ jobs:
         continue-on-error: true
         run: |
           t0=$(date +%s)
-          docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe-bb:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          sleep 45
+          timeout 60 docker exec rd /probe-bb sh -c 'cat /proc/self/mountinfo; echo ---; ls -la /sys/fs /sys/fs/cgroup | head -40; echo ---; mkdir /sys/fs/cgroup; echo "mkdir cgroup root: $?"; mkdir /sys/fs/cgroup/probe; echo "mkdir child: $?"; rmdir /sys/fs/cgroup/probe; cat /proc/self/cgroup; echo ---; /probe-bb ps -o pid,comm 2>/dev/null | head -60' > "$OUT/diag.txt" 2>&1 || true
           end=""
           for i in $(seq 1 96); do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }

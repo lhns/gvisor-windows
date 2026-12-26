@@ -115,6 +115,19 @@ STUBS = {
                 '\t\t169: syscalls.CapError("reboot", linux.CAP_SYS_BOOT, "", nil),\n',
                 '\t\t169: syscalls.Supported("reboot", ProbeReboot), // probe stub\n'),
                ('pkg/sentry/syscalls/linux/sys_probe_reboot.go', None, PROBE_REBOOT)],
+    # Death 4 (run 51891418522): every service fails createProcessGroup
+    # (mkdir /sys/fs/cgroup EPERM, mkdir /sys/fs/cgroup/uid_0 EPERM). First-stage
+    # init mounts sysfs on /sys; natively that is EBUSY (one sysfs per netns,
+    # already mounted there) and docker's /sys/fs/cgroup mount stays visible.
+    # Under runsc the new sysfs covers it. Probe: EBUSY as Linux.
+    'sysfs-busy': [('pkg/sentry/vfs/mount.go',
+                    'func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentials, source string, target *PathOperation, fsTypeName string, opts *MountOptions) (*Mount, error) {\n',
+                    'func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentials, source string, target *PathOperation, fsTypeName string, opts *MountOptions) (*Mount, error) {\n'
+                    '\tif fsTypeName == "sysfs" { // probe stub: sysfs again on a sysfs mount root is EBUSY, as on Linux\n'
+                    '\t\tif vd, err := vfs.GetDentryAt(ctx, creds, target, &GetDentryOptions{}); err == nil {\n'
+                    '\t\t\tbusy := vd.mount.root == vd.dentry && vd.mount.fs.FilesystemType().Name() == "sysfs"\n'
+                    '\t\t\tvd.DecRef(ctx)\n'
+                    '\t\t\tif busy {\n\t\t\t\treturn nil, linuxerr.EBUSY\n\t\t\t}\n\t\t}\n\t}\n')],
 }
 
 def main():
