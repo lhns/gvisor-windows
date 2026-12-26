@@ -240,6 +240,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
+| Release gates for v0.11.0 | ▶ in progress | The v0.11.0 candidate (podman-portable e0e6480b9f, pinned to 370605f79f) runs every release gate of v0.10.0: ci in all modes and Linux, isolation probes, all workloads, agent-workspace, the release speed gate with the 60-minute stress, and a check-by-check comparison with v0.10.0. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -265,6 +266,7 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
+- `ops-release-v0110-gates`: Release gates for v0.11.0
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -626,5 +628,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 41 nodes (39 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 42 nodes (39 done, 1 in progress, 2 next)
 <!-- END GENERATED: tracks -->

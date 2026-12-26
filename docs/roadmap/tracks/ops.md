@@ -49,6 +49,7 @@ flowchart TB
     ops_release_v0100_gates[/"✔ Release gates for<br/>v0.10.0"/]
     ops_release_v0100["✔ Release v0.10.0"]
     ops_cleanup_v0110["✔ Clean up before<br/>v0.11.0"]
+    ops_release_v0110_gates[/"▶ Release gates for<br/>v0.11.0"/]
     ops_name_and_fork ~~~ ops_podman_only_the_bar
     ops_linux_tests_on_actions ~~~ ops_phase0_go_no_go
     ops_borrow_code ~~~ ops_phase0_go_no_go
@@ -91,6 +92,8 @@ flowchart TB
     ops_acceptance_exec_timeout_snapshot ~~~ ops_release_v0100_gates
     ops_release_v0100_gates ~~~ ops_release_v0100
     ops_release_v0100_gates ~~~ ops_cleanup_v0110
+    ops_release_v0100 ~~~ ops_release_v0110_gates
+    ops_cleanup_v0110 ~~~ ops_release_v0110_gates
     ops_phase0_go_no_go --> ops_windows_ci_standard_user
     ops_perf_baseline_table --> ops_app_speed_table
     ops_app_speed_table --> ops_stage2_first_measure
@@ -112,6 +115,8 @@ flowchart TB
     ops_release_v090 --> ops_release_v0100_gates
     ops_release_v0100_gates --> ops_release_v0100
     ops_cleanup_2026_12 --> ops_cleanup_v0110
+    ops_release_v0100 --> ops_release_v0110_gates
+    ops_cleanup_v0110 --> ops_release_v0110_gates
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -131,6 +136,7 @@ flowchart TB
     class ops_syscall_tests_on_windows,ops_stage2_verdict,ops_release_v080,ops_release_v090_gates,ops_release_v090,ops_release_v0100_gates,ops_release_v0100 mixed
     class ops_portable_packaging,ops_ci_build_once,ops_perf_baseline_table,ops_stage2_check,ops_stage2_vm_fsync,ops_cleanup_port_code,ops_stage1_dev_vm_new_pin,ops_stale_branches,ops_merge_speed_gate,ops_upstream_merge_2026_12,ops_cleanup_2026_12,ops_acceptance_exec_timeout_snapshot,ops_cleanup_v0110 unrated
     class ops_cleanup_2026_12_followup next
+    class ops_release_v0110_gates inprog
 ```
 <!-- END GENERATED: track-ops -->
 
@@ -180,6 +186,7 @@ flowchart TB
 | `ops-release-v0100-gates` | Release gates for v0.10.0 | experiment | windows-ci | done | mixed | 2026-12-23 | 2026-12-24 | ops-release-v090 |  | platform-commit-edge-stuck-engine, platform-stub-commit-per-process |  | docs/results/3zj-v0100-release-verdict.md |
 | `ops-release-v0100` | Release v0.10.0 | feature | owner | done | mixed | 2026-12-24 | 2026-12-24 | ops-release-v0100-gates |  |  |  | https://github.com/lhns/podman-portable/releases/tag/v0.10.0; docs/results/3zj-v0100-release-verdict.md |
 | `ops-cleanup-v0110` | Clean up before v0.11.0 | tooling | windows-ci | done | unrated | 2026-12-26 | 2026-12-26 | ops-cleanup-2026-12 |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/51864749685; https://github.com/lhns/gvisor-windows/actions/runs/51864756279 |
+| `ops-release-v0110-gates` | Release gates for v0.11.0 | experiment | windows-ci | in-progress | unrated | 2026-12-26 |  | ops-release-v0100, ops-cleanup-v0110 |  |  |  |  |
 
 ### Details per node
 
@@ -226,6 +233,7 @@ flowchart TB
 | `ops-release-v0100-gates` | Release gates for v0.10.0 | one gated leg is red: at cleanstorm's round 700, the host-commit edge, the engine stayed stuck (3 of 11 legs, 1 gated), cause not found; every other gate is green, one after a rerun; speed 0 FAIL, 60-min stress no hang; v0.9.0's exec-load livelock is fixed; the wedge ships as a known issue. |  | The release candidate (podman-portable 68be9593ca, pinned to de51ae726f) passed every gate but one cleanstorm leg, where the engine stayed stuck at round 700, the host-commit edge (3 of 11 legs stuck there, 1 gated); speed 0 FAIL, 60-min stress no hang; the exec-load livelock of v0.9.0 is fixed. | Gates: ci 51232165928 (limits-linux cpu-cap-4-0.5 0.446 on attempt 1, 0.502 on the rerun), workloads all 51232176506 (red: cleanstorm rewrite no-livelock at round 700), cleanstorm repeats 51256994558 and 51257000885, hard 51232182376 and Linux 51241810968, agent-workspace 51232188354, isolation-probes 51232171147, windows-profile release gate and 60-min stress 51232193555 (0 FAIL, 0 hangs). Linux CPU-cap repeats 50817320627, 51216904412. Owner decision 2026-12-24: release with the round-700 wedge as a known issue. Rating proposed, not confirmed. | 2026-12-24 |  |  |  |
 | `ops-release-v0100` | Release v0.10.0 | one gated leg is red: at cleanstorm's round 700, the host-commit edge, the engine stayed stuck (3 of 11 legs, 1 gated), cause not found; every other gate is green, one after a rerun; speed 0 FAIL, 60-min stress no hang; v0.9.0's exec-load livelock is fixed; the wedge ships as a known issue. |  | podman-portable v0.10.0, pinned to de51ae726f, as a pre-release with the engine stuck at the host-commit edge as a known issue; the app check on the owner's PC before publishing. | Done when release.yml has published the tag, the app check result is in 3zj and the release notes list the known issues first; then baseline-ref to de51ae726f and the podman-portable tree nodes. 2026-12-24: Published 2026-12-24 as a pre-release (release.yml 51413233407 green, 30 jobs; tag v0.10.0 on podman-portable 68be9593ca, 7 assets, SHA256SUMS match). App check on the owner's PC (fxsave) passed. Owner re-confirmed with the corrected count (3 of 11 stuck at round 700) and confirmed the rating mixed (2026-12-24). Merge speed gate baseline moved to de51ae726f. | 2026-12-24 |  |  |  |
 | `ops-cleanup-v0110` | Clean up before v0.11.0 |  |  | A review-and-fix pass over everything since v0.10.0 in both repos (bugs, leftover diagnostics, duplication, stale docs), and the merged branches removed. | Independent reviews of de51ae726f..3eadb2e4d0 and podman-portable 68be9593ca..e133fd2104. Fixed here: the commit-floor counters line printed from one place (hostcommit Snapshot.String; commithog.ps1 reads it); the investigation-only static %fs sweep (WINSTUB_FSSCAN) removed; ADR 0075's heading, its tests and the WINSTUB_FSSAMPLE off switch. Dropped: the jobCommit fallback (offset 56 is JobMemory of JOBOBJECT_LIMIT_VIOLATION_INFORMATION), headroomNow sampled twice, the commit-floor wait start (as memCgWaitSince). Deleted 23 merged branches here and 17 in podman-portable, and by the owner's decision 5 finished diagnosis branches here and 22 there (docs/branch-cleanup-2026-12-26.md); edge-stuck-* and the branches kept on 2026-12-10 stay. 2026-12-26: Merged into windows (e42c5b1254); ci 51864749685, merge speed gate 51864756279 PASS, commithog 51864760139 (counters line unchanged). podman-portable side, green at the merge: ci 51865047989 (engine of this branch), fs-census that waits for its run 51865307235 (workloads 51865324193); workloads all,sweep 51865055135 still running. |  |  |  |  |
+| `ops-release-v0110-gates` | Release gates for v0.11.0 |  |  | The v0.11.0 candidate (podman-portable e0e6480b9f, pinned to 370605f79f) runs every release gate of v0.10.0: ci in all modes and Linux, isolation probes, all workloads, agent-workspace, the release speed gate with the 60-minute stress, and a check-by-check comparison with v0.10.0. | Results doc docs/results/3zk-v0110-release-verdict.md. windows-profile release gate and 60-min stress: 51878675442 (windows = 370605f79f, the pin). Freeze on windows until the tag, roadmap pushes excepted. |  |  |  |  |
 
 ### Folded items per node
 

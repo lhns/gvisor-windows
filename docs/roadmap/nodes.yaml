@@ -6164,3 +6164,24 @@
   overview: false
   plain: A review-and-fix pass over everything since v0.10.0 in both repos (bugs, leftover diagnostics, duplication, stale docs), and the merged branches removed.
   notes: 'Independent reviews of de51ae726f..3eadb2e4d0 and podman-portable 68be9593ca..e133fd2104. Fixed here: the commit-floor counters line printed from one place (hostcommit Snapshot.String; commithog.ps1 reads it); the investigation-only static %fs sweep (WINSTUB_FSSCAN) removed; ADR 0075''s heading, its tests and the WINSTUB_FSSAMPLE off switch. Dropped: the jobCommit fallback (offset 56 is JobMemory of JOBOBJECT_LIMIT_VIOLATION_INFORMATION), headroomNow sampled twice, the commit-floor wait start (as memCgWaitSince). Deleted 23 merged branches here and 17 in podman-portable, and by the owner''s decision 5 finished diagnosis branches here and 22 there (docs/branch-cleanup-2026-12-26.md); edge-stuck-* and the branches kept on 2026-12-10 stay. 2026-12-26: Merged into windows (e42c5b1254); ci 51864749685, merge speed gate 51864756279 PASS, commithog 51864760139 (counters line unchanged). podman-portable side, green at the merge: ci 51865047989 (engine of this branch), fs-census that waits for its run 51865307235 (workloads 51865324193); workloads all,sweep 51865055135 still running.'
+
+- id: ops-release-v0110-gates
+  title: Release gates for v0.11.0
+  track: ops
+  kind: experiment
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - ops-release-v0100
+  - ops-cleanup-v0110
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-26
+  end: ''
+  folded: []
+  overview: false
+  plain: 'The v0.11.0 candidate (podman-portable e0e6480b9f, pinned to 370605f79f) runs every release gate of v0.10.0: ci in all modes and Linux, isolation probes, all workloads, agent-workspace, the release speed gate with the 60-minute stress, and a check-by-check comparison with v0.10.0.'
+  notes: 'Results doc docs/results/3zk-v0110-release-verdict.md. windows-profile release gate and 60-min stress: 51878675442 (windows = 370605f79f, the pin). Freeze on windows until the tag, roadmap pushes excepted.'
