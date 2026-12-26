@@ -475,14 +475,17 @@ func (vfs *VirtualFilesystem) CheckClonePrivateMount(ctx context.Context, creds 
 //
 // Preconditions: mnt must be disconnected.
 func (vfs *VirtualFilesystem) ConnectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation) error {
-	return vfs.connectMountAt(ctx, creds, mnt, target, false /* refuseSameRoot */)
+	return vfs.connectMountAt(ctx, creds, mnt, target, false /* newMount */, false /* refuseSameRoot */)
 }
 
-// connectMountAt implements ConnectMountAt. If refuseSameRoot is true, mnt is
-// refused with EBUSY on top of the root of a mount of the same filesystem, as
-// in fs/namespace.c:do_add_mount() ("Refuse the same filesystem on the same
-// mount point"). MountAt sets it for SharedSuperblockType filesystems.
-func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation, refuseSameRoot bool) error {
+// connectMountAt implements ConnectMountAt. newMount is true if mnt comes from
+// mount(2) of a filesystem: its root may then equal the mountpoint, when a
+// filesystem instance is shared (devpts), and that is fine as in Linux. If
+// refuseSameRoot is also true, mnt is refused with EBUSY on top of the root of
+// a mount of the same filesystem, as in fs/namespace.c:do_add_mount() ("Refuse
+// the same filesystem on the same mount point"); MountAt sets it for
+// SharedSuperblockType filesystems.
+func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation, newMount, refuseSameRoot bool) error {
 	// We can't hold vfs.mountMu while calling FilesystemImpl methods due to
 	// lock ordering.
 	vd, err := vfs.GetDentryAt(ctx, creds, target, &GetDentryOptions{})
@@ -505,7 +508,7 @@ func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Cr
 		vfs.delayDecRef(mp)
 		return linuxerr.EBUSY
 	}
-	if mp.dentry == mnt.root {
+	if !newMount && mp.dentry == mnt.root {
 		mp.dentry.mu.Unlock()
 		vfs.delayDecRef(mp)
 		return linuxerr.EBUSY
@@ -1062,7 +1065,7 @@ func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentia
 	}
 	mnt := newMount(vfs, fs, root, nil /* mntns */, &checked)
 	defer mnt.DecRef(ctx)
-	if err := vfs.connectMountAt(ctx, creds, mnt, target, vfs.sharedSuperblock(fsTypeName)); err != nil {
+	if err := vfs.connectMountAt(ctx, creds, mnt, target, true /* newMount */, vfs.sharedSuperblock(fsTypeName)); err != nil {
 		return nil, err
 	}
 	return mnt, nil
