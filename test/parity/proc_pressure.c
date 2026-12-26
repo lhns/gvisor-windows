@@ -91,8 +91,8 @@ int main(void) {
     CHECK(wr(fd, "some 150000 1000000") == 0, "%s create trigger", path);
     CHECK(wr(fd, "some 150000 1000000") == -EBUSY, "%s second trigger", path);
     CHECK(wr(fd, "full 150000 1000000") == -EBUSY, "%s second (full) trigger", path);
-    // Invalid arguments are reported before EBUSY.
-    CHECK(wr(fd, "some 150000 10000001") == -EINVAL, "%s EINVAL beats EBUSY", path);
+    // With a trigger present EBUSY comes before the argument checks.
+    CHECK(wr(fd, "some 150000 10000001") == -EBUSY, "%s EBUSY beats EINVAL", path);
 
     n = epoll_wait(ep, out, 2, 200);
     CHECK(n == 0, "%s idle trigger: epoll n=%d events %x", path, n,

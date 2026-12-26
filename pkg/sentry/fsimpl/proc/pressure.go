@@ -122,15 +122,16 @@ func (fd *pressureFD) write(ctx context.Context, src usermem.IOSequence) (int64,
 	if _, err := src.CopyIn(ctx, buf); err != nil {
 		return 0, err
 	}
-	kind, threshold, window, err := parsePressureTrigger(string(buf[:len(buf)-1]), fd.privileged)
-	if err != nil {
-		return 0, err
-	}
 
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
+	// One trigger per fd; Linux 7.0 reports that before the arguments.
 	if fd.trigger != nil {
 		return 0, linuxerr.EBUSY
+	}
+	kind, threshold, window, err := parsePressureTrigger(string(buf[:len(buf)-1]), fd.privileged)
+	if err != nil {
+		return 0, err
 	}
 	fd.trigger = psi.NewTrigger(fd.res, kind, threshold, window, &fd.queue)
 	return nbytes, nil
