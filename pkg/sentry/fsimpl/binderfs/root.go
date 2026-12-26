@@ -93,9 +93,9 @@ func (r *rootInode) populate(ctx context.Context, creds *auth.Credentials) error
 		f.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.nextIno.Add(1), &vfs.StaticData{Data: data}, 0444)
 		features[name] = f
 	}
-	dir := kernfs.NewStaticDir(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.nextIno.Add(1), 0755, features, kernfs.GenericDirectoryFDOptions{
+	dir := featuresDir{kernfs.NewStaticDir(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.nextIno.Add(1), 0755, features, kernfs.GenericDirectoryFDOptions{
 		SeekEnd: kernfs.SeekEndStaticEntries,
-	})
+	}).(*kernfs.StaticDirectory)}
 	r.OrderedChildren.Populate(map[string]kernfs.Inode{controlName: control})
 	// Dynamic, unlike binder-control: simple_rename can move it.
 	if err := r.OrderedChildren.Insert("features", dir); err != nil {
@@ -104,6 +104,23 @@ func (r *rootInode) populate(ctx context.Context, creds *auth.Credentials) error
 	r.features = dir
 	r.IncLinks(1)
 	return nil
+}
+
+// featuresDir is features/. Linux's directory has no rmdir, create or link
+// operations, so those fail with EPERM or EACCES whatever the contents;
+// kernfs would answer ENOTEMPTY and EPERM.
+type featuresDir struct {
+	*kernfs.StaticDirectory
+}
+
+// HasChildren implements kernfs.Inode.HasChildren.
+func (featuresDir) HasChildren() bool {
+	return false
+}
+
+// NewFile implements kernfs.Inode.NewFile: no ->create, so EACCES.
+func (featuresDir) NewFile(context.Context, string, vfs.OpenOptions) (kernfs.Inode, error) {
+	return nil, linuxerr.EACCES
 }
 
 // featureFile is a read-only file of features/. Like any binderfs inode, its
@@ -120,6 +137,11 @@ func (f *featureFile) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *au
 // StatFS implements kernfs.Inode.StatFS.
 func (*featureFile) StatFS(context.Context, *vfs.Filesystem) (linux.Statfs, error) {
 	return vfs.GenericStatFS(linux.BINDERFS_SUPER_MAGIC), nil
+}
+
+// NewFile implements kernfs.Inode.NewFile: no ->create, so EACCES.
+func (*rootInode) NewFile(context.Context, string, vfs.OpenOptions) (kernfs.Inode, error) {
+	return nil, linuxerr.EACCES
 }
 
 // Open implements kernfs.Inode.Open.
