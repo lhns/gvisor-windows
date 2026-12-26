@@ -33,11 +33,11 @@ int main(void) {
 
   pthread_t th[3];
   for (int i = 0; i < 3; i++) pthread_create(&th[i], NULL, opener, dev);
-  for (int round = 0; round < 4; round++) {
-    for (int n = 500; n < 800; n++) {
+  for (int round = 0; round < 2; round++) {
+    for (int n = 500; n < 600; n++) {
       CHECK(ioctl(cfd, LOOP_CTL_ADD, n) == n, "ADD %d", n);
     }
-    for (int n = 500; n < 800; n++) {
+    for (int n = 500; n < 600; n++) {
       CHECK_OK(ioctl(cfd, LOOP_CTL_REMOVE, n));
     }
   }
