@@ -28,16 +28,18 @@ jobs:
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod, cache: false}
       - name: Test programs (static) and uapi headers
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           set -eux; mkdir -p out b/inc/linux/android b/tests bin
           sudo apt-get update -qq && sudo apt-get install -y -qq libgtest-dev libcap-dev >/dev/null
-          R=https://raw.githubusercontent.com/torvalds/linux/$KCOMMIT
-          for f in binder binderfs; do curl -sfL --retry 3 --retry-all-errors -o b/inc/linux/android/$f.h $R/include/uapi/linux/android/$f.h; done
-          curl -sfL --retry 3 --retry-all-errors -o b/kselftest_harness.h $R/tools/testing/selftests/kselftest_harness.h
-          curl -sfL --retry 3 --retry-all-errors -o b/kselftest.h $R/tools/testing/selftests/kselftest.h
-          curl -sfL --retry 3 --retry-all-errors -o b/binderfs_test.c $R/tools/testing/selftests/filesystems/binderfs/binderfs_test.c
+          # The runner's anonymous raw.githubusercontent.com downloads are rate limited; the API with the job token is not.
+          get() { curl -sfL --retry 6 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" -o "$2" "https://api.github.com/repos/torvalds/linux/contents/$1?ref=$KCOMMIT"; }
+          for f in binder binderfs; do get include/uapi/linux/android/$f.h b/inc/linux/android/$f.h; done
+          get tools/testing/selftests/kselftest_harness.h b/kselftest_harness.h
+          get tools/testing/selftests/kselftest.h b/kselftest.h
+          get tools/testing/selftests/filesystems/binderfs/binderfs_test.c b/binderfs_test.c
           G=https://android.googlesource.com/platform/frameworks/native/+/$AOSPCOMMIT
-          curl -sfL --retry 3 --retry-all-errors "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
+          curl -sfL --retry 6 --retry-delay 5 --retry-all-errors "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
           echo "kernel $KCOMMIT" > out/sources.txt; echo "aosp frameworks/native $AOSPCOMMIT" >> out/sources.txt
           cp test/binder/binder_module.h b/
           # uapi binder.h marks binder_handle_cookie __packed, which only the kernel defines
