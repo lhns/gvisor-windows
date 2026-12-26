@@ -91,6 +91,10 @@ type Config struct {
 	// DebugLogFormat is the log format for debug.
 	DebugLogFormat string `flag:"debug-log-format"`
 
+	// KernelRelease overrides the kernel release (MAJOR.MINOR.PATCH) reported
+	// by uname(2) and /proc. Empty keeps the default.
+	KernelRelease string `flag:"kernel-release"`
+
 	// FileAccess indicates how the root filesystem is accessed.
 	FileAccess FileAccessType `flag:"file-access"`
 
@@ -611,6 +615,9 @@ func (c *Config) PlatformDeviceFor(platform string) string {
 // Config.Override and Config.ApplyBundles do not validate, so callers must call
 // Validate once they are done overriding.
 func (c *Config) Validate() error {
+	if err := validateKernelRelease(c.KernelRelease); err != nil {
+		return err
+	}
 	paths, err := parsePlatformDevicePaths(c.PlatformDevicePath)
 	if err != nil {
 		return err
@@ -1764,6 +1771,20 @@ func (p SidecarReleasePolicy) Applies() bool {
 
 // releaseVersionRE matches the version strings of production release builds:
 // a `release-` or `g<lowercase>-` prefix, then the release date.
+var kernelReleaseRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// validateKernelRelease checks a --kernel-release value. utsname fields are 65
+// bytes including the NUL; the "-gvisor" suffix (7 bytes) is added later.
+func validateKernelRelease(v string) error {
+	if v == "" {
+		return nil
+	}
+	if !kernelReleaseRE.MatchString(v) || len(v)+len("-gvisor") > 64 {
+		return fmt.Errorf("--kernel-release must be MAJOR.MINOR.PATCH (at most 57 bytes), got %q", v)
+	}
+	return nil
+}
+
 var releaseVersionRE = regexp.MustCompile(`^(?:release|g[a-z]*)-\d{8}(?:\.\d+)?$`)
 
 // IsReleaseVersion returns whether ver is a tagged-release version string.
