@@ -159,7 +159,10 @@ gantt
     Audit shared pages as hostile input :sentry_shared_pages_hostile_audit, 2026-12-08, 2026-12-26
     Guests see a fixed 2 GB :sentry_meminfo_windows, 2026-12-08, 2026-12-16
     Free keyrings in the Sentry :sentry_keyring_release, 2026-12-08, 2026-12-16
+    Android binder in the Sentry :active, sentry_binder, 2026-12-26, 2026-12-26
     Absolute sleep looked early (test) :sentry_abs_sleep_wakes_early, 2026-12-18, 2026-12-18
+    Linux parity fixes Android's init needs :active, sentry_android_parity, 2026-12-26, 2026-12-26
+    Loop devices and read-only ext4 :active, sentry_loop_ext4, 2026-12-26, 2026-12-26
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -297,7 +300,8 @@ gantt
     Release v0.10.0 :ops_release_v0100, 2026-12-24, 2026-12-24
     Clean up before v0.11.0 :ops_cleanup_v0110, 2026-12-26, 2026-12-26
     Release gates for v0.11.0 :ops_release_v0110_gates, 2026-12-26, 2026-12-26
+    Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-binder`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-commit-edge-stuck-engine`, `sentry-event-loop-iocp`, `sentry-ebpf`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
