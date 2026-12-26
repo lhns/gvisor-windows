@@ -107,3 +107,6 @@ func ipcNamespaceFromContext(ctx context.Context) ipcNamespace {
 	}
 	return nil
 }
+
+// SharedSuperblock implements vfs.SharedSuperblockType.
+func (FilesystemType) SharedSuperblock() bool { return true }
