@@ -14,6 +14,17 @@
 
 static int base;  // first loop index of this leg's three devices
 
+// A host udev may probe a new loop device for a moment: REMOVE is EBUSY then.
+static int ctl_remove(int c, int id) {
+  int r = -1;
+  for (int t = 0; t < 100; t++) {
+    r = ioctl(c, LOOP_CTL_REMOVE, id);
+    if (r == 0 || errno != EBUSY) break;
+    usleep(20000);
+  }
+  return r;
+}
+
 static void devpath(char *p, size_t n, int idx) { snprintf(p, n, D "/loop%d", idx); }
 
 static void body(void) {
@@ -28,7 +39,7 @@ static void body(void) {
   OP(0, ioctl(c, LOOP_CTL_GET_FREE));
   OP(0, ioctl(c, LOOP_CTL_ADD, id));
   OP(EEXIST, ioctl(c, LOOP_CTL_ADD, id));
-  OP(0, ioctl(c, LOOP_CTL_REMOVE, id));
+  OP(0, ctl_remove(c, id));
   OP(ENODEV, ioctl(c, LOOP_CTL_REMOVE, id));
   close(c);
 

@@ -49,6 +49,9 @@ json+='}}'
 echo "$json" | sudo tee /etc/docker/daemon.json
 sudo systemctl restart docker
 docker pull -q ubuntu:24.04 >/dev/null
+# Ubuntu 24.04 lets an unprivileged user namespace in but strips its capabilities
+# (AppArmor); the *_unpriv cases need the plain kernel behaviour.
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
 run() { # run NAME RUNTIME SIDE
   local d; d=$(flag "$1" docker-flags)

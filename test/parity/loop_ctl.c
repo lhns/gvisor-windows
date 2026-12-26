@@ -69,7 +69,11 @@ int main(void) {
   CHECK_ERRNO(ioctl(cfd, LOOP_CTL_ADD, idx), EEXIST);
   int high = ioctl(cfd, LOOP_CTL_ADD, 200);
   CHECK(high == 200, "ADD 200 returned %d", high);
-  CHECK_OK(ioctl(cfd, LOOP_CTL_REMOVE, 200));
+  for (int t = 0; t < 100; t++) {  // a host udev may probe the new device for a moment
+    if (ioctl(cfd, LOOP_CTL_REMOVE, 200) == 0 || errno != EBUSY) break;
+    usleep(20000);
+  }
+  CHECK(lu_remove(200) == -1 && errno == ENODEV, "200 removed");
 
   int fd = open(dev, O_RDWR | O_CLOEXEC);
   CHECK_OK(fd);
