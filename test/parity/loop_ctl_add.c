@@ -42,7 +42,7 @@ int main(void) {
       RAW(pass == 0 ? BASE + i : -EEXIST, raw_ioctl(c, LOOP_CTL_ADD, BASE + i));
   // libc view of the same.
   CHECK_ERRNO(ioctl(c, LOOP_CTL_ADD, BASE), EEXIST);
-  for (int i = 0; i < 8; i++) RAW(BASE + i, raw_ioctl(c, LOOP_CTL_REMOVE, BASE + i) == 0 ? BASE + i : -1);
+  for (int i = 0; i < 8; i++) RAW(0, raw_ioctl(c, LOOP_CTL_REMOVE, BASE + i));
 
   // Add of the lowest ids: whether they exist depends on the host, so the
   // answer is the index or -EEXIST, and a repeat is always -EEXIST.

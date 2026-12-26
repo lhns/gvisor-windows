@@ -29,7 +29,10 @@ static int leg;
 
 static int write_file(const char *path, const char *s) {
   int fd = open(path, O_WRONLY);
-  if (fd < 0) return -1;
+  if (fd < 0) {
+    printf("open %s: errno %d (%s)\n", path, errno, strerror(errno));
+    return -1;
+  }
   ssize_t n = write(fd, s, strlen(s));
   close(fd);
   return n == (ssize_t)strlen(s) ? 0 : -1;
@@ -60,6 +63,7 @@ static int enter_userns(void) {
     printf("unshare(CLONE_NEWUSER|CLONE_NEWNS): errno %d (%s)\n", errno, strerror(errno));
     return -1;
   }
+  prctl(PR_SET_DUMPABLE, 1);  // unshare reset it; the map files are owned by root otherwise
   if (write_file("/proc/self/setgroups", "deny") < 0) return -1;
   if (write_file("/proc/self/uid_map", "0 65534 1") < 0) return -1;
   if (write_file("/proc/self/gid_map", "0 65534 1") < 0) return -1;
@@ -81,6 +85,7 @@ static void run_leg(int l, void (*fn)(void)) {
   fflush(stdout);
   pid_t pid = fork();
   if (pid == 0) {
+    parity_failed = 0;
     if (enter_leg(l) < 0) {
       printf("FAIL leg %s: cannot enter: errno %d (%s)\n", leg_name[l], errno, strerror(errno));
       exit(2);

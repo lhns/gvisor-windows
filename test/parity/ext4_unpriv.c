@@ -34,7 +34,7 @@ int main(void) {
   int c = open(D "/ctl", O_RDWR);
   CHECK_OK(c);
   if (c < 0) PARITY_DONE();
-  int idx = 60;
+  int idx = 70;
   CHECK(ioctl(c, LOOP_CTL_ADD, idx) == idx, "add");
   snprintf(dev, sizeof dev, D "/loop%d", idx);
   CHECK_OK(mknod(dev, S_IFBLK | 0666, makedev(7, idx)));
@@ -51,5 +51,7 @@ int main(void) {
   for (int l = 0; l < NLEGS; l++) run_leg(l, body);
   umount("/mnt/ext");
   ioctl(bd, LOOP_CLR_FD, 0);
+  close(bd);
+  for (int t = 0; t < 100 && ioctl(c, LOOP_CTL_REMOVE, idx) < 0; t++) usleep(20000);
   PARITY_DONE();
 }

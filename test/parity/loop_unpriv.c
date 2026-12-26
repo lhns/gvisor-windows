@@ -106,7 +106,7 @@ int main(void) {
   CHECK_OK(c);
   if (c < 0) PARITY_DONE();
   for (int l = 0; l < NLEGS; l++) {
-    base = 50 + 10 * l;
+    base = 80 + 10 * l;
     for (int i = 0; i < 3; i++) {
       char p[64];
       CHECK(ioctl(c, LOOP_CTL_ADD, base + i) == base + i, "add %d", base + i);
