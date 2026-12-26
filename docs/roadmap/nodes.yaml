@@ -6185,4 +6185,28 @@
   folded: []
   overview: false
   plain: 'The v0.11.0 candidate (podman-portable e0e6480b9f, pinned to 370605f79f) runs every release gate of v0.10.0: ci in all modes and Linux, isolation probes, all workloads, agent-workspace, the release speed gate with the 60-minute stress, and a check-by-check comparison with v0.10.0.'
-  notes: 'Results doc docs/results/3zk-v0110-release-verdict.md. windows-profile release gate and 60-min stress: 51878675442 (windows = 370605f79f, the pin). Freeze on windows until the tag, roadmap pushes excepted. 2026-12-26: Gates: ci 51879243725, workloads all 51879319121, cleanstorm repeats 51928987964 and 51929004457 (1 of 9 round-700 legs stuck: 160553504531, rewrite), hard 51879324849 and Linux 51928543139, agent-workspace 51879330763, isolation-probes 51879310781 (info.fw.rules-count 124 to 55: per-network chains now removed), windows-profile release gate and 60-min stress 51878675442 (0 FAIL, 0 hangs). App check on the owner''s PC (fxsave) PASS, healthcheck 87 s against 52 s (open regression, not in CI). Rating proposed, not confirmed.'
+  notes: 'Results doc docs/results/3zk-v0110-release-verdict.md. windows-profile release gate and 60-min stress: 51878675442 (windows = 370605f79f, the pin). Freeze on windows until the tag, roadmap pushes excepted. 2026-12-26: Gates: ci 51879243725, workloads all 51879319121, cleanstorm repeats 51928987964 and 51929004457 (1 of 9 round-700 legs stuck: 160553504531, rewrite), hard 51879324849 and Linux 51928543139, agent-workspace 51879330763, isolation-probes 51879310781 (info.fw.rules-count 124 to 55: per-network chains now removed), windows-profile release gate and 60-min stress 51878675442 (0 FAIL, 0 hangs). App check on the owner''s PC (fxsave) PASS, healthcheck 87 s against 52 s (open regression, not in CI). Rating proposed, not confirmed. 2026-12-26: Owner approved the release and confirmed the rating mixed.'
+  confirmed: 2026-12-26
+
+- id: ops-release-v0110
+  title: Release v0.11.0
+  track: ops
+  kind: feature
+  state: done
+  outcome: mixed
+  evidence:
+  - https://github.com/lhns/podman-portable/releases/tag/v0.11.0
+  - docs/results/3zk-v0110-release-verdict.md
+  verdict_quote: 'every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail; at cleanstorm''s round 700 the engine stayed stuck in 1 of 9 legs, classed memory so not gated (v0.10.0: 3 of 11), none died; the owner''s fxsave healthcheck is slower (87 vs 52 s).'
+  headline: ''
+  depends_on:
+  - ops-release-v0110-gates
+  replaced_by: []
+  lane: owner
+  start: 2026-12-26
+  end: 2026-12-26
+  folded: []
+  overview: false
+  plain: podman-portable v0.11.0, pinned to 370605f79f, as a pre-release with the round-700 stuck engine and the slower healthchecks on the owner's fxsave PC as known issues.
+  notes: Published 2026-12-26 as a pre-release (release.yml 51975450689 green, 30 jobs; tag v0.11.0 on podman-portable fb17fc4af4, the gated f314044550 plus docs only; 7 assets, SHA256SUMS match). App check on the owner's PC (fxsave) passed with a slower healthcheck (87 s against 52 s). Owner approved and confirmed the rating mixed (2026-12-26). Merge speed gate baseline moved to 370605f79f.
+  confirmed: 2026-12-26
