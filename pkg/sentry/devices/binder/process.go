@@ -27,6 +27,9 @@ type Process struct {
 	// tg is the thread group that opened the file (the kernel's proc->tsk
 	// group leader). Immutable; nil if the open had no task.
 	tg *kernel.ThreadGroup
+
+	// mmap is the receive buffer (mmap.go).
+	mmap mmapState
 }
 
 func newProcess(ctx *Context, tg *kernel.ThreadGroup) *Process {
@@ -34,4 +37,4 @@ func newProcess(ctx *Context, tg *kernel.ThreadGroup) *Process {
 }
 
 // release is called when the file is closed.
-func (p *Process) release() {}
+func (p *Process) release() { p.mmap.release() }

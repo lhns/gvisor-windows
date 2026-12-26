@@ -451,6 +451,10 @@ type MMapOpts struct {
 	// backing the mapping and unmaps the pages from the platform.AddressSpace.
 	EagerForkCopy bool
 
+	// DontFork means the mapping is not inherited by fork, as Linux's
+	// VM_DONTCOPY (and MADV_DONTFORK).
+	DontFork bool
+
 	// If Sealed is true, the application may not unmap, remap, change the
 	// protections of, discard the contents of, madvise, or map over the
 	// mapping. Attempts to do so fail with EPERM. This is reserved for
