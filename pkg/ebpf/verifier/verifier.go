@@ -65,10 +65,13 @@ type Request struct {
 	// (BPF_F_STRICT_ALIGNMENT, BPF_F_ANY_ALIGNMENT, BPF_F_TEST_STATE_FREQ...).
 	ProgFlags uint32
 
-	// MapByFD resolves BPF_PSEUDO_MAP_FD/MAP_VALUE immediates. It returns
-	// the map with a reference the verifier keeps in Code.Maps on success
-	// and drops (release) on failure; EBADF or EINVAL as Linux for a bad fd.
-	MapByFD func(fd int32) (m maps.Map, release func(), err error)
+	// MapByFD resolves a BPF_PSEUDO_MAP_FD/MAP_VALUE immediate (EBADF or
+	// EINVAL as Linux for a bad fd). Verify calls it once per map-loading
+	// LD_IMM64, reachable or not (as resolve_pseudo_ldimm64). The caller
+	// takes a reference per successful call and owns them all: it keeps
+	// them for the program's lifetime, or drops them if Verify fails. The
+	// verifier never takes or drops references itself.
+	MapByFD func(fd int32) (maps.Map, error)
 
 	// LogLevel and LogSize as in bpf_attr; the log is returned in Result.
 	// A log that does not fit LogSize is ENOSPC, as Linux.

@@ -27,7 +27,9 @@ package ebpf
 // verifier selftests use, and costs nothing beyond ALU32's u32/s32 bounds.
 // Rejected with EINVAL as unknown opcodes: cpu v4 (MEMSX, MOVSX, SDIV/SMOD,
 // BSWAP, JA with 32-bit offset), JCOND (may_goto), atomic fetch/xchg/cmpxchg,
-// load-acquire/store-release; and pseudo calls (bpf-to-bpf) and kfunc calls,
+// load-acquire/store-release (the census objects use none: their 18 ELF
+// objects, 4.19 variants included, have only BPF_ADD atomics, u32 and u64,
+// and no ALU32/JMP32 either); and pseudo calls (bpf-to-bpf) and kfunc calls,
 // as ADR 0079 "Left out" says.
 
 import (
@@ -160,15 +162,17 @@ type Aux struct {
 	CtxShift uint8
 }
 
-// Code is a verified program in executable form. Immutable once built; it
-// holds a reference on each map in Maps (released with the program).
+// Code is a verified program in executable form. Immutable once built. The
+// map references are owned by the Sentry's program object (see
+// verifier.Request.MapByFD), not by Code.
 type Code struct {
 	Type           linux.BPFProgramType
 	ExpectedAttach linux.BPFAttachType
 
 	Insns []Insn
 
-	// Maps are the maps the program uses, in order of first use.
+	// Maps are the maps the program's LD_IMM64s name, deduplicated, in
+	// order of first appearance.
 	Maps []maps.Map
 
 	// StackDepth is the deepest stack byte the verifier saw used (the

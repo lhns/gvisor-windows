@@ -21,9 +21,19 @@
 #     __failure_unpriv, .result_unpriv): the privileged verdict is compared;
 #   - BPF_F_TEST_* load flags other than BPF_F_TEST_STATE_FREQ,
 #     BPF_F_STRICT_ALIGNMENT and BPF_F_ANY_ALIGNMENT.
-# If fewer reject than accept cases remain, reject cases are added from the
-# same sources' excluded tests rewritten without the excluded feature, never by
-# dropping accept cases.
+# Test-only helper prototypes (registered from _test.go, absent in production)
+# keep tests that use a helper only as a scalar source or memory sink:
+# get_prandom_u32, probe_read_kernel, skb_load_bytes, csum_diff,
+# ringbuf_discard, ringbuf_output, trace_printk. No test-only register types
+# (socket reference tracking stays excluded).
+# A scan at a79543c1 (heuristic; the harness gives the exact numbers) leaves
+# about 710 accept and 385 reject cases in progs/ and about 140/105 in
+# verifier/. Reject cases are therefore added, never accept cases dropped:
+# mutations of accepted cases with one fault each (a dropped null check, an
+# off-by-one bound, an unreleased ringbuf record, an out-of-range ctx offset,
+# an uninitialized stack read, a pointer ALU Linux forbids...), whose expected
+# verdict and errno come from loading them natively in a linux-parity case
+# (the native kernel is the judge), never from assertion.
 
 # progs/ (inline-asm C with __success/__failure; built with clang in CI)
 [progs]

@@ -49,7 +49,6 @@ const (
 	MapValue
 	MapPtr        // CONST_PTR_TO_MAP: only passed to helpers
 	RingbufRecord // a reservation from bpf_ringbuf_reserve
-	Sock          // bpf_sock / sock_common pointers passed to helpers
 )
 
 // FieldID names a context field's run-time accessor (1-based; 0 is none).
@@ -70,7 +69,7 @@ type Field struct {
 	Read, Write, NarrowRead bool
 
 	// Result is what a load yields: Scalar, or a pointer kind for data,
-	// data_end, data_meta, sk.
+	// data_end, data_meta.
 	Result Kind
 }
 
@@ -87,6 +86,9 @@ type Table struct {
 	// given the expected attach type (some fields depend on it). It returns
 	// the field, the narrow-load shift, and false with a reason for the
 	// log ("invalid bpf_context access off=%d size=%d") when invalid.
+	// For the load-only raw-offset contexts (KPROBE pt_regs, TRACEPOINT
+	// records) a valid access returns a nil field: the bounds are the
+	// whole check, and those types never run (ADR 0079 "Not attached").
 	ValidAccess func(off, size uint32, write bool, attach linux.BPFAttachType) (f *Field, shift uint8, reason string, ok bool)
 }
 

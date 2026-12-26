@@ -26,31 +26,29 @@
 package helpers
 
 import (
-	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf/ctx"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 )
 
-// ArgType is enum bpf_arg_type, limited to what the census helpers use.
-// The verifier implements check_func_arg for each.
+// ArgType is enum bpf_arg_type with its flag bits, limited to what the census
+// helpers' prototypes use (taken from their *_proto definitions). The verifier
+// implements check_func_arg for each.
 type ArgType uint8
 
-// Argument types (names as include/linux/bpf.h).
+// Argument types (kernel names in comments).
 const (
-	ArgUnused ArgType = iota
-	ArgConstMapPtr
-	ArgPtrToMapKey
-	ArgPtrToMapValue
-	ArgPtrToMem       // readable memory of the size in the next argument
-	ArgPtrToMemRdonly // ARG_PTR_TO_MEM | MEM_RDONLY
-	ArgPtrToUninitMem // ARG_PTR_TO_MEM | MEM_UNINIT | MEM_WRITE
-	ArgMemSize        // ARG_CONST_SIZE
-	ArgMemSizeOrZero  // ARG_CONST_SIZE_OR_ZERO
-	ArgPtrToCtx
-	ArgAnything
-	ArgPtrToRingbufMem // ARG_PTR_TO_RINGBUF_MEM | OBJ_RELEASE
-	ArgConstAllocSizeOrZero
-	ArgPtrToSockCommon // and the BTF_ID_SOCK_COMMON variant, as the census needs
+	ArgUnused                 ArgType = iota // ARG_UNUSED
+	ArgConstMapPtr                           // ARG_CONST_MAP_PTR
+	ArgPtrToMapKey                           // ARG_PTR_TO_MAP_KEY
+	ArgPtrToMapValue                         // ARG_PTR_TO_MAP_VALUE
+	ArgPtrToMemRdonly                        // ARG_PTR_TO_MEM | MEM_RDONLY
+	ArgPtrToUninitMem                        // ARG_PTR_TO_UNINIT_MEM
+	ArgMemSize                               // ARG_MEM_SIZE
+	ArgMemSizeOrZero                         // ARG_MEM_SIZE_OR_ZERO
+	ArgPtrToCtx                              // ARG_PTR_TO_CTX
+	ArgAnything                              // ARG_ANYTHING
+	ArgPtrToRingbufMemRelease                // ARG_PTR_TO_RINGBUF_MEM | OBJ_RELEASE
+	ArgConstAllocSizeOrZero                  // ARG_CONST_ALLOC_SIZE_OR_ZERO
 )
 
 // RetType is the helper's return type as the verifier models it.
@@ -58,10 +56,10 @@ type RetType uint8
 
 // Return types.
 const (
-	RetInteger RetType = iota
-	RetVoid
-	RetPtrToMapValueOrNull // RET_PTR_TO_MAP_VALUE | PTR_MAYBE_NULL
-	RetPtrToRingbufOrNull  // RET_PTR_TO_MEM | MEM_RINGBUF | PTR_MAYBE_NULL, acquires a reference
+	RetInteger               RetType = iota // RET_INTEGER
+	RetVoid                                 // RET_VOID
+	RetPtrToMapValueOrNull                  // RET_PTR_TO_MAP_VALUE_OR_NULL
+	RetPtrToRingbufMemOrNull                // RET_PTR_TO_RINGBUF_MEM_OR_NULL (acquires a reference)
 )
 
 // Value is a register as the interpreter passes it to a helper: the raw
@@ -75,17 +73,23 @@ type Value struct {
 
 // Env is the interpreter's side of a helper call. Helpers re-check their
 // arguments at run time through it (ADR 0079 "Safety"): a mismatch is a
-// defect that aborts the run, never a memory access outside a region.
+// defect that aborts the run, never an access outside a region. Memory
+// arguments are copied, never aliased, because a ringbuf record is
+// safecopy memory that may wrap (keys and values are at most a few hundred
+// bytes; a copy costs less than the bounds logic of an alias).
 type Env interface {
-	// Bytes returns the size bytes a pointer argument addresses, checked
-	// against its region's bounds and permission (write for out-params).
-	Bytes(v Value, size uint64, write bool) ([]byte, bool)
+	// Read copies len(buf) bytes from the memory a pointer argument
+	// addresses; Write copies buf into it (out-params). Both check the
+	// region's bounds and permission and return false on a violation.
+	Read(v Value, buf []byte) bool
+	Write(v Value, buf []byte) bool
 
 	// Map returns the map a MapPtr argument names.
 	Map(v Value) (maps.Map, bool)
 
-	// Ctx returns the run's context (helpers type-assert the interface
-	// their program type's hooks implement, e.g. socket uid and cookie).
+	// Ctx returns the run's context. Helpers type-assert the interface the
+	// hooks of their program type implement (socket uid and cookie, the
+	// packet for skb_load_bytes_relative).
 	Ctx() ctx.Context
 
 	// CPU returns the virtual-CPU slot of the run (per-CPU maps,
@@ -93,38 +97,50 @@ type Env interface {
 	CPU() int
 
 	// MapValue returns a pointer to a map value a helper found
-	// (map_lookup_elem): a new MapValue region over mem.
+	// (map_lookup_elem): a new MapValue region over mem, which the map
+	// keeps 8-byte aligned and valid while held.
 	MapValue(mem []byte) Value
 
 	// Reserved returns a pointer to a new ringbuf reservation
-	// (ringbuf_reserve); Record finds the reservation a RingbufRecord
-	// argument points to, and Release ends it (submit, discard): later
-	// accesses through any copy of the pointer fail.
+	// (ringbuf_reserve); Record finds the reservation a pointer argument
+	// points to, and Release ends it (submit): later accesses through any
+	// copy of the pointer fail.
 	Reserved(rb maps.Ringbuf, rec maps.RingbufRecord) Value
 	Record(v Value) (maps.Ringbuf, maps.RingbufRecord, bool)
 	Release(v Value) bool
 }
 
-// Proto is one helper.
+// Proto is one helper prototype (struct bpf_func_proto). A helper id can
+// have several (bpf_get_socket_cookie has one per context type); which one a
+// program gets depends on its type, as the kernel's *_func_proto selectors
+// decide.
 type Proto struct {
-	ID   int32 // BPF_FUNC_* id
-	Name string
+	ID   int32  // BPF_FUNC_* id
+	Name string // the kernel proto's name, e.g. "bpf_get_socket_cookie_sock_addr_proto"
 
 	Ret  RetType
 	Args [5]ArgType
 
 	GPLOnly bool
 
+	// PktAccess is .pkt_access: memory arguments may be packet pointers.
+	PktAccess bool
+
 	// ChangesPktData is bpf_helper_changes_pkt_data: the verifier
 	// invalidates packet pointers after the call.
 	ChangesPktData bool
-
-	// Allowed is the *_func_proto selector: whether a program of this type
-	// (and expected attach type) may call it.
-	Allowed func(t linux.BPFProgramType, attach linux.BPFAttachType) bool
 
 	// Run is the body. nil for helpers that only load (tc/XDP/tracepoint
 	// only, ADR 0079 "Not attached"): a call aborts the run as a defect.
 	// ok false is a run-time check failure (defect).
 	Run func(env Env, args [5]Value) (ret Value, ok bool)
 }
+
+// Lookup is the *_func_proto selection (milestone 2): the prototype helper
+// id has for a program of type t with expected attach type a, or nil, which
+// the verifier reports as "unknown func" (EINVAL). Test-only prototypes the
+// ported selftests need as scalar sources or memory sinks
+// (bpf_get_prandom_u32 and the like) are registered from _test.go files and
+// never exist in the production table.
+//
+// func Lookup(id int32, t linux.BPFProgramType, a linux.BPFAttachType) *Proto
