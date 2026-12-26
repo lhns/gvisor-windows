@@ -63,6 +63,11 @@ const (
 
 	// maxLoopIndex bounds the device numbers (the minor is 20 bits).
 	maxLoopIndex = 1<<20 - 1
+
+	// maxLoopDevices caps how many devices exist at once. Linux has no such
+	// cap, but each device costs Sentry memory outside the container's
+	// accounting; apexd needs about 40.
+	maxLoopDevices = 4096
 )
 
 // LO_FLAGS_* of linux/loop.h.
@@ -182,6 +187,9 @@ func (r *registry) addLocked(idx int64) (*Device, error) {
 	}
 	if r.devs[uint32(idx)] != nil {
 		return nil, linuxerr.EEXIST
+	}
+	if len(r.devs) >= maxLoopDevices {
+		return nil, linuxerr.ENOSPC
 	}
 	d := &Device{reg: r, idx: uint32(idx), blockSize: 512, readAheadKB: 128, nrRequests: 128}
 	d.diskseq.Store(r.diskseq.Add(1))
