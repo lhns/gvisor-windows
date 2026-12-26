@@ -70,7 +70,13 @@ type pageRange struct {
 	pages []memmap.FileRange
 	// mapped is the number of bytes of the mapping the guest has in some
 	// address space. Zero means the guest unmapped it (or never mapped it).
-	mapped   uint64
+	mapped uint64
+	// everMapped is set by the first AddMapping; Rust treats the mapping as
+	// registered for good from then on, even after the guest unmaps it.
+	everMapped bool
+	// base is the guest address of the start of the mapping, as of the first
+	// AddMapping.
+	base     hostarch.Addr
 	released bool
 }
 
@@ -87,6 +93,22 @@ func newPageRange(mf *pgalloc.MemoryFile, memCgID uint32, numPages int) *pageRan
 // size returns the size of the mapping in bytes.
 func (p *pageRange) size() uint64 {
 	return uint64(len(p.pages)) * hostarch.PageSize
+}
+
+// isMapped reports whether the guest ever mapped the range.
+func (p *pageRange) isMapped() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.everMapped
+}
+
+// userAddr returns the guest address of byte off of the mapping (the value the
+// core hands to the receiver as a buffer pointer). Valid once the guest has
+// mapped the range.
+func (p *pageRange) userAddr(off uint64) hostarch.Addr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.base + hostarch.Addr(off)
 }
 
 // useRange makes sure pages [startPage, endPage) are allocated. If it fails
@@ -314,6 +336,10 @@ func (p *pageRange) release() {
 // AddMapping implements memmap.Mappable.AddMapping.
 func (p *pageRange) AddMapping(ctx context.Context, ms memmap.MappingSpace, ar hostarch.AddrRange, offset uint64, writable bool) error {
 	p.mu.Lock()
+	if !p.everMapped {
+		p.everMapped = true
+		p.base = ar.Start - hostarch.Addr(offset)
+	}
 	p.mapped += uint64(ar.Length())
 	p.mu.Unlock()
 	return nil
