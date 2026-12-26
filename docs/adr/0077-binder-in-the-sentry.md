@@ -31,11 +31,14 @@
 - **Blocking.** BINDER_WRITE_READ does its write part, then waits for work interruptibly (`Task.Block`); on a signal it returns EINTR after writing `write_consumed` and `read_consumed` back (Rust `thread.rs` `write_read`), and libbinder retries. O_NONBLOCK fds get EAGAIN; poll reports readable when the thread or process has work.
 - **File descriptors in transactions** (BINDER_TYPE_FD and FDA) are installed into the receiver's fd table when it reads the transaction and closed when its buffer is freed, as in the Rust driver (`allocation.rs`, `deferred_close.rs`).
 - **Opt-in.** A runsc flag `--binder` (default off) registers the `binder` filesystem type and its devices; without it a binderfs mount fails with ENODEV as today. podman-portable sets it through an engine option (`android`, off by default). Follows nvproxy/tpuproxy (config flag, registration in `runsc/boot/vfs.go`). Each binderfs mount is its own set of devices (binder, hwbinder, vndbinder by default, more through `binder-control`), each with its own context manager, so a nested redroid container gets its own.
+- **Owner decisions (2026-12-26).**
+  - **Android 15 first**, 16 later (16 adds the ashmem-on-memfd ioctls).
+  - **`security.*` xattrs everywhere Linux has them, not behind `--binder`** (Linux parity; independent of binder, its own node). Today `vfs.CheckXattrPermissions` allows only `security.capability`. Linux with no LSM stores any `security.*` name as a plain xattr on tmpfs, so the parity rules are: writes need CAP_SYS_ADMIN in the inode's user namespace (`security.capability` keeps its CAP_SETFCAP rule), reads and listing need nothing; allowed on every file type, symlinks included (unlike `user.*`); value up to 64 KiB (E2BIG above), name up to 255 bytes; XATTR_CREATE/XATTR_REPLACE as for the other namespaces; tmpfs's per-inode xattr space accounting as Linux applies it (a test case decides); overlay copy-up keeps them. Gate: the cases above added to the xattr syscall tests, run natively and under runsc (Linux), then in windows-sentry-guests. Size: about 30 lines of code and 200 of tests. Small.
 - **Order.** Built in platform-independent Sentry code and gated first on the Linux engine (systrap), side by side with the runner's own kernel on the same tests and image; then in the three Windows modes (native, rewrite, rewrite-fxsave).
 
 ## Plan (milestones, each with its gate)
 0. **Non-binder prerequisites**, own nodes; they gate milestone 3, not 1 and 2 (the linker of every Android binary lives in an APEX, so nothing of Android runs before APEX activation). Seen under runsc: the tmpfs xattr (fatal) and the reboot loop; APEX is implied (`docker exec /system/bin/sh` fails with ENOENT: its linker is in an APEX). The rest come from the native trace read against the Sentry's code, and only the first death was observed, so the sizes of 0 and 4 are low-confidence:
-   - tmpfs `security.*` xattrs (init's fatal path today): small.
+   - `security.*` xattrs (init's fatal path today; owner decision above): small.
    - memfd: MFD_NOEXEC_SEAL/MFD_EXEC (EINVAL today), F_SEAL_FUTURE_WRITE, F_SEAL_EXEC (gralloc buffers, MessageQueue, ART's jit-cache): small. Android 16 also: ashmem ioctls on memfd: small to medium.
    - `/dev/kmsg`, and `reboot` from a pid namespace's init ending the container: small.
    - `security.selinux` set by path on tmpfs and the rootfs (zygote's app-data tmpfs mounts, 104 calls): with the tmpfs change, plus the rootfs if needed.
@@ -50,6 +53,6 @@
 ## Consequences
 - A large new IPC surface in the Sentry, reachable only with `--binder`; default engines are unchanged.
 - Binder is the smaller part of running Android: milestones 0 and 4 outweigh it, and APEX activation decides whether redroid images run unmodified.
-- The port follows the Rust driver's structure, so later upstream fixes can be carried over by file; each Go file records its kernel source. The kernel code is GPL-2.0 and this tree is Apache-2.0: the owner checks licences before anything merges.
-- Android 16 needs the ashmem-on-memfd ioctls in the Sentry and has no native control on stock runners; Android 15 is the development target, 16 follows.
+- The port follows the Rust driver's structure, so later upstream fixes can be carried over by file; each Go file records its kernel source. The kernel code is GPL-2.0 and this tree is Apache-2.0; the owner checks licences separately (not a merge gate).
+- Android 16 needs the ashmem-on-memfd ioctls in the Sentry and has no native control on stock runners; Android 15 is the first target (owner), 16 follows.
 - New tests: the binderfs selftest and the driver-interface test run natively and under runsc in CI (`test/binder-census/`), later in windows-sentry-guests.
