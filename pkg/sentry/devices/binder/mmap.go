@@ -34,7 +34,7 @@ type allocationData = any
 type bufferAllocator = rangealloc.Allocator[allocationData]
 
 // mmapState is the receive mapping of a Process, created by mmap on its binder
-// file. Process embeds it as `mmap mmapState`; Process.open sets opener.
+// file (Process.mmap).
 //
 // Ported from Linux drivers/android/binder/process.rs Process::mmap and
 // create_mapping (mainline a79543c1); see also binder.c binder_mmap and
@@ -48,12 +48,9 @@ type bufferAllocator = rangealloc.Allocator[allocationData]
 // ReservationAbort, stopUsingRange with the returned FreedRange. The guest
 // address of a buffer is pages().userAddr(offset).
 type mmapState struct {
-	mu sync.Mutex
-	// opener is the thread group that opened the file: only it may mmap
-	// (Rust: this.task != current.group_leader).
-	opener *kernel.ThreadGroup
-	pr     *pageRange
-	alloc  *bufferAllocator
+	mu    sync.Mutex
+	pr    *pageRange
+	alloc *bufferAllocator
 }
 
 // pages returns the receive buffer's memory, or nil before mmap.
@@ -72,10 +69,11 @@ func (s *mmapState) allocator() *bufferAllocator {
 
 // configure implements the mmap rules of a binder file (see MMapOpts): the
 // mapping is read-only forever, not inherited by fork, at most maxMapSize long
-// and can exist once. fd is the file description being mapped.
-func (s *mmapState) configure(ctx context.Context, fd *vfs.FileDescription, opts *memmap.MMapOpts) error {
-	// Only the process that opened the file may map it.
-	if t := kernel.TaskFromContext(ctx); t == nil || t.ThreadGroup() != s.opener {
+// and can exist once. fd is the file description being mapped; opener the
+// thread group that opened it, the only one that may map it (Rust:
+// this.task != current.group_leader).
+func (s *mmapState) configure(ctx context.Context, fd *vfs.FileDescription, opener *kernel.ThreadGroup, opts *memmap.MMapOpts) error {
+	if t := kernel.TaskFromContext(ctx); t == nil || t.ThreadGroup() != opener {
 		return linuxerr.EINVAL
 	}
 	if opts.Fixed && opts.Addr == 0 {
@@ -123,4 +121,9 @@ func (s *mmapState) release() *bufferAllocator {
 	a := s.alloc
 	s.alloc = nil
 	return a
+}
+
+// ConfigureMMap implements vfs.FileDescriptionImpl.ConfigureMMap.
+func (fd *FD) ConfigureMMap(ctx context.Context, opts *memmap.MMapOpts) error {
+	return fd.proc.mmap.configure(ctx, &fd.vfsfd, fd.proc.tg, opts)
 }
