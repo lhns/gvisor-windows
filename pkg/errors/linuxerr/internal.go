@@ -95,6 +95,10 @@ var (
 	ERESTART_RESTARTBLOCK = errors.New(errno.ERESTART_RESTARTBLOCK, "interrupted by signal")
 )
 
+// ENOTSUPP is the kernel-internal errno 524 that some syscalls return to
+// userspace as is (bpf(2) element commands on ring buffer maps).
+var ENOTSUPP = errors.New(errno.ENOTSUPP, "operation is not supported")
+
 var restartMap = map[int]*errors.Error{
 	-int(errno.ERESTARTSYS):           ERESTARTSYS,
 	-int(errno.ERESTARTNOINTR):        ERESTARTNOINTR,

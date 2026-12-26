@@ -26,6 +26,7 @@ package maps
 
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/safemem"
 )
 
 // Spec is what MAP_CREATE asks for, after the syscall layer has rejected the
@@ -49,10 +50,12 @@ type Env struct {
 	// sees NCPU * round_up(ValueSize, 8) bytes.
 	NCPU int
 
-	// Charge charges n bytes to the sandbox's eBPF memory cap and memory
-	// usage. A map calls it with its full (preallocated) size before it
-	// allocates anything, so an oversized map never allocates; Charge returns
-	// ENOMEM above the cap. Uncharge returns the bytes; Release calls it.
+	// Charge charges n bytes to the sandbox's eBPF memory cap (64 MiB). A
+	// map calls it with its full (preallocated) size before it allocates
+	// anything, so an oversized map never allocates; Charge returns ENOMEM
+	// above the cap. Uncharge returns the bytes; Release calls it. The owner
+	// also counts the bytes in the sandbox's memory usage, except for
+	// RINGBUF, whose pages the memory file already counts.
 	Charge   func(n uint64) error
 	Uncharge func(n uint64)
 
@@ -124,18 +127,20 @@ type ProgMap interface {
 }
 
 // RingbufMemory is the shared memory of a ring buffer as mapped into the
-// Sentry. The guest maps the same pages: Consumer read-write, Producer and
-// Data read-only, Data twice back to back. Consumer and Producer are one
-// page each; consumer_pos and producer_pos are the first 8 bytes. Data is a
-// single copy of the data area (Spec.MaxEntries bytes): the ring handles
-// wraparound itself.
+// Sentry (memory-file pages, pgalloc MapInternal). The guest maps the same
+// pages: Consumer read-write, Producer and Data read-only, Data twice back to
+// back. Consumer and Producer are one page each; consumer_pos and
+// producer_pos are their first 8 bytes. Data is a single copy of the data
+// area (Spec.MaxEntries bytes) and may span several blocks: the ring handles
+// wraparound and block boundaries itself, through safemem (the blocks need
+// safecopy). Record headers are 8-byte aligned and never straddle a block.
 //
 // The guest can write Consumer at any time: the ring treats consumer_pos as
 // hostile and never re-reads anything from shared memory to make a decision.
 type RingbufMemory struct {
-	Consumer []byte
-	Producer []byte
-	Data     []byte
+	Consumer safemem.Block
+	Producer safemem.Block
+	Data     safemem.BlockSeq
 
 	// Release frees the memory. The ring calls it from Map.Release.
 	Release func()
