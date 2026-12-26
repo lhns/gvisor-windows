@@ -471,6 +471,46 @@ func (ef *errorFile) StateLoad(ctx context.Context, stateSourceObject state.Sour
 	stateSourceObject.LoadInt32(1, &ef.errno)
 }
 
+func (f *ueventFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/sys.ueventFile"
+}
+
+func (f *ueventFile) StateFields() []string {
+	return []string{
+		"DynamicBytesFile",
+		"devpath",
+		"subsystem",
+		"devname",
+		"major",
+		"minor",
+	}
+}
+
+func (f *ueventFile) beforeSave() {}
+
+// +checklocksignore
+func (f *ueventFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.DynamicBytesFile)
+	stateSinkObject.Save(1, &f.devpath)
+	stateSinkObject.Save(2, &f.subsystem)
+	stateSinkObject.Save(3, &f.devname)
+	stateSinkObject.Save(4, &f.major)
+	stateSinkObject.Save(5, &f.minor)
+}
+
+func (f *ueventFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *ueventFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.DynamicBytesFile)
+	stateSourceObject.Load(1, &f.devpath)
+	stateSourceObject.Load(2, &f.subsystem)
+	stateSourceObject.Load(3, &f.devname)
+	stateSourceObject.Load(4, &f.major)
+	stateSourceObject.Load(5, &f.minor)
+}
+
 func init() {
 	state.RegisterStruct((*dirRefs)(nil))
 	state.RegisterNoHooks((*kcovInode)(nil))
@@ -486,4 +526,5 @@ func init() {
 	state.RegisterNoHooks((*staticFile)(nil))
 	state.RegisterNoHooks((*hostFile)(nil))
 	state.RegisterNoHooks((*errorFile)(nil))
+	state.RegisterNoHooks((*ueventFile)(nil))
 }

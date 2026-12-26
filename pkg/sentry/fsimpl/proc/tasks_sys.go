@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -226,8 +227,14 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 		return nil
 	case "kernel":
 		return map[string]kernfs.Inode{
-			"cap_last_cap":       fs.newInode(ctx, root, 0444, newStaticFile(fmt.Sprintf("%d\n", linux.CAP_LAST_CAP))),
-			"hostname":           fs.newInode(ctx, root, 0444, &hostnameData{}),
+			"cap_last_cap": fs.newInode(ctx, root, 0444, newStaticFile(fmt.Sprintf("%d\n", linux.CAP_LAST_CAP))),
+			"hostname":     fs.newInode(ctx, root, 0444, &hostnameData{}),
+			// kptr_restrict, mmap_rnd_bits and mmap_rnd_compat_bits only hold
+			// a value, so that guests that set and read them back (Android's
+			// init) work. The Sentry does its own address layout and shows no
+			// kernel pointers, whatever they say. They are per procfs mount,
+			// not system-wide as on Linux.
+			"kptr_restrict":      fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(1), min: 0, max: 2, needSysAdmin: true}),
 			"domainname":         fs.newInode(ctx, root, 0444, &domainnameData{}),
 			"overflowgid":        fs.newInode(ctx, root, 0444, newStaticFile(fmt.Sprintf("%d\n", auth.OverflowGID))),
 			"overflowuid":        fs.newInode(ctx, root, 0444, newStaticFile(fmt.Sprintf("%d\n", auth.OverflowUID))),
@@ -270,11 +277,18 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 			"pipe-max-size": fs.newInode(ctx, root, 0644, newStaticFile(fmt.Sprintf("%d\n", pipe.MaximumPipeSize))),
 		}
 	case "vm":
-		return map[string]kernfs.Inode{
+		files := map[string]kernfs.Inode{
 			"max_map_count":     fs.newInode(ctx, root, 0444, newStaticFile("2147483647\n")),
 			"mmap_min_addr":     fs.newInode(ctx, root, 0444, &mmapMinAddrData{k: k}),
 			"overcommit_memory": fs.newInode(ctx, root, 0444, newStaticFile("0\n")),
 		}
+		// Like kptr_restrict, these only hold a value. Linux's range is the
+		// architecture's, and the value starts at the strongest setting.
+		const mmapRndBitsMode = 0600
+		bits := mmapRndBitsRanges[runtime.GOARCH]
+		files["mmap_rnd_bits"] = fs.newInode(ctx, root, mmapRndBitsMode, &atomicInt32File{val: newInt32(bits.max), min: bits.min, max: bits.max})
+		files["mmap_rnd_compat_bits"] = fs.newInode(ctx, root, mmapRndBitsMode, &atomicInt32File{val: newInt32(bits.compatMin), min: bits.compatMin, max: bits.compatMax})
+		return files
 	case "user":
 		return map[string]kernfs.Inode{
 			"max_user_namespaces": fs.newInode(ctx, root, 0644, &maxUserNamespacesData{}),
@@ -373,6 +387,24 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 		return fs.ifaceConfFiles(ctx, root, ipv6IfaceConf)
 	}
 	panic(fmt.Sprintf("unknown /proc/sys directory %q", path))
+}
+
+// mmapRndBitsRange is the range of /proc/sys/vm/mmap_rnd_bits (the
+// architecture's ARCH_MMAP_RND_BITS_MIN and _MAX) and mmap_rnd_compat_bits.
+type mmapRndBitsRange struct {
+	min, max, compatMin, compatMax int32
+}
+
+var mmapRndBitsRanges = map[string]mmapRndBitsRange{
+	"amd64": {28, 32, 8, 16},
+	"arm64": {18, 33, 11, 16},
+}
+
+// newInt32 returns an atomic with the given value.
+func newInt32(v int32) *atomicbitops.Int32 {
+	a := new(atomicbitops.Int32)
+	a.Store(v)
+	return a
 }
 
 // mmapMinAddrData implements vfs.DynamicBytesSource for
@@ -929,6 +961,10 @@ type atomicInt32File struct {
 
 	val      *atomicbitops.Int32
 	min, max int32
+
+	// needSysAdmin makes writes need CAP_SYS_ADMIN (EPERM), like
+	// proc_dointvec_minmax_sysadmin.
+	needSysAdmin bool
 }
 
 var _ vfs.WritableDynamicBytesSource = (*atomicInt32File)(nil)
@@ -941,6 +977,9 @@ func (f *atomicInt32File) Generate(ctx context.Context, buf *bytes.Buffer) error
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
 func (f *atomicInt32File) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
+	if f.needSysAdmin && !auth.CredentialsFromContext(ctx).HasRootCapability(linux.CAP_SYS_ADMIN) {
+		return 0, linuxerr.EPERM
+	}
 	if offset != 0 {
 		// Ignore partial writes.
 		return 0, linuxerr.EINVAL

@@ -1,0 +1,52 @@
+# Linux parity of Sentry features (ADR 0077 and on): the static C cases of
+# test/parity run natively (the control) and under runsc from this tree on a
+# Linux runner, and the Go unit tests of the packages in test/parity/gotest.txt.
+# Called by ci.yml; runs on its own for pushes to android-* branches.
+name: linux-parity
+on:
+  push:
+    branches: ['android-*']
+    paths: ["pkg/**", "runsc/**", "test/parity/**", "go.mod", "go.sum", ".github/workflows/linux-parity.yml"]
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      only: {description: 'regexp of the case names to run (default all)', default: ''}
+concurrency:
+  group: linux-parity-${{ github.ref }}-${{ github.event_name == 'workflow_call' && 'ci' || 'solo' }}
+  cancel-in-progress: true
+jobs:
+  cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: runsc from this tree
+        run: |
+          set -eux; W=$(mktemp -d)
+          wget -q -O "$W/g.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)/gvisor.tar.bz2"
+          sudo mkdir -p /opt/gv && sudo tar -xjf "$W/g.tar.bz2" -C /opt/gv
+          CGO_ENABLED=0 go build -o "$W/runsc" ./runsc
+          CGO_ENABLED=0 go build -o "$W/gvisor_sentry" ./runsc/cmd/sentry
+          sudo cp "$W/runsc" /opt/gv/runsc && sudo cp "$W/gvisor_sentry" /opt/gv/gvisor-bin/gvisor_sentry
+          sudo chmod -R a+rx /opt/gv; /opt/gv/runsc --version
+      - name: Cases, natively and under runsc
+        env: {PARITY_ONLY: "${{ inputs.only }}"}
+        run: bash test/parity/run.sh out /opt/gv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: linux-parity, path: out/log, retention-days: 30}
+  go-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: {CGO_ENABLED: "0"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Unit tests
+        run: |
+          P=$(sed 's/#.*//' test/parity/gotest.txt | xargs)
+          if [ -z "$P" ]; then echo "no packages listed"; exit 0; fi
+          go test -count=1 -timeout 30m $P
