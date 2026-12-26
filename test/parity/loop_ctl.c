@@ -194,6 +194,34 @@ int main(void) {
   close(fd);
   wait_unbound(dev);
 
+  // The configuration apexd uses: a read-only backing file, no READ_ONLY flag,
+  // AUTOCLEAR and DIRECT_IO, block size 4096, a crypt name; the device is
+  // read-only because of the backing file.
+  back = open(IMG, O_RDONLY | O_CLOEXEC);
+  fd = open(dev, O_RDWR | O_CLOEXEC);
+  {
+    struct loop_config c;
+    memset(&c, 0, sizeof(c));
+    c.fd = back;
+    c.block_size = 4096;
+    c.info.lo_offset = 4096;
+    c.info.lo_sizelimit = 65536;
+    c.info.lo_flags = LO_FLAGS_AUTOCLEAR | LO_FLAGS_DIRECT_IO;
+    strcpy((char *)c.info.lo_crypt_name, "apex:");
+    CHECK_OK(ioctl(fd, LOOP_CONFIGURE, &c));
+  }
+  CHECK_OK(getstatus(fd, &li));
+  CHECK(li.lo_flags & LO_FLAGS_READ_ONLY, "apexd flags %x", li.lo_flags);
+  CHECK(li.lo_flags & LO_FLAGS_AUTOCLEAR, "apexd flags %x", li.lo_flags);
+  printf("OBSERVE apexd configure: flags %x crypt name %s\n", li.lo_flags, li.lo_crypt_name);
+  CHECK(lu_size(fd) == 65536, "apexd size");
+  CHECK_OK(ioctl(fd, BLKSSZGET, &ssz));
+  CHECK(ssz == 4096, "apexd BLKSSZGET %d", ssz);
+  CHECK(pread(fd, got, 4096, 4096) == 4096 && memcmp(got, data + 4096 + 4096, 4096) == 0, "apexd content");
+  close(back);
+  close(fd);
+  wait_unbound(dev);
+
   // REMOVE once nothing holds the device.
   int removed = -1;
   for (int i = 0; i < 100 && removed < 0; i++) {
@@ -209,8 +237,27 @@ int main(void) {
     close(probe);
     ioctl(cfd, LOOP_CTL_REMOVE, idx);
   }
-  close(cfd);
   unlink(dev);
+
+  // Opening the node of a loop device that was never added creates it.
+  snprintf(dev, sizeof(dev), "/dev/block/loop%d", 301);
+  unlink(dev);
+  CHECK_OK(mknod(dev, S_IFBLK | 0660, makedev(7, 301)));
+  fd = open(dev, O_RDWR | O_CLOEXEC);
+  CHECK_OK(fd);
+  if (fd >= 0) {
+    CHECK_ERRNO(getstatus(fd, &li), ENXIO);
+    CHECK_ERRNO(ioctl(cfd, LOOP_CTL_ADD, 301), EEXIST);
+    close(fd);
+    removed = -1;
+    for (int i = 0; i < 100 && removed < 0; i++) {
+      removed = ioctl(cfd, LOOP_CTL_REMOVE, 301);
+      if (removed < 0) usleep(50000);
+    }
+    CHECK_OK(removed);
+  }
+  unlink(dev);
+  close(cfd);
   unlink(IMG);
   PARITY_DONE();
 }
