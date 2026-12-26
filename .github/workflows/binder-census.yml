@@ -23,6 +23,7 @@ env:
 
 jobs:
   pick:
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -36,6 +37,7 @@ jobs:
   # Native boot, light tracing: binder tracepoints (bpftrace, ftrace instance)
   # + debugfs stats (list a), every system call of the container (list b).
   native:
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -132,6 +134,7 @@ jobs:
   # Native boot with init and every descendant under strace (paths, mounts,
   # devices, sockets, failures); slow, so timing is not meaningful here.
   strace:
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -185,6 +188,7 @@ jobs:
   # redroid under runsc (systrap): stock release and this tree. Expected to stop
   # early (no binder); the Sentry's own strace says where and what else fails.
   runsc:
+    if: ${{ !contains(github.event.head_commit.message, '[tests-only]') }}
     needs: pick
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -269,9 +273,11 @@ jobs:
           echo "aosp frameworks/native $AOSPCOMMIT" > "$OUT/sources.txt"
           echo "kernel $KCOMMIT" >> "$OUT/sources.txt"
           cp test/binder-census/binder_module.h b/
-          gcc -O1 -static -pthread -Ib/inc -Ib -o bin/binderfs_test b/binderfs_test.c || true
-          g++ -O1 -static -std=gnu++17 -fpermissive -pthread -Itest/binder-census/shim -Ib/inc -Ib -o bin/binderDriverInterfaceTest b/tests/binderDriverInterfaceTest.cpp -lgtest 2>&1 | tail -30 || true
-          gcc -O1 -static -Ib/inc -o bin/ctxmgr test/binder-census/ctxmgr.c || true
+          # uapi binder.h marks binder_handle_cookie __packed, which only the kernel defines
+          P="-D__packed=__attribute__((__packed__))"
+          gcc -O1 -static -pthread "$P" -Ib/inc -Ib -o bin/binderfs_test b/binderfs_test.c || true
+          g++ -O1 -static -std=gnu++17 -fpermissive -pthread "$P" -Itest/binder-census/shim -Ib/inc -Ib -o bin/binderDriverInterfaceTest b/tests/binderDriverInterfaceTest.cpp -lgtest 2>&1 | tail -30 || true
+          gcc -O1 -static "$P" -Ib/inc -o bin/ctxmgr test/binder-census/ctxmgr.c || true
           ls -la bin
       - name: Native (control)
         continue-on-error: true
