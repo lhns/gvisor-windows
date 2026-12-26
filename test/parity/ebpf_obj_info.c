@@ -12,8 +12,8 @@ static void test_map(void) {
   CHECK(a >= 0 && b >= 0, "creates");
   if (a < 0 || b < 0) return;
   char ia[88], ib[88];
-  memset(ia, 0xaa, sizeof(ia));
-  memset(ib, 0xaa, sizeof(ib));
+  memset(ia, 0, sizeof(ia));  // the kernel echoes the input bytes it does not set
+  memset(ib, 0, sizeof(ib));
   CHECK_OK(obj_info(a, ia, sizeof(ia)));
   CHECK_OK(obj_info(b, ib, sizeof(ib)));
   CHECK(g32(ia, 0) == T_HASH && g32(ib, 0) == T_ARRAY, "types %u %u", g32(ia, 0), g32(ib, 0));
@@ -43,6 +43,7 @@ static void test_map(void) {
   CHECK_OK(bpf(B_OBJ_GET_INFO_BY_FD, &at, ASZ));
   CHECK(g32(at.b, 4) >= 88 && g32(at.b, 4) < 512, "info_len with a zero tail: %u", g32(at.b, 4));
   buf[500] = 1;
+  p32(&at, 4, 512);
   CHECK_ERRNO(bpf(B_OBJ_GET_INFO_BY_FD, &at, ASZ), E2BIG);
   CHECK_ERRNO(obj_info(9999, buf, 8), EBADFD);
   int nul = open("/dev/null", O_RDONLY);
@@ -69,6 +70,8 @@ static void test_prog(void) {
   CHECK(g32(i1, 0) == T_PROG_CGROUP_DEVICE, "type %u", g32(i1, 0));
   CHECK(g32(i1, 4) != 0 && g32(i2, 4) != 0 && g32(i1, 4) != g32(i2, 4), "ids %u %u", g32(i1, 4), g32(i2, 4));
   CHECK(memcmp(i1 + 8, i2 + 8, 8) == 0, "same program, same tag");
+  static const unsigned char want_tag[8] = {0xb1, 0x14, 0x59, 0xa0, 0xe1, 0x1c, 0xa1, 0x4c};  // first 8 bytes of sha256 of the 16 instruction bytes
+  CHECK(memcmp(i1 + 8, want_tag, 8) == 0, "tag");
   printf("tag: ");
   for (int i = 0; i < 8; i++) printf("%02x", (unsigned char)i1[8 + i]);
   printf("\n");

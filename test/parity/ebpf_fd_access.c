@@ -45,10 +45,10 @@ int main(void) {
   char info[88];
   memset(info, 0, sizeof(info));
   CHECK_OK(obj_info(ro, info, sizeof(info)));
-  CHECK(g32(info, 20) & F_RDONLY, "map_flags report BPF_F_RDONLY: %#x", g32(info, 20));
+  CHECK((g32(info, 20) & (F_RDONLY | F_WRONLY)) == 0, "access bits are not kept in map_flags: %#x", g32(info, 20));
   memset(info, 0, sizeof(info));
   CHECK_OK(obj_info(wo, info, sizeof(info)));  // info needs no access
-  CHECK(g32(info, 20) & F_WRONLY, "map_flags report BPF_F_WRONLY: %#x", g32(info, 20));
+  CHECK((g32(info, 20) & (F_RDONLY | F_WRONLY)) == 0, "access bits are not kept in map_flags: %#x", g32(info, 20));
 
   // OBJ_GET with file_flags narrows an fd of a read-write map.
   CHECK_OK(mount_bpffs("/tmp/bacc"));

@@ -90,8 +90,9 @@ int main(void) {
   CHECK(gro >= 0 && gwo >= 0, "obj_get %d %d", gro, gwo);
   if (gro >= 0) {
     expect_map_fail(mmap(NULL, PG, PROT_READ | PROT_WRITE, MAP_SHARED, gro, 0), EACCES, "rdonly fd, writable consumer");
+    // A read-only fd gives VM_SHARED up in do_mmap: the map refuses it.
     void* p = mmap(NULL, PG, PROT_READ, MAP_SHARED, gro, PG);
-    CHECK(p != MAP_FAILED, "rdonly fd, producer ro");
+    expect_map_fail(p, EINVAL, "rdonly fd, shared read-only mapping");
   }
   if (gwo >= 0) expect_map_fail(mmap(NULL, PG, PROT_READ, MAP_SHARED, gwo, 0), EACCES, "wronly fd");
   PARITY_DONE();

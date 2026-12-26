@@ -123,7 +123,7 @@ static void test_devmap_hash(void) {
   errno = 0;
   long r = map_update(fd, &k, &v, 0);
   printf("devmap_hash update with an unknown ifindex: r=%ld errno=%d\n", r, errno);
-  CHECK(r == -1 && (errno == ENODEV || errno == EINVAL), "unknown ifindex: r=%ld", r);
+  CHECK(r == -1 && errno == EINVAL, "unknown ifindex: r=%ld", r);
   k = 6;
   v = lo;
   CHECK_OK(map_update(fd, &k, &v, 0));
