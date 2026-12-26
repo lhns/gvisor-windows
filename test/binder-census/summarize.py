@@ -5,6 +5,7 @@ usage: summarize.py strace TRACE            > strace-summary.txt
        summarize.py ftrace TRACE            > ftrace-summary.txt
        summarize.py bpf MAP CGIDS UNISTD_H  > syscalls-summary.txt
        summarize.py runsc LOGDIR            > runsc-summary.txt
+       summarize.py bpfbinder MAP NAMES     > binder-summary.txt   (NAMES: "name value" lines)
 """
 import collections
 import glob
@@ -192,7 +193,35 @@ def runsc(logdir):
           '\n\n== panic / fatal lines\n' + '\n'.join(panics[:50]))
 
 
+def bpfbinder(path, names_path):
+    names = collections.defaultdict(dict)
+    for line in open(names_path):
+        p = line.split()
+        if len(p) == 2:
+            kind = p[0].split('_')[0]
+            names[kind][int(p[1])] = p[0]
+    kind = {'bc': 'BC', 'br': 'BR', 'ioctl': 'BINDER'}
+    out = collections.defaultdict(collections.Counter)
+    for line in open(path, errors='replace'):
+        m = re.match(r'@(\w+)\[(.*)\]: (\d+)', line)
+        if not m:
+            continue
+        mp, key, c = m.group(1), m.group(2), int(m.group(3))
+        if mp in kind and key.lstrip('-').isdigit():
+            key = names[kind[mp]].get(int(key) & 0xffffffff, hex(int(key) & 0xffffffff))
+        elif mp == 'txn':
+            r, o = key.split(', ')
+            key = ('reply' if r != '0' else 'call') + (' oneway' if o != '0' else '')
+        elif mp == 'sg':
+            s, o = key.split(', ')
+            key = ('sg buffers (BINDER_TYPE_PTR)' if s != '0' else 'no sg') + (', objects' if o != '0' else ', no objects')
+        out[mp][key] += c
+    for mp in ('ev', 'ioctl', 'bc', 'br', 'txn', 'sg'):
+        print(f'== {mp}\n' + top(out[mp]) + '\n')
+
+
 if __name__ == '__main__':
     mode = sys.argv[1]
     {'strace': lambda: strace(sys.argv[2]), 'ftrace': lambda: ftrace(sys.argv[2]),
-     'bpf': lambda: bpf(sys.argv[2], sys.argv[3], sys.argv[4]), 'runsc': lambda: runsc(sys.argv[2])}[mode]()
+     'bpf': lambda: bpf(sys.argv[2], sys.argv[3], sys.argv[4]), 'runsc': lambda: runsc(sys.argv[2]),
+     'bpfbinder': lambda: bpfbinder(sys.argv[2], sys.argv[3])}[mode]()
