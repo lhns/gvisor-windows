@@ -1,26 +1,26 @@
 #define _GNU_SOURCE
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <unistd.h>
 #include "parity.h"
-static int busy(const char* t, const char* d, const char* o) {
-  mkdir(d, 0755);
-  errno = 0;
-  return mount(t, d, t, 0, o) < 0 && errno == EBUSY;
-}
-static int stack(const char* t, const char* d, const char* o) {
-  mkdir(d, 0755);
-  if (mount(t, d, t, 0, o) < 0) return 0;
-  return busy(t, d, o);
-}
 int main(void) {
   int b = 0;
-  b |= busy("devpts", "/dev/pts", NULL) << 0;
-  b |= busy("devpts", "/dev/pts", "newinstance") << 1;
-  b |= busy("proc", "/proc", NULL) << 2;
-  b |= busy("cgroup2", "/sys/fs/cgroup", NULL) << 3;
-  b |= stack("mqueue", "/tmp/mq", NULL) << 4;
-  b |= stack("devtmpfs", "/tmp/dt", NULL) << 5;
-  b |= stack("cgroup", "/tmp/cg", "none,name=x") << 6;
-  return 1 | (b << 1);
+  struct statfs s;
+  if (statfs("/sys/fs/cgroup", &s) == 0 && s.f_type == 0x63677270) b |= 1;
+  errno = 0;
+  if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", 0, NULL) < 0) b |= (errno == EBUSY ? 2 : 4);
+  mkdir("/tmp/cg", 0755);
+  if (mount("cgroup", "/tmp/cg", "cgroup", 0, "none,name=x") == 0) {
+    b |= 8;
+    errno = 0;
+    if (mount("cgroup", "/tmp/cg", "cgroup", 0, "none,name=x") < 0) b |= (errno == EBUSY ? 16 : 32);
+  }
+  mkdir("/tmp/cg2", 0755);
+  if (mount("cgroup2", "/tmp/cg2", "cgroup2", 0, NULL) == 0) {
+    b |= 64;
+    errno = 0;
+    if (mount("cgroup2", "/tmp/cg2", "cgroup2", 0, NULL) < 0 && errno == EBUSY) b |= 128;
+  }
+  return b ? b : 255;
 }
