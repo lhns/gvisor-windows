@@ -24,15 +24,10 @@ static int getstatus(int fd, struct loop_info64 *li) {
   return ioctl(fd, LOOP_GET_STATUS64, li);
 }
 
-// On a real host, udev may hold a new loop device open for a moment, which
-// defers LOOP_CLR_FD to its last close (as for a mounted device): wait.
-static void wait_cleared(int fd) {
-  struct loop_info64 li;
-  for (int i = 0; i < 100; i++) {
-    if (getstatus(fd, &li) < 0 && errno == ENXIO) return;
-    usleep(50000);
-  }
-}
+// LOOP_CLR_FD on a device that is open elsewhere (udev probes a new loop device
+// for a moment on a real host) is deferred to the last close: close fd, wait
+// for the device to be unbound and open it again.
+static int reopen_after_clear(int fd, const char *dev);
 
 static void wait_unbound(const char *dev) {
   for (int i = 0; i < 100; i++) {
@@ -46,6 +41,14 @@ static void wait_unbound(const char *dev) {
     usleep(50000);
   }
   CHECK(0, "autoclear did not unbind the device");
+}
+
+static int reopen_after_clear(int fd, const char *dev) {
+  close(fd);
+  wait_unbound(dev);
+  fd = open(dev, O_RDWR | O_CLOEXEC);
+  CHECK_OK(fd);
+  return fd;
 }
 
 int main(void) {
@@ -159,7 +162,7 @@ int main(void) {
 
   // LOOP_CLR_FD.
   CHECK_OK(ioctl(fd, LOOP_CLR_FD, 0));
-  wait_cleared(fd);
+  fd = reopen_after_clear(fd, dev);
   CHECK_ERRNO(getstatus(fd, &li), ENXIO);
   CHECK(lu_size(fd) == 0, "size after CLR_FD");
   CHECK_ERRNO(ioctl(fd, LOOP_SET_BLOCK_SIZE, 4096), ENXIO);
@@ -178,7 +181,7 @@ int main(void) {
   CHECK(lu_size(fd) == 32768, "legacy size %llu", (unsigned long long)lu_size(fd));
   CHECK(pread(fd, got, 512, 0) == 512 && memcmp(got, data + 8192, 512) == 0, "legacy content");
   CHECK_OK(ioctl(fd, LOOP_CLR_FD, 0));
-  wait_cleared(fd);
+  fd = reopen_after_clear(fd, dev);
   close(back);
 
   // AUTOCLEAR: the last close unbinds.
