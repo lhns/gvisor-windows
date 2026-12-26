@@ -27,8 +27,8 @@ import (
 )
 
 // allocationData is what the range allocator stores with each allocated buffer
-// (Rust: Allocation). The core replaces this alias with its allocation type.
-type allocationData = any
+// (Rust: AllocationInfo).
+type allocationData = *allocationInfo
 
 // bufferAllocator keeps track of the buffers in a process's receive mapping.
 type bufferAllocator = rangealloc.Allocator[allocationData]
@@ -109,18 +109,26 @@ func (s *mmapState) configure(ctx context.Context, fd *vfs.FileDescription, open
 	return vfs.GenericConfigureMMap(fd, s.pr, opts)
 }
 
+// takeAllocator detaches the allocator so that the buffers still held can be
+// finished (TakeForEach) while their pages are still readable; later buffer
+// operations find no mapping.
+func (s *mmapState) takeAllocator() *bufferAllocator {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.alloc
+	s.alloc = nil
+	return a
+}
+
 // release frees the receive buffer's memory; called when the Process is
-// released. The allocator is handed back so the core can finish the buffers it
-// still holds (TakeForEach).
-func (s *mmapState) release() *bufferAllocator {
+// released, after the buffers were finished.
+func (s *mmapState) release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pr != nil {
 		s.pr.release()
 	}
-	a := s.alloc
 	s.alloc = nil
-	return a
 }
 
 // ConfigureMMap implements vfs.FileDescriptionImpl.ConfigureMMap.
