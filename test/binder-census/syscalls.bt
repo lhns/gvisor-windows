@@ -1,0 +1,3 @@
+// System calls per (cgroup id, comm, nr), host-wide; the job maps the
+// container's cgroup ids afterwards.
+tracepoint:raw_syscalls:sys_enter { @[cgroup, comm, args->id] = count(); }
