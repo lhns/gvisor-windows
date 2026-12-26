@@ -614,7 +614,8 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 	case linux.SOL_NETLINK:
 		switch name {
 		case linux.NETLINK_LIST_MEMBERSHIPS:
-			return &memberships{Uint64: primitive.Uint64(s.groups.Load())}, nil
+			size := int((s.maxGroups() + 31) / 32 * 4)
+			return &memberships{Uint64: primitive.Uint64(s.groups.Load()), size: size}, nil
 
 		case linux.NETLINK_BROADCAST_ERROR,
 			linux.NETLINK_CAP_ACK,
@@ -635,20 +636,28 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 	return nil, syserr.ErrProtocolNotAvailable
 }
 
-// memberships copies NETLINK_LIST_MEMBERSHIPS results in whole uint32 words,
-// as Linux netlink_getsockopt does, while reporting the full bitmap size.
+// memberships is the NETLINK_LIST_MEMBERSHIPS result. As in Linux
+// netlink_getsockopt, its length is the protocol's group count rounded up to
+// whole uint32 words, and only the words that fit the user buffer are copied.
 type memberships struct {
 	primitive.Uint64
+	size int
 }
 
 // SizeBytes implements marshal.Marshallable.SizeBytes, including nil receivers.
-func (*memberships) SizeBytes() int {
-	return (*primitive.Uint64)(nil).SizeBytes()
+func (m *memberships) SizeBytes() int {
+	if m == nil {
+		return (*primitive.Uint64)(nil).SizeBytes()
+	}
+	return m.size
 }
 
 // CopyOutN implements marshal.Marshallable.CopyOutN.
 func (m *memberships) CopyOutN(cc marshal.CopyContext, addr hostarch.Addr, limit int) (int, error) {
-	return m.Uint64.CopyOutN(cc, addr, limit/sizeOfInt32*sizeOfInt32)
+	var b [8]byte
+	hostarch.ByteOrder.PutUint64(b[:], uint64(m.Uint64))
+	n := min(limit/sizeOfInt32*sizeOfInt32, m.size)
+	return cc.CopyOutBytes(addr, b[:n])
 }
 
 // SetSockOpt implements socket.Socket.SetSockOpt.
@@ -656,24 +665,32 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 	switch level {
 	case linux.SOL_SOCKET:
 		switch name {
-		case linux.SO_SNDBUF:
+		case linux.SO_SNDBUF, linux.SO_SNDBUFFORCE:
 			if len(opt) < sizeOfInt32 {
 				return syserr.ErrInvalidArgument
 			}
 			size := hostarch.ByteOrder.Uint32(opt)
-			if size < minSendBufferSize {
-				size = minSendBufferSize
+			if name == linux.SO_SNDBUFFORCE {
+				// Not capped by wmem_max, but needs CAP_NET_ADMIN.
+				if !s.netns.HasCapability(t, linux.CAP_NET_ADMIN) {
+					return syserr.ErrNotPermitted
+				}
+				size = min(size, math.MaxInt32/2)
 			} else if size > maxSendBufferSize {
 				size = maxSendBufferSize
 			}
+			size = max(size, minSendBufferSize)
 			s.mu.Lock()
 			s.sendBufferSize = size
 			s.mu.Unlock()
 			return nil
 
-		case linux.SO_RCVBUF:
+		case linux.SO_RCVBUF, linux.SO_RCVBUFFORCE:
 			if len(opt) < sizeOfInt32 {
 				return syserr.ErrInvalidArgument
+			}
+			if name == linux.SO_RCVBUFFORCE && !s.netns.HasCapability(t, linux.CAP_NET_ADMIN) {
+				return syserr.ErrNotPermitted
 			}
 			// We don't have limit on receiving size. So just accept anything as
 			// valid for compatibility.
