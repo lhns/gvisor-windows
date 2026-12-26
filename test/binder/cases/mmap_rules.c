@@ -5,6 +5,8 @@
 #include <fcntl.h>
 #include <linux/android/binder.h>
 #include <sched.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -17,6 +19,13 @@
 #define MAP_SIZE (128 * 1024)
 
 static char devpath[256];
+static sigjmp_buf jb;
+static volatile int got_sig;
+
+static void on_sig(int sig) {
+  got_sig = sig;
+  siglongjmp(jb, 1);
+}
 
 static int open_binder(void) {
   int fd = open(devpath, O_RDWR | O_CLOEXEC);
@@ -54,6 +63,18 @@ int main(void) {
     CHECK_ERRNO(mprotect(m1, MAP_SIZE, PROT_READ | PROT_WRITE), EACCES);
     CHECK_OK(mprotect(m1, MAP_SIZE, PROT_READ));
     CHECK_OK(mincore(m1, MAP_SIZE, vec));
+  }
+
+  // No buffer has been allocated, so no page is there: reading it is SIGBUS.
+  if (m1 != MAP_FAILED) {
+    struct sigaction sa = {.sa_handler = on_sig};
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGSEGV, &sa, NULL);
+    if (!sigsetjmp(jb, 1)) {
+      volatile char c = *(volatile char *)m1;
+      (void)c;
+    }
+    CHECK(got_sig == SIGBUS, "read of an unallocated page: signal %d, want SIGBUS", got_sig);
   }
 
   // One mapping per open file, while the first one exists.
