@@ -1,0 +1,121 @@
+# Ported Linux verifier selftests (ADR 0079 milestone 2 gate). Linux a79543c1,
+# tools/testing/selftests/bpf/. Fixed before the verifier is written: files are
+# chosen by feature (ADR 0079 "Kept"), not by result. The gate compares the
+# verdict (accept/reject) and errno, never the log text (__msg).
+#
+# Per-test exclusion is mechanical, by what the test uses, and each excluded
+# test is listed with its reason by the harness (never by its result):
+#   - program types outside the ten of ADR 0079 (SOCKET_FILTER, KPROBE,
+#     SCHED_CLS, SCHED_ACT, TRACEPOINT, XDP, CGROUP_SKB, CGROUP_SOCK,
+#     CGROUP_SOCK_ADDR, CGROUP_SOCKOPT) and CGROUP_DEVICE (store-only);
+#   - helper ids outside the census set of 23 (Linux would check them, the
+#     Sentry rejects them as unknown);
+#   - bpf-to-bpf (pseudo) calls, kfunc calls, tail calls, BPF_PSEUDO_FUNC,
+#     BPF_PSEUDO_BTF_ID, prog BTF/func_info/line_info;
+#   - cpu v4 opcodes (MEMSX, MOVSX, SDIV/SMOD, BSWAP, gotol), may_goto,
+#     atomic fetch/xchg/cmpxchg/and/or/xor, load-acquire/store-release;
+#   - map types outside the six of ADR 0079, map-in-map, global data
+#     (.bss/.data/.rodata maps), spin locks, timers, kptrs, dynptrs, iterators,
+#     arenas;
+#   - expectations for unprivileged mode only (__success_unpriv,
+#     __failure_unpriv, .result_unpriv): the privileged verdict is compared;
+#   - BPF_F_TEST_* load flags other than BPF_F_TEST_STATE_FREQ,
+#     BPF_F_STRICT_ALIGNMENT and BPF_F_ANY_ALIGNMENT.
+# If fewer reject than accept cases remain, reject cases are added from the
+# same sources' excluded tests rewritten without the excluded feature, never by
+# dropping accept cases.
+
+# progs/ (inline-asm C with __success/__failure; built with clang in CI)
+[progs]
+# check_cfg, loops, jumps
+verifier_cfg.c
+verifier_loops1.c
+verifier_loop_hierarchy.c
+verifier_jumps_ahead.c
+verifier_trip_count.c
+# scalar ALU and bounds (adjust_scalar_min_max_vals, reg_bounds_sync, tnum)
+verifier_alu_range.c
+verifier_and.c
+verifier_bounds.c
+verifier_bounds_deduction.c
+verifier_bounds_deduction_non_const.c
+verifier_bounds_mix_sign_unsign.c
+verifier_bounds_step.c
+verifier_const.c
+verifier_const_or.c
+verifier_div0.c
+verifier_div_overflow.c
+verifier_div_mod_bounds.c
+verifier_equations.c
+verifier_int_ptr.c
+verifier_linked_scalars.c
+verifier_masking.c
+verifier_or_jmp32_k.c
+verifier_reg_equal.c
+verifier_scalar_ids.c
+verifier_subreg.c
+verifier_uninit.c
+verifier_var_off.c
+# pointer arithmetic (adjust_ptr_min_max_vals)
+verifier_map_ptr.c
+verifier_ptr_off.c
+verifier_value_illegal_alu.c
+verifier_value_ptr_arith.c
+# stack
+verifier_basic_stack.c
+verifier_direct_stack_access_wraparound.c
+verifier_raw_stack.c
+verifier_spill_fill.c
+verifier_stack_ptr.c
+verifier_value_adj_spill.c
+# map values, OR_NULL propagation, helper memory arguments
+verifier_array_access.c
+verifier_helper_access_var_len.c
+verifier_helper_value_access.c
+verifier_jeq_infer_not_null.c
+verifier_map_ret_val.c
+verifier_value.c
+verifier_value_or_null.c
+# context access (*_is_valid_access), return codes
+verifier_cgroup_inv_retcode.c
+verifier_cgroup_skb.c
+verifier_ctx.c
+verifier_sock.c
+verifier_sock_addr.c
+verifier_xdp.c
+# packet access, LD_ABS/LD_IND
+verifier_direct_packet_access.c
+verifier_helper_packet_access.c
+verifier_ld_ind.c
+verifier_meta_access.c
+verifier_xdp_direct_packet_access.c
+# reference tracking (ringbuf)
+verifier_ref_tracking.c
+verifier_ringbuf.c
+# atomics
+verifier_xadd.c
+# pruning, liveness, precision, limits
+verifier_live_stack.c
+verifier_precision.c
+verifier_search_pruning.c
+
+# verifier/ (raw instruction tables run by test_verifier; translated to Go)
+[verifier]
+basic.c
+basic_instr.c
+basic_stx_ldx.c
+bpf_st_mem.c
+ctx_skb.c
+dead_code.c
+direct_value_access.c
+jmp32.c
+jset.c
+jump.c
+junk_insn.c
+ld_abs.c
+ld_dw.c
+ld_imm64.c
+precise.c
+wide_access.c
+atomic_bounds.c
+atomic_invalid.c
