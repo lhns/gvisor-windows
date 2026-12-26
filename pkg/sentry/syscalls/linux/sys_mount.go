@@ -79,6 +79,7 @@ func Mount(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 	}
 	if flags&linux.MS_RDONLY == linux.MS_RDONLY {
 		opts.ReadOnly = true
+		opts.GetFilesystemOptions.ReadOnly = true
 	}
 	data := ""
 	if dataAddr != 0 {
