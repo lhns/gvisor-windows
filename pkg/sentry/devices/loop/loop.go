@@ -15,7 +15,8 @@
 // Package loop implements read-only loop devices: /dev/loop-control and the
 // block devices loopN (major 7) that serve the contents of a file, at an
 // offset and up to a size limit, as a block device (ADR 0078). It follows
-// drivers/block/loop.c of Linux 6.x, for the part that Android's apexd
+// drivers/block/loop.c of Linux 6.8 (loop_configure, loop_clr_fd,
+// loop_set_status, loop_get_status, loop_control_ioctl, loop_probe), for the part that Android's apexd
 // uses to activate APEX images: LOOP_CONFIGURE and the legacy
 // LOOP_SET_FD/LOOP_SET_STATUS64, LOOP_GET_STATUS64, LOOP_CLR_FD,
 // LOOP_SET_BLOCK_SIZE, LOOP_SET_DIRECT_IO, and the loop-control ioctls.
@@ -97,6 +98,17 @@ func Register(vfsObj *vfs.VirtualFilesystem) error {
 	registriesMu.Lock()
 	registries[vfsObj] = reg
 	registriesMu.Unlock()
+	// Opening any loop node creates the device (loop_probe()); 7:0 is
+	// registered for its name in /proc/devices.
+	vfsObj.RegisterDeviceProber(vfs.BlockDevice, Major, func(minor uint32) vfs.Device {
+		if minor > maxLoopIndex {
+			return nil
+		}
+		return &blockDevice{reg: reg, idx: minor}
+	})
+	if err := vfsObj.RegisterDevice(vfs.BlockDevice, Major, 0, &blockDevice{reg: reg, idx: 0}, &vfs.RegisterDeviceOptions{GroupName: "loop"}); err != nil {
+		return err
+	}
 	return vfsObj.RegisterDevice(vfs.CharDevice, controlMajor, controlMinor, &controlDevice{reg: reg}, &vfs.RegisterDeviceOptions{
 		GroupName: "misc",
 		Pathname:  "loop-control",
@@ -104,14 +116,16 @@ func Register(vfsObj *vfs.VirtualFilesystem) error {
 	})
 }
 
-// add creates the loop device idx and makes 7:idx resolve to it. If idx is
-// negative, the lowest free index is used. Returns EEXIST if it exists.
+// add creates the loop device idx. If idx is negative, the lowest free index
+// is used. Returns EEXIST if it exists.
 func (r *registry) add(idx int64) (*Device, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.addLocked(idx)
 }
 
+// addLocked never calls the VFS: the device registry of the VFS is read-locked
+// while a device is opened, and opening (getOrProbe) takes r.mu.
 func (r *registry) addLocked(idx int64) (*Device, error) {
 	if idx < 0 {
 		idx = 0
@@ -126,13 +140,6 @@ func (r *registry) addLocked(idx int64) (*Device, error) {
 		return nil, linuxerr.EEXIST
 	}
 	d := &Device{reg: r, idx: uint32(idx), blockSize: 512, readAheadKB: 128, nrRequests: 128}
-	// A removed device keeps its registration (the VFS cannot unregister);
-	// the stub fails the open with ENXIO until the index is added again.
-	if !r.vfsObj.IsDeviceRegistered(vfs.BlockDevice, Major, uint32(idx)) {
-		if err := r.vfsObj.RegisterDevice(vfs.BlockDevice, Major, uint32(idx), &blockDevice{reg: r, idx: uint32(idx)}, &vfs.RegisterDeviceOptions{GroupName: "loop"}); err != nil {
-			return nil, err
-		}
-	}
 	r.devs[uint32(idx)] = d
 	return d, nil
 }
@@ -178,7 +185,9 @@ func (r *registry) getFree() (*Device, error) {
 
 // getOrProbe returns the loop device idx, adding it if it does not exist:
 // like Linux up to 6.8 (loop_probe()), opening a block device of the loop
-// major creates it.
+// major creates it. The block devices of the loop major resolve to the
+// registry through the prober registered in Register, so a removed device can
+// be added again without touching the VFS.
 func (r *registry) getOrProbe(idx uint32) (*Device, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -224,10 +233,9 @@ type binding struct {
 	file *vfs.FileDescription // holds a reference
 	kctx context.Context      // the context the backing file is read with
 
-	path      string // pathname of the backing file, for sysfs
-	fileName  [loNameSize]byte
-	cryptName [loNameSize]byte
-	lo        loopStat // the backing file's identity, for LOOP_GET_STATUS64
+	path     string           // pathname of the backing file, for sysfs
+	fileName [loNameSize]byte // lo_crypt_name is not kept, as in Linux 6.x
+	lo       loopStat         // the backing file's identity, for LOOP_GET_STATUS64
 
 	offset, sizeLimit uint64
 	size              uint64 // bytes the device exposes: a multiple of 512

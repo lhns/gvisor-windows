@@ -135,6 +135,23 @@ func (vfs *VirtualFilesystem) GetRegisteredDevice(kind DeviceKind, major, minor 
 	return rd.dev
 }
 
+// A DeviceProber returns the Device for a minor number that nothing has
+// registered, or nil. It is called with the device registry read-locked, so it
+// must not call the registry (RegisterDevice, IsDeviceRegistered and the like).
+type DeviceProber func(minor uint32) Device
+
+// RegisterDeviceProber registers prober for the minors of (kind, major) that
+// are not registered themselves: as in Linux (loop_probe()), opening such a
+// node can create the device.
+func (vfs *VirtualFilesystem) RegisterDeviceProber(kind DeviceKind, major uint32, prober DeviceProber) {
+	vfs.devicesMu.Lock()
+	defer vfs.devicesMu.Unlock()
+	if vfs.deviceProbers == nil {
+		vfs.deviceProbers = make(map[devTuple]DeviceProber)
+	}
+	vfs.deviceProbers[devTuple{kind, major, 0}] = prober
+}
+
 // OpenDeviceSpecialFile returns a FileDescription representing the given
 // device.
 func (vfs *VirtualFilesystem) OpenDeviceSpecialFile(ctx context.Context, mnt *Mount, d *Dentry, kind DeviceKind, major, minor uint32, opts *OpenOptions) (*FileDescription, error) {
@@ -143,6 +160,11 @@ func (vfs *VirtualFilesystem) OpenDeviceSpecialFile(ctx context.Context, mnt *Mo
 	defer vfs.devicesMu.RUnlock()
 	rd, ok := vfs.devices[tup]
 	if !ok {
+		if prober := vfs.deviceProbers[devTuple{kind, major, 0}]; prober != nil {
+			if dev := prober(minor); dev != nil {
+				return dev.Open(ctx, mnt, d, *opts)
+			}
+		}
 		return nil, linuxerr.ENXIO
 	}
 	return rd.dev.Open(ctx, mnt, d, *opts)

@@ -126,6 +126,10 @@ type VirtualFilesystem struct {
 	devicesMu sync.RWMutex `state:"nosave"`
 	devices   map[devTuple]*registeredDevice
 
+	// deviceProbers creates devices for unregistered minors; see
+	// RegisterDeviceProber. It is protected by devicesMu.
+	deviceProbers map[devTuple]DeviceProber `state:"nosave"`
+
 	// dynCharDevMajorUsed contains all allocated dynamic character device
 	// major numbers. dynCharDevMajor is protected by dynCharDevMajorMu.
 	//

@@ -17,6 +17,12 @@
 // ported to the current VFS and hardened: every offset, count and number read
 // from the image is untrusted and is bounded before use.
 //
+// It follows Linux 6.8: fs/ext4/super.c (ext4_fill_super: the feature and
+// geometry checks), fs/ext4/inode.c (ext4_iget, ext4_ind_map_blocks),
+// fs/ext4/extents.c (ext4_find_extent), fs/ext4/dir.c
+// (__ext4_check_dir_entry) and fs/ext4/namei.c (ext4_lookup), for the part a
+// read-only mount needs.
+//
 // The source of a mount(2) is a block special file that resolves to a loop
 // device of this Sentry (see pkg/sentry/devices/loop).
 //

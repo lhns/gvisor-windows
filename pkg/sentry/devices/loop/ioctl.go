@@ -77,7 +77,6 @@ const (
 	infoEncKeySize = 48
 	infoFlags      = 52
 	infoFileName   = 56
-	infoCryptName  = 120
 )
 
 var le = binary.LittleEndian
@@ -410,7 +409,6 @@ func (d *Device) configure(ctx context.Context, t *kernel.Task, fdnum int32, blo
 		b.offset = le.Uint64(info[infoOffset:])
 		b.sizeLimit = le.Uint64(info[infoSizeLimit:])
 		copy(b.fileName[:], info[infoFileName:infoFileName+loNameSize-1])
-		copy(b.cryptName[:], info[infoCryptName:infoCryptName+loNameSize-1])
 	}
 	if b.offset > 1<<62 || b.sizeLimit > 1<<62 {
 		return linuxerr.EINVAL
@@ -503,9 +501,7 @@ func (d *Device) setStatus(ctx context.Context, t *kernel.Task, info []byte) err
 	// Only these flags are settable; read-only stays.
 	nb.flags = nb.flags&^settableFlags | le.Uint32(info[infoFlags:])&settableFlags
 	nb.fileName = [loNameSize]byte{}
-	nb.cryptName = [loNameSize]byte{}
 	copy(nb.fileName[:], info[infoFileName:infoFileName+loNameSize-1])
-	copy(nb.cryptName[:], info[infoCryptName:infoCryptName+loNameSize-1])
 	d.bound = &nb
 	return nil
 }
@@ -527,7 +523,6 @@ func (d *Device) getStatus() ([loopInfo64Size]byte, error) {
 	le.PutUint32(raw[infoNumber:], d.idx)
 	le.PutUint32(raw[infoFlags:], b.flags)
 	copy(raw[infoFileName:], b.fileName[:])
-	copy(raw[infoCryptName:], b.cryptName[:])
 	return raw, nil
 }
 

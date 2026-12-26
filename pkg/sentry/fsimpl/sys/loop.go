@@ -31,7 +31,9 @@ import (
 	"gvisor.dev/gvisor/pkg/usermem"
 )
 
-// The block device entries of loop devices (ADR 0078): /sys/block/loopN and
+// The block device entries of loop devices (ADR 0078), as Linux 6.8 shows
+// them (block/genhd.c, block/blk-sysfs.c, block/blk-mq-sysfs.c and the loop
+// group of drivers/block/loop.c): /sys/block/loopN and
 // /sys/class/block/loopN (symlinks) and /sys/devices/virtual/block/loopN,
 // with the attributes apexd reads and writes (queue/read_ahead_kb,
 // queue/scheduler, queue/nr_requests, mq/0/nr_tags) and the loop/ group that
