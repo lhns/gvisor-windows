@@ -62,6 +62,11 @@ type Credentials struct {
 	// capabilities.
 	NoSetUIDFixup bool
 
+	// SecureExtra holds the remaining securebits (SECBIT_NOROOT,
+	// SECBIT_NO_CAP_AMBIENT_RAISE and every *_LOCKED bit); KeepCaps and
+	// NoSetUIDFixup hold the other two. See Securebits.
+	SecureExtra uint32
+
 	// The user namespace associated with the owner of the credentials.
 	UserNamespace *UserNamespace
 
@@ -203,7 +208,27 @@ func (c *Credentials) ForkIntoUserNamespace(ns *UserNamespace) *Credentials {
 	// unshare(2), or setns(2)." - user_namespaces(7)
 	nc.KeepCaps = false
 	nc.NoSetUIDFixup = false
+	nc.SecureExtra = 0
 	return nc
+}
+
+// Securebits returns the full securebits value, as PR_GET_SECUREBITS reports.
+func (c *Credentials) Securebits() uint32 {
+	sb := c.SecureExtra
+	if c.KeepCaps {
+		sb |= linux.SECBIT_KEEP_CAPS
+	}
+	if c.NoSetUIDFixup {
+		sb |= linux.SECBIT_NO_SETUID_FIXUP
+	}
+	return sb
+}
+
+// SetSecurebits stores a securebits value (no permission checks).
+func (c *Credentials) SetSecurebits(sb uint32) {
+	c.KeepCaps = sb&linux.SECBIT_KEEP_CAPS != 0
+	c.NoSetUIDFixup = sb&linux.SECBIT_NO_SETUID_FIXUP != 0
+	c.SecureExtra = sb &^ (linux.SECBIT_KEEP_CAPS | linux.SECBIT_NO_SETUID_FIXUP)
 }
 
 // InGroup returns true if c is in group kgid. Compare Linux's

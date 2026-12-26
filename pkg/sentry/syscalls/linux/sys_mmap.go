@@ -107,7 +107,7 @@ func Mmap(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *
 
 		if shared {
 			// Check for any seal violations.
-			if seals, err := tmpfs.GetSeals(file); err == nil && seals&linux.F_SEAL_WRITE != 0 {
+			if seals, err := tmpfs.GetSeals(file); err == nil && seals&(linux.F_SEAL_WRITE|linux.F_SEAL_FUTURE_WRITE) != 0 {
 				if opts.Perms.Write {
 					// Writable shared mapping on write-sealed file is not allowed.
 					return 0, nil, linuxerr.EPERM

@@ -899,6 +899,13 @@ func (i *inode) setStat(ctx context.Context, creds *auth.Credentials, opts *vfs.
 	if err := vfs.CheckSetStat(ctx, creds, opts, mode, i.accessACL.Load(), auth.KUID(i.uid.Load()), auth.KGID(i.gid.Load())); err != nil {
 		return err
 	}
+	if stat.Mask&linux.STATX_MODE != 0 {
+		if rf, ok := i.impl.(*regularFile); ok {
+			if err := rf.checkChmodSeals(mode, linux.FileMode(stat.Mode)); err != nil {
+				return err
+			}
+		}
+	}
 	if opts.NeedWritePerm {
 		// truncate(2), unlike ftruncate(2), acquires write access to the file
 		// and so fails with ETXTBSY if it is being executed. See
