@@ -1,0 +1,162 @@
+# 3zk: v0.11.0 release verdict
+
+Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail against v0.10.0; at cleanstorm's round 700 the engine still stalls for about 4 minutes in every leg, but it answered again in all of them (none stuck, none died: the commit floor holds); the stall's cause is open and ships as a known issue.
+
+Details: in the gate run all 3 cleanstorm legs stalled at round 700 (classed memory) and answered again within 240 s with the holder container running; REPEATS_PENDING. In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
+
+App check on the owner's PC (rewrite-fxsave, the only fxsave coverage): pending.
+
+Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f314044550 is the candidate e0e6480b9f (= pin-post070, ci 51877319342 green) plus one docs-only commit (`git diff --stat e0e6480b9f..f314044550`: `docs/limits.md`, `docs/roadmap.md`, `docs/roadmap/*`), so the tag can sit on the tested tree. gvisor-windows `windows` was 370605f79f when the speed gate was dispatched, and afterwards gained roadmap commits only.
+
+**FP mode in CI:** as in 3zi and 3zj, the runners' OS enables XSAVE, so every leg labelled rewrite-fxsave ran xsave (ADR 0056); only the app check covers the fxsave path.
+
+## Known issues (for the release notes and podman-portable docs/limits.md)
+
+- **The engine stalls at about 700 busy execs** (gw:platform-commit-edge-stuck-engine): on a 16 GB machine, about 700 execs whose cleanups fire together (about 1,100 engine processes) make the Windows engine stop answering for about 4 minutes, with host commit near its limit. The commit floor (ADR 0074) prevents the out-of-memory death and in this release's gates the engine answered again every time (below), but the stall's cause is not found. If it does not come back, run `podman-portable stop` and start again.
+- **Another program that takes the host's commit to the last page still ends the engine** out of memory: the floor protects the engine only against its own guests.
+- **A rare exec that never returns** (gw:platform-exec-never-returns-rare): once in 38 acceptance runs of v0.9.0's build, an exec printed its output and never returned while the engine stayed healthy. Not seen in this release's gates; CI snapshots the engine if it happens.
+- **API hang after `podman cp`, seen once** (pp:engine-win-api-hang-after-cp): on a build before v0.9.0. Not reproduced since. The API forwards now keep accepting after a failed accept and log the error (d3af8e0b00), so a repeat would leave a trace. Not seen in this release's gates.
+- **ClickHouse's self-check** (gw:platform-guest-reads-patched-code): the server exits with code 246 unless ptrace is refused. The workaround in docs/limits.md, a seccomp profile without ptrace, passes in all three Windows modes (hard 51879324849). The Linux hard job still does not stage the profile (ci-linux-clickhouse-noptrace-profile), so the rows fail there as a test gap, as in v0.10.0.
+- **Slower than Linux:**
+  - .NET start is 2 to 3x slower;
+  - ClickHouse's first start patches its 510 MB binary (about 22 s; warm 8 to 12 s);
+  - healthcheck probes cost about 160 ms native and 280 to 290 ms in the rewrite modes, against 140 to 170 ms on Linux runsc;
+  - the Linux engine's teardown costs about 5 to 7.5x the CPU of stock Podman per operation (owner decision engine-teardown-cost-decision in podman-portable's roadmap).
+- **Unrewritten `%fs` sites, narrowed** (ADR 0076): patched program text is closed and tested. Unrewritten code is closed for the standard TLS models and gated by the weekly census, which misses about 2 runs in 540,000. The remainder is non-standard `%fs` use in code that is never patched.
+- **Compose output cut** (workloads-compose-output-cut, parked: compose's die-event race): not seen in these gates.
+- **The Windows CPU cap overshoots** over short windows (accepted).
+
+## What is new since v0.10.0
+
+gvisor-windows (de51ae726f..370605f79f):
+- **Host commit floor** (ADR 0074, 57e154f1ca). Below 640 MiB plus runsc's heap growth to its next GC, fork, vfork and execve get ENOMEM and guest memory-file extents are refused. A fault waits 10 s, then only its process is killed. The engine no longer dies when its own guests take the host's commit. The commit-failure kill and an extent the host cannot back now reach the engine log (339846f02e).
+- **`%fs` proven-closed set** (ADR 0076), plus the census switch and native sampler (ADR 0075; d703409241, 3eadb2e4d0). The tests are TestFSTLSForms and the tlsmat guests built with Debian and Fedora glibc and with musl. The census has a measured miss rate. VEX/EVEX payload 0x64 is no longer taken for an `%fs` site (62cc49ad3c). The stub start refuses memory below 64 KiB.
+- **Netlink:** link dumps honour IFLA_MASTER and replies are split into datagrams (00786df52c). `podman network create` no longer fails after about 70 network cycles.
+- **API forwards keep accepting after a failed accept** and log accept and dial errors (d3af8e0b00).
+- **Tooling, not in the engine:**
+  - The merge speed gate judges the runner by its own CPU model's reference (a5fc064ddd).
+  - The known-slowdown list is emptied (49885556d8).
+  - The vDSO check compares a raw-clock fallback with the host's raw clock (f2e6a795c3, test only).
+  - Cleanup (e42c5b1254).
+
+podman-portable (68be9593ca..f314044550):
+- New pins of the engine above.
+- **netloop** is a gate in the workloads `all` set: 150 cycles, link, address and route counts flat.
+- **fs-census** runs weekly over the `all` and `hard` sets and fails with them.
+- docs/limits.md:
+  - the open defects and a section on what is slower than Linux;
+  - v0.11.0 wording for the commit floor and the netlink fix;
+  - the `%fs` entry narrowed.
+- Cleanup (e0e6480b9f).
+
+## Correctness (CI)
+
+| repo | gate | run | result |
+|---|---|---|---|
+| podman-portable (e0e6480b9f) | ci, push of the candidate | 51877319342 | pass |
+| podman-portable (f314044550, pin 370605f79f) | ci, 3 modes + Linux, version v0.11.0-ci (upgrade test ran) | 51879243725 | pass on attempt 1: 29 jobs, every Windows acceptance leg, limits-linux, upgrade and upgrade-linux |
+| | workloads all, 3 modes (includes cleanstorm and netloop) | 51879319121 | pass, 45 jobs; cleanstorm round 700 below |
+| | cleanstorm repeats, 3 modes × 2 (exe of 51879243725) | 51928987964, 51929004457 | REPEATS_PENDING |
+| | workloads hard (native, rewrite, rewrite-fxsave, stock) | 51879324849 | pass, 79 jobs |
+| | workloads hard, Linux engine (exe of 51879243725) | 51928543139 | pass |
+| | workloads-agent-workspace (claude, opencode, pi, cline, hermes; 3 modes) | 51879330763 | pass, 29 jobs |
+| | isolation-probes | 51879310781 | pass: no new gap |
+| gvisor-windows (engine 370605f79f) | ci, build, podman-acceptance-linux, windows-fsscan (push) | 51874164848, 51874164889, 51874164769, 51874164861 | pass |
+| | stress, 60 min, native and rewrite, tripwire on and off | 51878675442 | pass: 187, 191, 197 and 187 runs, 0 hangs, 0 engine-start failures |
+
+No red gate, no rerun.
+
+### cleanstorm round 700 and the engine-death check
+
+Every leg's gated checks passed:
+- no-wedge, no-livelock and no-starvation in every round;
+- **no-engine-death in rounds 200 and 400: 0 engine logs with a panic or fatal error in every leg**;
+- engine alive at the end.
+
+Round 700 is reported, not gated. It also had 0 engine deaths in every leg.
+
+| leg (job) | burst 700 | worst info, rounds 200 / 400 | round 700 | commit at the stall | recovery |
+|---|---|---|---|---|---|
+| native (160396702930) | 112 s, 0 failed | 0.33 / 9.13 s | info stopped answering at probe 14 | 34,637 of 35,331 MB | info 0.5 s, exec 0.4 s, holder running (3 processes) |
+| rewrite (160396702904) | 199 s, 0 failed | 0.42 / 1.72 s | at probe 8 | 33,316 of 33,626 MB | info 0.96 s, exec 0.49 s, holder running |
+| rewrite-fxsave (160396702920) | 147 s, 0 failed | 0.33 / 4.06 s | at probe 11 | 30,969 of 31,921 MB | info 0.78 s, exec 0.55 s, holder running |
+
+At the stall:
+- runsc was alive and had used 0.8 to 1.3 cores, the stubs 0.2 to 1.1 cores (851 to 1,100 stub processes);
+- there was no out-of-commit line in runsc's log, and the classification was memory in every leg;
+- every leg answered again at the recovery probe, 240 s after the window.
+
+The difference from v0.10.0: no leg stayed stuck. In v0.10.0's stuck legs the stubs held 3.9 to 4.0 cores and runsc got almost none; here runsc kept running. The stall itself is still there and its cause is open (gw:platform-commit-edge-stuck-engine).
+
+REPEATS_TABLE
+
+### Row by row against v0.10.0
+
+Every check of every workload job, by mode, compared with the v0.10.0 gate runs (51232176506, 51232182376, 51241810968, 51232188354, 51232171147), at check level, ungated (info) checks included:
+- **No gated check went from pass to fail, and no gated check was dropped.**
+  - workloads all: 396 checks to 405.
+  - hard: 340 to 348.
+  - hard Linux: 84 to 86.
+  - agent-workspace: 135 checks, identical.
+- **Fixed:** cleanstorm rewrite no-livelock, v0.10.0's red leg, is PASS.
+- **New checks:**
+  - netloop: 12, all pass.
+  - the fedora workload's rows: engine-alive-at-end pass, fedora-tools info pass, in each hard leg and Linux.
+- **CPU feature rows moved with the runner, not the engine.**
+  - The AVX-512 vecstate and binary-v512 rows ran in rewrite-fxsave this time and were skipped in native, the reverse of v0.10.0.
+  - They are skipped where the host CPU lacks AVX-512.
+  - Every row that ran passed.
+- **Ungated sqlite concurrency rows varied as before:**
+  - native: autocommit-share and two-writers went from info-FAIL to info-PASS;
+  - rewrite-fxsave: two-writers went from info-PASS to info-FAIL.
+- **Isolation table:** identical to v0.10.0 row by row except the info row `info.fw.rules-count`. It reads 198 / 55 / 55 / 55 / 55 / 217 (linux-podman, linux-engine, the three Windows modes, podman 5.7) against 198 / 124 / 124 / 124 / 124 / 217. Our engine now holds fewer firewall rules when the probes count them. That fits the netlink fix (netavark removes empty bridges again and their rules with them), but the cause is not checked; the row is not gated.
+
+## Speed (CI)
+
+windows-profile 51878675442, gate=release: appspeed and pgstart, median of 3, raw factor against gVisor on Linux (runsc systrap) of the same run, `tools/windows/bench/stage2-check.py`.
+- Result: **0 FAIL**.
+- Runner check: the CPU loop of native over Linux runsc is 1.00x (VOID above 1.5x).
+
+| measure | native | rewrite | rewrite-fxsave (xsave) | limit | v0.10.0 (3zj) |
+|---|---|---|---|---|---|
+| pgbench -S, % of runsc | 126% | 110% | 107% | >= 50% native, >= 33% rewrite modes | 154 / 135 / 149% |
+| TPC-B synchronous_commit=off, % of runsc | 91% | 80% | 80% | same | 151 / 134 / 141% |
+| one container fsync / Windows flush | 1.03x | 1.04x | 1.07x | <= 2x | 0.96 / 0.96 / 1.05x |
+| one container fdatasync / Windows flush | 0.51x | 0.53x | 0.52x | <= 2x | 0.48 / 0.54 / 0.53x |
+| java -version, x runsc | 5.62x | 4.88x | 5.00x | <= 10x | 2.57 / 3.14 / 3.71x |
+| javac (Check.java / test program), x runsc | 2.21x / 2.05x | 2.07x / 2.08x | 2.07x / 2.03x | <= 10x | 1.37/1.36, 1.33/1.41, 1.27/1.34x |
+| jshell, x runsc | 2.26x | 1.96x | 2.01x | <= 10x | 1.32 / 1.37 / 1.30x |
+| test programs (threads / LongStream), x runsc | 3.50x / 4.95x | 3.30x / 2.76x | 3.13x / 2.89x | <= 10x | 1.11/3.24, 1.09/1.91, 1.00/3.38x |
+| postgres time-to-ready, steady, x runsc | 2.09x | 2.07x | 2.22x | <= 3x | 1.71 / 1.86 / 1.78x |
+| postgres first start after the pull (reported) | 2.66x | 3.48x | 2.47x | not gated | 2.98 / 3.62 / 2.15x |
+
+pgstart (same run), container start to pg_isready, median of 14 (not a gated row):
+
+| | native | rewrite | rewrite-fxsave | Linux runsc |
+|---|---|---|---|---|
+| this release | 5.33 s (1.93x) | 5.63 s (2.03x) | 5.67 s (2.05x) | 2.77 s |
+| v0.10.0 | 5.87 s (3.43x) | 6.38 s (3.73x) | 6.52 s (3.81x) | 1.71 s |
+
+**Every ratio against runsc rose except the flush rows, pgstart and the first start. The runners changed again; the engine did not slow down.**
+- **Runners:** the Windows runner moved from AMD EPYC 9V45 to Intel Xeon Platinum 8573C; Linux runsc ran on an AMD EPYC 9V74.
+- **Linux runsc in this run:**
+  - pgbench -S 12,996 tps, against 19,741 in v0.10.0's run;
+  - java -version 0.08 s, against about 0.07 s.
+- **Control:** the fixed v0.3.0 binary in the same run moved in the same direction.
+
+| | v0.3.0 control | native |
+|---|---|---|
+| pgbench -S | -44% (31,664 to 17,783 tps) | -46% (30,321 to 16,419 tps) |
+| TPC-B off | -51% (4,120 to 2,038 tps) | -54% (4,134 to 1,914 tps) |
+| java -version | 1.79x slower (41.2 to 73.7 s) | 2.5x slower (0.18 to 0.45 s) |
+
+java -version moved more than the control.
+- **Same-runner check:** the merge speed gate (ADR 0052) compares each engine merge with v0.10.0's engine (baseline de51ae726f) on one runner. It found java -version at 0.23 s against 0.23 s native and 0.32 against 0.28 s rewrite (bound 1.45x), at the last merge before the candidate: cleanup-v0110, windows-profile 51864756279, 0 FAIL.
+- **Earlier engine merges since v0.10.0** also had 0 FAIL in their merge gates: commit floor 51784578609, fs-poison 51505179151, fs-canary 51425498250.
+- So the engine's own speed against v0.10.0 is unchanged within the merge gate's bounds. The raw ratios here describe this pair of runners.
+
+## Open
+
+- **The round-700 stall** at the host-commit edge (known issue above, gw:platform-commit-edge-stuck-engine): the cause is open. The floor removes the death, and in these gates the engine always came back.
+- **Still open from v0.10.0:** the rare exec that never returns, the API hang after cp, ClickHouse's self-check and the Linux harness gap for its workaround rows, the compose output cut, and the slowdowns against Linux.
+- **The app check on the owner's PC (fxsave)** is pending.
