@@ -809,6 +809,9 @@ func Fcntl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 		if !file.IsWritable() {
 			return 0, nil, linuxerr.EPERM
 		}
+		if args[2].Uint()&^linux.F_ALL_SEALS != 0 {
+			return 0, nil, linuxerr.EINVAL
+		}
 		err := tmpfs.AddSeals(file, args[2].Uint())
 		return 0, nil, err
 	case linux.F_SETLK:
@@ -1803,7 +1806,7 @@ func Flock(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 const (
 	memfdPrefix     = "memfd:"
 	memfdMaxNameLen = linux.NAME_MAX - len(memfdPrefix)
-	memfdAllFlags   = uint32(linux.MFD_CLOEXEC | linux.MFD_ALLOW_SEALING)
+	memfdAllFlags   = uint32(linux.MFD_CLOEXEC | linux.MFD_ALLOW_SEALING | linux.MFD_NOEXEC_SEAL | linux.MFD_EXEC)
 )
 
 // MemfdCreate implements the linux syscall memfd_create(2).
@@ -1816,7 +1819,13 @@ func MemfdCreate(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uin
 		return 0, nil, linuxerr.EINVAL
 	}
 
-	allowSeals := flags&linux.MFD_ALLOW_SEALING != 0
+	// Compare mm/memfd.c:sys_memfd_create(). The vm.memfd_noexec sysctl is
+	// not modelled: it behaves as 0, so neither flag means MFD_EXEC.
+	if flags&linux.MFD_EXEC != 0 && flags&linux.MFD_NOEXEC_SEAL != 0 {
+		return 0, nil, linuxerr.EINVAL
+	}
+	noExecSeal := flags&linux.MFD_NOEXEC_SEAL != 0
+	allowSeals := flags&linux.MFD_ALLOW_SEALING != 0 || noExecSeal
 	cloExec := flags&linux.MFD_CLOEXEC != 0
 
 	name, err := t.CopyInString(addr, memfdMaxNameLen)
@@ -1825,7 +1834,7 @@ func MemfdCreate(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uin
 	}
 
 	shmMount := t.Kernel().ShmMount()
-	file, err := tmpfs.NewMemfd(t, t.Credentials(), shmMount, allowSeals, memfdPrefix+name)
+	file, err := tmpfs.NewMemfd(t, t.Credentials(), shmMount, allowSeals, noExecSeal, memfdPrefix+name)
 	if err != nil {
 		return 0, nil, err
 	}

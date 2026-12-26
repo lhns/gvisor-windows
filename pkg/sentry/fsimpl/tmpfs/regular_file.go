@@ -184,7 +184,7 @@ func NewZeroFile(ctx context.Context, creds *auth.Credentials, mount *vfs.Mount,
 // memfd_create.
 //
 // Preconditions: mount must be a tmpfs mount.
-func NewMemfd(ctx context.Context, creds *auth.Credentials, mount *vfs.Mount, allowSeals bool, name string) (*vfs.FileDescription, error) {
+func NewMemfd(ctx context.Context, creds *auth.Credentials, mount *vfs.Mount, allowSeals, noExecSeal bool, name string) (*vfs.FileDescription, error) {
 	fd, err := newUnlinkedRegularFileDescription(ctx, creds, mount, name)
 	if err != nil {
 		return nil, err
@@ -193,6 +193,11 @@ func NewMemfd(ctx context.Context, creds *auth.Credentials, mount *vfs.Mount, al
 	rf.memfd = true
 	if allowSeals {
 		rf.seals = 0
+	}
+	if noExecSeal {
+		// MFD_NOEXEC_SEAL: no exec bits, and F_SEAL_EXEC without F_SEAL_SEAL.
+		rf.inode.mode.Store(rf.inode.mode.Load() &^ 0111)
+		rf.seals = linux.F_SEAL_EXEC
 	}
 	return &fd.vfsfd, nil
 }
@@ -831,7 +836,7 @@ func (rw *regularFileReadWriter) WriteFromBlocks(srcs safemem.BlockSeq) (uint64,
 
 	// Check if seals prevent either file growth or all writes.
 	switch {
-	case rw.file.seals&linux.F_SEAL_WRITE != 0: // Write sealed
+	case rw.file.seals&(linux.F_SEAL_WRITE|linux.F_SEAL_FUTURE_WRITE) != 0: // Write sealed
 		return 0, linuxerr.EPERM
 	case end > rw.file.size.RacyLoad() && rw.file.seals&linux.F_SEAL_GROW != 0: // Grow sealed
 		// When growth is sealed, Linux effectively allows writes which would
@@ -1006,6 +1011,17 @@ func hostWriteToMF(mf *pgalloc.MemoryFile, fr memmap.FileRange, srcs safemem.Blo
 	)
 }
 
+// checkChmodSeals fails with EPERM if F_SEAL_EXEC is set and the change from
+// oldMode to newMode alters an exec bit, as mm/shmem.c:shmem_setattr().
+func (rf *regularFile) checkChmodSeals(oldMode, newMode linux.FileMode) error {
+	rf.dataMu.RLock()
+	defer rf.dataMu.RUnlock()
+	if rf.seals&linux.F_SEAL_EXEC != 0 && (oldMode^newMode)&0111 != 0 {
+		return linuxerr.EPERM
+	}
+	return nil
+}
+
 // GetSeals returns the current set of seals on a memfd inode.
 func GetSeals(fd *vfs.FileDescription) (uint32, error) {
 	f, ok := fd.Impl().(*regularFileFD)
@@ -1033,6 +1049,12 @@ func AddSeals(fd *vfs.FileDescription, val uint32) error {
 	if rf.seals&linux.F_SEAL_SEAL != 0 {
 		// Seal applied which prevents addition of any new seals.
 		return linuxerr.EPERM
+	}
+
+	// F_SEAL_EXEC on an executable file also seals writes (W^X), see
+	// mm/memfd.c:memfd_add_seals().
+	if val&linux.F_SEAL_EXEC != 0 && rf.inode.mode.Load()&0111 != 0 {
+		val |= linux.F_SEAL_SHRINK | linux.F_SEAL_GROW | linux.F_SEAL_WRITE | linux.F_SEAL_FUTURE_WRITE
 	}
 
 	// F_SEAL_WRITE can only be added if there are no active writable maps.

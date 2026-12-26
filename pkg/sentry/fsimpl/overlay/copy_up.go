@@ -16,6 +16,7 @@ package overlay
 
 import (
 	"fmt"
+	"strings"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -511,10 +512,9 @@ func (d *dentry) checkCopyUpData(ctx context.Context, parent *dentry, oldStat *l
 // fs/overlayfs/util.c:ovl_must_copy_xattr(). Here are the differences:
 //   - Linux includes "system.posix_acl_access" and "system.posix_acl_default".
 //     In gVisor, we handle these separately.
-//   - Linux includes all "security.*" xattrs. gVisor only supports
-//     "security.capability" and so only that is included here.
+//   - Linux includes all "security.*" xattrs (no LSM), and so do we.
 func mustCopyXattr(name string) bool {
-	return name == linux.XATTR_SECURITY_CAPABILITY
+	return strings.HasPrefix(name, linux.XATTR_SECURITY_PREFIX)
 }
 
 // copyXattrsLocked copies a subset of lower's extended attributes to upper.

@@ -424,3 +424,6 @@ func (fs *filesystem) nextMemoryID() uint32 {
 	}
 	return id
 }
+
+// SharedSuperblock implements vfs.SharedSuperblockType.
+func (FilesystemType) SharedSuperblock() bool { return true }

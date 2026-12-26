@@ -532,6 +532,8 @@ var fileType = abi.ValueSet{
 const (
 	MFD_CLOEXEC       = 0x0001
 	MFD_ALLOW_SEALING = 0x0002
+	MFD_NOEXEC_SEAL   = 0x0008
+	MFD_EXEC          = 0x0010
 )
 
 // Constants related to file seals. Source: include/uapi/{asm-generic,linux}/fcntl.h
@@ -544,6 +546,10 @@ const (
 	F_SEAL_SHRINK = 0x0002 // Prevent file from shrinking.
 	F_SEAL_GROW   = 0x0004 // Prevent file from growing.
 	F_SEAL_WRITE  = 0x0008 // Prevent writes.
+
+	F_SEAL_FUTURE_WRITE = 0x0010 // Prevent new writable mappings and write(2).
+	F_SEAL_EXEC         = 0x0020 // Prevent changing the exec mode bits.
+	F_ALL_SEALS         = 0x003f
 )
 
 // Constants related to fallocate(2). Source: include/uapi/linux/falloc.h

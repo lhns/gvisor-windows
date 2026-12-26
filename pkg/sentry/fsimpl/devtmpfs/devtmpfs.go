@@ -72,3 +72,6 @@ func (fst *FilesystemType) Release(ctx context.Context) {
 		fst.fs.DecRef(ctx)
 	}
 }
+
+// SharedSuperblock implements vfs.SharedSuperblockType.
+func (*FilesystemType) SharedSuperblock() bool { return true }

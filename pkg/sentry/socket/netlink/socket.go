@@ -21,6 +21,7 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
+	"strings"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -60,13 +61,6 @@ const (
 
 	// maxBufferSize is the largest size a send buffer can grow to.
 	maxSendBufferSize = 4 << 20 // 4MB
-
-	// supportedGroups is the set of multicast groups that are supported.
-	supportedGroups = 1<<(linux.RTNLGRP_LINK-1) |
-		1<<(linux.RTNLGRP_IPV4_IFADDR-1) |
-		1<<(linux.RTNLGRP_IPV4_ROUTE-1) |
-		1<<(linux.RTNLGRP_IPV6_IFADDR-1) |
-		1<<(linux.RTNLGRP_IPV6_ROUTE-1)
 )
 
 var errNoFilter = syserr.New("no filter attached", errno.ENOENT)
@@ -347,51 +341,79 @@ func (s *Socket) bindPortLocked(t *kernel.Task, port int32) *syserr.Error {
 }
 
 func (s *Socket) checkMcastSupport() *syserr.Error {
-	// Currently only ROUTE family sockets support multicast.
-	if s.Protocol() != linux.NETLINK_ROUTE {
-		return syserr.ErrNotSupported
-	}
-	// Not all inet.Stacks relay interface events, currently only netstack/tcpip does.
-	if _, ok := s.Stack().(inet.InterfaceEventPublisher); !ok {
+	// Only the protocols with groups implemented here support multicast.
+	if s.maxGroups() == 0 {
 		return syserr.ErrNotSupported
 	}
 	return nil
 }
 
-// preconditions: the netlink multicast table is locked.
-func (s *Socket) joinGroups(groups uint64) *syserr.Error {
-	if groups&supportedGroups != groups {
-		return syserr.ErrNotSupported
+// maxGroups returns the number of multicast groups of the socket's protocol. Linux
+// netlink_kernel_create rounds the group count up to 32, which is why uevent (one
+// kernel group) has 32.
+func (s *Socket) maxGroups() uint32 {
+	switch s.Protocol() {
+	case linux.NETLINK_ROUTE:
+		return linux.RTNLGRP_MAX
+	case linux.NETLINK_KOBJECT_UEVENT:
+		return 32
 	}
+	return 0
+}
+
+// checkGroupAllowed applies the per-group bind hook. Both route and uevent set
+// NL_CFG_F_NONROOT_RECV, so anyone may join; rtnetlink_bind (net/core/rtnetlink.c)
+// restricts the multicast routing groups.
+func (s *Socket) checkGroupAllowed(ctx context.Context, group uint32) *syserr.Error {
+	if s.Protocol() == linux.NETLINK_ROUTE &&
+		(group == linux.RTNLGRP_IPV4_MROUTE_R || group == linux.RTNLGRP_IPV6_MROUTE_R) &&
+		!s.netns.HasCapability(ctx, linux.CAP_NET_ADMIN) {
+		return syserr.ErrNotPermitted
+	}
+	return nil
+}
+
+// joinGroups implements bind(2)'s nl_groups: it replaces the first 32 groups.
+//
+// preconditions: the netlink multicast table is locked.
+func (s *Socket) joinGroups(ctx context.Context, groups uint32) *syserr.Error {
 	if err := s.checkMcastSupport(); err != nil {
 		return err
 	}
+	for g := uint32(1); g <= 32; g++ {
+		if groups&(1<<(g-1)) == 0 {
+			continue
+		}
+		if err := s.checkGroupAllowed(ctx, g); err != nil {
+			return err
+		}
+	}
 
 	oldGroups := s.groups.Load()
-	s.groups.Store(groups)
-	if oldGroups == 0 && s.groups.Load() != 0 {
+	newGroups := oldGroups&^0xffffffff | uint64(groups)
+	s.groups.Store(newGroups)
+	if oldGroups == 0 && newGroups != 0 {
 		s.netns.NetlinkMcastTable().AddSocket(s)
-	} else if oldGroups != 0 && s.groups.Load() == 0 {
+	} else if oldGroups != 0 && newGroups == 0 {
 		s.netns.NetlinkMcastTable().RemoveSocket(s)
 	}
 	return nil
 }
 
 // preconditions: the netlink multicast table is locked.
-func (s *Socket) joinGroup(group uint32) *syserr.Error {
-	if group == 0 || group > 64 {
+func (s *Socket) joinGroup(ctx context.Context, group uint32) *syserr.Error {
+	if err := s.checkMcastSupport(); err != nil {
+		return err
+	}
+	if group == 0 || group > s.maxGroups() {
 		return syserr.ErrInvalidArgument
 	}
-	groups := uint64(1) << (group - 1)
-	if groups&supportedGroups != groups {
-		return syserr.ErrNotSupported
-	}
-	if err := s.checkMcastSupport(); err != nil {
+	if err := s.checkGroupAllowed(ctx, group); err != nil {
 		return err
 	}
 
 	oldGroups := s.groups.Load()
-	s.groups.Store(oldGroups | groups)
+	s.groups.Store(oldGroups | uint64(1)<<(group-1))
 	if oldGroups == 0 {
 		s.netns.NetlinkMcastTable().AddSocket(s)
 	}
@@ -400,18 +422,14 @@ func (s *Socket) joinGroup(group uint32) *syserr.Error {
 
 // preconditions: the netlink multicast table is locked.
 func (s *Socket) leaveGroup(group uint32) *syserr.Error {
-	if group == 0 || group > 64 {
-		return syserr.ErrInvalidArgument
-	}
-	groups := uint64(1) << (group - 1)
-	if groups&supportedGroups != groups {
-		return syserr.ErrNotSupported
-	}
 	if err := s.checkMcastSupport(); err != nil {
 		return err
 	}
+	if group == 0 || group > s.maxGroups() {
+		return syserr.ErrInvalidArgument
+	}
 
-	s.groups.Store(s.groups.Load() &^ groups)
+	s.groups.Store(s.groups.Load() &^ (uint64(1) << (group - 1)))
 	if s.groups.Load() == 0 {
 		s.netns.NetlinkMcastTable().RemoveSocket(s)
 	}
@@ -500,10 +518,10 @@ func (s *Socket) Bind(t *kernel.Task, sockaddr []byte) *syserr.Error {
 		return err
 	}
 
-	if a.Groups != 0 {
+	if a.Groups != 0 || s.groups.Load()&0xffffffff != 0 {
 		var err *syserr.Error
 		s.netns.NetlinkMcastTable().WithTableLocked(func() {
-			err = s.joinGroups(uint64(a.Groups))
+			err = s.joinGroups(t, a.Groups)
 		})
 		if err != nil {
 			return err
@@ -596,7 +614,8 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 	case linux.SOL_NETLINK:
 		switch name {
 		case linux.NETLINK_LIST_MEMBERSHIPS:
-			return &memberships{Uint64: primitive.Uint64(s.groups.Load())}, nil
+			size := int((s.maxGroups() + 31) / 32 * 4)
+			return &memberships{Uint64: primitive.Uint64(s.groups.Load()), size: size}, nil
 
 		case linux.NETLINK_BROADCAST_ERROR,
 			linux.NETLINK_CAP_ACK,
@@ -617,20 +636,28 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 	return nil, syserr.ErrProtocolNotAvailable
 }
 
-// memberships copies NETLINK_LIST_MEMBERSHIPS results in whole uint32 words,
-// as Linux netlink_getsockopt does, while reporting the full bitmap size.
+// memberships is the NETLINK_LIST_MEMBERSHIPS result. As in Linux
+// netlink_getsockopt, its length is the protocol's group count rounded up to
+// whole uint32 words, and only the words that fit the user buffer are copied.
 type memberships struct {
 	primitive.Uint64
+	size int
 }
 
 // SizeBytes implements marshal.Marshallable.SizeBytes, including nil receivers.
-func (*memberships) SizeBytes() int {
-	return (*primitive.Uint64)(nil).SizeBytes()
+func (m *memberships) SizeBytes() int {
+	if m == nil {
+		return (*primitive.Uint64)(nil).SizeBytes()
+	}
+	return m.size
 }
 
 // CopyOutN implements marshal.Marshallable.CopyOutN.
 func (m *memberships) CopyOutN(cc marshal.CopyContext, addr hostarch.Addr, limit int) (int, error) {
-	return m.Uint64.CopyOutN(cc, addr, limit/sizeOfInt32*sizeOfInt32)
+	var b [8]byte
+	hostarch.ByteOrder.PutUint64(b[:], uint64(m.Uint64))
+	n := min(limit/sizeOfInt32*sizeOfInt32, m.size)
+	return cc.CopyOutBytes(addr, b[:n])
 }
 
 // SetSockOpt implements socket.Socket.SetSockOpt.
@@ -638,24 +665,32 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 	switch level {
 	case linux.SOL_SOCKET:
 		switch name {
-		case linux.SO_SNDBUF:
+		case linux.SO_SNDBUF, linux.SO_SNDBUFFORCE:
 			if len(opt) < sizeOfInt32 {
 				return syserr.ErrInvalidArgument
 			}
 			size := hostarch.ByteOrder.Uint32(opt)
-			if size < minSendBufferSize {
-				size = minSendBufferSize
+			if name == linux.SO_SNDBUFFORCE {
+				// Not capped by wmem_max, but needs CAP_NET_ADMIN.
+				if !s.netns.HasCapability(t, linux.CAP_NET_ADMIN) {
+					return syserr.ErrNotPermitted
+				}
+				size = min(size, math.MaxInt32/2)
 			} else if size > maxSendBufferSize {
 				size = maxSendBufferSize
 			}
+			size = max(size, minSendBufferSize)
 			s.mu.Lock()
 			s.sendBufferSize = size
 			s.mu.Unlock()
 			return nil
 
-		case linux.SO_RCVBUF:
+		case linux.SO_RCVBUF, linux.SO_RCVBUFFORCE:
 			if len(opt) < sizeOfInt32 {
 				return syserr.ErrInvalidArgument
+			}
+			if name == linux.SO_RCVBUFFORCE && !s.netns.HasCapability(t, linux.CAP_NET_ADMIN) {
+				return syserr.ErrNotPermitted
 			}
 			// We don't have limit on receiving size. So just accept anything as
 			// valid for compatibility.
@@ -737,7 +772,7 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 			group := hostarch.ByteOrder.Uint32(opt)
 			var err *syserr.Error
 			s.netns.NetlinkMcastTable().WithTableLocked(func() {
-				err = s.joinGroup(group)
+				err = s.joinGroup(t, group)
 			})
 			return err
 
@@ -794,6 +829,7 @@ func (s *Socket) GetSockName(t *kernel.Task) (linux.SockAddr, uint32, *syserr.Er
 	sa := &linux.SockAddrNetlink{
 		Family: linux.AF_NETLINK,
 		PortID: uint32(s.portID),
+		Groups: uint32(s.groups.Load()),
 	}
 	return sa, uint32(sa.SizeBytes()), nil
 }
@@ -856,9 +892,7 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 		if trunc {
 			n = int64(r.MsgSize)
 		}
-		if srcPort, err := strconv.ParseUint(r.From.Addr, 10, 32); err == nil {
-			from.PortID = uint32(srcPort)
-		}
+		from.PortID, from.Groups = parseFrom(r.From.Addr)
 		return int(n), mflags, from, fromLen, socket.ControlMessages{Unix: r.Control}, syserr.FromError(err)
 	}
 
@@ -879,9 +913,7 @@ func (s *Socket) RecvMsg(t *kernel.Task, dst usermem.IOSequence, flags int, have
 			if trunc {
 				n = int64(r.MsgSize)
 			}
-			if srcPort, err := strconv.ParseUint(r.From.Addr, 10, 32); err == nil {
-				from.PortID = uint32(srcPort)
-			}
+			from.PortID, from.Groups = parseFrom(r.From.Addr)
 			return int(n), mflags, from, fromLen, socket.ControlMessages{Unix: r.Control}, syserr.FromError(err)
 		}
 
@@ -915,8 +947,17 @@ func (kernelSCM) Credentials(*kernel.Task) (kernel.ThreadID, auth.UID, auth.GID)
 var kernelCreds = &kernelSCM{}
 
 func (s *Socket) sendBufs(ctx context.Context, bufs [][]byte, cms transport.ControlMessages, srcPort uint32) *syserr.Error {
-	from := transport.Address{Addr: strconv.FormatUint(uint64(srcPort), 10)}
-	_, notify, err := s.connection.Send(ctx, bufs, cms, from)
+	return s.sendBufsToGroup(ctx, bufs, cms, srcPort, 0 /* dstGroups */)
+}
+
+// sendBufsToGroup is sendBufs for a multicast message: dstGroups (the group
+// as a bit mask) is what recvmsg reports in nl_groups.
+func (s *Socket) sendBufsToGroup(ctx context.Context, bufs [][]byte, cms transport.ControlMessages, srcPort, dstGroups uint32) *syserr.Error {
+	addr := strconv.FormatUint(uint64(srcPort), 10)
+	if dstGroups != 0 {
+		addr += ":" + strconv.FormatUint(uint64(dstGroups), 10)
+	}
+	_, notify, err := s.connection.Send(ctx, bufs, cms, transport.Address{Addr: addr})
 	// If the buffer is full, we simply drop messages, just like Linux.
 	// TODO(b/456238795): Implement netlink ENOBUFS.
 	if err != nil && err != syserr.ErrWouldBlock {
@@ -926,6 +967,21 @@ func (s *Socket) sendBufs(ctx context.Context, bufs [][]byte, cms transport.Cont
 		s.connection.NotifyDataReady()
 	}
 	return nil
+}
+
+// HandleMulticast implements inet.NetlinkSocket.HandleMulticast: msg is a raw
+// kernel-originated datagram (no nlmsghdr, as for uevents), credentials root/pid 0.
+func (s *Socket) HandleMulticast(ctx context.Context, group int, msg []byte) {
+	cms := transport.ControlMessages{Credentials: kernelCreds}
+	s.sendBufsToGroup(ctx, [][]byte{msg}, cms, 0 /* srcPort */, 1<<(group-1))
+}
+
+// parseFrom splits the transport address sendBufsToGroup builds.
+func parseFrom(addr string) (port, groups uint32) {
+	portStr, groupStr, _ := strings.Cut(addr, ":")
+	p, _ := strconv.ParseUint(portStr, 10, 32)
+	g, _ := strconv.ParseUint(groupStr, 10, 32)
+	return uint32(p), uint32(g)
 }
 
 // responseDatagramSize is the most message bytes one datagram of a response carries: Linux's NLMSG_GOODSIZE with 4 KiB
@@ -1120,7 +1176,7 @@ func (s *Socket) sendMsg(ctx context.Context, src usermem.IOSequence, to []byte,
 			cms := transport.ControlMessages{
 				Credentials: control.MakeCreds(kernel.TaskFromContext(ctx)),
 			}
-			ns.(*Socket).sendBufs(ctx, [][]byte{buf}, cms, uint32(s.GetPortID()))
+			ns.(*Socket).sendBufsToGroup(ctx, [][]byte{buf}, cms, uint32(s.GetPortID()), 1<<(dstGroup-1))
 		})
 	}
 	// Because we ensure the kernel is the only valid port destination,

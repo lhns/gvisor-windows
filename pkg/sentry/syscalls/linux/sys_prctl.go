@@ -85,10 +85,10 @@ func Prctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 		// prctl(2): arg2 must be either 0 (permitted capabilities are cleared)
 		// or 1 (permitted capabilities are kept).
 		switch val {
-		case 0:
-			t.SetKeepCaps(false)
-		case 1:
-			t.SetKeepCaps(true)
+		case 0, 1:
+			if err := t.SetKeepCaps(val == 1); err != nil {
+				return 0, nil, err
+			}
 		default:
 			return 0, nil, linuxerr.EINVAL
 		}
@@ -96,15 +96,7 @@ func Prctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 		return 0, nil, nil
 
 	case linux.PR_GET_SECUREBITS:
-		var securebits uintptr
-		creds := t.Credentials()
-		if creds.KeepCaps {
-			securebits |= linux.SECBIT_KEEP_CAPS
-		}
-		if creds.NoSetUIDFixup {
-			securebits |= linux.SECBIT_NO_SETUID_FIXUP
-		}
-		return securebits, nil, nil
+		return uintptr(t.Credentials().Securebits()), nil, nil
 
 	case linux.PR_SET_SECUREBITS:
 		val := args[1].Uint64()
