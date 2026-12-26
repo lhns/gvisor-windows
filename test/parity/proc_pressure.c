@@ -17,9 +17,11 @@ static int is_gvisor(void) {
   return strstr(u.release, "gvisor") != NULL;
 }
 
+// wr writes s with its NUL, as lmkd does: psi_write replaces the last byte of
+// the buffer by NUL, so a write without one loses its last character.
 static int wr(int fd, const char* s) {
-  ssize_t n = write(fd, s, strlen(s));
-  return n == (ssize_t)strlen(s) ? 0 : -errno;
+  ssize_t n = write(fd, s, strlen(s) + 1);
+  return n == (ssize_t)strlen(s) + 1 ? 0 : -errno;
 }
 
 static void check_format(const char* path, int want_full) {
@@ -83,6 +85,9 @@ int main(void) {
           "%s no trigger: epoll n=%d events %x", path, n,
           n > 0 ? out[0].events : 0);
 
+    // Without the NUL the window is 100000 us: too small.
+    CHECK(write(fd, "some 150000 1000000", 19) == -1 && errno == EINVAL,
+          "%s last byte not dropped", path);
     CHECK(wr(fd, "some 150000 1000000") == 0, "%s create trigger", path);
     CHECK(wr(fd, "some 150000 1000000") == -EBUSY, "%s second trigger", path);
     CHECK(wr(fd, "full 150000 1000000") == -EBUSY, "%s second (full) trigger", path);

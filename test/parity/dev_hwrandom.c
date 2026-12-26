@@ -1,9 +1,9 @@
 // /dev/hw_random (misc 10:183): Android's prng_seeder reads it and hangs
 // without it. Linux (drivers/char/hw_random/core.c): reads return bytes of the
-// current hwrng, there is no write op (EINVAL), and with no hwrng the open
+// current hwrng, there is no write op (EINVAL), and with no hwrng the read
 // fails (ENODEV). The Sentry behaves as a machine that has a working hwrng,
 // so under runsc the reads must work; a native host without one is checked
-// for the ENODEV instead.
+// for the ENODEV instead (it has no source, as on the CI runners).
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <sys/mount.h>
@@ -46,10 +46,14 @@ int main(void) {
   CHECK_OK(mknod("/m/hwrng", S_IFCHR | 0666, makedev(10, 183)));
 
   if (!is_gvisor() && !native_has_rng()) {
-    errno = 0;
+    // The device exists but has no source: reads fail with ENODEV.
     int fd = open("/m/hwrng", O_RDONLY);
-    CHECK(fd < 0 && (errno == ENODEV || errno == ENXIO),
-          "no hwrng: open fd %d", fd);
+    CHECK(fd >= 0, "no hwrng: open");
+    if (fd >= 0) {
+      char c;
+      CHECK_ERRNO(read(fd, &c, 1), ENODEV);
+      close(fd);
+    }
     PARITY_DONE();
   }
 
