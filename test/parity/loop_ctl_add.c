@@ -1,0 +1,71 @@
+// LOOP_CTL_ADD return values, as apexd's PreAllocateLoopDevices sees them
+// (ioctl < 0 && errno != EEXIST is a failure): the raw syscall result must be
+// the index, or exactly -EEXIST, never anything else. Ids are far above the
+// loop devices of the host.
+#define _GNU_SOURCE
+#include <sys/syscall.h>
+
+#include "loop_util.h"
+
+// The raw register result, before libc turns -4095..-1 into errno.
+static long raw_ioctl(int fd, unsigned long req, unsigned long arg) {
+#ifdef __x86_64__
+  long ret;
+  __asm__ volatile("syscall" : "=a"(ret) : "0"((long)SYS_ioctl), "D"((long)fd), "S"(req), "d"(arg)
+                   : "rcx", "r11", "memory");
+  return ret;
+#else
+  long r = syscall(SYS_ioctl, fd, req, arg);
+  return r < 0 ? -errno : r;
+#endif
+}
+
+#define RAW(want, expr)                                                      \
+  do {                                                                       \
+    long r_ = (expr);                                                        \
+    printf("OBS %s -> %ld (want %ld)\n", #expr, r_, (long)(want));           \
+    if (r_ != (long)(want)) {                                                \
+      printf("FAIL %s:%d: %s: raw result %ld, want %ld\n", __FILE__, __LINE__, #expr, r_, \
+             (long)(want));                                                  \
+      parity_failed = 1;                                                     \
+    }                                                                        \
+  } while (0)
+
+#define BASE 700
+
+int main(void) {
+  int c = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+  CHECK_OK(c);
+  if (c < 0) PARITY_DONE();
+  for (int pass = 0; pass < 2; pass++)
+    for (int i = 0; i < 8; i++)
+      RAW(pass == 0 ? BASE + i : -EEXIST, raw_ioctl(c, LOOP_CTL_ADD, BASE + i));
+  // libc view of the same.
+  CHECK_ERRNO(ioctl(c, LOOP_CTL_ADD, BASE), EEXIST);
+  for (int i = 0; i < 8; i++) RAW(BASE + i, raw_ioctl(c, LOOP_CTL_REMOVE, BASE + i) == 0 ? BASE + i : -1);
+
+  // Add of the lowest ids: whether they exist depends on the host, so the
+  // answer is the index or -EEXIST, and a repeat is always -EEXIST.
+  for (int i = 0; i < 8; i++) {
+    long r = raw_ioctl(c, LOOP_CTL_ADD, i);
+    CHECK(r == i || r == -EEXIST, "ADD %d returned %ld", i, r);
+    RAW(-EEXIST, raw_ioctl(c, LOOP_CTL_ADD, i));
+  }
+
+  // An id created by opening its node first.
+  mkdir("/tmp/x", 0755);
+  char p[64];
+  snprintf(p, sizeof p, "/tmp/x/loop%d", BASE + 10);
+  CHECK_OK(mknod(p, S_IFBLK | 0660, makedev(7, BASE + 10)));
+  int fd = open(p, O_RDONLY);
+  int e = errno;
+  printf("OBS open of a loop node that does not exist yet: %d errno %d\n", fd, fd < 0 ? e : 0);
+  if (fd >= 0) {
+    RAW(-EEXIST, raw_ioctl(c, LOOP_CTL_ADD, BASE + 10));
+    close(fd);
+  } else {
+    RAW(BASE + 10, raw_ioctl(c, LOOP_CTL_ADD, BASE + 10));
+  }
+  raw_ioctl(c, LOOP_CTL_REMOVE, BASE + 10);
+  PARITY_DONE();
+}
