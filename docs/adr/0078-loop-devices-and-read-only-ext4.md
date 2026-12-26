@@ -16,7 +16,7 @@
 - **Platform-independent**, gated on the Linux engine first, then the three Windows modes (the backing reads go through the same file paths as every other guest read).
 
 ## Plan and size
-- ext driver restored and ported, with its old unit tests and image fixtures, plus fixtures for the features APEX payloads use (census of `dumpe2fs -h` over redroid's payloads in the probe): about 4,500 lines and 2,000 of tests. Medium to large.
+- ext driver restored and ported, with its old unit tests and image fixtures, plus fixtures for the features redroid 15's payloads use. Census (`dumpe2fs -h` over all 32 payloads, run 51934957149; 0.27 to 36 MB, 346 MB in all): every payload has exactly `ext_attr dir_index filetype extent sparse_super large_file huge_file uninit_bg dir_nlink extra_isize shared_blocks`; none has `has_journal`, `64bit`, `flex_bg`, `metadata_csum`, `inline_data` or encryption. All are read-only-safe for the old driver; `shared_blocks` (deduplicated blocks, an Android read-only feature) only needs to be accepted, `dir_index` is read linearly, `huge_file` and `extra_isize` widen inode fields; `ext_attr` (SELinux labels) needs only `getxattr` returning ENODATA while SELinux is off. About 4,500 lines and 2,000 of tests. Medium to large.
 - Loop driver, block-device mount resolution, sysfs entries: about 1,000 lines and 800 of tests (syscall tests: loop ioctls against Linux; mount a small ext4 image through a loop device and compare a tree walk natively and under runsc). Medium.
 - Gate: redroid 15 under tree runsc activates all 33 APEXes unmodified (apexd-bootstrap and apexd exit 0, `/apex/apex-info-list.xml` lists them), equal to the flattened-image probe.
 
