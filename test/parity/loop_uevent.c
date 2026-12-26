@@ -151,14 +151,34 @@ int main(void) {
   }
   CHECK(got_change, "no change event after LOOP_CONFIGURE");
 
+  // Natively LOOP_CLR_FD on a device that is open elsewhere (udev probes it
+  // after the change event) is deferred to the last close, which is when the
+  // second change event comes. Either way: change events, then remove.
   CHECK_OK(ioctl(fd, LOOP_CLR_FD, 0));
-  printf("after LOOP_CLR_FD:\n");
-  drain(s, idx, "after clr_fd");
   close(fd);
   close(back);
+  int changes = 0;
+  while (next_for(s, idx, 1000, &e)) {
+    if (ev_get(&e, "ACTION") && strcmp(ev_get(&e, "ACTION"), "change") == 0) changes++;
+  }
+  printf("change events after LOOP_CLR_FD: %d\n", changes);
+  CHECK(changes >= 1, "no change event after LOOP_CLR_FD");
 
-  CHECK_OK(ioctl(cfd, LOOP_CTL_REMOVE, idx));
-  CHECK(next_for(s, idx, 5000, &e), "no remove event");
-  if (e.n > 0) check_event(&e, "remove", idx);
+  // The device may still be held for a moment by udev: retry EBUSY.
+  int r = -1;
+  for (int i = 0; i < 50; i++) {
+    r = ioctl(cfd, LOOP_CTL_REMOVE, idx);
+    if (r >= 0 || errno != EBUSY) break;
+    usleep(100000);
+  }
+  CHECK_OK(r);
+  int removed = 0;
+  while (!removed && next_for(s, idx, 5000, &e)) {
+    if (strcmp(ev_get(&e, "ACTION"), "remove") == 0) {
+      check_event(&e, "remove", idx);
+      removed = 1;
+    }
+  }
+  CHECK(removed, "no remove event");
   PARITY_DONE();
 }
