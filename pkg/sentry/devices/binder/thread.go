@@ -167,8 +167,8 @@ type Thread struct {
 
 func newThread(id int32, p *Process, t *kernel.Task) *Thread {
 	th := &Thread{id: id, process: p, task: t, wake: make(chan struct{}, 1)}
-	th.inner.replyWork = &threadError{}
-	th.inner.returnWork = &threadError{}
+	th.inner.replyWork = newThreadError()
+	th.inner.returnWork = newThreadError()
 	th.inner.extendedError = linux.BinderExtendedError{ID: uint32(nextDebugID()), Command: linux.BR_OK}
 	return th
 }
@@ -504,6 +504,12 @@ type threadError struct {
 	errorCode atomic.Uint32
 	// queued: on a thread work list.
 	queued atomic.Bool
+}
+
+func newThreadError() *threadError {
+	e := &threadError{}
+	e.errorCode.Store(linux.BR_OK)
+	return e
 }
 
 func (e *threadError) isUnused() bool { return e.errorCode.Load() == linux.BR_OK }
