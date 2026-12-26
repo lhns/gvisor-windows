@@ -4,7 +4,17 @@ Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress n
 
 Details: in the gate run all 3 cleanstorm legs stalled at round 700 (classed memory) and answered again within 240 s with the holder container running; REPEATS_PENDING. In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
 
-App check on the owner's PC (rewrite-fxsave, the only fxsave coverage): pending.
+App check on the owner's PC (rewrite-fxsave, the only fxsave coverage; 2026-12-26, candidate exe from ci 51879243725, repo f314044550; engine log: FP state fxsave, 512 bytes, mask 0x0; sandbox appcontainer): PASS. Times in seconds:
+- java 290, postgres ready 223;
+- pgbench init / read-write / read-only 16 / 23 / 23;
+- postgres after a container restart 53;
+- engine restart 12, then postgres ready 29;
+- the port before and after both restarts;
+- nginx 61, and 5 after a restart;
+- healthcheck 87;
+- healthcheck burst: settled 58, restart 146, total 171.
+
+Against v0.10.0 on the same PC: healthcheck 52, burst 140, postgres after a container restart 18. **The healthcheck step is slower (87 against 52 s)**, as first seen on main at 1ca2fda (86 s). The owner had asked to treat that as noise unless the release check showed it. It does, so it is listed as an open regression on the owner's fxsave setup, not reproduced in CI (Open, below). The container restart of postgres is also slower (53 against 18 s).
 
 Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f314044550 is the candidate e0e6480b9f (= pin-post070, ci 51877319342 green) plus one docs-only commit (`git diff --stat e0e6480b9f..f314044550`: `docs/limits.md`, `docs/roadmap.md`, `docs/roadmap/*`), so the tag can sit on the tested tree. gvisor-windows `windows` was 370605f79f when the speed gate was dispatched, and afterwards gained roadmap commits only.
 
@@ -23,6 +33,7 @@ Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f3
   - healthcheck probes cost about 160 ms native and 280 to 290 ms in the rewrite modes, against 140 to 170 ms on Linux runsc;
   - the Linux engine's teardown costs about 5 to 7.5x the CPU of stock Podman per operation (owner decision engine-teardown-cost-decision in podman-portable's roadmap).
 - **Unrewritten `%fs` sites, narrowed** (ADR 0076): patched program text is closed and tested. Unrewritten code is closed for the standard TLS models and gated by the weekly census, which misses about 2 runs in 540,000. The remainder is non-standard `%fs` use in code that is never patched.
+- **Healthcheck slower on the owner's fxsave PC** (open regression, not reproduced in CI): in the app check the healthcheck step took 87 s against 52 s with v0.10.0, and the postgres container restart 53 s against 18 s.
 - **Compose output cut** (workloads-compose-output-cut, parked: compose's die-event race): not seen in these gates.
 - **The Windows CPU cap overshoots** over short windows (accepted).
 
@@ -160,4 +171,4 @@ For java -version there is no control in this run. The same engine code ran it i
 
 - **The round-700 stall** at the host-commit edge (known issue above, gw:platform-commit-edge-stuck-engine): the cause is open. The floor removes the death, and in these gates the engine always came back.
 - **Still open from v0.10.0:** the rare exec that never returns, the API hang after cp, ClickHouse's self-check and the Linux harness gap for its workaround rows, the compose output cut, and the slowdowns against Linux.
-- **The app check on the owner's PC (fxsave)** is pending.
+- **Healthcheck slower on the owner's PC (fxsave)**: the app check's healthcheck step took 87 s against 52 s with v0.10.0 on the same PC (first seen at main 1ca2fda, 86 s), and the postgres container restart 53 s against 18 s. In CI no healthcheck check changed result against v0.10.0, and these gates do not time healthchecks against v0.10.0, so the regression is not reproduced in CI. The cause is open. 1ca2fda moved the pin from ae76373757 to d703409241, which adds fs-canary and fs-poison (the %fs exposure counters and native sampler). Whether a build on ae76373757 was checked on that PC is not recorded here, so the range is a lead, not a finding.
