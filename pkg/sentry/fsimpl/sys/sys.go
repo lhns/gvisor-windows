@@ -601,6 +601,7 @@ func (d *lazyDir) children(ctx context.Context) map[string]kernfs.Inode {
 	}
 	return map[string]kernfs.Inode{
 		"topology": d.fs.newDir(ctx, d.creds, defaultSysDirMode, topology),
+		"uevent":   d.fs.newUeventFile(ctx, d.creds, fmt.Sprintf("/devices/system/cpu/cpu%d", cpu), "cpu", "", 0, 0),
 	}
 }
 

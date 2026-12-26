@@ -15,9 +15,16 @@
 package inet
 
 import (
+	"strconv"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
 )
+
+// ueventSeqnum is the SEQNUM of the last uevent, global as in Linux
+// (lib/kobject_uevent.c). It restarts after a restore, which is harmless.
+var ueventSeqnum atomicbitops.Uint64
 
 const (
 	routeProtocol       = linux.NETLINK_ROUTE
@@ -108,6 +115,10 @@ type NetlinkSocket interface {
 	// RTNLGRP_IPV4_ROUTE or RTNLGRP_IPV6_ROUTE multicast group (matching
 	// rt.Family) when a route is added, replaced or removed.
 	HandleRouteEvent(ctx context.Context, rt Route, added bool, nlFlags uint16)
+
+	// HandleMulticast is called on NetlinkSockets that are members of a group
+	// when the kernel multicasts a raw message to it (see McastTable.Broadcast).
+	HandleMulticast(ctx context.Context, group int, msg []byte)
 }
 
 // McastTable holds multicast group membership information for netlink netlinkSocket.
@@ -168,6 +179,30 @@ func (m *McastTable) ForEachMcastSock(protocol int, mcastGroup int, fn func(s Ne
 		}
 		fn(s)
 	}
+}
+
+// Broadcast delivers the raw kernel message msg to the members of group of
+// protocol in this namespace (netlink_broadcast with portid 0).
+func (m *McastTable) Broadcast(ctx context.Context, protocol, group int, msg []byte) {
+	m.ForEachMcastSock(protocol, group, func(s NetlinkSocket) {
+		s.HandleMulticast(ctx, group, msg)
+	})
+}
+
+// Uevent multicasts a kernel uevent to group 1 of the uevent sockets, in the
+// format of kobject_uevent_env: "ACTION@DEVPATH", then the NUL-separated
+// environment, ending with SEQNUM. env holds the device-specific variables.
+func (m *McastTable) Uevent(ctx context.Context, action, devpath string, env []string) {
+	var msg []byte
+	add := func(s string) { msg = append(append(msg, s...), 0) }
+	add(action + "@" + devpath)
+	add("ACTION=" + action)
+	add("DEVPATH=" + devpath)
+	for _, e := range env {
+		add(e)
+	}
+	add("SEQNUM=" + strconv.FormatUint(ueventSeqnum.Add(1), 10))
+	m.Broadcast(ctx, linux.NETLINK_KOBJECT_UEVENT, 1, msg)
 }
 
 // OnInterfaceChangeEvent implements InterfaceEventSubscriber.OnInterfaceChangeEvent.
