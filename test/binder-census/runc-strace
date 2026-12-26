@@ -1,0 +1,12 @@
+#!/bin/sh
+# Docker runtime wrapper: `runc create` runs under strace -D (strace as a
+# detached grandchild), so the container's init and every descendant are traced
+# while the shim sees runc exit as usual. Other runc commands pass through.
+for a in "$@"; do
+  if [ "$a" = create ]; then
+    exec strace -D -f -tt -s 160 -yy --seccomp-bpf -e signal=none \
+      -e trace='!futex,clock_gettime,clock_nanosleep,nanosleep,gettimeofday,getpid,gettid,getppid,getuid,geteuid,getgid,getegid,sched_yield,read,write,pread64,pwrite64,readv,writev,preadv,pwritev,lseek,mmap,munmap,mprotect,madvise,mremap,brk,rt_sigprocmask,rt_sigaction,rt_sigreturn,epoll_pwait,epoll_wait,epoll_ctl,ppoll,poll,pselect6,recvfrom,sendto,recvmsg,sendmsg,fstat,newfstatat,statx,close,getrandom,getrusage,sigaltstack,membarrier,restart_syscall,getpriority,sched_getaffinity,getdents64,readlinkat,faccessat,faccessat2,timerfd_settime,getcpu,exit,mincore' \
+      -o /tmp/st/trace /usr/bin/runc "$@"
+  fi
+done
+exec /usr/bin/runc "$@"
