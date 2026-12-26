@@ -1,6 +1,6 @@
 # 0079. eBPF in the Sentry: verifier, interpreter, maps, bpffs and the hooks Android uses
 
-- Status: Proposed (draft for the owner; milestone 4 of ADR 0077; not built before acceptance)
+- Status: Accepted (owner, 2026-12-26, with the choices under "Owner decisions"; milestone 4 of ADR 0077)
 - Date: 2026-12-26
 - Builds on: ADR 0077 (owner decision of 2026-12-26: real eBPF, not a no-op), ADR 0078
 
@@ -116,12 +116,12 @@
     - unknown program or map type: EINVAL;
     - a helper not in the set: EINVAL from the verifier, logged as "unknown func";
     - a context field without a runtime accessor: EACCES, with the field named in the log.
-  - CGROUP_DEVICE keeps today's behaviour (store-only, never run). Android does not use it; runc's device program in the census is the host's. The owner listed it among the hooks, so it is an Open item.
+  - CGROUP_DEVICE keeps today's behaviour (store-only, never run; owner, 2026-12-26). Android does not use it; runc's device program in the census is the host's.
 - **Opt-in.** `--ebpf` (default off). podman-portable's `android` engine option sets it next to `--binder`.
   - Without the flag, behaviour is exactly today's.
   - With it, the `bpf` filesystem type is registered and the commands above are handled.
   - Why opt-in although it is a general Linux feature: it runs guest-supplied code inside the Sentry, and none of the default workloads need it.
-- **Kernel version reported to Android (owner question, see Open).**
+- **Kernel version reported to Android (owner, 2026-12-26: provisional 6.6.0, see Owner decisions).**
   - The scope above is the union over every version Android distinguishes, so the implementation does not depend on the answer.
   - The census compares at 5.15 and later (63 programs). At the Sentry's 4.19.0, Android would load 42: no ringbufs, no sockopt and no sock-release programs.
 - **Who may call bpf(2).** As `__sys_bpf`:
@@ -292,15 +292,19 @@
 - tc, XDP, tracepoint and uprobe programs load but cannot attach, as on a kernel without those hooks. Each becomes its own small follow-up when a consumer appears: clat on IPv6-only networks, tethering, lmkd's memevents.
 - New CI: `[ebpf-census]` stays as the native reference, and the census loader case and hook parity cases join linux-parity.
 
-## Open (for the owner when accepting)
-- **Kernel version reported to Android sandboxes.** 4.19.0-gvisor (today) gives 42 programs. That is a smaller surface, but it differs from the native control and is below Android 15's 4.19.236 floor (a logged warning, not fatal). Reporting an LTS such as 6.6.0 (a runsc flag, default unchanged) gives the census's 63.
-  - The version changes more than BPF: lmkd, fuse, io_uring use and cgroup choices may differ too. Whatever is chosen, ADR 0077/0078's gates are rerun with it.
-  - Recommendation: 6.6.0, so the native and runsc runs load the same programs.
-- **tc/XDP and tracepoints:** accept "load, not attach" as above, or ask for clsact/cls_bpf, or for tracefs with the five tracepoints (perf events that never fire).
-- **Unprivileged loads:** EPERM regardless of the sysctl (proposed), or the unprivileged verifier mode.
-- **CGROUP_DEVICE:** stays store-only (proposed: neither Android nor the census needs it), or becomes real enforcement of device access by the same verifier and interpreter. That would affect nested container runtimes in the sandbox.
-- **Multi-container sandboxes:** confirm that each container's cgroup-namespace root is a separate cgroup2 subtree in the Sentry; otherwise refuse `--ebpf` with more than one container.
-- **The memory cap default** (64 MiB) and whether it should follow the container memory limit.
+## Owner decisions (2026-12-26)
+- **tc, XDP and tracepoints: load only, not attached**, as the native boot used them. A follow-up node covers real tc attach (clsact/cls_bpf), which clat on IPv6-only networks needs.
+- **Reported kernel version: a runsc setting the `android` engine option sets, provisionally 6.6.0.** The number may change without a new ADR; normal containers keep 4.19.0. One setting changes uname, /proc/version and /proc/sys/kernel/osrelease together. Before the number is fixed:
+  - diff the 42 and 63 programs by name: is 42 a subset, and which of the extra programs run for real (cgroup hooks) and which are load-only (tc, XDP, tracepoints);
+  - list every kernel-version comparison in Android 15 that flips between 4.19 and 6.6: the bpf loaders' and netd's per-series minimum sublevels (an x.y.0 version may sit below a floor), attach failures that become fatal at higher versions, ART's GC choice (userfaultfd), lmkd, FUSE;
+  - read Android 16's kernel floor;
+  - from milestone 3 on, the probe runs both versions as legs.
+- **Unprivileged bpf(2) loads:** EPERM regardless of the sysctl.
+- **CGROUP_DEVICE:** store-only, as today.
+- **Multi-container sandboxes:** `--ebpf` is refused unless each container's cgroup root is a separate cgroup2 subtree in the Sentry.
+- **eBPF memory cap:** 64 MiB per sandbox.
+
+## Open
 - **Uncertain until built:**
   - how much of verifier.c's pruning and precision code is needed for the two looping programs to verify within the limit;
   - whether netstack's TCP path can drop at delivery without side effects on its state machine (the ingress hook placement);
