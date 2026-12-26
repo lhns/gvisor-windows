@@ -134,3 +134,14 @@ func (vfs *VirtualFilesystem) GenerateProcFilesystems(buf *bytes.Buffer) {
 		fmt.Fprintf(buf, "%s\t%s\n", nodev, name)
 	}
 }
+
+// SharedSuperblockType is an optional extension to FilesystemType, implemented
+// by types whose GetFilesystem returns one shared Filesystem where Linux has a
+// single (or keyed) superblock: sysfs, mqueue, devtmpfs, cgroup2. mount(2) of
+// such a type on top of the root of its own mount is EBUSY, as in
+// fs/namespace.c:do_add_mount(). Types that share only as a Sentry
+// implementation detail (devpts, where Linux makes every mount a new instance)
+// must not implement it.
+type SharedSuperblockType interface {
+	SharedSuperblock() bool
+}

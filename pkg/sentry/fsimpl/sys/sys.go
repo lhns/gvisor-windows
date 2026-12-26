@@ -813,3 +813,6 @@ func (fs *filesystem) newErrorFile(ctx context.Context, creds *auth.Credentials,
 	ef.Init(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.NextIno(), ef, mode)
 	return ef
 }
+
+// SharedSuperblock implements vfs.SharedSuperblockType.
+func (FilesystemType) SharedSuperblock() bool { return true }

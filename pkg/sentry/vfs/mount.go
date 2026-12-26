@@ -475,14 +475,14 @@ func (vfs *VirtualFilesystem) CheckClonePrivateMount(ctx context.Context, creds 
 //
 // Preconditions: mnt must be disconnected.
 func (vfs *VirtualFilesystem) ConnectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation) error {
-	return vfs.connectMountAt(ctx, creds, mnt, target, false /* newMount */)
+	return vfs.connectMountAt(ctx, creds, mnt, target, false /* refuseSameRoot */)
 }
 
-// connectMountAt implements ConnectMountAt. If newMount is true, mnt comes
-// from mount(2) of a filesystem, and is refused with EBUSY on top of the root
-// of a mount of the same filesystem, as in fs/namespace.c:do_add_mount()
-// ("Refuse the same filesystem on the same mount point").
-func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation, newMount bool) error {
+// connectMountAt implements ConnectMountAt. If refuseSameRoot is true, mnt is
+// refused with EBUSY on top of the root of a mount of the same filesystem, as
+// in fs/namespace.c:do_add_mount() ("Refuse the same filesystem on the same
+// mount point"). MountAt sets it for SharedSuperblockType filesystems.
+func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Credentials, mnt *Mount, target *PathOperation, refuseSameRoot bool) error {
 	// We can't hold vfs.mountMu while calling FilesystemImpl methods due to
 	// lock ordering.
 	vd, err := vfs.GetDentryAt(ctx, creds, target, &GetDentryOptions{})
@@ -500,7 +500,7 @@ func (vfs *VirtualFilesystem) connectMountAt(ctx context.Context, creds *auth.Cr
 		vfs.delayDecRef(mp)
 		return linuxerr.EINVAL
 	}
-	if newMount && mp.mount.fs == mnt.fs && mp.dentry == mp.mount.root {
+	if refuseSameRoot && mp.mount.fs == mnt.fs && mp.dentry == mp.mount.root {
 		mp.dentry.mu.Unlock()
 		vfs.delayDecRef(mp)
 		return linuxerr.EBUSY
@@ -1062,7 +1062,7 @@ func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentia
 	}
 	mnt := newMount(vfs, fs, root, nil /* mntns */, &checked)
 	defer mnt.DecRef(ctx)
-	if err := vfs.connectMountAt(ctx, creds, mnt, target, true /* newMount */); err != nil {
+	if err := vfs.connectMountAt(ctx, creds, mnt, target, vfs.sharedSuperblock(fsTypeName)); err != nil {
 		return nil, err
 	}
 	return mnt, nil
@@ -2337,4 +2337,15 @@ func (vfs *VirtualFilesystem) GetAllMounts(ctx context.Context) []*Mount {
 		mnts = append(mnts, mnt)
 	}
 	return mnts
+}
+
+// sharedSuperblock returns whether the registered filesystem type fsTypeName
+// implements SharedSuperblockType.
+func (vfs *VirtualFilesystem) sharedSuperblock(fsTypeName string) bool {
+	rft := vfs.getFilesystemType(fsTypeName)
+	if rft == nil {
+		return false
+	}
+	s, ok := rft.fsType.(SharedSuperblockType)
+	return ok && s.SharedSuperblock()
 }
