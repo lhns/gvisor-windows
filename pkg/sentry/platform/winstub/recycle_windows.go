@@ -38,9 +38,6 @@ const maxRecycled = 4
 // release releases as: it is emptied and kept as a spare in the background, or
 // terminated.
 func (p *Platform) release(as *addressSpace) {
-	if fsStaticScanOn {
-		as.fsStaticScan()
-	}
 	// Its owner's threads are gone: other address spaces may have its shared
 	// veneers' space (now, not after the emptying in the background).
 	as.dropVeneers()

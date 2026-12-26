@@ -18,7 +18,6 @@ package winstub
 
 import (
 	"fmt"
-	"os"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
@@ -92,65 +91,5 @@ func (as *addressSpace) fsExposure(event string, rip uint64) {
 	}
 	if class != "patched text" || !fsFaultsWithoutBase(b) {
 		profkeys.Count(fmt.Sprintf("winstub %%fs exposure bytes: %s, %s: % x", event, class, b), 0)
-	}
-}
-
-// fsStaticScanOn: the sweep of fsStaticScan reads up to 64 MiB per process at its
-// release, too slow for every GVISOR_PROFSTATS run: WINSTUB_FSSCAN=1 adds it.
-var fsStaticScanOn = profkeys.On && os.Getenv("WINSTUB_FSSCAN") == "1"
-
-// fsStaticScan counts the %fs instructions a linear sweep finds in the code the
-// patcher leaves as it is (look-alikes in data included: an upper bound), by kind
-// of code and form, with their bytes, at most 64 MiB per address space: whole
-// unpatched views, and the unsure ranges of patched text. Called at release.
-func (as *addressSpace) fsStaticScan() {
-	if as.dead.Load() {
-		return
-	}
-	type rg struct {
-		lo, hi uint64
-		class  string
-	}
-	var rs []rg
-	as.mu.Lock()
-	for _, v := range as.views {
-		if v.sys || v.prot&protX == 0 {
-			continue
-		}
-		if v.priv != nil && v.walk == nil && !v.raw && !v.lazy && !as.textData[v.lo].anon {
-			for _, u := range as.textData[v.lo].unsure {
-				if lo, hi := max(v.lo, v.lo+u.lo), min(v.hi, v.lo+u.hi); lo < hi {
-					rs = append(rs, rg{lo, hi, "outside the FDEs (ADR 0042)"})
-				}
-			}
-			continue
-		}
-		if c := as.fsCodeClass(v.lo); c != "stub or veneer" {
-			rs = append(rs, rg{v.lo, v.hi, c})
-		}
-	}
-	as.mu.Unlock()
-	budget := uint64(64 << 20)
-	for _, r := range rs {
-		for lo := r.lo; lo < r.hi && budget > 0; {
-			n := min(r.hi-lo, 1<<20, budget)
-			budget -= n
-			code, ok := as.readStub(lo, int(n))
-			lo += n
-			if !ok {
-				continue
-			}
-			profkeys.Add("winstub %fs exposure static: bytes scanned, "+r.class, int64(n), 0)
-			res := scanTextWant(code, 0, fsAll, nil)
-			for _, s := range res.sites {
-				if !s.fs {
-					continue
-				}
-				x := s.win[s.s]
-				b := code[x.off : x.off+x.n]
-				profkeys.Count(fmt.Sprintf("winstub %%fs exposure static: %s, %s", r.class, fsForm(b)), 0)
-				profkeys.Count(fmt.Sprintf("winstub %%fs exposure static bytes: %s: % x", r.class, b), 0)
-			}
-		}
 	}
 }

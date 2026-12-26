@@ -44,12 +44,12 @@
   - It needs FSGSBASE. On such CPUs rewrite mode exists only when forced, which is the case on CI's rewrite legs.
   - It does not close the hole: after a context switch drops the base to 0, a CPU-bound thread runs at 0 until its next return. A mapped-operand site, though, is wrong on every execution, so one trap is enough to find it.
 
-## Decision (proposed)
+## Decision
 1. **Census switch (first step): `WINSTUB_FSPOISON=1` in rewrite mode on FSGSBASE CPUs, diagnostics only**, run on the rewrite legs of CI workloads.
    - The stub writes P on every return. The debug loop writes it into the other running threads at each event, as preRepairOthers does in native mode.
    - Every unrewritten %fs instruction that runs then traps into the existing counters. This makes the blind spot measurable.
    - Cost: one debug event per execution of an unrewritten site, which is today's cost for the faulting forms.
-2. **Native mode: a sampled poison as a detector, at most once per 100 ms per address space.** The stub counts its returns and poisons one in K; debug events alone would miss threads that cause none.
+2. **Native mode: a sampled poison as a detector, at most once per 100 ms per address space** (on by default; `WINSTUB_FSSAMPLE=0` turns it off). The stub counts its returns and poisons one in K; debug events alone would miss threads that cause none.
    - A sampled thread's next %fs access faults. A per-thread "poisoned" flag lets `repairFS` take the fault, including #GP at -1, reload the base and count the site by kind of code and form.
    - Measured cost: a repair event's handler takes 0.27 to 0.41 ms. At 10 samples a second that is at most 4 ms per second (0.4 % of a core).
    - The rate is the same order as the natural loss rate (25 to 60 per second per busy thread, TestFSBaseLostSilent), so counted sites track the real exposure within a small factor.
@@ -58,7 +58,7 @@
    - Candidates are TLS-typical forms a zero base does not provably fault on: a REX.W load, store or arithmetic through a base or index register, or a displacement of at least 64 KiB with no register.
    - Each candidate is logged (`FS CANARY`). While debug registers are free (four, shared with ADR 0051), it also gets a hardware execute breakpoint, which changes no byte; if it runs, the debugger runs it with the right base.
    - The sweep must use a 0x64-byte prefilter. The decoding sweep measured 40 to 120 µs per 4 KiB page (Measurements), so a full pass over a 12 to 20 MB code cache costs 0.1 to 0.6 s. The prefilter's cost is not measured yet.
-   - Not built until the census switch finds a real candidate.
+   - Not built: deferred until the census switch finds a real candidate.
 4. **Deferred:** rewriting the flow-reached sites of lazy anonymous text (measured need 0), and a ud2 for unrewritable encodings. The leftovers after the VEX fix (`64 2e 00 55 2e`, `64 36 02 00`, `64 6f`) are data, and a ud2 would change guest bytes.
 
 ## Consequences
@@ -67,7 +67,8 @@
 - Open:
   - Exposing FSGSBASE and XSAVE to the owner's dev VM (a hypervisor CPU setting) would move it to native mode, which the detectors cover better.
   - Translated processes (native only) are not covered.
-- Tests to write with (1): a guest running `mov %fs:(%rax)` with rax pointing to mapped memory, from writable-and-executable memory. Rewrite with WINSTUB_FSPOISON=1 must trap it; plain rewrite does not (red).
+- Tests (fspoison_windows_test.go): TestFSPoisonCensus (a guest running `mov %fs:(%rax)` with rax pointing to mapped memory, from writable-and-executable memory: rewrite with WINSTUB_FSPOISON=1 traps it), TestFSSampledPoison (2), TestFSTLSForms.
+- ADR 0076 proves which %fs accesses a lost base cannot turn silently wrong (the closed set) and bounds the census's miss rate.
 
 ## Measurements
 - WINSTUB_WXPROBE (branch fs-blindspot-probe, diagnostics only, never merged) emulates option (a)'s page switching and sweeps each page that turns executable. Runs: windows-profile 51454751114, podman-portable workloads 51454757620.

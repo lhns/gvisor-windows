@@ -240,6 +240,7 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
+| Clean up before v0.11.0 | ▶ in progress | A review-and-fix pass over everything since v0.10.0 in both repos (bugs, leftover diagnostics, duplication, stale docs), and the merged branches removed. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -265,6 +266,7 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
+- `ops-cleanup-v0110`: Clean up before v0.11.0
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -286,7 +288,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-25.
+Generated on 2026-12-26.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -625,5 +627,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 40 nodes (38 done, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 41 nodes (38 done, 1 in progress, 2 next)
 <!-- END GENERATED: tracks -->
