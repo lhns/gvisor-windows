@@ -96,6 +96,7 @@ static void server(int ready_fd) {
       uint32_t hx = d->bobj.handle;
 
       struct wb w = {.n = 0};
+      wb_acquire(&w, hx);
       wb_free(&w, tr->data.ptr.buffer);
       wb_send(fd, &w);
       // The fd array is closed with the buffer, the plain fd stays.
@@ -151,6 +152,7 @@ static void other(int go_fd, int ready_fd) {
   CHECK(o->handle != 0, "other: handle nonzero");
   uint32_t h = o->handle;
   struct wb w = {.n = 0};
+  wb_acquire(&w, h);
   wb_free(&w, b.tr.data.ptr.buffer);
   wb_send(fd, &w);
 

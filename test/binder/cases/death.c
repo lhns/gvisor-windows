@@ -14,6 +14,7 @@ static uint32_t get_node(int fd) {
   uint32_t h = o->hdr.type == BINDER_TYPE_HANDLE ? o->handle : 0;
   CHECK(h != 0, "node reply is a handle (type %#x)", o->hdr.type);
   struct wb w = {.n = 0};
+  wb_acquire(&w, h);
   wb_free(&w, r.tr.data.ptr.buffer);
   wb_send(fd, &w);
   return h;

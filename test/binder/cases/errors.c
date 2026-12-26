@@ -40,7 +40,7 @@ int main(void) {
   memset(&o, 0, sizeof(o));
   binder_size_t off0 = 0, off_far = 1000, off_unaligned = 4;
   expect_failed(fd, "offsets_size not a multiple of 8", 0, &o, sizeof(o), &off0, 4, BR_FAILED_REPLY, -EINVAL);
-  expect_failed(fd, "offset out of range", 0, &o, sizeof(o), &off_far, 8, BR_FAILED_REPLY, -EINVAL);
+  expect_failed(fd, "offset out of range", 0, &o, sizeof(o), &off_far, 8, BR_FAILED_REPLY, -EFAULT);
   expect_failed(fd, "unaligned offset", 0, &o, sizeof(o), &off_unaligned, 8, BR_FAILED_REPLY, -EINVAL);
   o.hdr.type = 0x12345678;
   expect_failed(fd, "bad object type", 0, &o, sizeof(o), &off0, 8, BR_FAILED_REPLY, -EINVAL);
@@ -56,6 +56,7 @@ int main(void) {
   uint32_t h = no->hdr.type == BINDER_TYPE_HANDLE ? no->handle : 0;
   CHECK(h != 0, "node handle");
   struct wb w = {.n = 0};
+  wb_acquire(&w, h);
   wb_free(&w, r.tr.data.ptr.buffer);
   wb_send(fd, &w);
   struct flat_binder_object fo;

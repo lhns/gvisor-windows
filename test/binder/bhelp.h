@@ -109,6 +109,13 @@ static void wb_txn(struct wb *w, int reply, uint32_t target, uint32_t code, uint
   if (sg >= 0) wb_u64(w, sg);
 }
 
+// BC_ACQUIRE of a handle that arrived in a buffer: the buffer's own reference
+// goes away with BC_FREE_BUFFER, userspace (libbinder) takes its own first.
+static void wb_acquire(struct wb *w, uint32_t handle) {
+  wb_u32(w, BC_ACQUIRE);
+  wb_u32(w, handle);
+}
+
 static void wb_free(struct wb *w, uint64_t buffer) {
   wb_u32(w, BC_FREE_BUFFER);
   wb_u64(w, buffer);
