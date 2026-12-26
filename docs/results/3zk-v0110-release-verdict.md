@@ -1,8 +1,8 @@
 # 3zk: v0.11.0 release verdict
 
-Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail against v0.10.0; at cleanstorm's round 700 the engine still stops answering in every leg, but it answered again in all of them (none stuck, none died; the commit floor refused processes and killed cleanups instead); the stall's cause is open and ships as a known issue.
+Verdict: every gate is green on the first attempt; speed 0 FAIL, 60-min stress no hang, no gated check went from pass to fail; at cleanstorm's ungated round 700 the engine stayed stuck in 1 of 9 legs (v0.10.0: 3 of 11), none died; the owner's fxsave healthcheck is slower (87 vs 52 s); both are known issues.
 
-Details: in the gate run all 3 cleanstorm legs stalled at round 700 (classed memory) and answered again within 240 s with the holder container running; REPEATS_PENDING. In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
+Details: round 700 on this engine, 9 legs (the gate run and two repeats): 1 without a stall, 7 stalled and answered again at the recovery probe with the holder container running, 1 stayed stuck (rewrite, 160553504531: stubs at 3.9 cores, runsc at 0.0, as in v0.10.0's stuck legs; the script stopped the engine). In v0.10.0, 3 of 11 legs stayed stuck there. Rounds 200 and 400 pass with 0 engine deaths. netloop (150 network cycles, the netlink fix) passes in all three modes with the engine's link counts flat.
 
 App check on the owner's PC (rewrite-fxsave, the only fxsave coverage; 2026-12-26, candidate exe from ci 51879243725, repo f314044550; engine log: FP state fxsave, 512 bytes, mask 0x0; sandbox appcontainer): PASS. Times in seconds:
 - java 290, postgres ready 223;
@@ -22,7 +22,7 @@ Builds: podman-portable f314044550 (main), pinning gvisor-windows 370605f79f. f3
 
 ## Known issues (for the release notes and podman-portable docs/limits.md)
 
-- **The engine stalls at about 700 busy execs** (gw:platform-commit-edge-stuck-engine): on a 16 GB machine, about 700 execs whose cleanups fire together (about 1,100 engine processes) make the Windows engine stop answering (no answer within 120 s; it answered again at the next probe, 240 s later), with host commit near its limit. The commit floor (ADR 0074) prevents the out-of-memory death and in this release's gates the engine answered again every time (below), but the stall's cause is not found. If it does not come back, run `podman-portable stop` and start again.
+- **The engine stalls at about 700 busy execs** (gw:platform-commit-edge-stuck-engine): on a 16 GB machine, about 700 execs whose cleanups fire together (about 1,100 engine processes) usually make the Windows engine stop answering for a while (no answer within 120 s, an answer at the next probe 240 s later), with host commit near its limit, and sometimes it stays stuck. In CI it stalled in 8 of 9 legs, answered again in 7 and stayed stuck in 1 (v0.10.0: 3 of 11 stuck). The commit floor (ADR 0074) prevents the out-of-memory death, with 0 engine deaths in every leg, but the stall's cause is not found. If the engine does not come back, run `podman-portable stop` and start again.
 - **Another program that takes the host's commit to the last page still ends the engine** out of memory: the floor protects the engine only against its own guests.
 - **A rare exec that never returns** (gw:platform-exec-never-returns-rare): once in 38 acceptance runs of v0.9.0's build, an exec printed its output and never returned while the engine stayed healthy. Not seen in this release's gates; CI snapshots the engine if it happens.
 - **API hang after `podman cp`, seen once** (pp:engine-win-api-hang-after-cp): on a build before v0.9.0. Not reproduced since. The API forwards now keep accepting after a failed accept and log the error (d3af8e0b00), so a repeat would leave a trace. Not seen in this release's gates.
@@ -67,7 +67,7 @@ podman-portable (68be9593ca..f314044550):
 | podman-portable (e0e6480b9f) | ci, push of the candidate | 51877319342 | pass |
 | podman-portable (f314044550, pin 370605f79f) | ci, 3 modes + Linux, version v0.11.0-ci (upgrade test ran) | 51879243725 | pass on attempt 1: 29 jobs, every Windows acceptance leg, limits-linux, upgrade and upgrade-linux |
 | | workloads all, 3 modes (includes cleanstorm and netloop) | 51879319121 | pass, 45 jobs; cleanstorm round 700 below |
-| | cleanstorm repeats, 3 modes × 2 (exe of 51879243725) | 51928987964, 51929004457 | REPEATS_PENDING |
+| | cleanstorm repeats, 3 modes × 2 (exe of 51879243725) | 51928987964, 51929004457 | pass, 6 of 6 jobs; at round 700, 1 leg stayed stuck (not gated; below) |
 | | workloads hard (native, rewrite, rewrite-fxsave, stock) | 51879324849 | pass, 79 jobs |
 | | workloads hard, Linux engine (exe of 51879243725) | 51928543139 | pass |
 | | workloads-agent-workspace (claude, opencode, pi, cline, hermes; 3 modes) | 51879330763 | pass, 29 jobs |
@@ -79,7 +79,7 @@ No red gate, no rerun.
 
 ### cleanstorm round 700 and the engine-death check
 
-Every leg's gated checks passed:
+In the gate run (51879319121) every leg's gated checks passed; the 6 repeat legs passed them too:
 - no-wedge, no-livelock and no-starvation in every round;
 - **no-engine-death in rounds 200 and 400: 0 engine logs with a panic or fatal error in every leg**;
 - engine alive at the end.
@@ -96,11 +96,31 @@ At the stall:
 - runsc was alive and had used 0.8 to 1.3 cores, the stubs 0.2 to 1.1 cores (851 to 1,100 stub processes);
 - there was no out-of-commit failure in runsc's log, and the classification was memory in every leg;
 - the commit floor engaged in every leg, per the engine log. In rewrite it refused 6 processes and 54 extents and was back above after 2.6 s (3 crossings). In rewrite-fxsave it killed 2 `podman` cleanup processes after 10 s below the floor and refused 27 processes and 3,304 extents (back above after 20.4 s). In native it killed 3 `podman` cleanup processes. In rewrite, the floor's first crossing (02:26:07) came after info had stopped answering (02:25:29): the stall starts before the floor engages, as docs/limits.md says;
-- every leg answered again at the recovery probe, 240 s after the window.
+- every gate-run leg answered again at the recovery probe, 240 s after the window.
 
-The difference from v0.10.0: no leg stayed stuck. In v0.10.0's stuck legs the stubs held 3.9 to 4.0 cores and runsc got almost none; here runsc kept running. The stall itself is still there and its cause is open (gw:platform-commit-edge-stuck-engine).
+In these three legs runsc kept running through the stall. In v0.10.0's stuck legs, and in this engine's one stuck repeat leg (below), the stubs held about 4 cores and runsc got almost none. The stall itself is still there and its cause is open (gw:platform-commit-edge-stuck-engine).
 
-REPEATS_TABLE
+Round 700 on this engine (370605f79f), every leg: the gate run (3 legs) and the repeats (6 legs, exe of 51879243725):
+
+| outcome at round 700 | legs | jobs |
+|---|---|---|
+| no stall (worst info answer 52.1 s) | 1 | 160553538577 (rewrite) |
+| stall classed memory, engine answered again at the recovery probe with the holder running | 6 | 160396702930, 160396702904, 160396702920, 160553538509, 160553504503 (info 7.11 s at recovery), 160553504515 |
+| stall classed other (commit at 93%, under the memory line), answered again with the holder running | 1 | 160553538517 (rewrite-fxsave) |
+| **stuck: info and exec still timed out at the recovery probe; the script took a memdump and stopped the engine** | **1** | **160553504531 (rewrite, repeat 51928987964)** |
+
+The stuck leg:
+- Classed memory+livelock-cpu, with commit at 30,843 of 31,757 MB at the stall.
+- Stubs took 3.85 cores and runsc 0.01, with runsc's threads Ready. Every process was at BelowNormal priority. That is STARVED, the picture of v0.10.0's three stuck legs.
+- 10 hot stub threads, each about 4 s of user CPU in 10 s. None was polling an odd vDSO count.
+- 11 minutes later it was the same: stubs 3.97 cores, runsc 0.00.
+- The commit floor crossed only once, at 10:19 during the memdump, so the floor had not engaged before the stall.
+- Round 700 is not gated (host commit). The leg's gated checks passed, and engine-alive-at-end passed after the stop.
+- The stacks file (stacks-700.stacks.txt) is in the job's artifact.
+
+- **Commit floor:** it engaged in every leg that stalled and answered again (kills of podman cleanup processes: 0 to 3 per leg; 23 in the leg without a stall).
+- **Rounds 200 and 400:** they passed in all 9 legs with 0 engine deaths.
+- **Against v0.10.0:** 1 of 9 stuck against 3 of 11; with legs this few the difference is not significant.
 
 ### Row by row against v0.10.0
 
@@ -169,6 +189,6 @@ For java -version there is no control in this run. The same engine code ran it i
 
 ## Open
 
-- **The round-700 stall** at the host-commit edge (known issue above, gw:platform-commit-edge-stuck-engine): the cause is open. The floor removes the death, and in these gates the engine always came back.
+- **The round-700 stall** at the host-commit edge (known issue above, gw:platform-commit-edge-stuck-engine): the cause is open. The floor removes the death; the engine still stayed stuck in 1 of 9 legs, starved by stubs at about 4 cores.
 - **Still open from v0.10.0:** the rare exec that never returns, the API hang after cp, ClickHouse's self-check and the Linux harness gap for its workaround rows, the compose output cut, and the slowdowns against Linux.
 - **Healthcheck slower on the owner's PC (fxsave)**: the app check's healthcheck step took 87 s against 52 s with v0.10.0 on the same PC (first seen at main 1ca2fda, 86 s), and the postgres container restart 53 s against 18 s. In CI no healthcheck check changed result against v0.10.0, and these gates do not time healthchecks against v0.10.0, so the regression is not reproduced in CI. The cause is open. 1ca2fda moved the pin from ae76373757 to d703409241, which adds fs-canary and fs-poison (the %fs exposure counters and native sampler). Whether a build on ae76373757 was checked on that PC is not recorded here, so the range is a lead, not a finding.
