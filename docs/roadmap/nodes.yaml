@@ -6247,4 +6247,4 @@
   folded: []
   overview: false
   plain: An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work.
-  notes: 'Owner 2026-12-26: real eBPF, not a no-op; its own ADR (0079) is drafted and accepted before it is built. Census: 63 programs of 11 types, 63 maps, 123 pins, 15 cgroup attaches, 5 tracepoint perf events; netbpfload reboots on any failure.'
+  notes: 'Owner 2026-12-26: real eBPF, not a no-op; ADR 0079 (Proposed, branch adr-ebpf) must be accepted before it is built. Census (binder-census job ebpf, runs 51980214607, 51981417654, 51981988845): Android makes 62 loads (61 pinned, 1 rejected natively too) of 10 types, 63 maps of 6 types, 123 pins, 14 cgroup attaches (netd), 5 tracepoint perf events (tolerated when ENODEV), 23 helpers; the 63/15 counted runc''s CGROUP_DEVICE loads.'
