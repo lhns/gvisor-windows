@@ -4,7 +4,7 @@ name: binder-census
 # and tree runsc stop; binder conformance tests as a control. Linux runners only.
 on:
   push:
-    branches: ['binder-census', 'binder-census/**']
+    branches: ['binder-census', 'binder-census/**', 'probe-*']
     paths: ['.github/workflows/binder-census.yml', 'test/binder-census/**']
   workflow_dispatch:
 
