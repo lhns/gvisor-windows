@@ -469,8 +469,26 @@ func (th *Thread) transaction(t *kernel.Task, cmd uint32, r *userReader) error {
 	return nil
 }
 
-func (th *Thread) transactionInner(t *kernel.Task, info *transactionInfo) error {
+// targetNode is getTransactionNode plus the C driver's check that the target's
+// process is alive (binder_get_node_refs_for_txn: a dead reply with -EINVAL).
+func (th *Thread) targetNode(info *transactionInfo) (*nodeRef, error) {
 	ref, err := th.process.getTransactionNode(info.targetHandle)
+	if err != nil {
+		return nil, err
+	}
+	o := ref.node.owner
+	o.mu.Lock()
+	dead := o.isDead
+	o.mu.Unlock()
+	if dead {
+		ref.release()
+		return nil, newDeadWith(linuxerr.EINVAL)
+	}
+	return ref, nil
+}
+
+func (th *Thread) transactionInner(t *kernel.Task, info *transactionInfo) error {
+	ref, err := th.targetNode(info)
 	if err != nil {
 		return err
 	}
@@ -561,7 +579,7 @@ func (th *Thread) sendReply(t *kernel.Task, info *transactionInfo, orig *Transac
 }
 
 func (th *Thread) onewayTransactionInner(t *kernel.Task, info *transactionInfo) error {
-	ref, err := th.process.getTransactionNode(info.targetHandle)
+	ref, err := th.targetNode(info)
 	if err != nil {
 		return err
 	}
