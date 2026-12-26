@@ -7,11 +7,22 @@ NUM = re.compile(r'\d+')
 kmsg, execs, fails, devopen = [], collections.Counter(), collections.Counter(), collections.Counter()
 started, exited, first_reboot = [], [], None
 for line in open(sys.argv[1], errors='replace'):
+    e = re.search(r'\] \S+ E (?:write|writev)\((0x\w+ /dev/kmsg.*)\)$', line)
+    if e:
+        args = e.group(1)
+        for s in re.findall(r'"((?:[^"\\]|\\.)*)"', args):
+            if len(s) > 3:
+                kmsg.append(s[:300])
+                sm = re.search(r"starting service '([^']+)'", s)
+                if sm: started.append(sm.group(1))
+                em = re.search(r"Service '([^']+)' \(pid \d+\) (.*)", s)
+                if em: exited.append(f'{em.group(1)}: {em.group(2)[:120]}')
+        continue
     m = re.search(r'\] (\S+) X (\w+)\((.*)\) = (.*)$', line)
     if not m:
         continue
     comm, name, args, ret = m.groups()
-    if name in ('write', 'writev') and '/dev/kmsg' in args:
+    if False:
         for s in re.findall(r'"((?:[^"\\]|\\.)*)"', args):
             if len(s) > 3:
                 kmsg.append(s[:300])

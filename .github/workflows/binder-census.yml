@@ -321,7 +321,7 @@ jobs:
         apex: [loop, flat]
     env:
       IMG: redroid/redroid:15.0.0_64only-250627
-      STUBS: secxattr memfd kmsg
+      STUBS: ''  # empty: every stub in probe/patch.py
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
