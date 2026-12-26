@@ -123,11 +123,11 @@ static int t_ambient(void) {
   struct __user_cap_header_struct h = {_LINUX_CAPABILITY_VERSION_3, 0};
   struct __user_cap_data_struct d[2];
   syscall(SYS_capget, &h, d);
-  d[0].inheritable |= 1u << CAP_NET_RAW;
+  d[0].inheritable |= 1u << CAP_CHOWN;
   if (syscall(SYS_capset, &h, d) != 0) return 1;
   if (sb_set(SB_NO_CAP_AMBIENT_RAISE) != 0) return 2;
   errno = 0;
-  if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0) != -1 ||
+  if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_CHOWN, 0, 0) != -1 ||
       errno != EPERM)
     return 3;
   return 0;
@@ -137,9 +137,9 @@ static int t_ambient_ok(void) {
   struct __user_cap_header_struct h = {_LINUX_CAPABILITY_VERSION_3, 0};
   struct __user_cap_data_struct d[2];
   syscall(SYS_capget, &h, d);
-  d[0].inheritable |= 1u << CAP_NET_RAW;
+  d[0].inheritable |= 1u << CAP_CHOWN;
   if (syscall(SYS_capset, &h, d) != 0) return 1;
-  if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0) == 0) return 0;
+  if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_CHOWN, 0, 0) == 0) return 0;
   unsigned long long eff, prm;
   caps(&eff, &prm);
   printf("ambient raise: errno %d CapEff %llx CapPrm %llx\n", errno, eff, prm);
