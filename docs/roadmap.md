@@ -240,7 +240,6 @@ flowchart TB
 | Try it on a real work machine | ○ next | All evidence comes from GitHub hosted Windows images; the owner runs runsc.exe once on a work machine to check FSGSBASE and whether security software tolerates the generated stub being debugged. |
 | Speed verdict in CI | ✔ done · mixed | In CI, postgres throughput, a durable write, Java and the steady postgres start are all within the speed limits in every mode; only the first postgres starts right after pulling images miss in the rewrite modes, because the disk is still writing the pulled images. |
 | Finish the December cleanup | ○ next | The review points of the 2026-12-08 cleanup that were not fixed yet. |
-| Clean up before v0.11.0 | ▶ in progress | A review-and-fix pass over everything since v0.10.0 in both repos (bugs, leftover diagnostics, duplication, stale docs), and the merged branches removed. |
 <!-- END GENERATED: plain-words -->
 
 ## Ready now
@@ -266,7 +265,6 @@ flowchart TB
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
-- `ops-cleanup-v0110`: Clean up before v0.11.0
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -294,7 +292,7 @@ Generated on 2026-12-26.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 97 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 98 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -398,6 +396,7 @@ Generated on 2026-12-26.
 - `platform-fs-unrewritten-sites-silent`: Unrewritten %fs sites can corrupt silently (✔ fixed). An %fs instruction the patcher never rewrites (JIT or other writable-executable memory, lazy anonymous text, data-like gaps outside the FDEs, encodings the rewriter cannot take apart) runs with base 0 in rewrite mode every time, and in native mode whenever Windows dropped the base; if its bare operand is mapped it reads or writes the wrong memory without a fault.
 - `platform-vdso-raw-alias-test`: vDSO check misreads aliased raw clock (✔ fixed). The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right.
 - `platform-stub-commit-per-process`: Host commit per guest process (✔ fixed). Each guest process costs about 6 MB of host commit as an idle sleep, about 9 MB as an idle conmon and about 20 MB on average at the peak of a cleanup storm; about 1,400 such processes reach the commit limit of a 16 GB runner, and runsc then dies with out of memory (VirtualAlloc errno 1455), sometimes taking the runner down. Find what each stub and its Sentry state commit and cut it.
+- `ops-cleanup-v0110`: Clean up before v0.11.0 (✔ done · unrated). A review-and-fix pass over everything since v0.10.0 in both repos (bugs, leftover diagnostics, duplication, stale docs), and the merged branches removed.
 
 </details>
 
@@ -627,5 +626,5 @@ Each track has its own page with its tree, node table and per-node details.
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
-- [ops - operations](roadmap/tracks/ops.md): 41 nodes (38 done, 1 in progress, 2 next)
+- [ops - operations](roadmap/tracks/ops.md): 41 nodes (39 done, 2 next)
 <!-- END GENERATED: tracks -->
