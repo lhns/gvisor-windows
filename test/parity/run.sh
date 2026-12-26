@@ -6,6 +6,8 @@
 # runsc built from this tree (systrap). Optional lines in a case:
 #   // parity-runsc-flags: --foo --bar    extra runsc flags for that case
 #   // parity-docker-flags: --tmpfs /x    extra docker run flags (both sides)
+# <case>.fixture.sh, if present, runs on the host first with the /t directory as
+# argument (it may use sudo) and puts the case's input files there.
 # RUNSC_DIR holds runsc and gvisor-bin/gvisor_sentry (default /opt/gv).
 # Env: PARITY_ONLY, a regexp of case names to run.
 # Exit 1 if any case fails natively, or passes natively and not under runsc.
@@ -20,6 +22,9 @@ for c in "$SRC"/*.c; do
   n=$(basename "$c" .c)
   [[ -n "${PARITY_ONLY:-}" && ! "$n" =~ $PARITY_ONLY ]] && continue
   gcc -O1 -static -pthread -I"$SRC" -o "$BIN/$n" "$c"
+  # Host-side fixtures (disk images and the like): $SRC/<case>.fixture.sh OUTDIR
+  # writes next to the binaries, so they appear in /t.
+  [ -f "$SRC/$n.fixture.sh" ] && bash "$SRC/$n.fixture.sh" "$BIN"
   cases+=("$n")
 done
 [ ${#cases[@]} -gt 0 ] || { echo "no cases"; exit 1; }
