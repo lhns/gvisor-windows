@@ -1,7 +1,7 @@
 // LOOP_CTL_ADD return values, as apexd's PreAllocateLoopDevices sees them
 // (ioctl < 0 && errno != EEXIST is a failure): the raw syscall result must be
-// the index, or exactly -EEXIST, never anything else. Ids are far above the
-// loop devices of the host.
+// the index, or exactly -EEXIST, never anything else. Ids 700.. are far above
+// the loop devices of the host; 0..7 exist at boot.
 #define _GNU_SOURCE
 #include <sys/syscall.h>
 
@@ -48,12 +48,33 @@ int main(void) {
     RAW(0, r);
   }
 
-  // Add of the lowest ids: whether they exist depends on the host, so the
-  // answer is the index or -EEXIST, and a repeat is always -EEXIST.
+  // A booted kernel has loop0..7 (loop_init, max_loop default 8): ADD gives
+  // EEXIST, as apexd's PreAllocateLoopDevices expects, and they are in sysfs.
   for (int i = 0; i < 8; i++) {
-    long r = raw_ioctl(c, LOOP_CTL_ADD, i);
-    CHECK(r == i || r == -EEXIST, "ADD %d returned %ld", i, r);
     RAW(-EEXIST, raw_ioctl(c, LOOP_CTL_ADD, i));
+    char sp[64];
+    snprintf(sp, sizeof sp, "/sys/block/loop%d", i);
+    CHECK(access(sp, F_OK) == 0, "%s missing", sp);
+  }
+  // GET_FREE returns the first unbound device: every lower one is bound.
+  long fr = raw_ioctl(c, LOOP_CTL_GET_FREE, 0);
+  CHECK(fr >= 0 && fr <= 8, "GET_FREE returned %ld", fr);
+  for (long i = 0; i <= fr; i++) {
+    char dp[64];
+    snprintf(dp, sizeof dp, "/dev/loop%ld", i);
+    if (access(dp, F_OK) != 0) {
+      mkdir("/tmp/x", 0755);
+      snprintf(dp, sizeof dp, "/tmp/x/gf%ld", i);
+      mknod(dp, S_IFBLK | 0660, makedev(7, i));
+    }
+    int d = open(dp, O_RDONLY);
+    struct loop_info64 li;
+    memset(&li, 0, sizeof li);
+    int r = d >= 0 ? ioctl(d, LOOP_GET_STATUS64, &li) : -2;
+    int e = errno;
+    if (d >= 0) close(d);
+    if (i < fr) CHECK(r == 0, "device %ld below the free one is not bound (r %d errno %d)", i, r, e);
+    else CHECK(r == -1 && e == ENXIO, "free device %ld: r %d errno %d", i, r, e);
   }
 
   // An id created by opening its node first.
