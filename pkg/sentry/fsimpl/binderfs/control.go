@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Ported from Linux drivers/android/binder/rust_binderfs.c: binderfs_binder_ctl_create, binder_ctl_ioctl
+// (mainline a79543c1).
+
 package binderfs
 
 import (

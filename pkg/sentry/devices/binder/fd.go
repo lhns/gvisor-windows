@@ -68,11 +68,12 @@ func (fd *FD) Ioctl(ctx context.Context, uio usermem.IO, sysno uintptr, args arc
 	switch cmd := args[1].Uint(); cmd {
 	case linux.BINDER_VERSION:
 		// The driver only stores the protocol version; it does not read the struct.
+		// A bad pointer is EINVAL in the C driver (the native control), not EFAULT.
 		ver := linux.BinderVersion{ProtocolVersion: linux.BINDER_CURRENT_PROTOCOL_VERSION}
 		buf := make([]byte, ver.SizeBytes())
 		ver.MarshalBytes(buf)
 		if _, err := uio.CopyOut(ctx, hostarch.Addr(args[2].Pointer()), buf, usermem.IOOpts{}); err != nil {
-			return 0, linuxerr.EFAULT
+			return 0, linuxerr.EINVAL
 		}
 		return 0, nil
 	default:

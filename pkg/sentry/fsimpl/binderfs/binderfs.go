@@ -139,8 +139,9 @@ type filesystem struct {
 
 	// maxDevices is the max= mount option; minorLimit is the minor range of
 	// this mount (smaller outside the initial IPC namespace).
-	maxDevices uint32
-	minorLimit uint32
+	maxDevices  uint32
+	minorLimit  uint32
+	statsGlobal bool
 
 	// deviceCount is the number of devices of this mount, guarded by ft.mu.
 	//
@@ -155,6 +156,7 @@ type filesystem struct {
 func (ft *FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.VirtualFilesystem, creds *auth.Credentials, source string, opts vfs.GetFilesystemOptions) (*vfs.Filesystem, *vfs.Dentry, error) {
 	k := kernel.KernelFromContext(ctx)
 	maxDevices := uint32(maxMinor)
+	statsGlobal := false
 	for _, kv := range vfs.GenericParseMountOptionsOrdered(opts.Data) {
 		switch kv.Key {
 		case "max":
@@ -169,10 +171,11 @@ func (ft *FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virtual
 				ctx.Warningf("binderfs: bad value for stats: %q", kv.Value)
 				return nil, nil, linuxerr.EINVAL
 			}
-			// Only checked: binder_logs is not implemented.
+			// Only checked and shown: binder_logs is not implemented.
 			if !creds.HasCapabilityIn(linux.CAP_SYS_ADMIN, k.RootUserNamespace()) {
 				return nil, nil, linuxerr.EPERM
 			}
+			statsGlobal = true
 		default:
 			ctx.Warningf("binderfs: unknown option %q", kv.Key)
 			return nil, nil, linuxerr.EINVAL
@@ -197,13 +200,14 @@ func (ft *FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virtual
 	}
 
 	fs := &filesystem{
-		ft:         ft,
-		devMinor:   devMinor,
-		major:      major,
-		maxDevices: maxDevices,
-		minorLimit: maxMinorCapped,
-		rootUID:    creds.UserNamespace.MapToKUID(auth.RootUID),
-		rootGID:    creds.UserNamespace.MapToKGID(auth.RootGID),
+		ft:          ft,
+		devMinor:    devMinor,
+		major:       major,
+		maxDevices:  maxDevices,
+		statsGlobal: statsGlobal,
+		minorLimit:  maxMinorCapped,
+		rootUID:     creds.UserNamespace.MapToKUID(auth.RootUID),
+		rootGID:     creds.UserNamespace.MapToKGID(auth.RootGID),
 	}
 	if !fs.rootUID.Ok() {
 		fs.rootUID = auth.RootKUID
@@ -254,10 +258,11 @@ func (fs *filesystem) Release(ctx context.Context) {
 
 // MountOptions implements vfs.FilesystemImpl.MountOptions.
 func (fs *filesystem) MountOptions() string {
-	if fs.maxDevices <= maxMinor {
-		return "max=" + strconv.FormatUint(uint64(fs.maxDevices), 10)
+	opts := "max=" + strconv.FormatUint(uint64(fs.maxDevices), 10)
+	if fs.statsGlobal {
+		opts += ",stats=global"
 	}
-	return ""
+	return opts
 }
 
 // validName reports whether name can be the name of a new directory entry

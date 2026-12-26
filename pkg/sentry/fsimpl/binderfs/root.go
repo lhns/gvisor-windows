@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Ported from Linux drivers/android/binder/rust_binderfs.c: binderfs_unlink, binderfs_rename, init_binder_features, binderfs_fill_super
+// (mainline a79543c1).
+
 package binderfs
 
 import (
@@ -49,8 +52,11 @@ type rootInode struct {
 	fs    *filesystem
 	locks vfs.FileLocks
 
-	// control is binder-control, whose minor is released with the root.
-	control *controlInode
+	// control is binder-control, whose minor is released with the root;
+	// features is features/. The root's entries own a reference on features
+	// (it can be renamed) and on every device.
+	control  *controlInode
+	features kernfs.Inode
 }
 
 var _ kernfs.Inode = (*rootInode)(nil)
@@ -90,11 +96,13 @@ func (r *rootInode) populate(ctx context.Context, creds *auth.Credentials) error
 	dir := kernfs.NewStaticDir(ctx, creds, linux.UNNAMED_MAJOR, fs.devMinor, fs.nextIno.Add(1), 0755, features, kernfs.GenericDirectoryFDOptions{
 		SeekEnd: kernfs.SeekEndStaticEntries,
 	})
-	links := r.OrderedChildren.Populate(map[string]kernfs.Inode{
-		controlName: control,
-		"features":  dir,
-	})
-	r.IncLinks(links)
+	r.OrderedChildren.Populate(map[string]kernfs.Inode{controlName: control})
+	// Dynamic, unlike binder-control: simple_rename can move it.
+	if err := r.OrderedChildren.Insert("features", dir); err != nil {
+		return err
+	}
+	r.features = dir
+	r.IncLinks(1)
 	return nil
 }
 
@@ -149,6 +157,18 @@ func (r *rootInode) Rename(ctx context.Context, oldname, newname string, child, 
 	if oldname == controlName || newname == controlName {
 		return linuxerr.EPERM
 	}
+	if _, ok := child.(*deviceInode); ok && dstDir == kernfs.Inode(r) {
+		// simple_rename replaces the target.
+		if old, err := r.OrderedChildren.Lookup(ctx, newname); err == nil {
+			old.DecRef(ctx) // Lookup's reference
+			if oldDev, ok := old.(*deviceInode); ok {
+				if err := r.OrderedChildren.RemoveStatic(ctx, newname); err != nil {
+					return err
+				}
+				defer oldDev.DecRef(ctx) // the entry's reference
+			}
+		}
+	}
 	return r.OrderedChildren.Rename(ctx, oldname, newname, child, dstDir)
 }
 
@@ -169,6 +189,9 @@ func (r *rootInode) destroy(ctx context.Context) {
 	r.OrderedChildren.Destroy(ctx)
 	for _, dev := range devs {
 		dev.DecRef(ctx)
+	}
+	if r.features != nil {
+		r.features.DecRef(ctx)
 	}
 	if r.control != nil {
 		ft := r.fs.ft

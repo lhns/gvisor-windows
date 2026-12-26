@@ -123,7 +123,7 @@ var (
 var (
 	BR_ERROR                          = IOR('r', 0, 4)
 	BR_OK                             = IO('r', 1)
-	BR_TRANSACTION_SEC_CTX            = IOR('r', 2, SizeOfBinderTransactionData+8)
+	BR_TRANSACTION_SEC_CTX            = IOR('r', 2, SizeOfBinderTransactionDataSecctx)
 	BR_TRANSACTION                    = IOR('r', 2, SizeOfBinderTransactionData)
 	BR_REPLY                          = IOR('r', 3, SizeOfBinderTransactionData)
 	BR_ACQUIRE_RESULT                 = IOR('r', 4, 4)
@@ -166,8 +166,8 @@ var (
 	BC_REQUEST_DEATH_NOTIFICATION  = IOW('c', 14, SizeOfBinderHandleCookie)
 	BC_CLEAR_DEATH_NOTIFICATION    = IOW('c', 15, SizeOfBinderHandleCookie)
 	BC_DEAD_BINDER_DONE            = IOW('c', 16, 8)
-	BC_TRANSACTION_SG              = IOW('c', 17, SizeOfBinderTransactionData+8)
-	BC_REPLY_SG                    = IOW('c', 18, SizeOfBinderTransactionData+8)
+	BC_TRANSACTION_SG              = IOW('c', 17, SizeOfBinderTransactionDataSg)
+	BC_REPLY_SG                    = IOW('c', 18, SizeOfBinderTransactionDataSg)
 	BC_REQUEST_FREEZE_NOTIFICATION = IOW('c', 19, SizeOfBinderHandleCookie)
 	BC_CLEAR_FREEZE_NOTIFICATION   = IOW('c', 20, SizeOfBinderHandleCookie)
 	BC_FREEZE_NOTIFICATION_DONE    = IOW('c', 21, 8)
@@ -738,4 +738,56 @@ func (b *BinderPriPtrCookie) UnmarshalBytes(src []byte) []byte {
 	b.Ptr = hostarch.ByteOrder.Uint64(src[8:])
 	b.Cookie = hostarch.ByteOrder.Uint64(src[16:])
 	return src[SizeOfBinderPriPtrCookie:]
+}
+
+// SizeOfBinderTransactionDataSecctx is sizeof(struct binder_transaction_data_secctx).
+const SizeOfBinderTransactionDataSecctx = SizeOfBinderTransactionData + 8
+
+// BinderTransactionDataSecctx is struct binder_transaction_data_secctx.
+type BinderTransactionDataSecctx struct {
+	TransactionData BinderTransactionData
+	Secctx          uint64
+}
+
+// SizeBytes returns the marshalled size of b.
+func (b *BinderTransactionDataSecctx) SizeBytes() int { return SizeOfBinderTransactionDataSecctx }
+
+// MarshalBytes writes b to dst, which must hold SizeOfBinderTransactionDataSecctx bytes.
+func (b *BinderTransactionDataSecctx) MarshalBytes(dst []byte) []byte {
+	dst = b.TransactionData.MarshalBytes(dst)
+	hostarch.ByteOrder.PutUint64(dst, b.Secctx)
+	return dst[8:]
+}
+
+// UnmarshalBytes reads b from src, which must hold SizeOfBinderTransactionDataSecctx bytes.
+func (b *BinderTransactionDataSecctx) UnmarshalBytes(src []byte) []byte {
+	src = b.TransactionData.UnmarshalBytes(src)
+	b.Secctx = hostarch.ByteOrder.Uint64(src)
+	return src[8:]
+}
+
+// SizeOfBinderTransactionDataSg is sizeof(struct binder_transaction_data_sg).
+const SizeOfBinderTransactionDataSg = SizeOfBinderTransactionData + 8
+
+// BinderTransactionDataSg is struct binder_transaction_data_sg.
+type BinderTransactionDataSg struct {
+	TransactionData BinderTransactionData
+	BuffersSize     uint64
+}
+
+// SizeBytes returns the marshalled size of b.
+func (b *BinderTransactionDataSg) SizeBytes() int { return SizeOfBinderTransactionDataSg }
+
+// MarshalBytes writes b to dst, which must hold SizeOfBinderTransactionDataSg bytes.
+func (b *BinderTransactionDataSg) MarshalBytes(dst []byte) []byte {
+	dst = b.TransactionData.MarshalBytes(dst)
+	hostarch.ByteOrder.PutUint64(dst, b.BuffersSize)
+	return dst[8:]
+}
+
+// UnmarshalBytes reads b from src, which must hold SizeOfBinderTransactionDataSg bytes.
+func (b *BinderTransactionDataSg) UnmarshalBytes(src []byte) []byte {
+	src = b.TransactionData.UnmarshalBytes(src)
+	b.BuffersSize = hostarch.ByteOrder.Uint64(src)
+	return src[8:]
 }
