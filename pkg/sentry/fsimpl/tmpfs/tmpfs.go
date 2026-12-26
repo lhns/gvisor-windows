@@ -248,7 +248,7 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 	allowXattrPrefix := map[string]struct{}{
 		linux.XATTR_TRUSTED_PREFIX: {},
 		linux.XATTR_USER_PREFIX:    {},
-		// Only the "security.capability" xattr is supported.
+		// Any security.* name (no LSM); writes are checked in vfs.
 		linux.XATTR_SECURITY_PREFIX: {},
 		// Only the system.posix_acl_access and system.posix_acl_default
 		// xattrs are supported.

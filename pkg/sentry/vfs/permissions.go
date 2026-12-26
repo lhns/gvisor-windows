@@ -391,8 +391,8 @@ func XattrReadNeedsFilePermission(name string) bool {
 //     must be returned by filesystem implementations.
 //   - Does not do inode permission checks. Filesystem implementations should
 //     handle inode permission checks as they may differ across implementations.
-//   - Writes in security namespace are not supported, except for writes to
-//     "security.capability", which are required to support file capabilities.
+//   - Writes in the security namespace need CAP_SYS_ADMIN (plain xattrs, no
+//     LSM), except "security.capability" (file capabilities).
 func CheckXattrPermissions(creds *auth.Credentials, ats AccessTypes, mode linux.FileMode, kuid auth.KUID, name string) error {
 	switch {
 	case strings.HasPrefix(name, linux.XATTR_TRUSTED_PREFIX):
@@ -426,7 +426,11 @@ func CheckXattrPermissions(creds *auth.Credentials, ats AccessTypes, mode linux.
 		if name == linux.XATTR_SECURITY_CAPABILITY {
 			return nil
 		}
-		return linuxerr.EOPNOTSUPP
+		// Other names: security/commoncap.c:cap_inode_setxattr().
+		if creds.HasRootCapability(linux.CAP_SYS_ADMIN) {
+			return nil
+		}
+		return linuxerr.EPERM
 	}
 	return nil
 }
