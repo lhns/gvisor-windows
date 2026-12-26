@@ -7,6 +7,9 @@ NUM = re.compile(r'\d+')
 kmsg, execs, fails, devopen = [], collections.Counter(), collections.Counter(), collections.Counter()
 started, exited, first_reboot = [], [], None
 for line in open(sys.argv[1], errors='replace'):
+    if 'PROBE reboot' in line and first_reboot is None:
+        first_reboot = line.strip()[:300]
+        continue
     e = re.search(r'\] \S+ E (?:write|writev)\((0x\w+ /dev/kmsg.*)\)$', line)
     if e:
         args = e.group(1)

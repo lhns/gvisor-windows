@@ -338,7 +338,7 @@ jobs:
           sudo cp /tmp/runsc-tree /opt/gv/runsc; sudo cp /tmp/gvisor_sentry-tree /opt/gv/gvisor-bin/gvisor_sentry; sudo chmod -R a+rx /opt/gv
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
           SC=execve,execveat,write,writev,openat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill
-          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
+          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--in-sandbox-cgroup=v2\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
       - name: Unpacked-APEX image
@@ -350,6 +350,10 @@ jobs:
           echo "flatten_seconds=$(( $(date +%s) - t0 ))" | tee -a "$OUT/flatten.txt"
           docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$OUT/flatten.txt"
           echo "IMG=redroid-flat:15" >> "$GITHUB_ENV"
+      - name: No critical or reboot_on_failure services
+        run: |
+          sudo bash test/binder-census/probe/decritical.sh "$IMG" "probe-${{ matrix.apex }}:15" 2>&1 | tee "$OUT/decritical.txt"
+          echo "IMG=probe-${{ matrix.apex }}:15" >> "$GITHUB_ENV"
       - name: Boot under tree runsc
         continue-on-error: true
         run: |

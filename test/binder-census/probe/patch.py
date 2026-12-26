@@ -55,6 +55,32 @@ func (f *probeIntFile) Write(ctx context.Context, _ *vfs.FileDescription, src us
 }
 """
 
+PROBE_REBOOT = """package linux
+
+import (
+	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/kernel"
+)
+
+// ProbeReboot is a probe stub: reboot(2) logs the caller and reason, then ends
+// the sandbox, so a fatal path in the guest's init never stalls a run.
+func ProbeReboot(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
+	if !t.HasRootCapability(linux.CAP_SYS_BOOT) {
+		return 0, nil, linuxerr.EPERM
+	}
+	reason := ""
+	if args[2].Uint() == 0xa1b2c3d4 { // LINUX_REBOOT_CMD_RESTART2
+		reason, _ = t.CopyInString(args[3].Pointer(), 256)
+	}
+	log.Warningf("PROBE reboot by %q (tid %d): cmd %#x reason %q", t.Name(), t.ThreadID(), args[2].Uint(), reason)
+	t.Kernel().Kill(linux.WaitStatusExit(0))
+	return 0, nil, nil
+}
+"""
+
 STUBS = {
     # Death 1 (runs 51875985173, 51879571043): fsetxattr(security.selinux) on
     # tmpfs is EOPNOTSUPP; bionic's property-area init is fatal on it.
@@ -83,6 +109,12 @@ STUBS = {
                 '\t\t\t"max_map_count":     fs.newInode(ctx, root, 0444, newStaticFile("2147483647\\n")),\n',
                 '\t\t\t"max_map_count":     fs.newInode(ctx, root, 0444, newStaticFile("2147483647\\n")),\n\t\t\t"mmap_rnd_bits":     fs.newInode(ctx, root, 0644, &probeIntFile{val: 28, min: 28, max: 32}), // probe stub\n\t\t\t"mmap_rnd_compat_bits": fs.newInode(ctx, root, 0644, &probeIntFile{val: 8, min: 8, max: 16}), // probe stub\n'),
                ('pkg/sentry/fsimpl/proc/probe_sysctl.go', None, PROBE_SYSCTL)],
+    # Every death so far ends in init's fatal reboot, which is ENOSYS and spins.
+    # Probe: reboot(2) logs who asked and why, then ends the sandbox.
+    'reboot': [('pkg/sentry/syscalls/linux/linux64.go',
+                '\t\t169: syscalls.CapError("reboot", linux.CAP_SYS_BOOT, "", nil),\n',
+                '\t\t169: syscalls.Supported("reboot", ProbeReboot), // probe stub\n'),
+               ('pkg/sentry/syscalls/linux/sys_probe_reboot.go', None, PROBE_REBOOT)],
 }
 
 def main():
