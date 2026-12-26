@@ -46,6 +46,11 @@ int main(void) {
   CHECK(opened > 0, "no open completed");
   close(cfd);
   CHECK_OK(lu_remove(idx));
+  if (idx < 8) {  // loop0..7 exist at boot and the cases share the native host
+    int cc = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    ioctl(cc, LOOP_CTL_ADD, idx);
+    close(cc);
+  }
   unlink(dev);
   PARITY_DONE();
 }

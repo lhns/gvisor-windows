@@ -243,6 +243,8 @@ int main(void) {
     ioctl(cfd, LOOP_CTL_REMOVE, idx);
   }
   unlink(dev);
+  // loop0..7 exist at boot and the cases share the native host: put it back.
+  if (idx < 8) ioctl(cfd, LOOP_CTL_ADD, idx);
 
   // Opening the node of a loop device that was never added creates it.
   snprintf(dev, sizeof(dev), "/dev/block/loop%d", 301);
