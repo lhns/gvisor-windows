@@ -1,7 +1,7 @@
-#!/system/bin/bbstatic sh
+#!/system/bin/busybox sh
 # Probe stub for apexd (flattened-APEX variant): bind the unpacked APEXes,
 # publish apex-info-list.xml, set apexd.status. --bootstrap binds only.
-B=/system/bin/bbstatic
+B=/system/bin/busybox
 for d in /system/apex-flat/*@*; do
   n=${d##*/}; m=${n%@*}
   $B mountpoint -q "/apex/$n" && continue

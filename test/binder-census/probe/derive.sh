@@ -37,7 +37,7 @@ if [ "$mode" = flat ]; then
     k=$((k + 1))
   done
   echo '</apex-info-list>' >> "$xml"
-  cp /bin/busybox "$R/system/bin/bbstatic"; chmod 755 "$R/system/bin/bbstatic"
+  cp /bin/busybox "$R/system/bin/busybox"; chmod 755 "$R/system/bin/busybox"  # applets dispatch on argv0, so the name matters
   mv "$R/system/bin/apexd" "$R/system/bin/apexd.real"
   install -m 755 "$here/apexd-stub.sh" "$R/system/bin/apexd"
   echo "flat: unpacked $k APEXes, $(du -sh "$R/system/apex-flat" | cut -f1), $(( $(date +%s) - t0 )) s"

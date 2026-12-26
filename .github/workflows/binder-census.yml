@@ -220,9 +220,9 @@ jobs:
       - name: Boot redroid under runsc
         continue-on-error: true
         run: |
-          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe-bb:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe/busybox:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
           sleep 45
-          timeout 60 docker exec rd /probe-bb sh -c 'cat /proc/self/mountinfo; echo ---; ls -la /sys/fs /sys/fs/cgroup | head -40; echo ---; mkdir /sys/fs/cgroup; echo "mkdir cgroup root: $?"; mkdir /sys/fs/cgroup/probe; echo "mkdir child: $?"; rmdir /sys/fs/cgroup/probe; cat /proc/self/cgroup; echo ---; /probe-bb ps -o pid,comm 2>/dev/null | head -60' > "$OUT/diag.txt" 2>&1 || true
+          timeout 60 docker exec rd /probe/busybox sh -c 'B=/probe/busybox; $B cat /proc/self/mountinfo; echo ---; $B ls -la /sys/fs /sys/fs/cgroup /apex | $B head -80; echo ---; $B mkdir /sys/fs/cgroup/probe; echo "mkdir cgroup child: $?"; $B rmdir /sys/fs/cgroup/probe; $B cat /proc/self/cgroup; echo ---; $B ps -o pid,comm | $B head -80' > "$OUT/diag.txt" 2>&1 || true
           for i in $(seq 1 60); do
             docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' rd | tee "$OUT/state.txt"
             grep -q true "$OUT/state.txt" || break
@@ -353,9 +353,9 @@ jobs:
         continue-on-error: true
         run: |
           t0=$(date +%s)
-          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe-bb:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
+          docker run -d --name rd --privileged --runtime=runsc -v /bin/busybox:/probe/busybox:ro "$IMG" $RDARGS 2>&1 | tee "$OUT/run.txt"
           sleep 45
-          timeout 60 docker exec rd /probe-bb sh -c 'cat /proc/self/mountinfo; echo ---; ls -la /sys/fs /sys/fs/cgroup | head -40; echo ---; mkdir /sys/fs/cgroup; echo "mkdir cgroup root: $?"; mkdir /sys/fs/cgroup/probe; echo "mkdir child: $?"; rmdir /sys/fs/cgroup/probe; cat /proc/self/cgroup; echo ---; /probe-bb ps -o pid,comm 2>/dev/null | head -60' > "$OUT/diag.txt" 2>&1 || true
+          timeout 60 docker exec rd /probe/busybox sh -c 'cat /proc/self/mountinfo; echo ---; ls -la /sys/fs /sys/fs/cgroup | head -40; echo ---; mkdir /sys/fs/cgroup; echo "mkdir cgroup root: $?"; mkdir /sys/fs/cgroup/probe; echo "mkdir child: $?"; rmdir /sys/fs/cgroup/probe; cat /proc/self/cgroup; echo ---; /probe/busybox ps -o pid,comm 2>/dev/null | head -60' > "$OUT/diag.txt" 2>&1 || true
           end=""
           for i in $(seq 1 96); do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
