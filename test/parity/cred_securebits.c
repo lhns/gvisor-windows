@@ -73,9 +73,9 @@ static int t_all_bits(void) {
   if (prctl(PR_SET_KEEPCAPS, 0) != -1 || errno != EPERM) return 7;
   // Setting the same value again is fine.
   if (sb_set(SB_ALL) != 0) return 8;
-  // Unknown bits.
+  // Unknown bits (0x100.. exist on 6.14+ kernels, so use a high one).
   errno = 0;
-  if (sb_set(SB_ALL | 0x100) != -1 || errno != EPERM) return 9;
+  if (sb_set(SB_ALL | (1 << 30)) != -1 || errno != EPERM) return 9;
   return 0;
 }
 
