@@ -70,6 +70,9 @@ static long bpf(int cmd, struct attr* a, unsigned size) { return syscall(__NR_bp
 // the cases use and is a size both the container's kernel and the Sentry know.
 #define ASZ 128
 
+// Unbuffered output: a crash of the sandbox must not lose what was printed.
+__attribute__((constructor)) static void unbuffer_stdout(void) { setvbuf(stdout, NULL, _IONBF, 0); }
+
 // map_create: offsets in union bpf_attr.
 static int map_create_full(uint32_t type, uint32_t ks, uint32_t vs, uint32_t max, uint32_t flags,
                            const char* name) {

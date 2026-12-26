@@ -88,6 +88,7 @@ static void test_pin_and_get(void) {
   CHECK_ERRNO(bpf(B_OBJ_GET, &a, ASZ), EINVAL);
 
   // BPF_F_PATH_FD.
+  printf("-- step\n");
   int dfd = open("/tmp/b1", O_RDONLY | O_DIRECTORY);
   memset(&a, 0, sizeof(a));
   p64(&a, 0, (uintptr_t) "map");
@@ -106,11 +107,13 @@ static void test_pin_and_get(void) {
   close(dfd);
 
   // open(2) on a pin fails with EIO.
+  printf("-- step\n");
   CHECK_ERRNO(open("/tmp/b1/map", O_RDONLY), EIO);
   CHECK_ERRNO(open("/tmp/b1/prog", O_RDWR), EIO);
   CHECK_ERRNO(open("/tmp/b1/new", O_CREAT | O_RDWR, 0600), EACCES);
 
   // chmod and chown of a pin.
+  printf("-- step\n");
   CHECK_OK(chmod("/tmp/b1/map", 0644));
   CHECK_OK(chown("/tmp/b1/map", 1234, 5678));
   CHECK_OK(stat("/tmp/b1/map", &st));
@@ -119,6 +122,7 @@ static void test_pin_and_get(void) {
   CHECK_OK(chmod("/tmp/b1/map", 0600));
 
   // rename, RENAME_NOREPLACE and replacing rename.
+  printf("-- step\n");
   CHECK_OK(rename("/tmp/b1/map", "/tmp/b1/map2"));
   CHECK_ERRNO(stat("/tmp/b1/map", &st), ENOENT);
   CHECK_ERRNO(syscall(SYS_renameat2, AT_FDCWD, "/tmp/b1/map2", AT_FDCWD, "/tmp/b1/prog", 1 /*NOREPLACE*/), EEXIST);
@@ -128,6 +132,7 @@ static void test_pin_and_get(void) {
   CHECK(g2 >= 0 && type_of(g2) == T_HASH, "prog pin replaced by the map: type %d", g2 >= 0 ? type_of(g2) : -1);
 
   // unlink the pin while an fd keeps the object.
+  printf("-- step\n");
   uint32_t k = 1, v = 5, out = 0;
   CHECK_OK(unlink("/tmp/b1/prog"));
   CHECK_ERRNO(stat("/tmp/b1/prog", &st), ENOENT);
@@ -137,6 +142,7 @@ static void test_pin_and_get(void) {
   CHECK_ERRNO(unlink("/tmp/b1/prog"), ENOENT);
 
   // reserved dots.
+  printf("-- step\n");
   CHECK_ERRNO(obj_pin(m, "/tmp/b1/x.y"), EPERM);
   CHECK_ERRNO(mkdir("/tmp/b1/a.b", 0755), EPERM);
   CHECK_ERRNO(stat("/tmp/b1/x.y", &st), EPERM);
@@ -199,9 +205,13 @@ static void test_instances(void) {
 }
 
 int main(void) {
+  printf("== test_mount\n");
   test_mount();
+  printf("== test_pin_and_get\n");
   test_pin_and_get();
+  printf("== test_dirs\n");
   test_dirs();
+  printf("== test_instances\n");
   test_instances();
   PARITY_DONE();
 }
