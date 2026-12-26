@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 // Multicast between uevent sockets: a CAP_NET_ADMIN sender to group 2 (libudev monitor) reaches
 // group-2 members, not other groups, not the sender; an unprivileged sender gets EPERM.
 #include <linux/netlink.h>

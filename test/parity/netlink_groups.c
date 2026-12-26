@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 // Netlink multicast group membership: bind(nl_groups), NETLINK_ADD/DROP/LIST_MEMBERSHIPS,
 // getsockname, and the unprivileged rules, for NETLINK_KOBJECT_UEVENT and NETLINK_ROUTE.
 #include <linux/netlink.h>

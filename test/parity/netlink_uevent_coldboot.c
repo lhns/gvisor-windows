@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 // Android coldboot: writing "add" to a sysfs uevent file emits a kernel uevent to group 1 of the
 // netns' uevent sockets, and the file reads back as an environment.
 #include <fcntl.h>
