@@ -176,6 +176,12 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 		fsDirChildren["cgroup"] = fs.newCgroupDir(ctx, creds, defaultSysDirMode, nil)
 	}
 
+	// Linux creates /sys/fs/bpf, the mount point of bpffs, when it registers
+	// the filesystem; Android mounts there.
+	if k.EBPF() != nil {
+		fsDirChildren["bpf"] = fs.newDir(ctx, creds, defaultSysDirMode, nil)
+	}
+
 	classSub := map[string]kernfs.Inode{ // /sys/class
 		"power_supply": fs.newDir(ctx, creds, defaultSysDirMode, nil),
 	}
