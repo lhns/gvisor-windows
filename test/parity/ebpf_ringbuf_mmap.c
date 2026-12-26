@@ -5,7 +5,9 @@
 // back) are read-only whatever mprotect asks; MAP_PRIVATE and out-of-range
 // mappings fail; poll gives no event without a record.
 // parity-runsc-flags: --ebpf
+#include <fcntl.h>
 #include <poll.h>
+#include <sys/uio.h>
 #include <sys/epoll.h>
 
 #include "ebpf.h"
@@ -38,6 +40,18 @@ int main(void) {
   if (prod != MAP_FAILED) {
     CHECK(*prod == 0, "producer_pos %llu", (unsigned long long)*prod);
     CHECK_ERRNO(mprotect((void*)prod, PG, PROT_READ | PROT_WRITE), EACCES);
+    // Nor can /proc/self/mem (FOLL_FORCE) or process_vm_writev write it.
+    uint64_t v = 0x4141;
+    int mem = open("/proc/self/mem", O_RDWR);
+    CHECK(mem >= 0, "open /proc/self/mem");
+    if (mem >= 0) {
+      CHECK(pwrite(mem, &v, sizeof(v), (off_t)(uintptr_t)prod) == -1, "/proc/self/mem write to producer page");
+      close(mem);
+    }
+    struct iovec l = {.iov_base = &v, .iov_len = sizeof(v)};
+    struct iovec r = {.iov_base = (void*)prod, .iov_len = sizeof(v)};
+    CHECK(process_vm_writev(getpid(), &l, 1, &r, 1, 0) == -1, "process_vm_writev to producer page");
+    CHECK(*prod == 0, "producer_pos after forced writes %llu", (unsigned long long)*prod);
   }
   // A read-only mapping of the consumer page cannot be made writable either.
   void* ro_cons = mmap(NULL, PG, PROT_READ, MAP_SHARED, rb, 0);

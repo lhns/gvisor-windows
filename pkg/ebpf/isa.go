@@ -34,6 +34,7 @@ package ebpf
 
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/ebpf/helpers"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 )
 
@@ -160,6 +161,11 @@ type Aux struct {
 	// (convert_ctx_access's narrow-load handling).
 	CtxField uint16
 	CtxShift uint8
+
+	// Helper is the prototype the verifier resolved for a CALL
+	// (helpers.Lookup by id, program type and attach type), so the
+	// interpreter runs exactly what was verified.
+	Helper *helpers.Proto
 }
 
 // Code is a verified program in executable form. Immutable once built. The
