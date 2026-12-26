@@ -103,6 +103,7 @@ jobs:
           grep -a '# Totals' out/runsc-binderfs_test.txt
           grep -aq '# Totals: pass:3 fail:0 xfail:0 xpass:0 skip:0 error:0' out/runsc-binderfs_test.txt
       - name: Mount without --binder is ENODEV
+        if: ${{ !cancelled() }}
         run: |
           docker run --rm --runtime=runsc-nobinder --privileged -v "$PWD/bin:/t:ro" ubuntu:24.04 sh -c 'mkdir -p /mnt/b && /t/mountchk /mnt/b' 2>&1 | tee out/runsc-nobinder-mount.txt
       - name: Collect
