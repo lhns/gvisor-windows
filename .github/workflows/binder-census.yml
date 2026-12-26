@@ -340,7 +340,7 @@ jobs:
           sudo cp /tmp/runsc-tree /opt/gv/runsc; sudo cp /tmp/gvisor_sentry-tree /opt/gv/gvisor-bin/gvisor_sentry; sudo chmod -R a+rx /opt/gv
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
           SC=execve,execveat,write,writev,openat,mkdirat,mkdir,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill
-          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--in-sandbox-cgroup=v2\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
+          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
       - name: Probe image (${{ matrix.apex }})

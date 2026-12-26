@@ -81,6 +81,33 @@ func ProbeReboot(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uin
 }
 """
 
+PROBE_PSI = """package proc
+
+import (
+	"bytes"
+
+	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
+	"gvisor.dev/gvisor/pkg/sentry/vfs"
+	"gvisor.dev/gvisor/pkg/usermem"
+)
+
+// probePressureFile is a probe stub for /proc/pressure/*: zero pressure,
+// trigger writes accepted, triggers never fire.
+type probePressureFile struct {
+	kernfs.DynamicBytesFile
+}
+
+func (*probePressureFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
+	buf.WriteString("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\\n")
+	return nil
+}
+
+func (*probePressureFile) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
+	return src.NumBytes(), nil
+}
+"""
+
 STUBS = {
     # Death 1 (runs 51875985173, 51879571043): fsetxattr(security.selinux) on
     # tmpfs is EOPNOTSUPP; bionic's property-area init is fatal on it.
@@ -139,11 +166,24 @@ STUBS = {
     # EOPNOTSUPP; netd's rtnetlink groups too). Probe: unsupported groups dropped.
     'nlgroups': [('pkg/sentry/socket/netlink/socket.go',
                   'func (s *Socket) joinGroups(groups uint64) *syserr.Error {\n\tif groups&supportedGroups != groups {\n\t\treturn syserr.ErrNotSupported\n\t}\n',
-                  'func (s *Socket) joinGroups(groups uint64) *syserr.Error {\n\tgroups &= supportedGroups // probe stub: unsupported groups dropped\n')],
+                  'func (s *Socket) joinGroups(groups uint64) *syserr.Error {\n\tif s.Protocol() != linux.NETLINK_ROUTE {\n\t\treturn nil // probe stub: uevent etc. groups accepted, nothing delivered\n\t}\n\tgroups &= supportedGroups // probe stub: unsupported groups dropped\n')],
     # prng_seeder hangs forever: no /dev/hw_random (misc 10:183). Probe: random bytes.
     'hwrng': [('pkg/sentry/devices/memdev/memdev.go',
                '\t\turandomDevMinor: {randomDevice{}, "urandom"},\n',
                '\t\turandomDevMinor: {randomDevice{}, "urandom"},\n\t\t183:             {randomDevice{}, "hw_random"}, // probe stub (Linux: misc 10:183)\n')],
+    # Round 8 (51932976525): lmkd exits: no PSI (/proc/pressure/memory) and no
+    # memcg memory.pressure_level ("Kernel does not support memory pressure
+    # events"); lmkd is critical in a real boot. Probe: PSI files that accept
+    # trigger writes and never fire.
+    'psi': [('pkg/sentry/fsimpl/proc/tasks.go',
+             '\t\t"loadavg":        fs.newInode(ctx, root, 0444, &loadavgData{}),\n',
+             '\t\t"loadavg":        fs.newInode(ctx, root, 0444, &loadavgData{}),\n'
+             '\t\t"pressure": fs.newStaticDir(ctx, root, map[string]kernfs.Inode{ // probe stub\n'
+             '\t\t\t"memory": fs.newInode(ctx, root, 0666, &probePressureFile{}),\n'
+             '\t\t\t"cpu":    fs.newInode(ctx, root, 0666, &probePressureFile{}),\n'
+             '\t\t\t"io":     fs.newInode(ctx, root, 0666, &probePressureFile{}),\n'
+             '\t\t}),\n'),
+            ('pkg/sentry/fsimpl/proc/probe_psi.go', None, PROBE_PSI)],
 }
 
 def main():

@@ -48,7 +48,8 @@ for line in open(sys.argv[1], errors='replace'):
         e = re.search(r'errno=\d+ \(([^)]*)\)', ret)
         a = NUM.sub('N', re.sub(r'0x[0-9a-f]+', 'X', args))[:150]
         fails[(name, e.group(1) if e else ret[:30], a)] += 1
-out = [f'first reboot: {first_reboot}',
+actions = list(dict.fromkeys(re.findall(r'processing action \(([^)]*)\)', '\n'.join(kmsg))))
+out = [f'first reboot: {first_reboot}', 'init actions processed, in order: ' + '; '.join(actions),
        f'services started ({len(set(started))} distinct, {len(started)} starts): ' + ', '.join(sorted(set(started))),
        '\n== service exits (first 120)'] + exited[:120] + \
       ['\n== kmsg without backtrace frames, first 400 lines'] + [k for k in kmsg if not re.search(r'#\d+ pc |InitFatalReboot|Reboot ending|reboot call returned', k)][:400] + \

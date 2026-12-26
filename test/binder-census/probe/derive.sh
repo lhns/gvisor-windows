@@ -31,6 +31,7 @@ if [ "$mode" = flat ]; then
     unzip -q -o "$a" apex_payload.img apex_manifest.pb -d "$W/z"
     read -r name ver < <(python3 "$here/manifest.py" "$W/z/apex_manifest.pb")
     d=$R/system/apex-flat/$name@$ver; mkdir -p "$d"
+    echo "features $name: $(dumpe2fs -h "$W/z/apex_payload.img" 2>/dev/null | sed -n 's/^Filesystem features: *//p') size=$(stat -c %s "$W/z/apex_payload.img")"
     mount -o loop,ro "$W/z/apex_payload.img" "$W/m"; cp -a "$W/m/." "$d/"; umount "$W/m"
     p=/system/apex/$(basename "$a")
     echo "    <apex-info moduleName=\"$name\" modulePath=\"$p\" preinstalledModulePath=\"$p\" versionCode=\"$ver\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" />" >> "$xml"
