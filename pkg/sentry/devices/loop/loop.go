@@ -107,10 +107,21 @@ func registryFor(vfsObj *vfs.VirtualFilesystem) *registry {
 	return registries[vfsObj]
 }
 
+// initialDevices is the number of loop devices that exist at boot.
+const initialDevices = 8
+
 // Register registers /dev/loop-control (misc 10:237) with vfsObj. The block
 // devices are registered when they are added.
 func Register(vfsObj *vfs.VirtualFilesystem) error {
 	reg := &registry{vfsObj: vfsObj, devs: make(map[uint32]*Device)}
+	// A booted Linux has loop0..loop7 (loop_init(), max_loop default 8; apexd
+	// expects LOOP_CTL_ADD of them to fail with EEXIST). Their add uevents
+	// predate any listener.
+	for i := int64(0); i < initialDevices; i++ {
+		if _, err := reg.addLocked(i); err != nil {
+			return err
+		}
+	}
 	reg.attach()
 	// 7:0 is registered for its name in /proc/devices.
 	if err := vfsObj.RegisterDevice(vfs.BlockDevice, Major, 0, &blockDevice{reg: reg, idx: 0}, &vfs.RegisterDeviceOptions{GroupName: "loop"}); err != nil {
