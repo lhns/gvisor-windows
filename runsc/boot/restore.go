@@ -900,6 +900,11 @@ func tscOffsetFromSnapshot(baseCycle, baseFreq, baseRealtime, curCycle, curRealt
 
 func (l *Loader) save(o *controlapi.SaveOpts) error {
 	saveOpts, err := control.ConvertToStateSaveOpts(o)
+	if err == nil && l.root.conf.Binder {
+		// Binder processes, nodes and receive buffers have no state code (ADR 0077).
+		saveOpts.Close()
+		err = fmt.Errorf("checkpoint is not supported with --binder")
+	}
 	if err != nil {
 		l.k.OnCheckpointAttempt(err)
 		if len(o.SplitFSCheckpointPaths) > 0 {
