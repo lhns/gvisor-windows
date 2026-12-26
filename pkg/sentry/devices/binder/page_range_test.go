@@ -12,16 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build linux
+
 package binder
 
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/memutil"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/usermem"
@@ -31,10 +35,20 @@ const testPages = 8
 
 func newTestRange(t *testing.T) (*pageRange, context.Context) {
 	t.Helper()
-	mf, err := pgalloc.NewMemoryFile(nil, pgalloc.MemoryFileOpts{DisableIMAWorkAround: true, DelayedEviction: pgalloc.DelayedEvictionManual})
+	fd, err := memutil.CreateMemFD("binder-test", 0)
 	if err != nil {
+		t.Fatalf("CreateMemFD: %v", err)
+	}
+	file := os.NewFile(uintptr(fd), "binder-test")
+	mf, err := pgalloc.NewMemoryFile(file, pgalloc.MemoryFileOpts{
+		DelayedEviction:         pgalloc.DelayedEvictionDisabled,
+		DisableMemoryAccounting: true,
+	})
+	if err != nil {
+		file.Close()
 		t.Fatalf("NewMemoryFile: %v", err)
 	}
+	t.Cleanup(mf.Destroy)
 	return newPageRange(mf, 0, testPages), context.Background()
 }
 
