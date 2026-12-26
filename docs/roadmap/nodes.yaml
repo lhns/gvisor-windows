@@ -6221,20 +6221,23 @@
   title: Linux parity fixes Android's init needs
   track: sentry
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/51982989206
+  - https://github.com/lhns/gvisor-windows/actions/runs/51982994201
+  - https://github.com/lhns/gvisor-windows/actions/runs/51982919831
+  verdict_quote: PASS (merge gate, 0 FAIL)
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: 2026-12-26
-  end: ''
+  end: 2026-12-26
   folded: []
   overview: false
   plain: Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc.
-  notes: 'ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0.'
+  notes: 'ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0. 2026-12-26: Merged into windows (8947801ec9). Each fix had a failing-first linux-parity run (native pass, runsc GAP) then green: netlink 51980835578, kern 51980983493, vfs 51982172908, proc 51982002939. Probe with no stubs (51982919831): redroid 15 init reaches post-fs (flat APEXes) without a fatal path, 158 services; it waits for servicemanager. Known gaps: sysctl values per procfs mount, PSI full/cpu/io zero, 6.14 securebits rejected, netlink SO_SNDBUF not doubled. Rating proposed, not confirmed.'
 
 - id: sentry-loop-ext4
   title: Loop devices and read-only ext4
