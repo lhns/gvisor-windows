@@ -84,5 +84,5 @@ LIBS="$B/libbpf/libbpf.a -lelf -lz"
 gcc -O1 -g -w $INC "$HERE/dump_progs.c" $LIBS -o "$W/dump_progs"
 RAWFILES=$(sed -n '/^\[verifier\]/,$p' "$LIST" | grep '\.c$')
 python3 "$HERE/mkraw.py" "$SEL" "$SEL" $RAWFILES
-gcc -O1 -g -w $INC "$SEL/raw_dump.c" $LIBS -o "$W/dump_raw"
+gcc -O1 -g -w $INC "$SEL/raw_dump.c" "$SEL/cap_helpers.c" $LIBS -o "$W/dump_raw"
 echo "::endgroup::"
