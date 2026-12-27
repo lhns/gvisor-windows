@@ -94,12 +94,16 @@ int main(void) {
     // With a trigger present EBUSY comes before the argument checks.
     CHECK(wr(fd, "some 150000 10000001") == -EBUSY, "%s EBUSY beats EINVAL", path);
 
+    // A busy runner may have real pressure natively, so the trigger may fire;
+    // it must never report an error, and an event may only be POLLPRI.
     n = epoll_wait(ep, out, 2, 200);
-    CHECK(n == 0, "%s idle trigger: epoll n=%d events %x", path, n,
+    CHECK(n == 0 || (n == 1 && out[0].events == EPOLLPRI),
+          "%s idle trigger: epoll n=%d events %x", path, n,
           n > 0 ? out[0].events : 0);
     struct pollfd pfd = {fd, POLLPRI, 0};
-    CHECK(poll(&pfd, 1, 50) == 0, "%s idle trigger: poll revents %x", path,
-          pfd.revents);
+    int pn = poll(&pfd, 1, 50);
+    CHECK(pn == 0 || (pn == 1 && pfd.revents == POLLPRI),
+          "%s idle trigger: poll revents %x", path, pfd.revents);
     close(ep);
     close(fd);
 

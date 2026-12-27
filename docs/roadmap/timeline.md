@@ -162,7 +162,7 @@ gantt
     Android binder in the Sentry :active, sentry_binder, 2026-12-26, 2026-12-27
     Absolute sleep looked early (test) :sentry_abs_sleep_wakes_early, 2026-12-18, 2026-12-18
     Linux parity fixes Android's init needs :sentry_android_parity, 2026-12-26, 2026-12-26
-    Loop devices and read-only ext4 :active, sentry_loop_ext4, 2026-12-26, 2026-12-27
+    Loop devices and read-only ext4 :sentry_loop_ext4, 2026-12-26, 2026-12-27
     Real eBPF in the Sentry :active, sentry_ebpf, 2026-12-26, 2026-12-27
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
