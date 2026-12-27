@@ -15,6 +15,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/fspath"
+	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/socket/unix/transport"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -37,11 +38,10 @@ func (l *Loader) DialUnix(path string) (net.Conn, error) {
 	if init == nil || init.Leader() == nil {
 		return nil, fmt.Errorf("the container has no init process")
 	}
-	fsc := init.Leader().FSContext()
-	if fsc == nil {
-		return nil, fmt.Errorf("the container's init process has exited")
+	root, err := guestRoot(init.Leader().FSContext())
+	if err != nil {
+		return nil, err
 	}
-	root := fsc.RootDirectory()
 	defer root.DecRef(ctx)
 	pop := vfs.PathOperation{Root: root, Start: root, Path: p, FollowFinalSymlink: true}
 	creds := auth.NewRootCredentials(l.k.RootUserNamespace())
@@ -63,6 +63,21 @@ func (l *Loader) DialUnix(path string) (net.Conn, error) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// guestRoot returns a reference on the root directory of fsc. An init process
+// that is exiting has an FSContext whose root is already released (at the
+// engine's shutdown a forwarder still dials: a path walk from the empty root
+// dereferenced nil and took runsc down).
+func guestRoot(fsc *kernel.FSContext) (vfs.VirtualDentry, error) {
+	if fsc == nil {
+		return vfs.VirtualDentry{}, fmt.Errorf("the container's init process has exited")
+	}
+	root := fsc.RootDirectory()
+	if !root.Ok() {
+		return vfs.VirtualDentry{}, fmt.Errorf("the container's init process is exiting")
+	}
+	return root, nil
 }
 
 // unixConn is a net.Conn over a connected Sentry Unix stream endpoint. Reads
