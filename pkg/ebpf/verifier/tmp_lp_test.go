@@ -20,7 +20,6 @@ func TestTmpLP(t *testing.T) {
 		insns[i] = linux.EBPFInstruction{Code: s.Code, Registers: s.Dst | s.Src<<4, Offset: s.Off, Immediate: s.Imm}
 	}
 	req := &Request{Type: 6, ExpectedAttach: 37, Insns: insns, GPL: true, LogLevel: 2, LogSize: 1 << 24}
-	dbgLines = nil
 	_, log, err := Verify(req)
 	t.Errorf("TMPLP err=%v\n%s\nDBG\n%s", err, log, strings.Join(dbgLines, "\n"))
 }
