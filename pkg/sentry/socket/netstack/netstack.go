@@ -47,6 +47,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
+	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/metric"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
@@ -471,6 +472,10 @@ type sock struct {
 	// packetMmapMu serializes PACKET_RX_RING, PACKET_VERSION, PACKET_RESERVE,
 	// and ConfigureMMap.
 	packetMmapMu sync.Mutex `state:"nosave"`
+
+	// bpf is the socket's BPF state with --ebpf, else nil (ADR 0079). Set
+	// before the file is published. eBPF objects are not checkpointed.
+	bpf *ebpfhooks.SockState `state:"nosave"`
 }
 
 var _ = socket.Socket(&sock{})
@@ -640,6 +645,11 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 		return 0, nil, 0, err
 	}
 	defer ns.DecRef(t)
+	if s.bpf != nil {
+		if st := acceptedSockBPF(ep); st != nil {
+			attachSockBPF(ns, st)
+		}
+	}
 
 	if err := ns.SetStatusFlags(t, t.Credentials(), uint32(flags&linux.SOCK_NONBLOCK)); err != nil {
 		return 0, nil, 0, syserr.FromError(err)
@@ -1223,6 +1233,17 @@ func GetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, family
 
 		v := primitive.Uint32(ep.SocketOptions().GetMark())
 		return &v, nil
+
+	case linux.SO_COOKIE:
+		// sock_gen_cookie, with --ebpf; without, as before.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if outLen < 8 {
+				return nil, syserr.ErrInvalidArgument
+			}
+			v := primitive.Uint64(ns.bpf.Cookie())
+			return &v, nil
+		}
+		fallthrough
 	default:
 		if v, err, handled := getSockOptSocketCustom(t, s, ep, name, outLen); handled {
 			return v, err

@@ -17,6 +17,7 @@ package sockfs
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -101,6 +102,30 @@ type inode struct {
 	kernfs.InodeNotSymlink
 	kernfs.InodeWatches
 	kernfs.InodeFSOwned
+
+	// onChown, if set, is told the new uid of a chown, as sockfs_setattr
+	// updates sk_uid (ADR 0079: the socket's BPF uid). Not checkpointed.
+	onChown atomic.Pointer[func(uid uint32)] `state:"nosave"`
+}
+
+// SetStat implements kernfs.Inode.SetStat.
+func (i *inode) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *auth.Credentials, opts vfs.SetStatOptions) error {
+	if err := i.InodeAttrs.SetStat(ctx, fs, creds, opts); err != nil {
+		return err
+	}
+	if opts.Stat.Mask&linux.STATX_UID != 0 {
+		if f := i.onChown.Load(); f != nil {
+			(*f)(opts.Stat.UID)
+		}
+	}
+	return nil
+}
+
+// SetChownHook makes f be called with the new uid whenever the sockfs dentry d
+// is chowned (fchown(2) on a socket).
+func SetChownHook(d *vfs.Dentry, f func(uid uint32)) {
+	i := d.Impl().(*kernfs.Dentry).Inode().(*inode)
+	i.onChown.Store(&f)
 }
 
 // Open implements kernfs.Inode.Open.

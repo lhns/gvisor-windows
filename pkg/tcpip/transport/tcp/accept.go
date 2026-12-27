@@ -253,6 +253,11 @@ func (l *listenContext) startHandshake(s *segment, opts header.TCPSynOptions, qu
 		return nil, err // +checklocksignore
 	}
 
+	// An accepted socket gets its own copy of the listener's owner (sk_clone),
+	// for owners that carry per-socket state.
+	if c, ok := owner.(interface{ Clone() tcpip.PacketOwner }); ok {
+		owner = c.Clone()
+	}
 	ep.owner = owner
 
 	// listenEP is nil when listenContext is used by tcp.Forwarder.
