@@ -256,10 +256,37 @@ func (e *env) stacksafe(old, cur *funcState) bool {
 	return true
 }
 
-// funcStatesEqual is func_states_equal. The loop-stack, stack-argument and
-// callback-depth parts of the source have nothing to compare here.
+// tripIndexSafe is trip_index_safe. May_goto or an iterator stops a loop, so
+// its trip index can start again from a smaller number, never from a larger
+// one: see bpf_equations_next_trip().
+func tripIndexSafe(old, cur *loopStackEntry) bool {
+	if old.peeled || scalarSubsumes(&old.tripIndex, &cur.tripIndex) {
+		return true
+	}
+	// rt_bounded is false for every loop here.
+	if !old.loop.thisPass.needsGuard {
+		return false
+	}
+	umin := old.tripIndex.r64.umin()
+	var first scalar
+	scalarSetConst(&first, umin)
+	return umin <= cur.tripIndex.r64.umin() && scalarSubsumes(&old.tripIndex, &first)
+}
+
+// loopStackSafe is loop_stack_safe.
+func loopStackSafe(old, cur *funcState) bool {
+	for i := range old.loopStack {
+		if !tripIndexSafe(&old.loopStack[i], &cur.loopStack[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// funcStatesEqual is func_states_equal. The stack-argument and no_stack_arg
+// parts of the source have nothing to compare here.
 func (e *env) funcStatesEqual(old, cur *funcState, liveRegs uint16) bool {
-	if old.callbackDepth > cur.callbackDepth {
+	if old.callbackDepth > cur.callbackDepth || !loopStackSafe(old, cur) {
 		return false
 	}
 	for i := 0; i < ebpf.RegFP; i++ {
@@ -290,8 +317,8 @@ func (e *env) stateSubsumes(old, cur *verifierState) bool {
 
 // sameJoinKey is bpf_same_join_key: states have a join only if what is held
 // (references, locks, dynptrs, iterators, irq flags), the call chain and the
-// peeled trip agree. Without loops and calls that is the references and the
-// held stack slots.
+// peeled trip agree. Without calls that is the references, the loop stack
+// (the loops, and the trip of a peeled one) and the held stack slots.
 func sameJoinKey(a, b *verifierState) bool {
 	if len(a.refs) != len(b.refs) || a.curframe != b.curframe {
 		return false
@@ -309,8 +336,15 @@ func sameJoinKey(a, b *verifierState) bool {
 	}
 	for fr := uint32(0); fr <= a.curframe; fr++ {
 		fa, fb := a.frame[fr], b.frame[fr]
-		if fa.callsite != fb.callsite || fa.frameno != fb.frameno || fa.subprogno != fb.subprogno {
+		if fa.callsite != fb.callsite || fa.frameno != fb.frameno || fa.subprogno != fb.subprogno ||
+			len(fa.loopStack) != len(fb.loopStack) {
 			return false
+		}
+		for i := range fa.loopStack {
+			ea, eb := &fa.loopStack[i], &fb.loopStack[i]
+			if ea.loop != eb.loop || ea.peeled != eb.peeled || (ea.peeled && ea.trip != eb.trip) {
+				return false
+			}
 		}
 		n := len(fa.stack)
 		if len(fb.stack) > n {

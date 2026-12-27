@@ -29,8 +29,8 @@ package verifier
 //   - Only one frame is used (bpf-to-bpf calls are out of scope), but the
 //     frame array and curframe are kept so that code taken from the source
 //     reads the same.
-//   - Fields that belong to loops, equations, pads, diagnostics, dynptrs,
-//     iterators, locks and BTF are not present.
+//   - Fields that belong to equations, pads, diagnostics, dynptrs, iterators,
+//     locks and BTF are not present. The loop stack is (loopStackEntry).
 
 import (
 	"gvisor.dev/gvisor/pkg/ebpf"
@@ -286,6 +286,43 @@ type funcState struct {
 
 	// stack[i] describes [fp-8*(i+1), fp-8*i). allocated_stack is 8*len.
 	stack []stackState
+
+	// loopStack is loop_stack: the loops the frame is in, outermost first.
+	loopStack []loopStackEntry
+}
+
+// loopStackEntry is struct loop_stack_entry. The fields of the
+// path-sensitive run (header_state, iv_jump_idx, iv_prev, trips_left) are
+// stage 4's.
+type loopStackEntry struct {
+	loop *loop
+	// trip is how many times the state came back to the header. A join has
+	// the larger number.
+	trip uint32
+	// entryID names the state that entered the loop; what comes back to the
+	// header is for that state.
+	entryID uint32
+	heldCnt uint32 // when the state entered the loop
+	peeled  bool   // in a peeled trip, not in the leftover
+	// tripIndex is an xreg: how many times the program came back to the
+	// header.
+	tripIndex   scalar
+	tripWidened bool // it was moved to a threshold, or it does not grow
+	// exitThreshold is the trip index at which a jump that the state passed
+	// leaves the loop.
+	exitThreshold uint64
+}
+
+// tripIsSaved is bpf_trip_is_saved: the states of trip 0, 1, 2, 4, 8, ... are
+// saved; a compare with them finds any period.
+func (e *loopStackEntry) tripIsSaved() bool { return e.trip&(e.trip-1) == 0 }
+
+// topLoop is bpf_top_loop: the innermost loop of the frame, or nil.
+func (f *funcState) topLoop() *loopStackEntry {
+	if len(f.loopStack) == 0 {
+		return nil
+	}
+	return &f.loopStack[len(f.loopStack)-1]
 }
 
 // stackNrSlots is bpf_stack_nr_slots.
@@ -305,6 +342,9 @@ type verifierState struct {
 	speculative bool
 	// infeasible: an xreg has no value, the program does not get here.
 	infeasible bool
+
+	// bytes is what the flow charged for the state (bpf_charge_state).
+	bytes uint64
 }
 
 func (s *verifierState) curFunc() *funcState { return s.frame[s.curframe] }
@@ -315,12 +355,14 @@ func (s *verifierState) regs() *[ebpf.NumRegs]regState { return &s.curFunc().reg
 func copyFuncState(f *funcState) *funcState {
 	n := *f
 	n.stack = append([]stackState(nil), f.stack...)
+	n.loopStack = append([]loopStackEntry(nil), f.loopStack...)
 	return &n
 }
 
 // copyVerifierState is bpf_copy_verifier_state: a deep copy.
 func copyVerifierState(s *verifierState) *verifierState {
 	n := *s
+	n.bytes = 0
 	n.refs = append([]refState(nil), s.refs...)
 	n.frame = make([]*funcState, len(s.frame))
 	for i, f := range s.frame {

@@ -16,23 +16,50 @@ package verifier
 
 // Join of verifier states: kernel/bpf/join.c at Linux a79543c1.
 //
-// Only the joins of a loop-free CFG are ported: leftover_loop is always nil,
-// so join_range does not widen (the thresholds of loops.c are stage 3).
-// Stub: the equation and pad hooks of bpf_states_join are stage 4's.
+// Stub: the equation and pad hooks of bpf_states_join are stage 4's, and so
+// is the part of join_range that moves a bound to the constants of the loop
+// (bpf_xreg_in_deps is false before the first error): a bound that grows in a
+// loop is widened to the built-in thresholds of scalar_widen.
 
-import "gvisor.dev/gvisor/pkg/ebpf"
+import (
+	"math"
+
+	"gvisor.dev/gvisor/pkg/ebpf"
+)
 
 type joiner struct {
 	e *env
+	// leftoverLoop: the states are at its header, in its leftover.
+	leftoverLoop *loop
+	widen        bool
 }
 
-// joinRange is join_range for leftover_loop == NULL.
+// joinRange is join_range: a number can grow in each trip. The bound that
+// moved goes to a threshold, a guess that the state which comes back to the
+// header is compared with. Only a number on a cycle grows again and again, so
+// the first growth is a join.
 func (j *joiner) joinRange(dst, src *regState) {
+	minThreshold, maxThreshold := int64(math.MinInt64), int64(math.MaxInt64)
 	old := *dst
 	if scalarEqual(&dst.scalar, &src.scalar) {
 		return
 	}
 	scalarUnion(&dst.scalar, &src.scalar)
+	if j.leftoverLoop != nil && !scalarEqual(&dst.scalar, &old.scalar) {
+		if j.widen && old.grewOnce {
+			// Two pointers are compared by their offsets up to there.
+			if dst.typ != scalarValue {
+				if dst.r64.smax() < maxVarOff {
+					maxThreshold = maxVarOff - 1
+				}
+				if dst.r64.smin() > -maxVarOff {
+					minThreshold = -maxVarOff + 1
+				}
+			}
+			scalarWiden(&dst.scalar, &old.scalar, minThreshold, maxThreshold)
+		}
+		dst.grewOnce = true
+	}
 	if !scalarSubsumesReg(dst, &old) || !scalarSubsumesReg(dst, src) {
 		scalarSetUnknown(&dst.scalar)
 	}
@@ -170,6 +197,11 @@ func (j *joiner) joinSlot(dst, src *stackState) {
 // joinFunc is join_func.
 func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 	var invalidSlot stackState
+	for i := range dst.loopStack {
+		d, s := &dst.loopStack[i], &src.loopStack[i]
+		d.trip = max(d.trip, s.trip)
+		d.heldCnt = min(d.heldCnt, s.heldCnt)
+	}
 	for i := 0; i < ebpf.RegFP; i++ {
 		if liveRegs&(1<<i) != 0 {
 			j.joinReg(&dst.regs[i], &src.regs[i])
@@ -190,12 +222,56 @@ func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 	}
 }
 
+// joinTripIndex is join_trip_index (equation.c). Without equations nothing
+// limits the trip index: bpf_guess_trip_threshold gives S64_MAX when widen,
+// so the loop has no trip count (flowCheckTripCounts).
+func (e *env) joinTripIndex(dst, src *verifierState, leftover *loop, widen bool) {
+	for fr := uint32(0); fr <= dst.curframe; fr++ {
+		d, s := dst.frame[fr].loopStack, src.frame[fr].loopStack
+		for i := range d {
+			en, sr := &d[i], &s[i]
+			old := en.tripIndex
+			scalarUnion(&en.tripIndex, &sr.tripIndex)
+			// An outer loop still has to find its thresholds.
+			en.tripWidened = en.tripWidened || sr.tripWidened ||
+				(widen && old.grewOnce && en.loop.header == dst.insnIdx)
+			if en.loop == leftover {
+				en.exitThreshold = sr.exitThreshold
+			} else {
+				en.exitThreshold = max(en.exitThreshold, sr.exitThreshold)
+			}
+			if leftover == nil || scalarEqual(&en.tripIndex, &old) {
+				continue
+			}
+			var threshold uint64
+			if widen {
+				threshold = math.MaxInt64
+			}
+			en.tripIndex.grewOnce = true
+			if threshold == 0 || threshold < en.tripIndex.r64.umax() {
+				continue
+			}
+			en.tripWidened = true
+			if threshold != math.MaxInt64 {
+				en.loop.exitTrip = max(en.loop.exitTrip, threshold+1)
+			}
+			scalarSetUnknown(&old)
+			old.r64 = cnum64FromURange(en.tripIndex.r64.umin(), threshold)
+			scalarBoundsSync(&old)
+			scalarUnion(&en.tripIndex, &old)
+		}
+	}
+}
+
 // statesJoin is bpf_states_join: make dst describe all that dst or src
 // describe. They have the same join_key. Both are speculative, or neither.
-func (e *env) statesJoin(dst, src *verifierState) error {
-	j := &joiner{e: e}
+// leftover: the states are at its header, in its leftover. widen: src came
+// around it.
+func (e *env) statesJoin(dst, src *verifierState, leftover *loop, widen bool) error {
+	j := &joiner{e: e, leftoverLoop: leftover, widen: widen}
 	e.addCost(uint64(xregCount(dst)), costXreg)
 	e.pktPairs = e.pktPairs[:0]
+	e.joinTripIndex(dst, src, leftover, leftover != nil && widen)
 	for fr := uint32(0); fr <= dst.curframe; fr++ {
 		j.joinFunc(dst.frame[fr], src.frame[fr], e.frameLiveRegs(dst, fr))
 	}

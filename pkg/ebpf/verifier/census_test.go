@@ -26,8 +26,8 @@ package verifier
 //	       maps need 5.8, so the loader skips the maps and the relocation
 //	       is fd -1), fuse/media has no program type.
 //
-// Programs that need loops (stage 3) are in testdata/census_known_failures.txt:
-// the list only shrinks.
+// Programs that the verifier does not accept yet (stage 4) are in
+// testdata/census_known_failures.txt: the list only shrinks.
 
 import (
 	"bufio"
@@ -637,11 +637,9 @@ func TestCensus(t *testing.T) {
 				wantErr = linuxerr.EACCES
 			}
 			switch {
-			case errors.Is(verr, ErrLoopsNotImplemented):
+			case known[key] && verr != nil && wantErr == nil:
+				// What the verifier does not accept yet.
 				loops++
-				if !known[key] {
-					t.Errorf("%s: needs loops (stage 3), add it to census_known_failures.txt", key)
-				}
 				continue
 			case known[key]:
 				t.Errorf("%s: listed in census_known_failures.txt, now: %v", key, verr)
@@ -662,13 +660,13 @@ func TestCensus(t *testing.T) {
 				t.Errorf("%s: log lacks off=248\n%s", key, tail(log, 6))
 			}
 		}
-		t.Logf("%s: selected %d, accepted %d, rejected %d, needs loops %d, no type %d",
+		t.Logf("%s: selected %d, accepted %d, rejected %d, known failures %d, no type %d",
 			v.name, selected, accepted, rejected, loops, notype)
 		if selected+notype != v.selected {
 			t.Errorf("%s: %d programs selected, want %d", v.name, selected+notype, v.selected)
 		}
 		if accepted+loops != v.accepted {
-			t.Errorf("%s: %d accepted and %d needing loops, want %d accepted in all", v.name, accepted, loops, v.accepted)
+			t.Errorf("%s: %d accepted and %d known failures, want %d accepted in all", v.name, accepted, loops, v.accepted)
 		}
 		if rejected != v.bad {
 			t.Errorf("%s: %d rejected, want %d", v.name, rejected, v.bad)
