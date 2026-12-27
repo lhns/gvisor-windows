@@ -325,6 +325,21 @@ static void body(void) {
   CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "unprivileged child status %#x", st);
   expect_get(SIOCGIFADDR, "addr after unprivileged attempts", "10.1.2.3");
 
+  // 0.0.0.0 is how netd clears IPv4: the primary address goes (with its route) and nothing is added,
+  // so the netmask request that follows finds no address.
+  events(ev, e);
+  CHECK_OK(set(s4, SIOCSIFADDR, DEV, "0.0.0.0"));
+  CHECK(addrs_on(idx, NULL) == 0, "0.0.0.0 left %d addresses", addrs_on(idx, NULL));
+  CHECK_ERRNO(get(SIOCGIFADDR, DEV, b), EADDRNOTAVAIL);
+  CHECK(!has_route(idx, "10.0.0.0", 8), "route 10.0.0.0/8 gone");
+  n = events(ev, e);
+  CHECK(saw_addr(e, n, RTM_DELADDR, "10.1.2.3", 8), "RTM_DELADDR on clear");
+  CHECK(!saw_addr(e, n, RTM_NEWADDR, "0.0.0.0", 0), "RTM_NEWADDR 0.0.0.0");
+  CHECK_ERRNO(set(s4, SIOCSIFNETMASK, DEV, "0.0.0.0"), EADDRNOTAVAIL);
+  // Again with no address: still fine, still none.
+  CHECK_OK(set(s4, SIOCSIFADDR, DEV, "0.0.0.0"));
+  CHECK(addrs_on(idx, NULL) == 0, "second 0.0.0.0 left addresses");
+
   CHECK_OK(link_op(0, DEV));
 }
 
