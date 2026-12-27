@@ -48,6 +48,18 @@ func TimerfdCreate(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (u
 		clock = t.Kernel().MonotonicClock()
 	case linux.CLOCK_BOOTTIME:
 		clock = t.Kernel().BoottimeClock()
+	case linux.CLOCK_REALTIME_ALARM, linux.CLOCK_BOOTTIME_ALARM:
+		// As on Linux (fs/timerfd.c), alarm timers need CAP_WAKE_ALARM and
+		// otherwise behave as their base clock; the sandbox never suspends,
+		// so there is nothing more to wake.
+		if !t.HasCapabilityIn(linux.CAP_WAKE_ALARM, t.Kernel().RootUserNamespace()) {
+			return 0, nil, linuxerr.EPERM
+		}
+		if clockID == linux.CLOCK_REALTIME_ALARM {
+			clock = t.Kernel().RealtimeClock()
+		} else {
+			clock = t.Kernel().BoottimeClock()
+		}
 	default:
 		return 0, nil, linuxerr.EINVAL
 	}
