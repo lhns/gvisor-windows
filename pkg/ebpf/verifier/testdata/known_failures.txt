@@ -1,0 +1,2 @@
+# Cases of the labelled corpus (testdata/cases.jsonl.gz) that the Go verifier does not match yet:
+# "<id>\t<cause>". The list only shrinks (TestSelftests fails on a listed case that matches).
