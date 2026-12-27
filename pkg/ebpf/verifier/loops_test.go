@@ -119,16 +119,10 @@ func TestLoopLimits(t *testing.T) {
 }
 
 func TestLoopPeeled(t *testing.T) {
-	// Peeled trips are kept apart; a loop that ends within them has no
-	// leftover and no guard.
-	v := verifyOpts(countUp(10), testOpts{peel: 20})
-	if v.err != nil {
-		t.Fatalf("peel 20: %v\n%s", v.err, v.log)
-	}
-	if len(v.res.Guarded) != 0 {
-		t.Errorf("peel 20: Guarded = %v, want none", v.res.Guarded)
-	}
-	for _, peel := range []uint32{1, 2, 3} {
+	// Pass 0 has no data_deps: a state that is not subsumed by an earlier
+	// trip is no new trip (bpf_flow_trip_is_new), so the leftover starts at
+	// once whatever peel_cnt says. The peeled code runs for the first trip.
+	for _, peel := range []uint32{1, 2, 3, 20} {
 		v := verifyOpts(countUp(10), testOpts{peel: peel})
 		if v.err != nil {
 			t.Fatalf("peel %d: %v\n%s", peel, v.err, v.log)

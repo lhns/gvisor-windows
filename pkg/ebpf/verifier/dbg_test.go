@@ -21,12 +21,17 @@ import (
 
 func TestDbgTmp(t *testing.T) {
 	in, _ := hex.DecodeString("000098010004300002000000b706000000000000636af8ff00000000bfa200000000000007020000f8ffffff18110000000000000000000000000000850000000100000061000000000000000706000001000000a506f7ff02000000b7000000000000009500000000000000")
-	req, ms, _, ok := fuzzDecode(in)
+	req, _, _, ok := fuzzDecode(in)
 	if !ok {
 		t.Fatal("decode")
 	}
-	t.Errorf("DBG spec %+v", ms[0].Spec())
-	for i, x := range req.Insns {
-		t.Errorf("DBG insn %d %+v", i, x)
+	res, _, err := Verify(req)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for i := range res.Code.Insns {
+		x := &res.Code.Insns[i]
+		t.Errorf("DBG %d %+v seen=%v", i, *x, x.Aux.Seen)
+	}
+	t.Errorf("DBG guarded %v", res.Guarded)
 }
