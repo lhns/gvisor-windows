@@ -708,8 +708,9 @@ func (e *env) checkHelperCall(in *linux.EBPFInstruction) error {
 		}
 	}
 
-	// reset caller saved regs.
-	for i := 1; i <= 5; i++ {
+	// reset caller saved regs (caller_saved[] has R0 too: a void helper
+	// leaves no id behind).
+	for i := 0; i <= 5; i++ {
 		markRegNotInit(&regs[i])
 	}
 
