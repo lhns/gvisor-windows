@@ -1,0 +1,22 @@
+# Step 0 of ADR 0080's judge: is KVM usable on the runner? Temporary.
+name: ebpf-kvm-check
+on:
+  push:
+    branches: ['android-ebpf-selftests']
+    paths: ['.github/workflows/ebpf-kvm-check.yml']
+jobs:
+  kvm:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          set -x
+          ls -l /dev/kvm || true
+          id
+          nproc; free -m
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
+          qemu-system-x86_64 --version
+          timeout 60 qemu-system-x86_64 -enable-kvm -nographic -m 128 -display none -monitor none -serial stdio -no-reboot -kernel /boot/vmlinuz-$(uname -r) -append "console=ttyS0 panic=-1" 2>&1 | head -20 || true
+          timeout 20 qemu-system-x86_64 -enable-kvm -S -display none -monitor none -m 64 & sleep 5; kill %1 && echo KVM_START_OK
