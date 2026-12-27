@@ -6,3 +6,4 @@
 ./pkg/ebpf
 ./pkg/ebpf/ctx
 ./pkg/ebpf/helpers
+./pkg/ebpf/verifier
