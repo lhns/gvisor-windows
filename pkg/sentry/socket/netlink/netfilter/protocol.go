@@ -1215,6 +1215,13 @@ func (p *Protocol) ProcessMessage(ctx context.Context, s *netlink.Socket, msg *n
 		return nil
 	}
 
+	// Linux's nfnetlink_rcv_msg looks the subsystem up first; one that is not
+	// registered (e.g. nfnetlink_log, which netd configures) gets EINVAL.
+	if sub := hdr.NetFilterSubsysID(); sub != linux.NFNL_SUBSYS_NFTABLES && sub != linux.NFNL_SUBSYS_NFT_COMPAT {
+		log.Debugf("Netfilter: unsupported subsystem %d", sub)
+		return syserr.ErrInvalidArgument
+	}
+
 	msgType := hdr.NetFilterMsgType()
 	st := inet.StackFromContext(ctx).(*netstack.Stack).Stack
 	// Lock the nftables update mutex to prevent concurrent updates.
