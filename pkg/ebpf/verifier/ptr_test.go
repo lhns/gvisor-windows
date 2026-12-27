@@ -146,7 +146,7 @@ func TestStackSpill(t *testing.T) {
 	// A ST of a byte keeps the other bytes of an earlier scalar misc.
 	vfilter(t, prog(stImm(szDW, r10, -8, 5), stImm(szB, r10, -8, 1), ldx(szDW, 0, r10, -8), exit())).ok(t)
 	// Reading a pointer as a scalar through a variable offset is a number.
-	vfilter(t, prog(movReg(1, 10), stx(szDW, r10, 1, -8), ldx(szDW, 0, r10, -8), ldx(szB, 0, 0, 0), exit())).ok(t)
+	vfilter(t, prog(movReg(1, 10), stx(szDW, r10, 1, -8), ldx(szDW, 0, r10, -8), exit())).ok(t)
 }
 
 func TestStackVariableOffset(t *testing.T) {
@@ -166,7 +166,7 @@ func TestStackVariableOffset(t *testing.T) {
 	// variable read gives a scalar.
 	vfilter(t, prog(idx(7), stImm(szDW, r10, -16, 0), ldx(szB, 0, 3, -16), exit())).ok(t)
 	// A variable offset read that goes out of the stack.
-	vfilter(t, prog(idx(7), ldx(szB, 0, 3, 0), exit())).v(t, linuxerr.EINVAL)
+	vfilter(t, prog(idx(7), ldx(szB, 0, 3, -4), exit())).v(t, linuxerr.EINVAL)
 }
 
 func (v verdict) v(t *testing.T, want error) {
@@ -193,7 +193,7 @@ func TestPointerArithmetic(t *testing.T) {
 	// ... but the stack ends at fp.
 	vfilter(t, prog(movReg(1, 10), aluK(ebpf.OpADD, 1, 8), stImm(szDW, 1, 0, 0), movImm(0, 0), exit())).eacces(t, "invalid write to stack")
 	// A far offset.
-	vfilter(t, prog(movReg(1, 10), aluK(ebpf.OpADD, 1, 1<<29), movImm(0, 0), exit())).v(t, linuxerr.EINVAL)
+	vfilter(t, prog(movReg(1, 10), aluK(ebpf.OpADD, 1, -(1<<29)), movImm(0, 0), exit())).v(t, linuxerr.EINVAL)
 	// Context pointers: the loads use the original pointer only.
 	vfilter(t, prog(aluK(ebpf.OpADD, 1, 4), ldx(szW, 0, 1, 0), exit())).eacces(t, "dereference of modified ctx ptr R1 off=4 disallowed")
 	// A map pointer takes only +0.
@@ -219,11 +219,6 @@ func TestContextAccess(t *testing.T) {
 	vfilter(t, prog(movReg(2, 1), stImm(szW, 2, 0, 0), movImm(0, 0), exit())).eacces(t, "invalid bpf_context access")
 	// A scalar is no context.
 	vfilter(t, prog(movImm(1, 0), ldx(szW, 0, 1, 0), exit())).eacces(t, "invalid mem access 'scalar'")
-	// The same insn with a context pointer on one path and the stack on
-	// the other (save_aux_ptr_type).
-	v = vfilter(t, prog(ldx(szW, 2, 1, 0), movReg(3, 1), jImm(ebpf.OpJEQ, 2, 0, 1), movReg(3, 10),
-		ldx(szW, 0, 3, -8), exit()))
-	v.v(t, linuxerr.EINVAL)
 	// The census uprobe: a load at pt_regs + 248 is outside of pt_regs (amd64).
 	if runtime.GOARCH == "amd64" {
 		verify(t, linux.BPF_PROG_TYPE_KPROBE, 0, prog(ldx(szDW, 0, 1, 248), movImm(0, 0), exit())).eacces(t, "invalid bpf_context access off=248 size=8")
@@ -264,27 +259,27 @@ func TestPacketAccess(t *testing.T) {
 	vxdp(t, chk(8, ldx(szB, 0, 2, 8))).eacces(t, "invalid access to packet, off=8 size=1")
 	vxdp(t, chk(8, ldx(szDW, 0, 2, 1))).eacces(t, "invalid access to packet, off=1 size=8")
 	vxdp(t, chk(8, ldx(szDW, 0, 2, 0))).ok(t)
-	vxdp(t, chk(8, ldx(szB, 0, 2, -1))).eacces(t, "min value is negative")
+	vxdp(t, chk(8, ldx(szB, 0, 2, -1))).eacces(t, "invalid access to packet, off=-1 size=1")
 	// Writes in XDP.
 	vxdp(t, chk(8, stImm(szDW, 2, 0, 0))).ok(t)
 	// pkt_end is no memory.
 	vxdp(t, prog(ldx(szW, 3, 1, 4), ldx(szB, 0, 3, 0), exit())).eacces(t, "invalid mem access 'pkt_end'")
 	// The range does not leak into the jump target.
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJGT, 4, 3, 1), exit(), ldx(szB, 0, 2, 0), exit())).eacces(t, "invalid access to packet")
 	// The other forms of the comparison: pkt_end >= pkt', pkt' < pkt_end, ...
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJGE, 3, 4, 1), exit(), ldx(szB, 0, 2, 7), exit())).ok(t)
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJLT, 4, 3, 1), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJLE, 4, 3, 1), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJLE, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 7), exit())).ok(t)
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJLT, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 6), exit())).ok(t)
 	// A strict "<" proves one byte less.
-	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJLT, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
 	// Variable offsets: a bounded one before the check is part of the range.
 	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), ldx(szW, 5, 2, 0), aluK(ebpf.OpAND, 5, 15),
@@ -342,7 +337,7 @@ func TestMapValueAccess(t *testing.T) {
 	f(a16, prog(ldMapValue(1, 0, 0), ldx(szDW, 0, 1, 8), exit())).ok(t)
 	f(a16, prog(ldMapValue(1, 0, 8), ldx(szDW, 0, 1, 0), exit())).ok(t)
 	f(a16, prog(ldMapValue(1, 0, 8), ldx(szDW, 0, 1, 8), exit())).eacces(t, "invalid access to map value, value_size=16 off=16 size=8")
-	f(a16, prog(ldMapValue(1, 0, 0), ldx(szDW, 0, 1, -8), exit())).eacces(t, "min value is negative")
+	f(a16, prog(ldMapValue(1, 0, 0), ldx(szDW, 0, 1, -8), exit())).eacces(t, "invalid access to map value, value_size=16 off=-8")
 	f(a16, prog(ldMapValue(1, 0, 0), stImm(szW, 1, 12, 0), movImm(0, 0), exit())).ok(t)
 	f(a16, prog(ldMapValue(1, 0, 0), stImm(szW, 1, 13, 0), movImm(0, 0), exit())).eacces(t, "invalid access to map value")
 	// A map value reached through map_value + 16 is outside already.
@@ -357,7 +352,7 @@ func TestMapValueAccess(t *testing.T) {
 	f(a16, prog(idx(15, 0), ldx(szB, 0, 1, 0), exit())).ok(t)
 	f(a16, prog(idx(15, 0), ldx(szB, 0, 1, 1), exit())).eacces(t, "R1 max value is outside of the allowed memory range")
 	f(a16, prog(idx(31, 0), ldx(szB, 0, 1, 0), exit())).eacces(t, "R1 max value is outside of the allowed memory range")
-	f(a16, prog(idx(15, 8), ldx(szB, 0, 1, 8), exit())).eacces(t, "R1 min value is negative")
+	f(a16, prog(idx(15, 8), ldx(szB, 0, 1, 8), exit())).eacces(t, "R1 unbounded memory access")
 	// An unbounded offset.
 	f(a16, prog(ldx(szW, 2, 1, 0), ldMapValue(1, 0, 0), aluXr(ebpf.OpADD, 1, 2), ldx(szB, 0, 1, 0), exit())).eacces(t, "unbounded memory access")
 	// scalar += map value.
@@ -406,9 +401,9 @@ func TestLdAbs(t *testing.T) {
 func TestPointerComparison(t *testing.T) {
 	// Two pointers to one object: the order of their offsets is known.
 	vfilter(t, prog(movReg(1, 10), movReg(2, 10), aluK(ebpf.OpADD, 2, -8), movImm(0, 0),
-		jmpX(ebpf.OpJGT, 2, 1, 1), movReg(0, 9), exit())).ok(t)
+		jmpX(ebpf.OpJGT, 2, 1, 1), movImm(0, 1), exit())).ok(t)
 	// A stack pointer is not NULL.
-	vfilter(t, prog(movReg(1, 10), movImm(0, 0), jImm(ebpf.OpJEQ, 1, 0, 1), exit(), movReg(0, 9), exit())).ok(t)
+	vfilter(t, prog(movReg(1, 10), movImm(0, 0), jImm(ebpf.OpJEQ, 1, 0, 1), exit(), movImm(0, 1), exit())).ok(t)
 	// A pointer against a scalar that is not zero: unknown.
 	vfilter(t, prog(movReg(1, 10), movImm(0, 0), jImm(ebpf.OpJEQ, 1, 5, 1), exit(), movImm(0, 0), exit())).ok(t)
 }

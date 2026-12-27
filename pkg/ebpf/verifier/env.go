@@ -28,10 +28,9 @@ import (
 // back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
 var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
 
-// ErrPointersNotImplemented is what Verify returns for an instruction that
-// needs register typing (memory access, pointer arithmetic, calls, map
-// loads): ADR 0080 stage 2, chunk 2. It is not a Linux errno.
-var ErrPointersNotImplemented = errors.New("verifier: pointer typing is not implemented yet (stage 2, chunk 2)")
+// ErrPointersNotImplemented is what Verify returns for a helper call:
+// ADR 0080 stage 2, chunk 3. It is not a Linux errno.
+var ErrPointersNotImplemented = errors.New("verifier: helper calls are not implemented yet (stage 2, chunk 3)")
 
 // The prog_flags that decide env->strict_alignment (the host is x86 with
 // efficient unaligned access).
