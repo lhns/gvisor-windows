@@ -20,8 +20,7 @@ package verifier
 // bpf_flow_start_leftover, bpf_flow_loop_enter) and bpf_equations_next_trip of
 // equation.c (the trip index).
 //
-// Cut from the source: the loops of callbacks and of recursion, the
-// path-sensitive run (failing_path_trip, fast_forward_trips: stage 4), and
+// Cut from the source: the loops of callbacks and of recursion, and
 // the may_goto sites (check_loop_guard and its landing pads: the loop that
 // needs a guard is recorded in Result.Guarded, nothing is rewritten).
 // bpf_same_insns_unproven is false until an error gives the pass its unproven
@@ -50,13 +49,11 @@ func (e *env) pushLoop(f *funcState, l *loop) *loopStackEntry {
 	return en
 }
 
-// tryPeelTrip is try_peel_trip. bpf_loop_partition_is_active is true while
-// the cost of the loop is within its budget, which is 0 before the first
-// error: the loop peels the trips below peel_cnt and max_peel_cnt, and pass 0
-// has none.
+// tryPeelTrip is try_peel_trip: the loop peels the trips below peel_cnt, and
+// those below max_peel_cnt while its partition is active. Pass 0 has none.
 func tryPeelTrip(en *loopStackEntry) bool {
 	l := en.loop
-	if en.trip >= l.peelCnt && en.trip >= l.maxPeelCnt {
+	if en.trip >= l.peelCnt && (en.trip >= l.maxPeelCnt || !l.partitionIsActive()) {
 		return false
 	}
 	l.thisPass.peeledCnt = max(l.thisPass.peeledCnt, en.trip+1)
@@ -98,7 +95,7 @@ func (e *env) loopStackPush() (pushed bool, err error) {
 		if e.log.level&logLevel2 != 0 {
 			e.log.printf("entering loop %d\n", h)
 		}
-		if h != e.insnIdx && !tryPeelTrip(top) {
+		if h != e.insnIdx && !e.pathSensitive && !tryPeelTrip(top) {
 			e.leavePeeledTrips(top)
 		}
 	}
@@ -127,6 +124,9 @@ search:
 		}
 	}
 	f.loopStack = f.loopStack[:newCnt]
+	if newCnt != cnt {
+		e.equationsClean(e.curState)
+	}
 }
 
 // xregHasID is xreg_has_id.
@@ -170,16 +170,6 @@ func (e *env) checkHeldInLeftover(en *loopStackEntry) (int, error) {
 	return 0, linuxerr.EINVAL
 }
 
-// equationsNextTrip is bpf_equations_next_trip without the equations: the
-// state came back to the header of the loop at depth. A trip count or may_goto
-// ends the loop long before the trip index gets to 2^63.
-func equationsNextTrip(st *verifierState, depth int) {
-	ti := &st.curFunc().loopStack[depth].tripIndex
-	scalarAddConst(ti, 1)
-	ti.r64 = cnum64Intersect(ti.r64, cnum64FromURange(0, 1<<63-1))
-	scalarBoundsSync(ti)
-}
-
 // infeasibleStateEnds is infeasible_state_ends: the cpu can speculate past the
 // jump that the equations decide. The removal of dead code can delete an edge
 // only from a conditional jump.
@@ -198,11 +188,14 @@ func (e *env) infeasibleStateEnds() bool {
 // of en. Returns 1 if it ends here.
 func (e *env) nextTrip(en *loopStackEntry, startsLeftover *bool) (int, error) {
 	en.trip++
-	equationsNextTrip(e.curState, len(e.curState.curFunc().loopStack)-1)
+	e.equationsNextTrip(e.curState, len(e.curState.curFunc().loopStack)-1)
 	// No run makes 2^63 trips. The header is not dead code: a trip started
 	// there.
 	if e.infeasibleStateEnds() || (e.bypassSpecV1 && en.tripIndex.r64.isEmpty()) {
 		return 1, nil
+	}
+	if e.pathSensitive {
+		return e.failingPathTrip(en)
 	}
 	if !en.peeled {
 		return e.checkHeldInLeftover(en)
@@ -242,20 +235,19 @@ func (e *env) flowLoopEnter() (backedge *loop, startsLeftover, ends bool, err er
 	if top == nil || top.loop != e.loops[e.insnIdx] {
 		return nil, false, false, nil
 	}
+	if e.pathSensitive {
+		var n int
+		if pushed {
+			n, err = e.failingPathTrip(top)
+		} else {
+			n, err = e.nextTrip(top, &startsLeftover)
+		}
+		return top.loop, false, n == 1, err
+	}
 	if pushed {
 		startsLeftover = !tryPeelTrip(top)
 		return nil, startsLeftover, false, nil
 	}
 	n, err := e.nextTrip(top, &startsLeftover)
 	return top.loop, startsLeftover, n == 1, err
-}
-
-// scalarAddConst is scalar_add_const (equation.c).
-func scalarAddConst(dst *scalar, off uint64) {
-	if off == 0 {
-		return
-	}
-	var tmp scalar
-	scalarSetConst(&tmp, off)
-	scalarAdd(dst, dst, &tmp)
 }

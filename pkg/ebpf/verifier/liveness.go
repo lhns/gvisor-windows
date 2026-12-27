@@ -19,8 +19,8 @@ package verifier
 // include/linux/bpf_verifier.h, and bpf_hash_live_types of precision.c, all
 // at Linux a79543c1, for one function without calls to other functions.
 //
-// Not ported: stack liveness (live_stack_before; every stack slot is live),
-// the 32-bit halves of the masks, and the landing pads of unwinds.
+// Stack liveness is in stackmasks.go. Not ported: the 32-bit halves of the
+// masks, and the landing pads of unwinds.
 
 import (
 	"gvisor.dev/gvisor/pkg/ebpf"
@@ -130,13 +130,15 @@ func (e *env) computeInsnLiveRegs(idx int) (use, def uint16) {
 
 // computeLiveRegs is bpf_compute_live_registers: the registers that may be
 // read before they are written, at the start of each insn.
-func (e *env) computeLiveRegs() {
+func (e *env) computeLiveRegs() error {
 	n := len(e.raw)
 	use := make([]uint16, n)
 	def := make([]uint16, n)
 	for _, i := range e.postorder {
 		use[i], def[i] = e.computeInsnLiveRegs(i)
 	}
+	// insn_aux_data[].use_regs and def_regs, for precision.go.
+	e.useRegs, e.defRegs = use, def
 	e.liveRegsBefore = make([]uint16, n)
 	for changed := true; changed; {
 		changed = false
@@ -157,6 +159,7 @@ func (e *env) computeLiveRegs() {
 	if e.exitIdx >= 0 {
 		e.liveRegsBefore[e.exitIdx] |= 1
 	}
+	return e.computeStackMasks()
 }
 
 // frameInsnIdx is bpf_frame_insn_idx.
@@ -201,6 +204,9 @@ func (e *env) liveTypeEqual(a, b *regState) bool {
 // one in a live register or slot stay apart. Not ported: the budget after
 // which a pass joins them anyway (live_types_over).
 func (e *env) liveTypesApart(old, cur *verifierState) bool {
+	if e.pathSensitive || (e.prec != nil && e.prec.liveTypesOver) {
+		return false
+	}
 	for fr := uint32(0); fr <= old.curframe; fr++ {
 		live := e.frameLiveRegs(old, fr)
 		fa, fb := old.frame[fr], cur.frame[fr]
