@@ -3,12 +3,12 @@
 // XfrmController and friends read. The set is live and per namespace: a sysfs mounted in a fresh
 // netns shows only lo, and links created or deleted afterwards appear and disappear.
 #define _GNU_SOURCE
+#include <net/if.h>
+#include <sys/socket.h>
 #include <dirent.h>
 #include <fcntl.h>
-#include <linux/if_arp.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
-#include <net/if.h>
 #include <sched.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
