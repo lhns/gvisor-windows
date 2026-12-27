@@ -2480,6 +2480,16 @@ func newRootNetworkNamespace(conf *config.Config, clock tcpip.Clock, userns *aut
 
 	case config.NetworkNone, config.NetworkSandbox:
 		creator := newSandboxNetstackCreator(conf, clock, uid)
+		if runtime.GOOS == "windows" {
+			// gvisor-windows: no runsc parent sets up the root stack (on Linux,
+			// runsc/sandbox/network.go adds lo, UP with 127.0.0.1 and ::1, even
+			// for network=none), so add that loopback device here.
+			s, err := creator.createStack(true /* loopbackUp */)
+			if err != nil {
+				return nil, err
+			}
+			return inet.NewRootNamespace(s, creator, userns), nil
+		}
 		s, err := creator.newEmptySandboxNetworkStack()
 		if err != nil {
 			return nil, err

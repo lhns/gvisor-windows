@@ -33,6 +33,9 @@ int main(void) {
 
   pthread_t th[3];
   for (int i = 0; i < 3; i++) pthread_create(&th[i], NULL, opener, dev);
+  // The openers must be running before the storm (thread start can be slower
+  // than 400 ioctls, as on the Windows engine).
+  for (int w = 0; !opened && !parity_failed && w < 10000; w++) nanosleep(&(struct timespec){0, 1000000}, NULL);
   for (int round = 0; round < 2; round++) {
     for (int n = 500; n < 600; n++) {
       CHECK(ioctl(cfd, LOOP_CTL_ADD, n) == n, "ADD %d", n);
