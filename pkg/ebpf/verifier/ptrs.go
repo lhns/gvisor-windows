@@ -31,7 +31,8 @@ const (
 	maxVarOff    = 1 << 29 // BPF_MAX_VAR_OFF
 	atPktEnd     = -1      // AT_PKT_END
 	beyondPktEnd = -2      // BEYOND_PKT_END
-	stackLimit   = ebpf.StackSize
+	// env->stack_limit: no JIT in the Sentry; bpf_prog_stack_limit() gives MAX_BPF_STACK.
+	stackLimit = ebpf.StackSize
 )
 
 // newID is bpf_new_id.

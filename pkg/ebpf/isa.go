@@ -118,7 +118,8 @@ const (
 	NumRegs = 11
 	RegFP   = 10
 
-	// StackSize is MAX_BPF_STACK.
+	// StackSize is MAX_BPF_STACK: no JIT in the Sentry; bpf_prog_stack_limit()
+	// gives MAX_BPF_STACK.
 	StackSize = 512
 )
 
