@@ -363,7 +363,7 @@ func parseMatchers(mapper IDMapper, stk *stack.Stack, filter stack.IPHeaderFilte
 		// with each revision down to 0; if all revisions fail, give up.
 		matcher, err := unmarshalMatcherRevs(mapper, stk, &match, filter, optVal)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create matcher: %v", match)
+			return nil, fmt.Errorf("failed to create matcher: %v: %w", match, err)
 		}
 
 		nflog("set entries: found matcher for: %+v", match)
@@ -413,7 +413,8 @@ func unmarshalMatcherRevs(mapper IDMapper, stk *stack.Stack, match *linux.XTEntr
 			break
 		}
 
-		if maxRev == 0 {
+		var ee errnoError
+		if maxRev == 0 || errors.As(err, &ee) {
 			break
 		}
 

@@ -169,7 +169,7 @@ func modifyEntries6(mapper IDMapper, stk *stack.Stack, optVal []byte, replace *l
 		matchers, err := parseMatchers(mapper, stk, filter, optVal[:matchersSize])
 		if err != nil {
 			nflog("failed to parse matchers: %v", err)
-			return nil, nil, syserr.ErrInvalidArgument
+			return nil, nil, matcherErrno(err)
 		}
 		optVal = optVal[matchersSize:]
 

@@ -45,11 +45,20 @@ func (h *Hooks) CgroupSkbEgress(sock tcpip.PacketOwner, pkt *stack.PacketBuffer)
 	return h.runSkb(ebpf.CGROUP_INET_EGRESS, sock, pkt, false)
 }
 
-// CgroupSkbIngress implements stack.BPFHooks for the cgroup program
-// (BPF_CGROUP_INET_INGRESS): a deny is -EPERM, the packet is dropped. The
-// socket's own SO_ATTACH_BPF filter (and its trimming) is not run here.
+// CgroupSkbIngress implements stack.BPFHooks as sk_filter_trim_cap does: the
+// cgroup program (BPF_CGROUP_INET_INGRESS, a deny is -EPERM) first, then the
+// socket's own SO_ATTACH_BPF filter, which sees the packet from the transport
+// header on and may trim it (never below the transport header). A false
+// result drops the packet.
 func (h *Hooks) CgroupSkbIngress(sock tcpip.PacketOwner, pkt *stack.PacketBuffer) bool {
-	return h.runSkb(ebpf.CGROUP_INET_INGRESS, sock, pkt, true)
+	if !h.runSkb(ebpf.CGROUP_INET_INGRESS, sock, pkt, true) {
+		return false
+	}
+	st := OwnerState(sock)
+	if st == nil {
+		return true
+	}
+	return st.filter.runIngress(h.runner, st, pkt)
 }
 
 func (h *Hooks) runSkb(at ebpf.CgroupAttachType, sock tcpip.PacketOwner, pkt *stack.PacketBuffer, ingress bool) bool {

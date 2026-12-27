@@ -57,6 +57,9 @@ type Registry struct {
 	// sandbox (static_branch_inc of cgroup_bpf_enabled_key): hook sites read
 	// it with one atomic load. Changes go through AttachChange.
 	attached [MAX_CGROUP_BPF_ATTACH_TYPE]atomicbitops.Int32
+	// socketFilters counts the SO_ATTACH_BPF filters attached to sockets; they
+	// need the netstack ingress hook like the cgroup-skb programs do.
+	socketFilters atomicbitops.Int32
 	// attachMu serializes AttachChange so the callback sees the transitions
 	// in order.
 	attachMu sync.Mutex
@@ -196,15 +199,26 @@ func (r *Registry) Attached(at CgroupAttachType) bool {
 
 // AttachChange adds delta (+1 per attach, -1 per detach or release) to the
 // number of programs attached at the attach type, and calls OnSkbAttachChange
-// when the total for the skb types goes between zero and non-zero.
+// when the total for the skb types (and socket filters) goes between zero and
+// non-zero.
 func (r *Registry) AttachChange(at CgroupAttachType, delta int32) {
+	r.change(&r.attached[at], delta)
+}
+
+// SocketFilterChange adds delta (+1 per SO_ATTACH_BPF, -1 per detach or
+// socket release) to the number of socket filters in the sandbox.
+func (r *Registry) SocketFilterChange(delta int32) {
+	r.change(&r.socketFilters, delta)
+}
+
+func (r *Registry) change(counter *atomicbitops.Int32, delta int32) {
 	r.attachMu.Lock()
 	defer r.attachMu.Unlock()
 	skb := func() int32 {
-		return r.attached[CGROUP_INET_INGRESS].Load() + r.attached[CGROUP_INET_EGRESS].Load()
+		return r.attached[CGROUP_INET_INGRESS].Load() + r.attached[CGROUP_INET_EGRESS].Load() + r.socketFilters.Load()
 	}
 	before := skb()
-	if r.attached[at].Add(delta) < 0 {
+	if counter.Add(delta) < 0 {
 		panic("ebpf: attach count below zero")
 	}
 	after := skb()
