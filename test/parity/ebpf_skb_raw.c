@@ -3,7 +3,7 @@
 // egress sees what they send (ip_local_out -> ip_finish_output) and ingress
 // what is delivered to them (sock_queue_rcv_skb -> sk_filter_trim_cap). The
 // native run is the probe for this rule; runsc follows it.
-// parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2
+// parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2 --net-raw
 #include <netinet/ip_icmp.h>
 
 #include "ebpf_skb.h"

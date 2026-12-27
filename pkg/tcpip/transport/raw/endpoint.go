@@ -648,6 +648,12 @@ func (e *endpoint) HandlePacket(pkt *stack.PacketBuffer) {
 			panic(fmt.Sprintf("unhandled state = %s", state))
 		}
 
+		// eBPF cgroup skb ingress, as sock_queue_rcv_skb's sk_filter.
+		if !e.net.IngressAllowed(pkt) {
+			e.stack.Stats().DroppedPackets.Increment()
+			return false
+		}
+
 		wasEmpty := e.rcvBufSize == 0
 
 		// Push new packet into receive list and increment the buffer size.

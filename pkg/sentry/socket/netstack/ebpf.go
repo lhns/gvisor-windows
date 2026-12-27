@@ -21,7 +21,9 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
+	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 // Per-socket BPF state (ADR 0079 "Hooks"), present only with --ebpf: see
@@ -61,16 +63,66 @@ type kernelClock struct{ k *kernel.Kernel }
 func (c kernelClock) MonotonicNS() uint64 { return uint64(c.k.MonotonicClock().Now().Nanoseconds()) }
 func (c kernelClock) BootNS() uint64      { return uint64(c.k.BoottimeClock().Now().Nanoseconds()) }
 
+// bpfStacks tracks the netstack Stacks that get the cgroup-skb hooks: cgroup
+// programs apply in every network namespace (the cgroup decides), so the root
+// namespace's stack and every stack created for a guest namespace follow the
+// same attach state. hooks is nil without --ebpf: then nothing is tracked.
+var bpfStacks struct {
+	sync.Mutex
+	hooks  *ebpfhooks.Hooks
+	active bool
+	stacks map[*Stack]struct{}
+}
+
+func setBPFHooks(s *Stack, active bool) {
+	if active {
+		s.Stack.SetBPFHooks(bpfStacks.hooks)
+	} else {
+		s.Stack.SetBPFHooks(nil)
+	}
+}
+
 // EnableBPFHooks makes the sandbox's eBPF registry install the cgroup-skb
-// hooks on s while programs are attached (ADR 0079): until then netstack's
-// hook sites cost one atomic load. Call it once with --ebpf, before the first
-// task runs, for the root network namespace's stack. Programs run on the
-// sandbox's virtual-CPU slots and the application clocks.
+// hooks on s, and on every stack registered later with RegisterBPFStack, while
+// programs are attached (ADR 0079): until then netstack's hook sites cost one
+// atomic load. Call it once with --ebpf, before the first task runs, for the
+// root network namespace's stack. Programs run on the sandbox's virtual-CPU
+// slots and the application clocks.
 func EnableBPFHooks(k *kernel.Kernel, s *Stack) {
 	reg := k.EBPF()
 	if reg == nil {
 		return
 	}
+	stack.SetBPFEnabled()
 	runner := ebpfhooks.NewRunner(ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
-	reg.OnSkbAttachChange = ebpfhooks.NewHooks(runner).AttachCallback(s.Stack)
+	bpfStacks.Lock()
+	bpfStacks.hooks = ebpfhooks.NewHooks(runner)
+	bpfStacks.stacks = map[*Stack]struct{}{s: {}}
+	bpfStacks.Unlock()
+	reg.OnSkbAttachChange = func(attached bool) {
+		bpfStacks.Lock()
+		defer bpfStacks.Unlock()
+		bpfStacks.active = attached
+		for st := range bpfStacks.stacks {
+			setBPFHooks(st, attached)
+		}
+	}
+}
+
+// RegisterBPFStack gives the stack of a new (guest) network namespace the
+// same eBPF hook state as the root one. It does nothing without --ebpf.
+func RegisterBPFStack(s *Stack) {
+	bpfStacks.Lock()
+	defer bpfStacks.Unlock()
+	if bpfStacks.hooks == nil {
+		return
+	}
+	bpfStacks.stacks[s] = struct{}{}
+	setBPFHooks(s, bpfStacks.active)
+}
+
+func unregisterBPFStack(s *Stack) {
+	bpfStacks.Lock()
+	delete(bpfStacks.stacks, s)
+	bpfStacks.Unlock()
 }

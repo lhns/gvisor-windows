@@ -1000,6 +1000,12 @@ func (e *endpoint) HandlePacket(id stack.TransportEndpointID, pkt *stack.PacketB
 	e.stack.Stats().UDP.PacketsReceived.Increment()
 	e.stats.PacketsReceived.Increment()
 
+	// eBPF cgroup skb ingress, as udp_queue_rcv_one_skb's sk_filter.
+	if !e.net.IngressAllowed(pkt) {
+		e.stack.Stats().DroppedPackets.Increment()
+		return
+	}
+
 	e.rcvMu.Lock()
 	// Drop the packet if our buffer is not ready to receive packets.
 	if !e.rcvReady || e.rcvClosed {
