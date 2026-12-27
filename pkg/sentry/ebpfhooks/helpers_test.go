@@ -83,6 +83,15 @@ func (testClock) BootNS() uint64      { return 2000 }
 // as the stack holds a received one: the headers consumed from the data, or,
 // for a sent one, pushed into reserved space.
 func ipv4TCP(src, dst [4]byte, sport, dport uint16, payload []byte, sent bool) *stack.PacketBuffer {
+	return ipv4TCPViews(src, dst, sport, dport, sent, payload)
+}
+
+// ipv4TCPViews is ipv4TCP with the payload in one view per part.
+func ipv4TCPViews(src, dst [4]byte, sport, dport uint16, sent bool, parts ...[]byte) *stack.PacketBuffer {
+	var payload []byte
+	for _, p := range parts {
+		payload = append(payload, p...)
+	}
 	hdrs := make([]byte, 40)
 	hdrs[0] = 0x45
 	binary.BigEndian.PutUint16(hdrs[2:], uint16(40+len(payload)))
@@ -97,13 +106,13 @@ func ipv4TCP(src, dst [4]byte, sport, dport uint16, payload []byte, sent bool) *
 	if sent {
 		pk = stack.NewPacketBuffer(stack.PacketBufferOptions{
 			ReserveHeaderBytes: 40 + 14, // room for a link header
-			Payload:            buffer.MakeWithData(append([]byte(nil), payload...)),
+			Payload:            viewsOf(nil, parts),
 		})
 		copy(pk.TransportHeader().Push(20), hdrs[20:])
 		copy(pk.NetworkHeader().Push(20), hdrs[:20])
 	} else {
 		pk = stack.NewPacketBuffer(stack.PacketBufferOptions{
-			Payload: buffer.MakeWithData(append(hdrs, payload...)),
+			Payload: viewsOf(hdrs, parts),
 		})
 		pk.NetworkHeader().Consume(20)
 		pk.TransportHeader().Consume(20)
@@ -111,6 +120,22 @@ func ipv4TCP(src, dst [4]byte, sport, dport uint16, payload []byte, sent bool) *
 	pk.NetworkProtocolNumber = header.IPv4ProtocolNumber
 	pk.TransportProtocolNumber = header.TCPProtocolNumber
 	return pk
+}
+
+// viewsOf returns a buffer with first, if any, and each part as its own view.
+func viewsOf(first []byte, parts [][]byte) buffer.Buffer {
+	var b buffer.Buffer
+	add := func(data []byte) {
+		if len(data) > 0 {
+			o := buffer.MakeWithData(append([]byte(nil), data...))
+			b.Merge(&o)
+		}
+	}
+	add(first)
+	for _, p := range parts {
+		add(p)
+	}
+	return b
 }
 
 // ipv6UDP returns an IPv6+UDP packet as the stack holds a received one.

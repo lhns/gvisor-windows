@@ -647,6 +647,9 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 	defer ns.DecRef(t)
 	if s.bpf != nil {
 		if st := acceptedSockBPF(ep); st != nil {
+			// sk_set_socket (sock_graft) sets sk_uid from the new socket's
+			// inode: the accepting task's fsuid, not the listener's.
+			st.SetUID(uint32(t.Credentials().FilesystemKUID))
 			attachSockBPF(ns, st)
 		}
 	}

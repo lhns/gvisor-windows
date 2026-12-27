@@ -163,40 +163,38 @@ func (c *SkbCtx) length() int {
 	return len(n) + len(t) + c.pk.Data().Size()
 }
 
+// copyStream copies len(dst) bytes of the packet starting at start, counted
+// from the network header (negative: into the link header). The packet is the
+// buffer from the first header on, [virtio] [link] [network] [transport]
+// [data], which the PacketBuffer keeps in order across its views; walking the
+// views copies without allocating and without changing the buffer (PullUp
+// would merge views).
+func (c *SkbCtx) copyStream(dst []byte, start int) bool {
+	pre := len(c.pk.VirtioNetHeader().Slice()) + len(c.pk.LinkHeader().Slice())
+	views, off := c.pk.AsViewList()
+	skip := off + pre + start
+	for v := views.Front(); v != nil && len(dst) > 0; v = v.Next() {
+		b := v.AsSlice()
+		if skip >= len(b) {
+			skip -= len(b)
+			continue
+		}
+		n := copy(dst, b[skip:])
+		dst = dst[n:]
+		skip = 0
+	}
+	return len(dst) == 0
+}
+
 // readAt copies len(buf) bytes at off from the start of the network header
 // (a negative off reaches back into the link header). It returns false if the
 // bytes are not all in the packet.
 func (c *SkbCtx) readAt(off int, buf []byte) bool {
-	link, net, tr := c.pieces()
-	if off < -len(link) || off < 0 && len(link) == 0 {
+	link := c.pk.LinkHeader().Slice()
+	if off < -len(link) || off+len(buf) > c.length() {
 		return false
 	}
-	dataSize := c.pk.Data().Size()
-	if end := off + len(buf); end > len(net)+len(tr)+dataSize {
-		return false
-	}
-	pos := off
-	out := buf
-	copyFrom := func(seg []byte, segOff int) {
-		if len(out) == 0 || pos >= segOff+len(seg) || pos < segOff {
-			return
-		}
-		n := copy(out, seg[pos-segOff:])
-		out = out[n:]
-		pos += n
-	}
-	copyFrom(link, -len(link))
-	copyFrom(net, 0)
-	copyFrom(tr, len(net))
-	if len(out) > 0 {
-		hdr := len(net) + len(tr)
-		d, ok := c.pk.Data().PullUp(pos - hdr + len(out))
-		if !ok {
-			return false
-		}
-		copy(out, d[pos-hdr:])
-	}
-	return true
+	return c.copyStream(buf, off)
 }
 
 // LoadPacket implements ebpf.PacketLoader (bpf_skb_load_helper_*,
@@ -228,20 +226,13 @@ func (c *SkbCtx) linearize() {
 		return
 	}
 	c.linDone = true
-	link, net, tr := c.pieces()
-	n := copy(c.lin[:], link)
-	c.linLink = n
-	n += copy(c.lin[n:], net)
-	n += copy(c.lin[n:], tr)
-	if room := linearCap - n; room > 0 {
-		want := min(c.pk.Data().Size(), room)
-		if want > 0 {
-			if d, ok := c.pk.Data().PullUp(want); ok {
-				n += copy(c.lin[n:], d)
-			}
-		}
+	c.linLink = len(c.pk.LinkHeader().Slice())
+	n := min(c.linLink+c.length(), linearCap)
+	if c.copyStream(c.lin[:n], -c.linLink) {
+		c.linLen = n
+	} else {
+		c.linLen = c.linLink
 	}
-	c.linLen = n
 }
 
 // Packet implements ctx.Context: the linear head from the network header, for

@@ -113,7 +113,9 @@ func (s *SockState) Cgroup() Cgroup { return s.cg }
 
 // Clone is the state of a socket accepted from s (sk_clone_lock): the same uid
 // and cgroup, and its own, not yet generated, cookie. The creator is shared,
-// as the accepted endpoint shares the listener's owner without --ebpf.
+// as the accepted endpoint shares the listener's owner without --ebpf. The
+// uid is the listener's only until accept: sock_graft then sets it from the
+// new socket's inode (the accepting task's fsuid), which the Sentry does.
 func (s *SockState) Clone() tcpip.PacketOwner {
 	n := &SockState{
 		creator:  s.creator,

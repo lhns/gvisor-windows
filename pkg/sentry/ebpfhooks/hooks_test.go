@@ -15,6 +15,7 @@
 package ebpfhooks
 
 import (
+	"bytes"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -192,6 +193,48 @@ func TestHooksDirectAccessNoAllocs(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(200, func() { h.CgroupSkbEgress(s, pk) }); n != 0 {
 		t.Errorf("direct access path allocates %v per packet", n)
+	}
+}
+
+// A payload in several views is read and linearized without allocating and
+// without merging the packet's views.
+func TestHooksMultiViewNoAllocs(t *testing.T) {
+	h := newHooks()
+	pa, pb, pc := bytes.Repeat([]byte{1}, 30), bytes.Repeat([]byte{2}, 30), bytes.Repeat([]byte{3}, 30)
+	// LD_ABS (r0 = byte at 50: the second part) and a direct-access bounds check.
+	ldabs := program(linux.BPF_PROG_TYPE_CGROUP_SKB, false,
+		mk(ebpf.ClassALU64|ebpf.OpMOV|ebpf.SrcX, 6, 1, 0, 0),
+		mk(ebpf.ClassLD|ebpf.ModeABS|ebpf.SizeB, 0, 0, 0, 80), // 40 headers + 30 + 10: second part
+		exit())
+	direct := program(linux.BPF_PROG_TYPE_CGROUP_SKB, true,
+		ctxld(2, 76, ctx.SkbData, ctx.Packet),
+		ctxld(3, 80, ctx.SkbDataEnd, ctx.PacketEnd),
+		mov64i(0, 1), exit())
+	for _, sent := range []bool{true, false} {
+		pk := ipv4TCPViews(addrA, addrB, 1234, 80, sent, pa, pb, pc)
+		nviews := len(pk.AsSlices())
+		// Linux semantic check through the context.
+		cx := NewSkbCtx(pk, tcpSock(), !sent, testClock{})
+		cx.BeforeProgram(ldabs.Code())
+		if got, err := ebpf.Run(ldabs.Code(), cx, h.runner.cpus); err != nil || got != 2 {
+			t.Errorf("sent=%v: LD_ABS in the second view = %d, %v; want 2", sent, got, err)
+		}
+		cx.BeforeProgram(direct.Code())
+		lin := cx.Packet()
+		if len(lin) != 40+90 || lin[40] != 1 || lin[40+30] != 2 || lin[40+60] != 3 || lin[129] != 3 {
+			t.Errorf("sent=%v: linear head across views: len %d", sent, len(lin))
+		}
+		cx.Release()
+		for name, p := range map[string]*ebpf.Program{"ld_abs": ldabs, "direct": direct} {
+			cg := fakeCgroup{ebpf.CGROUP_INET_EGRESS: {p}, ebpf.CGROUP_INET_INGRESS: {p}}
+			s := sockIn(cg)
+			if n := testing.AllocsPerRun(200, func() { h.CgroupSkbEgress(s, pk) }); n != 0 {
+				t.Errorf("sent=%v %s: egress allocates %v per packet over several views", sent, name, n)
+			}
+		}
+		if len(pk.AsSlices()) != nviews {
+			t.Errorf("sent=%v: the hook changed the packet's views: %d -> %d", sent, nviews, len(pk.AsSlices()))
+		}
 	}
 }
 
