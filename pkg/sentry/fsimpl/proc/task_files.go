@@ -897,7 +897,18 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	// rsslim.
 	fmt.Fprintf(buf, "%d ", s.task.ThreadGroup().Limits().Get(limits.Rss).Cur)
 
-	fmt.Fprintf(buf, "0 0 0 0 0 " /* startcode endcode startstack kstkesp kstkeip */)
+	// Layout fields as in fs/proc/array.c:do_task_stat: only for a reader that
+	// may ptrace-read the task; startcode and endcode read 1 otherwise.
+	var layout mm.ImageLayout
+	var startCode, endCode uint64
+	if mm := getMM(s.task); mm != nil {
+		startCode, endCode = 1, 1
+		if kernel.ContextCanTrace(ctx, s.task, false) {
+			layout = mm.ImageLayout()
+			startCode, endCode = uint64(layout.StartCode), uint64(layout.EndCode)
+		}
+	}
+	fmt.Fprintf(buf, "%d %d %d 0 0 ", startCode, endCode, layout.StartStack /* startcode endcode startstack kstkesp kstkeip */)
 	fmt.Fprintf(buf, "0 0 0 0 0 " /* signal blocked sigignore sigcatch wchan */)
 	fmt.Fprintf(buf, "0 0 " /* nswap cnswap */)
 	terminationSignal := linux.Signal(0)
@@ -907,7 +918,14 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	fmt.Fprintf(buf, "%d ", terminationSignal)
 	fmt.Fprintf(buf, "0 0 0 " /* processor rt_priority policy */)
 	fmt.Fprintf(buf, "0 0 0 " /* delayacct_blkio_ticks guest_time cguest_time */)
-	fmt.Fprintf(buf, "0 0 0 0 0 0 0 " /* start_data end_data start_brk arg_start arg_end env_start env_end */)
+	var argStart, argEnd, envStart, envEnd hostarch.Addr
+	if layout.StartStack != 0 {
+		// Reaching here with a zero stack means unpermitted or no mm.
+		mm := getMM(s.task)
+		argStart, argEnd, envStart, envEnd = mm.ArgvStart(), mm.ArgvEnd(), mm.EnvvStart(), mm.EnvvEnd()
+	}
+	fmt.Fprintf(buf, "%d %d %d %d %d %d %d " /* start_data end_data start_brk arg_start arg_end env_start env_end */,
+		layout.StartData, layout.EndData, layout.StartBrk, argStart, argEnd, envStart, envEnd)
 	fmt.Fprintf(buf, "0\n" /* exit_code */)
 
 	return nil
