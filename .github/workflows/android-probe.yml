@@ -8,7 +8,7 @@
 name: android-probe
 on:
   push:
-    branches: ['android-*']
+    branches: ['android-*', 'probe-*']
   workflow_dispatch:
     inputs:
       minutes:
@@ -70,7 +70,7 @@ jobs:
           echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           sleep 10
           bash $P/inside.sh rd out/inside
-          sudo pkill -f 'dmesg -w'; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
+          sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
           python3 $P/summary.py native out/dmesg.txt > out/summary.txt 2>&1 || true
           head -5 out/summary.txt
       - uses: actions/upload-artifact@v4

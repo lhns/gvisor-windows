@@ -8,9 +8,11 @@ Prints the summary; the first line is 'actions: N last: <action>'."""
 import collections, os, re, sys
 
 NUM = re.compile(r'\d+')
-FATAL = re.compile(r'InitFatalReboot|LOG\(FATAL\)|Check failed|reboot_on_failure|Abort message|'
-                   r'critical process|failed to start|Fatal signal|sys.powerctl|Reboot start|'
-                   r'exited with status [1-9]|killed by signal', re.I)
+# Strongest first: what made init reboot, then aborts, then softer signs.
+FATAL = [re.compile(r) for r in (
+    r"has 'reboot_on_failure' option and failed|Reboot start, reason|InitFatalReboot|sys\.powerctl",
+    r'LOG\(FATAL\)|Check failed|Abort message|Fatal signal|received signal 6',
+    r'critical process|crashed \d+ times')]
 
 
 def kmsg_runsc(path):
@@ -66,7 +68,7 @@ def main():
     actions = list(dict.fromkeys(re.findall(r'processing action \(([^)]*)\)', text)))
     started = re.findall(r"starting service '([^']+)'", text)
     exited = [f'{a}: {b[:120]}' for a, b in re.findall(r"Service '([^']+)' \(pid \d+\) (.*)", text)]
-    fatal = next((k for k in kmsg if FATAL.search(k)), None)
+    fatal = next((k for r in FATAL for k in kmsg if r.search(k)), None)
     out = [f'actions: {len(actions)} last: {actions[-1] if actions else "-"}',
            f'first fatal sign: {fatal}', f'first reboot call: {reboot}',
            'init actions processed, in order: ' + '; '.join(actions),
