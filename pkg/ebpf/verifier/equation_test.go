@@ -96,6 +96,7 @@ func TestRefineFromProduct(t *testing.T) {
 	scalarSetUnknown(&s)
 	s.r64 = cnum64FromURange(0, 100)
 	scalarBoundsSync(&s)
+	scalarSetUnknown(&bounds)
 	bounds.r64 = cnum64FromURange(1, 3)
 	scalarBoundsSync(&bounds)
 	eqs.refineFromProduct(&s, 4, &bounds)
@@ -107,6 +108,7 @@ func TestRefineFromProduct(t *testing.T) {
 func TestSymEquationTable(t *testing.T) {
 	var e env
 	e.eq = &eqEnv{}
+	e.maxCost, e.passMaxCost, e.maxMem = 1<<40, 1<<40, 1<<40
 	var eqs bpfEquations
 	var b scalar
 	scalarSetUnknown(&b)
