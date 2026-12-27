@@ -1041,7 +1041,8 @@ func keepNew(kept, cur, undo *maskSet, i int) {
 func (e *env) addTransitiveDeps() (int, error) {
 	p := e.prec
 	ret, err := e.computeDepsOfUnproven()
-	for err == nil {
+	// as the source: more in the deps ends the loop, the next pass shows it
+	for err == nil && ret == 0 {
 		cnt := p.controlSeeds.weight()
 		addMasks(p.newData, p.newControl)
 		p.controlled.or(p.defInsns)
