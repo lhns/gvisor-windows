@@ -33,7 +33,10 @@ package ebpf
 // as ADR 0079 "Left out" says.
 
 import (
+	"sync/atomic"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/ebpf/ctx"
 	"gvisor.dev/gvisor/pkg/ebpf/helpers"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 )
@@ -162,6 +165,12 @@ type Aux struct {
 	CtxField uint16
 	CtxShift uint8
 
+	// CtxKind is what a load of CtxField yields (ctx.Field.Result):
+	// Scalar, or Packet/PacketEnd/PacketMeta for data, data_end and
+	// data_meta. The interpreter has no ctx table, so the verifier
+	// records it here.
+	CtxKind ctx.Kind
+
 	// Helper is the prototype the verifier resolved for a CALL
 	// (helpers.Lookup by id, program type and attach type), so the
 	// interpreter runs exactly what was verified.
@@ -194,11 +203,7 @@ type Code struct {
 	// UsesOptval is set for CGROUP_SOCKOPT programs that access
 	// optval/optval_end: only then is the option buffer copied in.
 	UsesOptval bool
-}
 
-// Decode turns raw instructions into Code.Insns without verifying anything
-// beyond the encoding: an LD_IMM64 whose second slot is missing or malformed
-// is EINVAL, as in Linux's resolve_pseudo_ldimm64. It is the ELF-free decoder
-// ADR 0079 names as a fuzz target. Implemented with the verifier (M2).
-//
-// func Decode(raw []linux.EBPFInstruction) ([]Insn, error)
+	// defectLogged makes the interpreter warn once per program.
+	defectLogged atomic.Bool
+}

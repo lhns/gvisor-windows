@@ -706,6 +706,11 @@ func New(args Args) (*Loader, error) {
 		args.StartupTimer.Reached("RDMA proxy initialized")
 	}
 
+	// An explicit release wins over the one RDMA selected above.
+	if args.Conf.KernelRelease != "" {
+		version.SetRelease(args.Conf.KernelRelease)
+	}
+
 	// Publish the RDMA sysfs snapshot to the NETLINK_RDMA nldev shim before
 	// any application socket can exist. rdma-core discovers devices and binds
 	// userspace providers through nldev (RDMA_NLDEV_ATTR_UVERBS_DRIVER_ID);

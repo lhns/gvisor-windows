@@ -1,4 +1,8 @@
 # Go packages whose unit tests linux-parity runs (go test, CGO_ENABLED=0, Linux), one per line.
 ./pkg/sentry/psi
+./pkg/sentry/kernel/version
+./runsc/config
 ./pkg/ebpf/maps
 ./pkg/ebpf
+./pkg/ebpf/ctx
+./pkg/ebpf/helpers
