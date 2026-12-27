@@ -37,8 +37,7 @@ package verifier
 // tree of flow_find (a per-insn list with bpf_same_join_key is the same set of
 // candidates; the order in which candidates are visited does not change the
 // states that result, the source sorts them by a random hash), the budget of
-// the passes and of the partitions (stage 4), bpf_guess_first_trips (it needs
-// the equations).
+// the passes and of the partitions (stage 4).
 //
 // bpf_must_keep_apart is false in pass 0 (see mustKeepApart); the hash of
 // flow_find keeps states with different live types apart (liveness.go).
@@ -558,7 +557,13 @@ again:
 		}
 		e.log.printf("from %d to %d: %s\n", prev, insnIdx, what)
 	}
-	// bpf_guess_first_trips (enters && !widened) needs the equations: stage 4.
+	if enters && !widened {
+		// flow_find after a guess only recomputes the key of s: the tree here is a list.
+		if _, err := e.guessFirstTrips(s.st, l); err != nil {
+			e.freeState(s)
+			return err
+		}
+	}
 	e.link(s)
 	return nil
 }
