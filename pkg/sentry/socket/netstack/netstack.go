@@ -511,6 +511,9 @@ func New(t *kernel.Task, family int, skType linux.SockType, protocol int, queue 
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (s *sock) Release(ctx context.Context) {
+	if s.bpf != nil {
+		s.bpfRelease(ctx)
+	}
 	kernel.KernelFromContext(ctx).DeleteSocket(&s.vfsfd)
 	e, ch := waiter.NewChannelEntry(waiter.EventHUp | waiter.EventErr | waiter.EventInternal)
 	s.EventRegister(&e)
@@ -674,11 +677,12 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 	return fd, addr, addrLen, syserr.FromError(e)
 }
 
-// GetSockOpt implements the linux syscall getsockopt(2) for sockets backed by
+// getSockOpt is GetSockOpt (ebpf_sock.go) without the eBPF hook: it implements
+// the linux syscall getsockopt(2) for sockets backed by
 // tcpip.Endpoint.
 //
 // +checklocksexclude:s.readMu
-func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr, outLen int) (marshal.Marshallable, *syserr.Error) {
+func (s *sock) getSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr, outLen int) (marshal.Marshallable, *syserr.Error) {
 	// TODO(b/78348848): Unlike other socket options, SO_TIMESTAMP is
 	// implemented specifically for netstack.Socket rather than
 	// commonEndpoint. commonEndpoint should be extended to support socket
@@ -735,11 +739,12 @@ func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr,
 
 }
 
-// SetSockOpt implements the linux syscall setsockopt(2) for sockets backed by
+// setSockOpt is SetSockOpt (ebpf_sock.go) without the eBPF hook: it implements
+// the linux syscall setsockopt(2) for sockets backed by
 // tcpip.Endpoint.
 //
 // +checklocksexclude:s.readMu
-func (s *sock) SetSockOpt(t *kernel.Task, level int, name int, optVal []byte) *syserr.Error {
+func (s *sock) setSockOpt(t *kernel.Task, level int, name int, optVal []byte) *syserr.Error {
 	if level == linux.SOL_TLS || (level == linux.SOL_TCP && name == linux.TCP_ULP) {
 		return syserr.ErrProtocolNotAvailable
 	}
@@ -857,6 +862,12 @@ func (s *sock) mapFamily(addr tcpip.FullAddress, family uint16) tcpip.FullAddres
 // Connect implements the linux syscall connect(2) for sockets backed by
 // tpcip.Endpoint.
 func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.Error {
+	if s.bpf != nil {
+		var err *syserr.Error
+		if sockaddr, err = s.bpfConnect(t, sockaddr); err != nil {
+			return err
+		}
+	}
 	addr, family, err := socket.AddressAndFamily(sockaddr)
 	if err != nil {
 		return err
@@ -911,7 +922,7 @@ func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.E
 
 // Bind implements the linux syscall bind(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
+func (s *sock) Bind(t *kernel.Task, sockaddr []byte) *syserr.Error {
 	if len(sockaddr) < 2 {
 		return syserr.ErrInvalidArgument
 	}
@@ -939,6 +950,13 @@ func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
 	} else {
 		if s.minSockAddrLen() > len(sockaddr) {
 			return syserr.ErrInvalidArgument
+		}
+		if s.bpf != nil {
+			// Before the family checks, as inet_bind_sk.
+			var berr *syserr.Error
+			if sockaddr, berr = s.bpfBind(t, sockaddr); berr != nil {
+				return berr
+			}
 		}
 
 		var err *syserr.Error
@@ -3108,26 +3126,26 @@ func (s *sock) teardownPacketRingLocked(ep stack.MappablePacketEndpoint, pme *pa
 
 // GetSockName implements the linux syscall getsockname(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) GetSockName(*kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
+func (s *sock) GetSockName(t *kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
 	addr, err := s.Endpoint.GetLocalAddress()
 	if err != nil {
 		return nil, 0, syserr.TranslateNetstackError(err)
 	}
 
 	a, l := socket.ConvertAddress(s.family, addr)
-	return a, l, nil
+	return s.bpfNameAddr(t, false, a), l, nil
 }
 
 // GetPeerName implements the linux syscall getpeername(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) GetPeerName(*kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
+func (s *sock) GetPeerName(t *kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
 	addr, err := s.Endpoint.GetRemoteAddress()
 	if err != nil {
 		return nil, 0, syserr.TranslateNetstackError(err)
 	}
 
 	a, l := socket.ConvertAddress(s.family, addr)
-	return a, l, nil
+	return s.bpfNameAddr(t, true, a), l, nil
 }
 
 func (s *sock) GetPeerCreds(*kernel.Task) (marshal.Marshallable, *syserr.Error) {
@@ -3225,6 +3243,7 @@ func (s *sock) nonBlockingRead(ctx context.Context, dst usermem.IOSequence, peek
 		var addrLen uint32
 		if senderRequested {
 			addr, addrLen = socket.ConvertAddress(s.family, res.RemoteAddr)
+			addr = s.bpfRecvAddr(ctx, addr)
 			switch v := addr.(type) {
 			case *linux.SockAddrLink:
 				v.Protocol = socket.Htons(uint16(res.LinkPacketInfo.Protocol))
@@ -3458,6 +3477,12 @@ func (s *sock) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flags 
 
 	var addr *tcpip.FullAddress
 	if len(to) > 0 {
+		if s.bpf != nil {
+			var err *syserr.Error
+			if to, err = s.bpfSendTo(t, to); err != nil {
+				return 0, err
+			}
+		}
 		addrBuf, family, err := socket.AddressAndFamily(to)
 		if err != nil {
 			return 0, err
