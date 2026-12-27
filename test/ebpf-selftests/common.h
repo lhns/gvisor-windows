@@ -17,6 +17,10 @@
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
 
+#ifndef __NR_bpf
+#define __NR_bpf 321 /* x86-64 */
+#endif
+
 #define MAX_CASE_MAPS 64
 #define MAX_RUNS 8
 #define MAX_FEATURES 16

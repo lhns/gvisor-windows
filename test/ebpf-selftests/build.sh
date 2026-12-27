@@ -13,7 +13,7 @@ LIST=$HERE/../../pkg/ebpf/verifier/testdata/selftests.txt
 K=$W/linux
 SEL=$K/tools/testing/selftests/bpf
 S=$W/scratch B=$W/build
-mkdir -p "$S/include" "$B/libbpf" "$W/objs"
+mkdir -p "$S/include" "$B/libbpf" "$B/bpftool" "$W/objs"
 
 echo "::group::tools"
 sudo apt-get update -q
