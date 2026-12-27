@@ -256,10 +256,6 @@ func (e *env) stacksafe(old, cur *funcState) bool {
 	return true
 }
 
-// frameLiveRegs is bpf_frame_live_regs. Stub: all of R0 to R9 are live
-// (liveness is stage 4).
-func (e *env) frameLiveRegs(st *verifierState, frame uint32) uint16 { return 1<<ebpf.RegFP - 1 }
-
 // funcStatesEqual is func_states_equal. The loop-stack, stack-argument and
 // callback-depth parts of the source have nothing to compare here.
 func (e *env) funcStatesEqual(old, cur *funcState, liveRegs uint16) bool {
@@ -332,10 +328,18 @@ func sameJoinKey(a, b *verifierState) bool {
 	return true
 }
 
-// cleanVerifierState is bpf_clean_verifier_state. With every register and
-// stack byte live (see frameLiveRegs) only the renaming of ids is left.
+// cleanVerifierState is bpf_clean_verifier_state. The stack is all live (see
+// liveness.go): a dead register is cleared, and the ids are renamed.
 func (e *env) cleanVerifierState(st *verifierState) error {
 	e.addCost(uint64(xregCount(st)), costXreg)
+	for i := uint32(0); i <= st.curframe; i++ {
+		live := e.frameLiveRegs(st, i)
+		for r := 0; r < ebpf.RegFP; r++ {
+			if live&(1<<r) == 0 {
+				markRegNotInit(&st.frame[i].regs[r])
+			}
+		}
+	}
 	return e.renumberIDs(st)
 }
 
