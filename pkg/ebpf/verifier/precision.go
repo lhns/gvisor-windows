@@ -673,7 +673,6 @@ func (e *env) mustKeepApart(old, new *verifierState, kind joinPoint, entry *loop
 	}
 	keep := c.dataDeps&cmpGap != 0 || c.disjointApart&cmpDisjoint != 0 ||
 		(c.dataDeps != 0 && c.cnt > 1 && c.all&cmpNew != 0 && c.all&cmpOld != 0)
-	dbgf("      keepApart pass=%d insn=%d kind=%d entry=%v peeled=%v keep=%v dataDeps=%x all=%x cnt=%d old=%d new=%d", e.pass, new.insnIdx, kind, entry != nil, entry != nil && entry.peeled, keep, c.dataDeps, c.all, c.cnt, old.insnIdx, new.insnIdx)
 	p.thisPass.disjointJoined = p.thisPass.disjointJoined || (!keep && c.dataDeps&cmpDisjoint != 0)
 	if keep && p.apartXregno[new.insnIdx] == 0 {
 		p.apartXregno[new.insnIdx] = uint16(c.disjointXregno)
