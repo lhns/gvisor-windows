@@ -15,8 +15,6 @@
 package verifier
 
 import (
-	"errors"
-
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/ebpf/ctx"
@@ -24,10 +22,6 @@ import (
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
-
-// ErrLoopsNotImplemented is what Verify returns for a program with a live
-// back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
-var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
 
 // The prog_flags that decide env->strict_alignment (the host is x86 with
 // efficient unaligned access).
@@ -50,6 +44,14 @@ type env struct {
 	cfg      cfg
 	jmpPoint []bool // mark_jump_target
 
+	// The loops (insn_aux_data[].loop and .loop_header, env->idoms): loops[h]
+	// is the loop that has insn h as its header, loopHeader[i] the header of
+	// the innermost loop that insn i is in other than its own (-1: none),
+	// idoms[i] the immediate dominator of insn i (-1: the entry).
+	loops      []*loop
+	loopHeader []int
+	idoms      []int
+
 	// postorder is the instruction order of bpf_compute_postorder.
 	postorder    []int
 	postorderNum []int
@@ -65,6 +67,7 @@ type env struct {
 	// The main pass.
 	flow        *flow
 	curState    *verifierState // env->cur_state, nil while the flow has the state
+	curFlow     *flowState     // the flow state of curState in flowAdd (container_of)
 	head        []*stackElem   // env->head: states pushed by the insn
 	insnIdx     int
 	prevInsnIdx int
@@ -74,7 +77,18 @@ type env struct {
 	maxStatesPerInsn uint32
 	totalStates      uint32
 	peakStates       uint32
-	cost             uint64
+
+	// The limits of the load: cost is env->cost, mem env->mem (the bytes of
+	// the states of the flow and of the tables), see checkLimits.
+	cost        uint64
+	mem         uint64
+	maxCost     uint64
+	passMaxCost uint64
+	maxMem      uint64
+	overLimit   bool
+
+	// loopEntryCnt is env->loop_entry_cnt.
+	loopEntryCnt uint32
 
 	// What a privileged load has (bpf_allow_ptr_leaks, bpf_bypass_spec_v1,
 	// bpf_allow_uninit_stack); callers reject unprivileged loads before
@@ -105,6 +119,9 @@ type env struct {
 	// context or a socket.
 	ctxAux []ctxAux
 
+	// testPeel is testOpts.peel.
+	testPeel uint32
+
 	// stackDepth is the deepest stack byte used (grow_stack_state).
 	stackDepth int
 
@@ -121,10 +138,20 @@ type ctxAux struct {
 	kind  ctx.Kind
 }
 
+// testOpts are what the tests change: the limits of the load, and the number
+// of trips that every loop peels (pass 0 peels none; the passes after the
+// first error will, stage 4).
+type testOpts struct {
+	maxCost, maxMem uint64
+	peel            uint32
+}
+
 // Verify checks a program as bpf_check() does for a privileged load. On
 // failure it returns Linux's errno and the log so far; a log that did not
 // fit LogSize gives ENOSPC, also for a program that verified.
-func Verify(req *Request) (*Result, []byte, error) {
+func Verify(req *Request) (*Result, []byte, error) { return verifyWith(req, testOpts{}) }
+
+func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	l, err := newLog(req.LogLevel, req.LogSize)
 	if err != nil {
 		return nil, nil, err
@@ -139,6 +166,17 @@ func Verify(req *Request) (*Result, []byte, error) {
 		allowUninitStack: true,
 		strictAlignment:  req.ProgFlags&progFlagStrictAlignment != 0 && req.ProgFlags&progFlagAnyAlignment == 0,
 		exitIdx:          -1,
+		maxCost:          maxCost,
+		passMaxCost:      ^uint64(0),
+		maxMem:           maxMem,
+		mem:              uint64(len(req.Insns)) * sizeofAux,
+		testPeel:         o.peel,
+	}
+	if o.maxCost != 0 {
+		e.maxCost = o.maxCost
+	}
+	if o.maxMem != 0 {
+		e.maxMem = o.maxMem
 	}
 	ret := e.check()
 	e.printVerificationStats()
@@ -153,7 +191,7 @@ func Verify(req *Request) (*Result, []byte, error) {
 	if err != nil {
 		return nil, buf, err
 	}
-	return &Result{Code: code, Log: buf, Processed: e.insnProcessed}, buf, nil
+	return &Result{Code: code, Log: buf, Processed: e.insnProcessed, Guarded: e.guardedLoops()}, buf, nil
 }
 
 // printVerificationStats is print_verification_stats, without the
@@ -214,13 +252,13 @@ func (e *env) mainPass() error {
 	if err := e.pruneDeadBranches(); err != nil {
 		return err
 	}
-	// bpf_compute_loops, stage 3: a back-edge of the pruned CFG is a loop.
-	for _, u := range e.postorder {
-		for _, s := range e.insnSuccessors(u) {
-			if e.postorderNum[s] >= e.postorderNum[u] {
-				e.log.printf("back-edge from insn %d to %d: loops are not implemented yet\n", u, s)
-				return ErrLoopsNotImplemented
-			}
+	e.computeIdoms()
+	if err := e.computeLoops(); err != nil {
+		return err
+	}
+	for _, l := range e.loops {
+		if l != nil {
+			l.peelCnt = e.testPeel
 		}
 	}
 	e.computeLiveRegs()

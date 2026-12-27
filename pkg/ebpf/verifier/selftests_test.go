@@ -39,13 +39,10 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
 
-// The causes of a mismatch. The others of known_failures.txt (needs-stage4,
-// needs-btf, jit-stack-limit) are verdicts the verifier gives for a reason
-// that is known: they have an errno.
-const (
-	causeLoops = "needs-loops" // stage 3
-	causeOther = "mismatch"    // not yet explained: a bug or stage 4
-)
+// The cause of a mismatch that runCase reports. The causes of
+// known_failures.txt (needs-stage4:<what>, needs-btf, jit-stack-limit) are
+// explained by hand: the verifier gives a verdict and an errno for each.
+const causeOther = "mismatch"
 
 func errnoOf(err error) int {
 	var le *gerrors.Error
@@ -92,8 +89,6 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 	switch {
 	case err == nil:
 		return selftest.Accept, 0, "", nil
-	case errors.Is(err, ErrLoopsNotImplemented):
-		return selftest.Reject, -1, causeLoops, err
 	}
 	return selftest.Reject, errnoOf(err), causeOther, err
 }
@@ -155,10 +150,7 @@ func TestSelftests(t *testing.T) {
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
 			byCause[listed]++
-			// needs-loops is exact; the others (the verifier gives an
-			// errno) are explained by hand.
-			if (listed == causeLoops && cause != causeLoops) ||
-				(listed != causeLoops && cause != causeOther) {
+			if cause != causeOther {
 				t.Errorf("KFC\t%s\tlisted as %q, now %q: %v", c.ID, listed, cause, verr)
 			}
 		}

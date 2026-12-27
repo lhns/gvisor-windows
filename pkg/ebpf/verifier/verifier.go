@@ -94,4 +94,11 @@ type Result struct {
 	// Processed is the number of processed instructions (also the
 	// verified_insns of bpf_prog_info).
 	Processed uint32
+
+	// Guarded are the headers of the loops that no trip count bounds: the
+	// kernel gives them may_goto, which cancels the program when its time is
+	// up. Nothing is rewritten here: the interpreter's budget of executed
+	// instructions (ebpf.MaxRunInsns) stops such a loop, and the hook takes
+	// the deny verdict of a defect.
+	Guarded []int
 }

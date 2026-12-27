@@ -1,4 +1,2 @@
-# Census programs (TestCensus) that need loops (ADR 0080 stage 3): "<version> <object>:<section>".
+# Census programs (TestCensus) that the verifier does not accept yet: "<version> <object>:<section>".
 # The list only shrinks (TestCensus fails on a listed program that now verifies).
-6.6.0 apex/com.android.tethering/etc/bpf/net_shared/dscpPolicy.o:schedcls/set_dscp_ether	needs-loops
-6.6.0 vendor/etc/bpf/filterPowerSupplyEvents.o:skfilter/power_supply	needs-loops

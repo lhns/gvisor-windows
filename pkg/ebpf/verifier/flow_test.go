@@ -415,10 +415,7 @@ func TestFlowSourceCodeUnchanged(t *testing.T) {
 	}
 }
 
-func TestFlowNotYet(t *testing.T) {
-	// A back-edge on a live path is stage 3.
-	loop := prog(movImm(0, 0), addImm(0, 1), jImm(ebpf.OpJLT, 0, 10, -2), exit())
-	vfilter(t, loop).reject(t, ErrLoopsNotImplemented, "")
+func TestFlowDeadBackEdge(t *testing.T) {
 	// A loop whose back-edge is a dead branch is pruned first (const_fold).
 	vfilter(t, prog(movImm(0, 0), movImm(1, 1), jImm(ebpf.OpJEQ, 1, 2, -2), exit())).accept(t, 4)
 }
