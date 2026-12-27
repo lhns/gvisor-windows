@@ -378,11 +378,11 @@ loop:
 					msg = "JMP32 exit"
 					break loop
 				}
-				if regs[0].kind != ctx.Scalar {
-					msg = "pointer returned in R0"
-					break loop
-				}
-				ret = regs[0].v
+				// A privileged program may return a pointer (the verifier
+				// accepts it as Linux does): its verdict is the kernel
+				// address on Linux, here the synthetic value of a pointer
+				// used as data.
+				ret = synth(regs[0])
 				break loop
 			case OpCALL:
 				if is32 || in.Src != 0 {
