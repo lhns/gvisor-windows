@@ -817,10 +817,10 @@ func (as *addressSpace) kill() {
 	unregisterAS(as)
 	as.markDead()
 	pTerminateProcess.Call(as.h, 0)
-	// The debugger goroutine ends within a poll interval of the release. If it
-	// does not (a stub stuck in the kernel that cannot be terminated, or a debug
-	// event that is never delivered), the address space is abandoned: the process,
-	// the goroutine and the handles leak rather than block the task that exits.
+	// The debugger goroutine ends with the exit event (debugWaitMs). If it does
+	// not (a stub stuck in the kernel that cannot be terminated, or a debug event
+	// that is never delivered), the address space is abandoned: the process, the
+	// goroutine and the handles leak rather than block the task that exits.
 	select {
 	case <-as.loopDone:
 	case <-time.After(10 * time.Second):
