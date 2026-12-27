@@ -29,8 +29,8 @@ import (
 
 const (
 	callerSavedRegs = 1<<6 - 1 // R0 to R5
-	atomicFetch     = 0x01     // BPF_FETCH
-	atomicCmpxchg   = 0xf1     // BPF_CMPXCHG
+	atomicFetch     = 0x01     // BPF_FETCH (include/uapi/linux/bpf.h)
+	atomicCmpxchg   = 0xf1     // BPF_CMPXCHG, same
 )
 
 // computeInsnLiveRegs is compute_insn_live_regs: the registers that the insn

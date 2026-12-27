@@ -57,7 +57,7 @@ const (
 	fuzzHeader   = 4 // program type, attach type, flags, map count
 	fuzzMapBytes = 8 // type, key size, value size (2), max entries (2), flags (2)
 	fuzzMaxMaps  = 8
-	fuzzMaxSlots = 128
+	fuzzMaxSlots = 2048
 	guardWords   = 4
 	guardWord    = 0xDEADBEEFCAFEF00D
 	guardLen     = 64
@@ -282,6 +282,22 @@ func (l loaderCtx) LoadPacket(off int32, buf []byte) bool {
 	return true
 }
 
+// validMapSpec is whether MAP_CREATE accepts spec (maps.New, for a map of at
+// most 16 entries: the entry count decides nothing else).
+func validMapSpec(spec maps.Spec) bool {
+	spec.MaxEntries = min(spec.MaxEntries, 16)
+	m, err := maps.New(spec, maps.Env{
+		NCPU:     4,
+		Charge:   func(uint64) error { return nil },
+		Uncharge: func(uint64) {},
+	})
+	if err != nil {
+		return false
+	}
+	m.Release()
+	return true
+}
+
 // fuzzDecode builds the request, and the run's maps, from an input.
 func fuzzDecode(in []byte) (req *Request, ms []maps.Map, flags byte, ok bool) {
 	if len(in) < fuzzHeader {
@@ -310,6 +326,9 @@ func fuzzDecode(in []byte) (req *Request, ms []maps.Map, flags byte, ok bool) {
 			continue
 		}
 		spec.ValueSize %= 1024
+		if !validMapSpec(spec) {
+			return nil, nil, 0, false
+		}
 		ms = append(ms, newFuzzMap(spec))
 	}
 	in = in[n*fuzzMapBytes:]
@@ -338,23 +357,31 @@ func fuzzDecode(in []byte) (req *Request, ms []maps.Map, flags byte, ok bool) {
 
 var fuzzCPUs = ebpf.NewCPUSlots(2)
 
+// What fuzzOne did with an input.
+const (
+	fuzzInvalid  = iota // not a decodable input
+	fuzzRejected        // Verify rejected it
+	fuzzNotRun          // accepted, but no hook runs it
+	fuzzRan             // accepted and run
+)
+
 // fuzzOne verifies an input and, if it verifies, runs it.
-func fuzzOne(t testing.TB, in []byte) {
+func fuzzOne(t testing.TB, in []byte) int {
 	req, ms, flags, ok := fuzzDecode(in)
 	if !ok {
-		return
+		return fuzzInvalid
 	}
 	res, _, err := Verify(req)
 	if err != nil {
-		return
+		return fuzzRejected
 	}
 	switch req.Type {
 	case linux.BPF_PROG_TYPE_KPROBE, linux.BPF_PROG_TYPE_TRACEPOINT:
-		return // never attached (ADR 0079): no hook runs them
+		return fuzzNotRun // never attached (ADR 0079): their context has no fields to load
 	}
 	for i := range res.Code.Insns {
 		if h := res.Code.Insns[i].Aux.Helper; h != nil && h.Run == nil {
-			return // a helper with no body aborts the run by design
+			return fuzzNotRun // a helper with no body aborts the run by design
 		}
 	}
 	// flags: packet length / 2, ebpf.PacketLoader, no socket, GPL.
@@ -385,6 +412,7 @@ func fuzzOne(t testing.TB, in []byte) {
 			t.Fatalf("%v\ninput %x", err, in)
 		}
 	}
+	return fuzzRan
 }
 
 // fuzzEncode is the input of a program with its maps.
@@ -455,7 +483,9 @@ func fuzzSeeds(t testing.TB) [][]byte {
 			out = append(out, in)
 		}
 	}
-	return append(out, censusSeeds(t)...)
+	cs := censusSeeds(t)
+	t.Logf("seeds: %d corpus cases, %d census programs", len(out), len(cs))
+	return append(out, cs...)
 }
 
 // censusSeeds are the census programs of 6.6.0, with the maps they use.
@@ -503,16 +533,21 @@ func FuzzVerifyInterp(f *testing.F) {
 func TestVerifyInterpRandomInputs(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	seeds := fuzzSeeds(t)
-	accepted := 0
+	// How many of the unmutated seeds get to the interpreter, by type.
+	var byStatus [4]int
+	ran := map[linux.BPFProgramType]int{}
 	for _, s := range seeds {
-		fuzzOne(t, s)
-		if req, _, _, ok := fuzzDecode(s); ok {
-			if _, _, err := Verify(req); err == nil {
-				accepted++
-			}
+		st := fuzzOne(t, s)
+		byStatus[st]++
+		if st == fuzzRan {
+			ran[fuzzProgTypes[int(s[0])%len(fuzzProgTypes)]]++
 		}
 	}
-	t.Logf("%d seeds, %d of them verify as they are", len(seeds), accepted)
+	t.Logf("%d seeds: %d invalid, %d rejected, %d accepted but not run, %d run (by program type: %v)",
+		len(seeds), byStatus[fuzzInvalid], byStatus[fuzzRejected], byStatus[fuzzNotRun], byStatus[fuzzRan], ran)
+	if byStatus[fuzzRan] == 0 || byStatus[fuzzInvalid] > len(seeds)/10 {
+		t.Fatalf("the seeds do not reach the interpreter")
+	}
 	for i := 0; i < 20000; i++ {
 		in := append([]byte(nil), seeds[rng.Intn(len(seeds))]...)
 		for k := rng.Intn(4); k >= 0; k-- {

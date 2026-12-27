@@ -620,6 +620,11 @@ func TestCensus(t *testing.T) {
 			selected++
 			key := v.name + " " + r.id
 			seen[key] = true
+			if r.req == nil {
+				t.Errorf("%s: the loader fails it: %v", key, r.err)
+				rejected++
+				continue
+			}
 			_, buf, verr := Verify(r.req)
 			log := string(buf)
 			// The native verdicts: the uprobe fails with EACCES at both the
