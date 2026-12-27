@@ -276,7 +276,7 @@ func (e *env) sameJoinKeyStates(t, s *flowState) bool {
 // pass data_deps (precision.data_deps is nil in pass 0, so bpf_compare_states
 // has nothing to compare; later passes are stage 4). What keeps states apart in
 // pass 0 is the hash of flow_find: bpf_hash_live_types, see sameJoinKeyStates.
-func (e *env) mustKeepApart(old, new *verifierState) bool { return true }
+func (e *env) mustKeepApart(old, new *verifierState) bool { return false }
 
 // pruneOrJoin is flow_prune_or_join for a state outside of any loop. All
 // states arrive here. s is

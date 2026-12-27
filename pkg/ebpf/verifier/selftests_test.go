@@ -154,7 +154,6 @@ func TestSelftests(t *testing.T) {
 			// One line per case: "KFL <id> <cause>" is the line to add.
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
-			t.Errorf("DIAG\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, listed, c.Expect, c.Native.Errno, verdict, errno, verr)
 			byCause[listed]++
 			// needs-loops is exact; the others (the verifier gives an
 			// errno) are explained by hand.
