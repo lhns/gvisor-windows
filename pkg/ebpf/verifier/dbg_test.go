@@ -27,12 +27,12 @@ func TestDbgTmp(t *testing.T) {
 	}
 	req.LogLevel, req.LogSize = 2, 1<<20
 	res, log, err := Verify(req)
-	t.Logf("DBG1 err=%v res=%v\n%s", err, res != nil, log)
+	t.Errorf("DBG1 err=%v res=%v\n%s", err, res != nil, log)
 	req2 := &Request{Type: 1, Insns: countUp(10), LogLevel: 2, LogSize: 1 << 20}
 	_ = req2
 	v := verifyOpts(countUp(10), testOpts{peel: 20})
-	t.Logf("DBG2 %v", v.err)
+	t.Errorf("DBG2 %v", v.err)
 	req3 := &Request{Type: 1, Insns: countUp(10), LogLevel: 2, LogSize: 1 << 20}
 	_, l3, e3 := verifyWith(req3, testOpts{peel: 20})
-	t.Logf("DBG3 err=%v\n%s", e3, l3)
+	t.Errorf("DBG3 err=%v\n%s", e3, l3)
 }
