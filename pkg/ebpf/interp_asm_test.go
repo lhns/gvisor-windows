@@ -451,6 +451,10 @@ var (
 
 	// r1 = ptr, r2 = n: returns the sum of the n bytes read through the pointer.
 	protoRead = &helpers.Proto{ID: 7, Name: "t_read", Run: func(env helpers.Env, a [5]helpers.Value) (helpers.Value, bool) {
+		// As t_write: no region is this big.
+		if a[1].Val > 1<<20 {
+			return helpers.Value{}, false
+		}
 		buf := make([]byte, a[1].Val)
 		if !env.Read(a[0], buf) {
 			return helpers.Value{}, false
