@@ -25,15 +25,15 @@ int main(void) {
   // connect and sendmsg: PD is denied; PA becomes 127.0.0.1:PB.
   const struct insn redirect[] = {
       INSN(I_LDX_W, 2, 1, 24, 0), INSN(I_JEQ_IMM, 2, 0, 7, htons(PD)), INSN(I_JNE_IMM, 2, 0, 4, htons(PA)),
-      INSN(I_MOV_IMM, 3, 0, 0, htons(PB)), INSN(I_STX_H, 1, 3, 24, 0), INSN(I_MOV_IMM, 3, 0, 0, loip),
+      INSN(I_MOV_IMM, 3, 0, 0, htons(PB)), INSN(I_STX_W, 1, 3, 24, 0), INSN(I_MOV_IMM, 3, 0, 0, loip),
       INSN(I_STX_W, 1, 3, 4, 0), INSN(I_MOV_IMM, 0, 0, 0, 1), INSN(I_EXIT, 0, 0, 0, 0),
       INSN(I_MOV_IMM, 0, 0, 0, 0), INSN(I_EXIT, 0, 0, 0, 0)};
   // recvmsg: the reported source becomes 127.0.0.2:PR.
   const struct insn recv4[] = {
-      INSN(I_MOV_IMM, 3, 0, 0, htons(PR)), INSN(I_STX_H, 1, 3, 24, 0), INSN(I_MOV_IMM, 3, 0, 0, 0x0200007f),
+      INSN(I_MOV_IMM, 3, 0, 0, htons(PR)), INSN(I_STX_W, 1, 3, 24, 0), INSN(I_MOV_IMM, 3, 0, 0, 0x0200007f),
       INSN(I_STX_W, 1, 3, 4, 0), INSN(I_MOV_IMM, 0, 0, 0, 1), INSN(I_EXIT, 0, 0, 0, 0)};
   // getsockname: the reported port becomes PN.
-  const struct insn name4[] = {INSN(I_MOV_IMM, 3, 0, 0, htons(PN)), INSN(I_STX_H, 1, 3, 24, 0),
+  const struct insn name4[] = {INSN(I_MOV_IMM, 3, 0, 0, htons(PN)), INSN(I_STX_W, 1, 3, 24, 0),
                                INSN(I_MOV_IMM, 0, 0, 0, 1), INSN(I_EXIT, 0, 0, 0, 0)};
   CHECK(load_attach(cg, PT_CGROUP_SOCK_ADDR, AT_INET4_BIND, bind4, NINSN(bind4), 0) == 0, "bind prog");
   CHECK(load_attach(cg, PT_CGROUP_SOCK_ADDR, AT_INET4_CONNECT, redirect, NINSN(redirect), 0) == 0, "connect prog");
