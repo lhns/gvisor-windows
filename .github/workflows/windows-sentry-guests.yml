@@ -341,8 +341,9 @@ jobs:
           # A busy process's system calls with 800 idle processes (children blocked in read): idle stubs must not
           # delay the Sentry (test/guests/idlefork.c; node platform-commit-edge-stuck-engine: at cleanstorm's round
           # 700, 1,400 debugger loops polling every 100 ms held the Go scheduler's run queue). Gated on the slowest
-          # call: with 100 ms polls 27 to 30 ms idle and 7.5 to 8 s with 4 user-mode spinners; with 5 s polls 1.0 to
-          # 1.3 ms and 0.55 to 0.98 s (52154293408, 52154308597). The rates are reported only.
+          # call: with 100 ms polls 18 to 30 ms idle and 4.5 to 8 s with 4 user-mode spinners; with 5 s polls 0.4 to
+          # 2.1 ms and 0.32 to 0.98 s; with no timeout 0.2 to 1.7 ms and 64 to 68 ms, as alone with spinners (33 to
+          # 125 ms) (52154293408, 52158729127, 52154308597, 52158736362, 52158743133). The rates are reported only.
           . tools/windows/ci/leg.ps1
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
@@ -355,7 +356,7 @@ jobs:
             if ($o -notmatch 'idlefork idle\+spin: \S+ calls/s, slowest ([0-9.]+) ms') { "FAILED: idlefork guest in leg $leg"; $fail = 1; continue }
             $spin = [double]$Matches[1]
             if ($idle -gt 10) { "FAILED: with 800 idle processes the slowest system call took $idle ms, want at most 10 (leg $leg)"; $fail = 1 }
-            if ($spin -gt 3000) { "FAILED: with 800 idle processes and 4 spinners the slowest system call took $spin ms, want at most 3000 (leg $leg)"; $fail = 1 }
+            if ($spin -gt 300) { "FAILED: with 800 idle processes and 4 spinners the slowest system call took $spin ms, want at most 300 (leg $leg)"; $fail = 1 }
             "IDLEFORK $leg slowest idle $idle ms, idle+spin $spin ms"
           }
           exit $fail
