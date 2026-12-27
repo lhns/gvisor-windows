@@ -12,6 +12,12 @@ mkdir -p "$W/out"
 bash "$HERE/dump.sh" "$W"
 "$W/gen" -out "$W/out" "$W/progs.jsonl" "$W/raw.jsonl"
 R=$?
+if [ -x "$W/census" ]; then
+  # Android census objects on the judge (ADR 0080): same loader as the host's 7.0 run
+  for v in 4.19.0 6.6.0 native; do
+    "$W/census" -d "$HERE/../ebpf-census/elf" "$v" >"$W/out/census-judge-$v.txt" 2>"$W/out/census-judge-$v.err"
+  done
+fi
 if [ -d "$W/extra" ]; then
   for x in "$W"/extra/*; do
     [ -x "$x" ] && "$x" >"$W/out/extra-$(basename "$x").txt" 2>&1

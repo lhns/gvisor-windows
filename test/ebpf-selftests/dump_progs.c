@@ -272,8 +272,16 @@ static struct bpf_object *open_obj(const void *buf, size_t sz, const char *oname
 	return bpf_object__open_mem(buf, sz, &oo);
 }
 
+static int print_fn(enum libbpf_print_level level, const char *fmt, va_list ap)
+{
+	if (level > LIBBPF_WARN && !getenv("EBPF_DUMP_DEBUG"))
+		return 0;
+	return vfprintf(stderr, fmt, ap);
+}
+
 int main(int argc, char **argv)
 {
+	libbpf_set_print(print_fn);
 	char oname[128], *dot;
 	struct bpf_object *obj;
 	struct bpf_program *prog;

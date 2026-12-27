@@ -49,6 +49,15 @@ jobs:
         run: bash test/ebpf-selftests/build.sh "$W" progs
       - name: generator (static)
         run: CGO_ENABLED=0 go build -o "$W/gen" ./test/ebpf-selftests/gen
+      - name: census loader (static) and its run on the runner's 7.0
+        run: |
+          set -eux
+          gcc -O1 -static -o "$W/census" test/ebpf-census/loader.c
+          mkdir -p "$W/out"
+          sudo "$W/census" -d test/ebpf-census/elf 4.19.0 >"$W/out/census-host-4.19.0.txt" 2>/dev/null || true
+          sudo "$W/census" -d test/ebpf-census/elf 6.6.0 >"$W/out/census-host-6.6.0.txt" 2>/dev/null || true
+          sudo "$W/census" -d test/ebpf-census/elf native >"$W/out/census-host-native.txt" 2>/dev/null || true
+          sudo chown -R "$(id -u):$(id -g)" "$W/out"
       - name: virtme-ng and KVM
         run: |
           set -eux
@@ -93,6 +102,10 @@ jobs:
       - name: go test on the generated corpus
         run: |
           set -eux
+          for v in 4.19.0 6.6.0 native; do
+            diff "$W/out/census-host-$v.txt" "$W/out/census-judge-$v.txt" >"$W/out/census-diff-$v.txt" || true
+            echo "census $v: $(grep -c '^[<>]' "$W/out/census-diff-$v.txt") differing lines (host 7.0 vs judge)"
+          done
           cp "$W/out/cases.jsonl.gz" pkg/ebpf/verifier/testdata/
           go test -count=1 -v ./pkg/ebpf/verifier/selftest
       - name: logs
@@ -100,8 +113,8 @@ jobs:
         run: |
           cd "$W"
           mkdir -p logs
-          cp -f build-failures.txt dump-errors.txt raw-stdout.txt kernel-commit clang-version judge-uname progs.jsonl raw.jsonl logs/ 2>/dev/null || true
-          cp -f out/report.txt out/mismatches.txt out/replay.txt logs/ 2>/dev/null || true
+          cp -f build-failures.txt dump-ctx-debug.txt dump-errors.txt raw-stdout.txt kernel-commit clang-version judge-uname progs.jsonl raw.jsonl logs/ 2>/dev/null || true
+          cp -f out/report.txt out/mismatches.txt out/replay.txt out/census-* logs/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
