@@ -1,0 +1,2 @@
+# Census programs (TestCensus) that need loops (ADR 0080 stage 3): "<version> <object>:<section>".
+# The list only shrinks (TestCensus fails on a listed program that now verifies).

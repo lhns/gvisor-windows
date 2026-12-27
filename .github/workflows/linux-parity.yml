@@ -52,3 +52,5 @@ jobs:
           go test -count=1 -timeout 30m $P
       - name: Fuzz (eBPF interpreter, ADR 0079)
         run: go test -run='^$' -fuzz='^FuzzInterp$' -fuzztime=60s ./pkg/ebpf
+      - name: Fuzz (verifier against interpreter, ADR 0079)
+        run: go test -run='^$' -fuzz='^FuzzVerifyInterp$' -fuzztime=60s ./pkg/ebpf/verifier
