@@ -617,6 +617,12 @@ func (e *endpoint) writePacket(r *stack.Route, pkt *stack.PacketBuffer) tcpip.Er
 	// other hosts.
 	if newDstAddr := netHeader.DestinationAddress(); dstAddr != newDstAddr {
 		if ep := e.protocol.findEndpointWithAddress(newDstAddr); ep != nil {
+			// Linux sends this packet through lo, where cgroup skb egress sees
+			// it (ip_finish_output).
+			if bpf := stk.BPFHooks(); bpf != nil && pkt.Owner != nil && !bpf.CgroupSkbEgress(pkt.Owner, pkt) {
+				e.stats.ip.OutgoingPacketErrors.Increment()
+				return &tcpip.ErrNotPermitted{}
+			}
 			// Since we rewrote the packet but it is being routed back to us, we
 			// can safely assume the checksum is valid.
 			ep.handleLocalPacket(pkt, true /* canSkipRXChecksum */)
