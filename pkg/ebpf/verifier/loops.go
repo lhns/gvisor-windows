@@ -117,6 +117,9 @@ type loop struct {
 
 	leftoverEpoch uint32
 	exitTrip      uint64
+	// The path-sensitive run: a loop that it found infinite (it gets may_goto),
+	// at the start of the last run, and if that was a guess.
+	infinite, wasInfinite, infiniteIsGuess bool
 	// guarded: states take the edges of may_goto (the loop had no trip count
 	// in a pass).
 	guarded  bool

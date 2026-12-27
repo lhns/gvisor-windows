@@ -922,14 +922,19 @@ func (e *env) collectIvThresholds() {
 	var isPtr bool
 	tripCarry := false
 
-	if e.eq == nil || top == nil || len(st.equations.xregEqs) == 0 {
+	if e.eq == nil || top == nil {
 		return
 	}
 	if e.thresholdsEpoch == nil {
 		e.thresholdsEpoch = make([]uint32, len(e.raw))
 		e.ivOperand = make([]uint8, len(e.raw))
 	}
-	if top.tripWidened && e.thresholdsEpoch[e.insnIdx] == top.loop.leftoverEpoch {
+	if e.pathSensitive {
+		if e.ivOperand[e.insnIdx] == 0 {
+			return
+		}
+	} else if len(st.equations.xregEqs) == 0 ||
+		(top.tripWidened && e.thresholdsEpoch[e.insnIdx] == top.loop.leftoverEpoch) {
 		return
 	}
 	x[1] = makeExpr(0, 0, uint64(int64(in.Imm)))
@@ -945,6 +950,17 @@ func (e *env) collectIvThresholds() {
 	isBodyJump := staysInLoop[0] && staysInLoop[1]
 	for i := range low32 {
 		low32[i] = in.Op&7 == ebpf.ClassJMP32
+	}
+	if e.pathSensitive {
+		if isBodyJump {
+			for range top.loop.forThresholds(e, thresholdExitJump) {
+				return
+			}
+		}
+		i := int(e.ivOperand[e.insnIdx]) - 1
+		e.noteTripsLeft(top, &bound[1-i], loopCondOpcode(in, staysInLoop[1], i),
+			low32[i], &bound[i], isBodyJump)
+		return
 	}
 	var trip expr
 	tx := makeXreg(st.curframe, xregTrip+uint32(len(f.loopStack))-1)

@@ -684,7 +684,7 @@ func (e *env) doCheckBlock(prevInsnIdx int) error {
 			e.equationsAfterInsn()
 		}
 		switch {
-		case errorIsRecoverable(err):
+		case errorIsRecoverable(err) && !e.pathSensitive:
 			// A check failed: the insn is unproven. The pass goes on as if it
 			// were proven, to find the other unproven insns.
 			e.insnIdx = prevInsnIdx
@@ -747,7 +747,13 @@ func (e *env) doCheck() error {
 
 	cost := e.cost
 	err := e.flowDeliver(state, 0, -1, false)
-	for err == nil {
+	if e.pathSensitive && err == nil {
+		// func_failing_path_budget: a function gets half of the budget that is left
+		hops := (uint64(e.failingPathHops(&verifierState{insnIdx: 0})) + 1) * costState
+		e.fp.budget = min(hops<<e.fp.budgetShift, e.fp.budget)
+		e.fp.maxCost = e.cost + e.fp.budget/2
+	}
+	for err == nil && !(e.pathSensitive && e.cost >= e.fp.maxCost) {
 		var prev int
 		prev, err = e.flowNext()
 		if err == errNoMorePending {
@@ -758,11 +764,26 @@ func (e *env) doCheck() error {
 		}
 		e.chargeLoops(e.cost - cost)
 		cost = e.cost
+		// A pass logs one basic block at a time. A path-sensitive run logs a
+		// full path.
+		if e.pathSensitive && e.log.level&logLevel2 == 0 {
+			e.log.buf = e.log.buf[:min(e.logPos, len(e.log.buf))]
+		}
 		err = e.doCheckBlock(prev)
+		// a pass had no error at this insn, possibly with a state that has
+		// more values
+		if err != nil && e.pathSensitive && e.isErrorOfState(err) &&
+			((e.curState != nil && (e.curState.infeasible || e.curState.equations.infeasible)) ||
+				!e.failingPathMayEndAt(e.insnIdx)) {
+			e.curState = nil
+			e.head = nil
+			err = nil
+		}
 	}
 	// flowEdgeUnproven noted it with the state that failed
 	if err != nil && !e.insnIsUnproven() {
 		e.noteError(err)
 	}
+	e.runOverBudget = e.runOverBudget || err == nil
 	return err
 }

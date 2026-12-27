@@ -1376,8 +1376,7 @@ func (e *env) testsRest(length, rest uint32) bool {
 			return false
 		}
 	}
-	// e.pathSensitive is 4c's
-	if e.xregInDataDeps(st, int(length)) {
+	if e.pathSensitive || e.xregInDataDeps(st, int(length)) {
 		return true
 	}
 	e.imprecise = e.imprecise || e.err == nil
