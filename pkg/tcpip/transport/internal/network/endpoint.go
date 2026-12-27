@@ -201,6 +201,14 @@ func (e *Endpoint) Close() {
 	e.setEndpointState(transport.DatagramEndpointStateClosed)
 }
 
+// Owner returns the owner of transmitted packets, for the eBPF ingress hook
+// that needs the receiving socket's state.
+func (e *Endpoint) Owner() tcpip.PacketOwner {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.owner
+}
+
 // SetOwner sets the owner of transmitted packets.
 func (e *Endpoint) SetOwner(owner tcpip.PacketOwner) {
 	e.mu.Lock()

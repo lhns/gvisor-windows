@@ -54,6 +54,12 @@ type SkbCtx struct {
 	ingress bool
 	clock   ctx.Clock
 
+	// base is how far into the network-header view skb->data starts: 0 for
+	// cgroup-skb and xt_bpf, which see the packet from the network header, and
+	// the network header's length for a socket filter at transport delivery
+	// (sk_filter_trim_cap runs with skb->data at the transport header).
+	base int
+
 	// Per-run scratch: __sk_buff.cb (zero before each program, as the saved
 	// kernel cb content cannot be reproduced), and the fields a program may
 	// write that have no PacketBuffer counterpart (they live as long as the
@@ -97,7 +103,7 @@ func NewSkbCtx(pk *stack.PacketBuffer, sock *SockState, ingress bool, clock ctx.
 // Release returns c to the pool; c must not be used afterwards.
 func (c *SkbCtx) Release() {
 	// Reset by field: lin is large and is rewritten by linearize anyway.
-	c.pk, c.sock, c.clock = nil, nil, nil
+	c.pk, c.sock, c.clock, c.base = nil, nil, nil, 0
 	c.cb = [5]uint32{}
 	c.priority, c.queueMapping, c.tcIndex, c.tstamp = 0, 0, 0, 0
 	c.task.set = false
@@ -105,6 +111,9 @@ func (c *SkbCtx) Release() {
 	c.direct, c.linDone, c.linLink, c.linLen = false, false, 0, 0
 	skbPool.Put(c)
 }
+
+// SetBase makes skb->data start n bytes after the network header (see base).
+func (c *SkbCtx) SetBase(n int) { c.base = n }
 
 // SetTask gives the context a current task (for bpf_get_current_pid_tgid and
 // bpf_get_current_uid_gid): the task whose syscall led to the packet. Packets
@@ -157,11 +166,14 @@ func (c *SkbCtx) pieces() (link, net, tr []byte) {
 	return c.pk.LinkHeader().Slice(), c.pk.NetworkHeader().Slice(), c.pk.TransportHeader().Slice()
 }
 
-// length is skb->len: the packet from the network header on.
-func (c *SkbCtx) length() int {
+// netLen is the packet's length from the network header on.
+func (c *SkbCtx) netLen() int {
 	_, n, t := c.pieces()
 	return len(n) + len(t) + c.pk.Data().Size()
 }
+
+// length is skb->len: the packet from skb->data on.
+func (c *SkbCtx) length() int { return max(c.netLen()-c.base, 0) }
 
 // copyStream copies len(dst) bytes of the packet starting at start, counted
 // from the network header (negative: into the link header). The packet is the
@@ -191,7 +203,7 @@ func (c *SkbCtx) copyStream(dst []byte, start int) bool {
 // bytes are not all in the packet.
 func (c *SkbCtx) readAt(off int, buf []byte) bool {
 	link := c.pk.LinkHeader().Slice()
-	if off < -len(link) || off+len(buf) > c.length() {
+	if off < -len(link) || off+len(buf) > c.netLen() {
 		return false
 	}
 	return c.copyStream(buf, off)
@@ -204,7 +216,7 @@ func (c *SkbCtx) readAt(off int, buf []byte) bool {
 func (c *SkbCtx) LoadPacket(off int32, buf []byte) bool {
 	switch {
 	case off >= 0:
-		return c.readAt(int(off), buf)
+		return c.readAt(int(off)+c.base, buf)
 	case off >= skfNetOff:
 		return c.readAt(int(off)-skfNetOff, buf)
 	case off >= skfLLOff:
@@ -227,7 +239,7 @@ func (c *SkbCtx) linearize() {
 	}
 	c.linDone = true
 	c.linLink = len(c.pk.LinkHeader().Slice())
-	n := min(c.linLink+c.length(), linearCap)
+	n := min(c.linLink+c.netLen(), linearCap)
 	if c.copyStream(c.lin[:n], -c.linLink) {
 		c.linLen = n
 	} else {
@@ -242,7 +254,7 @@ func (c *SkbCtx) Packet() []byte {
 		return nil
 	}
 	c.linearize()
-	return c.lin[c.linLink:c.linLen]
+	return c.lin[min(c.linLink+c.base, c.linLen):c.linLen]
 }
 
 // MACHeader implements ctx.SkbHeaders (skb_mac_header_was_set: only with a

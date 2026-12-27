@@ -5,7 +5,7 @@
 // drops it; a rule whose program returns 0 does not match. The program sees
 // the packet from the IP header on (the payload starts at offset 28 here).
 // A program of another type or a bad path is rejected.
-// parity-runsc-flags: --ebpf
+// parity-runsc-flags: --ebpf --net-raw
 #include <arpa/inet.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <netinet/in.h>

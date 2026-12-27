@@ -1000,6 +1000,15 @@ func (e *endpoint) HandlePacket(id stack.TransportEndpointID, pkt *stack.PacketB
 	e.stack.Stats().UDP.PacketsReceived.Increment()
 	e.stats.PacketsReceived.Increment()
 
+	// eBPF (ADR 0079): the cgroup ingress program and the socket's own filter
+	// (udp_queue_rcv_one_skb: sk_filter_trim_cap after the checksum). One atomic
+	// load when nothing is attached.
+	bpfHooks := e.stack.BPFHooks()
+	var bpfOwner tcpip.PacketOwner
+	if bpfHooks != nil {
+		bpfOwner = e.net.Owner()
+	}
+
 	e.rcvMu.Lock()
 	// Drop the packet if our buffer is not ready to receive packets.
 	if !e.rcvReady || e.rcvClosed {
@@ -1036,6 +1045,13 @@ func (e *endpoint) HandlePacket(id stack.TransportEndpointID, pkt *stack.PacketB
 		// We need to clone the packet because ReadTo modifies the write index of
 		// the underlying buffer. Clone does not copy the data, just the metadata.
 		pkt: pkt.Clone(),
+	}
+	if bpfHooks != nil && !bpfHooks.CgroupSkbIngress(bpfOwner, packet.pkt) {
+		// Dropped by a program; the filter may also have trimmed packet.pkt (the
+		// clone), which is why it runs on it and not on pkt.
+		packet.pkt.DecRef()
+		e.rcvMu.Unlock()
+		return
 	}
 	e.rcvList.PushBack(packet)
 	e.rcvBufSize += packet.pkt.MemSize()

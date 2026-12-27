@@ -17,9 +17,15 @@ package netstack
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
+	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/bpffs"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/ebpffd"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
+	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
+	"gvisor.dev/gvisor/pkg/sentry/socket/netfilter"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/tcpip"
 )
@@ -72,5 +78,79 @@ func EnableBPFHooks(k *kernel.Kernel, s *Stack) {
 		return
 	}
 	runner := ebpfhooks.NewRunner(ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
+	ebpfhooks.SetSandboxRunner(runner)
 	reg.OnSkbAttachChange = ebpfhooks.NewHooks(runner).AttachCallback(s.Stack)
+}
+
+// iptablesMapper is what SetEntries is given: the task's user namespace, and
+// with --ebpf also the means to resolve the programs of bpf matches in the
+// task's context (netfilter.BPFProgramResolver).
+func iptablesMapper(t *kernel.Task) netfilter.IDMapper {
+	ns := t.Credentials().UserNamespace
+	if t.Kernel().EBPF() == nil {
+		return ns
+	}
+	return ruleMapper{UserNamespace: ns, t: t}
+}
+
+type ruleMapper struct {
+	*auth.UserNamespace
+	t *kernel.Task
+}
+
+var _ netfilter.BPFProgramResolver = ruleMapper{}
+
+// SocketFilterFromFD implements netfilter.BPFProgramResolver
+// (__bpf_mt_check_fd: bpf_prog_get_type of a SOCKET_FILTER program).
+func (m ruleMapper) SocketFilterFromFD(fd int32) (*ebpf.Program, error) {
+	file := m.t.GetFile(fd)
+	if file == nil {
+		return nil, linuxerr.EBADF
+	}
+	defer file.DecRef(m.t)
+	pfd, ok := file.Impl().(*ebpffd.ProgramFD)
+	if !ok || pfd.Program().ProgType() != linux.BPF_PROG_TYPE_SOCKET_FILTER {
+		return nil, linuxerr.EINVAL
+	}
+	prog := pfd.Program()
+	prog.IncRef()
+	return prog, nil
+}
+
+// SocketFilterFromPath implements netfilter.BPFProgramResolver
+// (__bpf_mt_check_path: bpf_prog_get_type_path). The path is resolved like
+// kern_path with LOOKUP_FOLLOW; what is not a pin is EACCES, a map EINVAL.
+func (m ruleMapper) SocketFilterFromPath(path string) (*ebpf.Program, error) {
+	t := m.t
+	root := t.FSContext().RootDirectory()
+	defer root.DecRef(t)
+	fp := fspath.Parse(path)
+	start := root
+	if !fp.Absolute {
+		start = t.FSContext().WorkingDirectory()
+		defer start.DecRef(t)
+	}
+	vd, err := t.Kernel().VFS().GetDentryAt(t, t.Credentials(), &vfs.PathOperation{
+		Root:               root,
+		Start:              start,
+		Path:               fp,
+		FollowFinalSymlink: true,
+	}, &vfs.GetDentryOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer vd.DecRef(t)
+	pinned, err := bpffs.ObjectOf(t, t.Credentials(), vd, 0)
+	if err != nil {
+		return nil, err
+	}
+	if pinned.Map != nil {
+		pinned.Map.DecRef(t)
+		return nil, linuxerr.EINVAL
+	}
+	if pinned.Prog.ProgType() != linux.BPF_PROG_TYPE_SOCKET_FILTER {
+		pinned.Prog.DecRef()
+		return nil, linuxerr.EINVAL
+	}
+	return pinned.Prog, nil
 }

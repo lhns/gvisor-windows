@@ -517,6 +517,9 @@ func (s *sock) Release(ctx context.Context) {
 	defer s.EventUnregister(&e)
 
 	s.Endpoint.Close()
+	if s.bpf != nil {
+		s.bpf.Filter().Release()
+	}
 
 	// SO_LINGER option is valid only for TCP. For other socket types
 	// return after endpoint close.
@@ -1237,6 +1240,16 @@ func GetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, family
 		v := primitive.Uint32(ep.SocketOptions().GetMark())
 		return &v, nil
 
+	case linux.SO_GET_FILTER:
+		// sk_get_filter: an eBPF filter cannot be read back (EACCES), no
+		// filter is 0 blocks. Only with --ebpf; without, as before.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if ns.bpf.Filter().Attached() {
+				return nil, syserr.ErrPermissionDenied
+			}
+			return &primitive.ByteSlice{}, nil
+		}
+		return nil, syserr.ErrProtocolNotAvailable
 	case linux.SO_COOKIE:
 		// sock_gen_cookie, with --ebpf; without, as before.
 		if ns, ok := s.(*sock); ok && ns.bpf != nil {
@@ -2195,7 +2208,23 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 		incrementBadSetSocketOptionMetric(t, &socketLevelSocketFieldValue, name)
 		return nil
 
+	case linux.SO_ATTACH_BPF:
+		// sk_attach_bpf, with --ebpf; without, accepted and ignored.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if len(optVal) < sizeOfInt32 {
+				return syserr.ErrInvalidArgument
+			}
+			return syserr.FromError(ns.bpf.Filter().Attach(t, int32(hostarch.ByteOrder.Uint32(optVal))))
+		}
+		incrementBadSetSocketOptionMetric(t, &socketLevelSocketFieldValue, name)
+		return nil
+
 	case linux.SO_DETACH_FILTER:
+		// An eBPF filter (SO_ATTACH_BPF) is detached by the same option
+		// (sk_detach_filter).
+		if ns, ok := s.(*sock); ok && ns.bpf != nil && ns.bpf.Filter().Attached() {
+			return syserr.FromError(ns.bpf.Filter().Detach())
+		}
 		// optval is ignored.
 		var v tcpip.SocketDetachFilterOption
 		return syserr.TranslateNetstackError(ep.SetSockOpt(&v))
@@ -2252,7 +2281,6 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 		linux.SO_MAX_PACING_RATE,
 		linux.SO_BPF_EXTENSIONS,
 		linux.SO_INCOMING_CPU,
-		linux.SO_ATTACH_BPF,
 		linux.SO_ATTACH_REUSEPORT_CBPF,
 		linux.SO_ATTACH_REUSEPORT_EBPF,
 		linux.SO_CNX_ADVICE,
@@ -2653,7 +2681,7 @@ func (s *sock) setSockOptIPv6(t *kernel.Task, ep commonEndpoint, name int, optVa
 			return syserr.ErrNoDevice
 		}
 		// Stack must be a netstack stack.
-		return netfilter.SetEntries(t.Credentials().UserNamespace, stk.(*Stack).Stack, optVal, true)
+		return netfilter.SetEntries(iptablesMapper(t), stk.(*Stack).Stack, optVal, true)
 
 	case linux.IP6T_SO_SET_ADD_COUNTERS:
 		log.Infof("IP6T_SO_SET_ADD_COUNTERS is not supported")
@@ -2950,7 +2978,7 @@ func (s *sock) setSockOptIP(t *kernel.Task, ep commonEndpoint, name int, optVal 
 			return syserr.ErrNoDevice
 		}
 		// Stack must be a netstack stack.
-		return netfilter.SetEntries(t.Credentials().UserNamespace, stk.(*Stack).Stack, optVal, false)
+		return netfilter.SetEntries(iptablesMapper(t), stk.(*Stack).Stack, optVal, false)
 
 	case linux.IP_MTU_DISCOVER:
 		if len(optVal) == 0 {

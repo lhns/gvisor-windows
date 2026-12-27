@@ -163,3 +163,25 @@ func (r *Runner) RunProgs(progs []*ebpf.Program, flags bool, cx ctx.Context, v V
 	}
 	return v
 }
+
+// RunFilter runs one SOCKET_FILTER program (bpf_prog_run_save_cb) and returns
+// its result, the number of bytes to keep (0 drops). A defect, a refused
+// context store or a program without verified code is 0 for the first two, and
+// "keep everything" for the last, which Linux cannot have.
+func (r *Runner) RunFilter(p *ebpf.Program, cx ctx.Context) uint32 {
+	code := p.Code()
+	if code == nil {
+		return ^uint32(0)
+	}
+	if pc, ok := cx.(programCtx); ok {
+		pc.BeforeProgram(code)
+	}
+	ret, err := ebpf.Run(code, cx, r.cpus)
+	if err != nil {
+		if errors.Is(err, ebpf.ErrDefect) {
+			DefectMetric.Increment()
+		}
+		return 0
+	}
+	return uint32(ret)
+}

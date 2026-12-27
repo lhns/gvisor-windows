@@ -67,7 +67,14 @@ type SockState struct {
 
 	uid    atomic.Uint32
 	cookie atomic.Uint64
+
+	// filter is the SO_ATTACH_BPF program (sk_filter), released by
+	// ReleaseFilter when the socket is closed.
+	filter SocketFilter
 }
+
+// Filter returns the socket's SO_ATTACH_BPF filter.
+func (s *SockState) Filter() *SocketFilter { return &s.filter }
 
 // NewSockState returns the state of a socket created by creator (which answers
 // KUID and KGID) with the given fsuid, in cg (may be nil).
