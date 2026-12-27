@@ -167,15 +167,18 @@ func (e *env) checkStackWriteFixedOff(st *funcState, off, size, valueRegno int) 
 	switch {
 	case reg != nil && off%regSize == 0 && reg.typ == scalarValue:
 		saveRegisterState(st, spi, reg, size)
+		e.equationsSpill(st, spi, valueRegno)
 	case reg == nil && off%regSize == 0 && isStMem(in):
 		var tmp regState
 		markRegKnown(&tmp, uint64(int64(in.Immediate)))
 		tmp.typ = scalarValue
 		saveRegisterState(st, spi, &tmp, size)
+		e.equationsSpill(st, spi, valueRegno)
 	case reg != nil && isPointerRegtype(reg.typ) && size == regSize:
 		// A pointer is spilled. (A part of a pointer is a number, which is
 		// fine when the program may see values of pointers anyway.)
 		saveRegisterState(st, spi, reg, size)
+		e.equationsSpill(st, spi, valueRegno)
 	default:
 		typ := stackMisc
 		keep := 0
@@ -288,10 +291,14 @@ func (e *env) checkStackReadFixedOff(rs *funcState, off, size, dstRegno int) err
 				}
 				// coerce_scalar_to_size adjusts the boundaries.
 				cur.regs[dstRegno] = *reg
+				e.equationsFill(rs, spi, size)
 				return nil
 			}
 			// The low bytes are from the spill.
 			fillExceedsSpill := size > spillSize && off%regSize == 0
+			if fillExceedsSpill {
+				e.equationsFill(rs, spi, spillSize)
+			}
 			spillCnt, zeroCnt := 0, 0
 			for i := 0; i < size; i++ {
 				switch t := stype[(slot-i)%regSize]; {
@@ -326,6 +333,7 @@ func (e *env) checkStackReadFixedOff(rs *funcState, off, size, dstRegno int) err
 		} else if dstRegno >= 0 {
 			// Restore register state from stack.
 			cur.regs[dstRegno] = *reg
+			e.equationsFill(rs, spi, size)
 		}
 		// dst_regno == -1 and a pointer: leaking it is fine (allow_ptr_leaks).
 		return nil

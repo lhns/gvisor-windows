@@ -110,6 +110,10 @@ type Stack struct {
 	// nicIDGen is used to generate NIC IDs.
 	nicIDGen atomicbitops.Int32 `state:"nosave"`
 
+	// bpfHooks are the eBPF hooks the Sentry installs while a program is
+	// attached (see bpf_hooks.go). nil: every hook site skips.
+	bpfHooks atomic.Pointer[bpfHooksBox] `state:"nosave"`
+
 	// preservedNICs and preservedRoutes hold virtual NICs (such as tun/tap) and
 	// their routes across save and restore.
 	// +checklocks:mu

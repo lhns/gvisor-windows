@@ -400,10 +400,13 @@ func fuzzOne(t testing.TB, in []byte) int {
 		cxi = loaderCtx{cx}
 	}
 	_, err = ebpf.Run(res.Code, cxi, fuzzCPUs)
-	// A loop without a trip count gets may_goto in the kernel: the run ends
-	// by the budget of the interpreter (Result.Guarded).
+	// A loop that makes more trips than the budget of the interpreter allows
+	// (a trip count of up to 2^32 is fine for the verifier), or a loop
+	// without a trip count that gets may_goto in the kernel (Result.Guarded),
+	// ends the run by that budget. The bound of the verifier says when.
 	var d *ebpf.Defect
-	if len(res.Guarded) > 0 && errors.As(err, &d) && d.Reason == "instruction budget exhausted" {
+	if res.RunBound > ebpf.MaxRunInsns &&
+		errors.As(err, &d) && d.Reason == "instruction budget exhausted" {
 		err = nil
 	}
 	if err != nil && !errors.Is(err, ebpf.ErrCtxStoreRefused) {

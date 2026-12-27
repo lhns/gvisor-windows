@@ -26,11 +26,11 @@ package verifier
 // jumps, map loads) is in memaccess.go, stack.go, ptralu.go and branch.go.
 // CALL (check_helper_call) is in call.go.
 //
-// Stubs (stage 4): the source continues past an error that may not be real
-// (error_is_recoverable, skip_unproven_insn), collects the unproven insns
-// and decides in a path-sensitive run (find_failing_path); here the first
-// error is final. cut_range is a no-op, because bpf_xreg_in_deps is false
-// before precision exists; the equation hooks do nothing.
+// The source continues past an error that may not be real
+// (error_is_recoverable, skip_unproven_insn, passes.go) and collects the
+// unproven insns. The path-sensitive run that decides (find_failing_path) and
+// the equation hooks are 4b and 4c: the first error of the last pass is the
+// verdict.
 
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -180,6 +180,8 @@ func (e *env) maybeForkScalars(in *linux.EBPFInstruction, dst *regState, src *sc
 		markRegKnown(reg, 0)
 		markRegKnown(dst, ^uint64(0))
 	}
+	e.equationsFork(branch, &reg.scalar)
+	e.equationsFork(e.curState, &dst.scalar)
 	// The insn is done with in the branch too.
 	return e.adjustScalarMinMaxVals(in, reg, *src)
 }
@@ -377,6 +379,8 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 	// Comparing pointers is allowed (allow_ptr_leaks).
 
 	isJmp32 := in.Code&7 == ebpf.ClassJMP32
+again:
+	e.collectIvThresholds()
 	// env->false_reg1 and the others: the operands for each branch.
 	false1, false2, true1, true2 := *dst, *src, *dst, *src
 	b := branchRegs{false1.scalar, false2.scalar, true1.scalar, true2.scalar}
@@ -388,14 +392,25 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 		// Only follow the goto, ignore fall-through (a privileged load does
 		// not simulate the speculative path).
 		e.refineLiveBranch(in, &true1, &true2)
+		e.equationsJump(st, e.insnIdx, true)
 		e.insnIdx += int(in.Offset)
 		return nil
 	case 0:
 		e.refineLiveBranch(in, &false1, &false2)
+		e.equationsJump(st, e.insnIdx, false)
 		return nil
 	}
 
-	// cut_range is a no-op here, see the file comment.
+	cut, err := e.cutRange(in, dstNo, &true1, &false1)
+	if err == nil && !cut && isX {
+		cut, err = e.cutRange(in, srcNo, &true2, &false2)
+	}
+	if err != nil {
+		return err
+	}
+	if cut {
+		goto again
+	}
 	other, err := e.pushStack(e.insnIdx+int(in.Offset)+1, e.insnIdx)
 	if err != nil {
 		return err
@@ -454,6 +469,9 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 	} else {
 		tryMatchPktPointers(in.Code, isX, dstNo, srcNo, dst, &regs[srcNo], st, other)
 	}
+	// last: the code above takes the operands of one branch for both
+	e.equationsJump(st, e.insnIdx, false)
+	e.equationsJump(other, e.insnIdx, true)
 	return nil
 }
 
@@ -655,18 +673,47 @@ func (e *env) doCheckBlock(prevInsnIdx int) error {
 		state.lastInsnIdx = e.prevInsnIdx
 		state.insnIdx = e.insnIdx
 		e.markSeen(e.insnIdx)
+		e.suspectAux[e.insnIdx] |= state.suspectLoops
 		prevInsnIdx = e.insnIdx
 
+		fromUnproven := e.readsFromUnproven()
+		in := &e.raw[e.insnIdx]
+		e.equationsBeforeInsn()
 		ret, err := e.doCheckInsn()
-		if err != nil {
-			return err
+		if err == nil {
+			e.equationsAfterInsn()
 		}
-		switch ret {
-		case retProcessExit:
+		switch {
+		case errorIsRecoverable(err) && !e.pathSensitive:
+			// A check failed: the insn is unproven. The pass goes on as if it
+			// were proven, to find the other unproven insns.
+			e.insnIdx = prevInsnIdx
+			if e.sameInsnsUnproven() {
+				return err
+			}
+			if fromUnproven {
+				e.noteReadsFromUnproven(prevInsnIdx)
+			} else {
+				e.noteError(err)
+			}
+			ends, serr := e.skipUnprovenInsn(in)
+			if serr != nil {
+				return serr
+			}
+			if ends == retProcessExit {
+				e.curState = nil
+				return e.flowDrain()
+			}
+			e.markFromUnproven(prevInsnIdx, true)
+			e.insnIdx += 1 + b2i(isLdimm64(in))
+		case err != nil:
+			return err
+		case ret == retProcessExit:
 			// The state is done: nothing of it is left for the flow.
 			e.curState = nil
 			return e.flowDrain()
-		case retNext:
+		case ret == retNext:
+			e.markFromUnproven(prevInsnIdx, fromUnproven)
 			e.insnIdx++
 		}
 
@@ -698,8 +745,15 @@ func (e *env) doCheck() error {
 	e.curState = state
 	e.insnIdx = 0
 
+	cost := e.cost
 	err := e.flowDeliver(state, 0, -1, false)
-	for err == nil {
+	if e.pathSensitive && err == nil {
+		// func_failing_path_budget: a function gets half of the budget that is left
+		hops := (uint64(e.failingPathHops(&verifierState{insnIdx: 0})) + 1) * costState
+		e.fp.budget = min(hops<<e.fp.budgetShift, e.fp.budget)
+		e.fp.maxCost = e.cost + e.fp.budget/2
+	}
+	for err == nil && !(e.pathSensitive && e.cost >= e.fp.maxCost) {
 		var prev int
 		prev, err = e.flowNext()
 		if err == errNoMorePending {
@@ -708,7 +762,28 @@ func (e *env) doCheck() error {
 		if err != nil {
 			break
 		}
+		e.chargeLoops(e.cost - cost)
+		cost = e.cost
+		// A pass logs one basic block at a time. A path-sensitive run logs a
+		// full path.
+		if e.pathSensitive && e.log.level&logLevel2 == 0 {
+			e.log.buf = e.log.buf[:min(e.logPos, len(e.log.buf))]
+		}
 		err = e.doCheckBlock(prev)
+		// a pass had no error at this insn, possibly with a state that has
+		// more values
+		if err != nil && e.pathSensitive && e.isErrorOfState(err) &&
+			((e.curState != nil && (e.curState.infeasible || e.curState.equations.infeasible)) ||
+				!e.failingPathMayEndAt(e.insnIdx)) {
+			e.curState = nil
+			e.head = nil
+			err = nil
+		}
 	}
+	// flowEdgeUnproven noted it with the state that failed
+	if err != nil && !e.insnIsUnproven() {
+		e.noteError(err)
+	}
+	e.runOverBudget = e.runOverBudget || err == nil
 	return err
 }

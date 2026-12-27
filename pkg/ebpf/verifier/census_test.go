@@ -625,8 +625,12 @@ func TestCensus(t *testing.T) {
 				rejected++
 				continue
 			}
-			_, buf, verr := Verify(r.req)
+			res, buf, verr := Verify(r.req)
 			log := string(buf)
+			// ADR 0080: no census loop needs may_goto, every one has a trip count.
+			if verr == nil && res != nil && len(res.Guarded) != 0 {
+				t.Errorf("%s: guarded loops at insns %v", key, res.Guarded)
+			}
 			// The native verdicts: the uprobe fails with EACCES at both the
 			// versions that load it, a program with a skipped map with EBADF.
 			wantErr := error(nil)
