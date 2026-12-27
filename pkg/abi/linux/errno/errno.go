@@ -184,4 +184,9 @@ const (
 	// syscall must register a custom restart function by calling
 	// Task.SetRestartSyscallFn.
 	ERESTART_RESTARTBLOCK = 516
+
+	// ENOTSUPP is Linux's kernel-internal "operation is not supported",
+	// which some paths (e.g. bpf(2) on ring buffer maps) return to userspace
+	// as is.
+	ENOTSUPP = 524
 )

@@ -6,6 +6,8 @@
 ./pkg/sentry/fsimpl/ext
 ./pkg/sentry/fsimpl/ext/disklayout
 ./pkg/sentry/psi
+./pkg/ebpf/maps
+./pkg/ebpf
 ./pkg/sentry/kernel/version
 ./runsc/config
 ./pkg/sentry/devices/loop

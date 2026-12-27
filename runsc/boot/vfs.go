@@ -48,6 +48,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/devices/ttydev"
 	"gvisor.dev/gvisor/pkg/sentry/devices/tundev"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/binderfs"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/bpffs"
 	cgroup2fs "gvisor.dev/gvisor/pkg/sentry/fsimpl/cgroup2fs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/cgroupfs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/dev"
@@ -160,6 +161,13 @@ func registerFilesystems(k *kernel.Kernel, info *containerInfo, rdmaSnapshot *rd
 	})
 	if info.conf.Binder {
 		vfsObj.MustRegisterFilesystemType(binderfs.Name, &binderfs.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{
+			AllowUserMount: true,
+			AllowUserList:  true,
+		})
+	}
+
+	if info.conf.EBPF {
+		vfsObj.MustRegisterFilesystemType(bpffs.Name, &bpffs.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{
 			AllowUserMount: true,
 			AllowUserList:  true,
 		})

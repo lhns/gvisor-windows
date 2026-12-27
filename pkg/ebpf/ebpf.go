@@ -19,6 +19,7 @@ package ebpf
 
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 )
 
 // BPFID is a sequential, globally-unique (though unloaded
@@ -57,6 +58,21 @@ type Program struct {
 
 	// progType is the program's type.
 	progType linux.BPFProgramType
+
+	// The rest is set by Own, with --ebpf, and is not checkpointed.
+
+	// reg owns the program's ID. Nil without --ebpf.
+	reg *Registry `state:"nosave"`
+
+	// refs counts the references of fds, pins and attachments; the last
+	// DecRef frees the ID.
+	refs atomicbitops.Int64 `state:"nosave"`
+
+	name     [linux.BPF_OBJ_NAME_LEN]byte `state:"nosave"`
+	loadTime int64                        `state:"nosave"`
+	uid      uint32                       `state:"nosave"`
+	gpl      bool                         `state:"nosave"`
+	tag      [linux.BPF_TAG_SIZE]byte     `state:"nosave"`
 }
 
 // ID returns the unique identifier for the eBPF program.
@@ -72,11 +88,12 @@ func (p *Program) ProgType() linux.BPFProgramType {
 // Validate validates an unverified eBPF program.
 //
 // Currently, no validation is performed, so the resulting program MUST not be run.
-func (uprog *UnverifiedProgram) Validate(id BPFID, progType linux.BPFProgramType) (Program, error) {
-	prog := Program{
+func (uprog *UnverifiedProgram) Validate(id BPFID, progType linux.BPFProgramType) (*Program, error) {
+	prog := &Program{
 		instructions: uprog.instructions,
 		id:           id,
 		progType:     progType,
 	}
+	prog.refs.Store(1)
 	return prog, nil
 }

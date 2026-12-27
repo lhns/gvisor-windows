@@ -871,6 +871,10 @@ func New(args Args) (*Loader, error) {
 		LandlockEnabled:     args.Conf.Landlock == config.LandlockEnabled,
 	}
 
+	if args.Conf.EBPF {
+		l.k.EnableEBPF()
+	}
+
 	// Create memory file.
 	mf, err := createMemoryFile(args.Conf.AppHugePages, args.HostTHP)
 	if err != nil {

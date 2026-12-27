@@ -445,6 +445,10 @@ type Config struct {
 	// still in development.
 	RDMAProxy bool `flag:"rdmaproxy"`
 
+	// EBPF enables eBPF in the Sentry (ADR 0079): maps, bpffs, the verifier,
+	// the interpreter and the cgroup and socket hooks. Off: bpf(2) is as before.
+	EBPF bool `flag:"ebpf"`
+
 	// TestOnlyAllowRunAsCurrentUserWithoutChroot should only be used in
 	// tests. It allows runsc to start the sandbox process as the current
 	// user, and without chrooting the sandbox process. This can be

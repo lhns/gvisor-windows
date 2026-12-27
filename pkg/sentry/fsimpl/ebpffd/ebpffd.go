@@ -47,12 +47,14 @@ func New(ctx context.Context, vfsObj *vfs.VirtualFilesystem, fileFlags uint32, p
 	vd := vfsObj.NewAnonVirtualDentry("[bpf-prog]")
 	defer vd.DecRef(ctx)
 
+	program.IncRef()
 	err := fd.vfsfd.Init(fd, fileFlags, creds, vd.Mount(), vd.Dentry(), &vfs.FileDescriptionOptions{
 		UseDentryMetadata: true,
 		DenyPRead:         true,
 		DenyPWrite:        true,
 	})
 	if err != nil {
+		program.DecRef()
 		return nil, err
 	}
 
@@ -61,6 +63,7 @@ func New(ctx context.Context, vfsObj *vfs.VirtualFilesystem, fileFlags uint32, p
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (fd *ProgramFD) Release(ctx context.Context) {
+	fd.program.DecRef()
 }
 
 // Program returns the eBPF program associated with the file descriptor.
