@@ -1,0 +1,2 @@
+# Census programs (TestCensus) that the verifier does not accept yet: "<version> <object>:<section>".
+# The list only shrinks (TestCensus fails on a listed program that now verifies).

@@ -6,6 +6,8 @@
 # runsc built from this tree (systrap). Optional lines in a case:
 #   // parity-runsc-flags: --foo --bar    extra runsc flags for that case
 #   // parity-docker-flags: --tmpfs /x    extra docker run flags (both sides)
+#   // parity-mount: REPO_DIR:/dst:ro     bind a directory of the repo (path from its root)
+#   // parity-skip: why                   prepared case, not run yet
 # <case>.fixture.sh, if present, runs on the host first with the /t directory as
 # argument (it may use sudo) and puts the case's input files there.
 # RUNSC_DIR holds runsc and gvisor-bin/gvisor_sentry (default /opt/gv).
@@ -20,6 +22,7 @@ mkdir -p "$BIN" "$LOG"
 cases=()
 for c in "$SRC"/*.c; do
   n=$(basename "$c" .c)
+  grep -q '^// parity-skip' "$c" && continue
   [[ -n "${PARITY_ONLY:-}" && ! "$n" =~ $PARITY_ONLY ]] && continue
   gcc -O1 -static -pthread -I"$SRC" -o "$BIN/$n" "$c"
   # Host-side fixtures (disk images and the like): $SRC/<case>.fixture.sh OUTDIR
@@ -54,10 +57,11 @@ docker pull -q ubuntu:24.04 >/dev/null
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
 run() { # run NAME RUNTIME SIDE
-  local d; d=$(flag "$1" docker-flags)
+  local d m mnt=(); d=$(flag "$1" docker-flags); m=$(flag "$1" mount)
+  if [ -n "$m" ]; then mnt=(-v "$SRC/../../${m%%:*}:${m#*:}"); fi
   set +e
   # shellcheck disable=SC2086
-  timeout 300 docker run --rm --privileged $d ${2:+--runtime=$2} -v "$BIN:/t:ro" ubuntu:24.04 "/t/$1" > "$LOG/$1.$3.txt" 2>&1
+  timeout 300 docker run --rm --privileged $d "${mnt[@]}" ${2:+--runtime=$2} -v "$BIN:/t:ro" ubuntu:24.04 "/t/$1" > "$LOG/$1.$3.txt" 2>&1
   echo $?
   set -e
 }

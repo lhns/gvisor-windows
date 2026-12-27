@@ -50,3 +50,7 @@ jobs:
           P=$(sed 's/#.*//' test/parity/gotest.txt | xargs)
           if [ -z "$P" ]; then echo "no packages listed"; exit 0; fi
           go test -count=1 -timeout 30m $P
+      - name: Fuzz (eBPF interpreter, ADR 0079)
+        run: go test -run='^$' -fuzz='^FuzzInterp$' -fuzztime=60s ./pkg/ebpf
+      - name: Fuzz (verifier against interpreter, ADR 0079)
+        run: go test -run='^$' -fuzz='^FuzzVerifyInterp$' -fuzztime=60s ./pkg/ebpf/verifier

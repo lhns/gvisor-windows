@@ -44,9 +44,39 @@ func (p *Program) DecRef() {
 	case v < 0:
 		panic("ebpf: program reference count below zero")
 	case v == 0 && p.reg != nil:
+		if p.releaseMaps != nil {
+			p.releaseMaps()
+		}
 		p.reg.FreeProgID(uint32(p.id))
 	}
 }
+
+// SetVerified records what a successful verification produced: the
+// executable code, the processed-instruction count (bpf_prog_info's
+// verified_insns), the IDs of the used maps (each once, in order of first
+// use) and the program's expected attach type. releaseMaps drops the
+// references the program holds on those maps; the last DecRef calls it. Call
+// before p is shared, after Own.
+func (p *Program) SetVerified(code *Code, processed uint32, mapIDs []uint32, expected linux.BPFAttachType, releaseMaps func()) {
+	p.code = code
+	p.verifiedInsns = processed
+	p.mapIDs = mapIDs
+	p.expectedAttach = expected
+	p.releaseMaps = releaseMaps
+}
+
+// Code returns the verified program, or nil for a program that was not
+// verified (CGROUP_DEVICE, which is stored and never run).
+func (p *Program) Code() *Code { return p.code }
+
+// VerifiedInsns returns the number of instructions the verifier processed.
+func (p *Program) VerifiedInsns() uint32 { return p.verifiedInsns }
+
+// MapIDs returns the IDs of the maps the program uses.
+func (p *Program) MapIDs() []uint32 { return p.mapIDs }
+
+// ExpectedAttach returns the expected_attach_type of the load.
+func (p *Program) ExpectedAttach() linux.BPFAttachType { return p.expectedAttach }
 
 // Name returns the program name (bpf_obj_name_cpy rules, NUL padded).
 func (p *Program) Name() [linux.BPF_OBJ_NAME_LEN]byte { return p.name }

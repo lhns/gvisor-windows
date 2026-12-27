@@ -291,6 +291,11 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 		return 0, linuxerr.EINVAL
 	}
 
+	if prog.Code() != nil && !progAttachTypeAllowed(t, prog, attr.AttachType) {
+		// bpf_prog_attach_check_attach_type: EINVAL whatever the reason.
+		return 0, linuxerr.EINVAL
+	}
+
 	switch attachType := attachType.(type) {
 	case ebpf.CgroupAttachType:
 		// cgroup v2 eBPF program: first, fetch the referenced cgroup

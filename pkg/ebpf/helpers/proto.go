@@ -20,9 +20,9 @@
 // Linux. Helper ids and names come from include/uapi/linux/bpf.h
 // (___BPF_FUNC_MAPPER), the set from the census report.
 //
-// Follows kernel/bpf/helpers.c, net/core/filter.c and
+// Follows kernel/bpf/helpers.c, kernel/bpf/ringbuf.c, net/core/filter.c and
 // kernel/trace/bpf_trace.c (the *_proto definitions and the
-// *_func_proto(prog type) selectors) at Linux a79543c1.
+// *_func_proto(prog type) selectors) at Linux v7.0.
 package helpers
 
 import (
@@ -42,9 +42,10 @@ const (
 	ArgPtrToMapKey                           // ARG_PTR_TO_MAP_KEY
 	ArgPtrToMapValue                         // ARG_PTR_TO_MAP_VALUE
 	ArgPtrToMemRdonly                        // ARG_PTR_TO_MEM | MEM_RDONLY
+	ArgPtrToMemRdonlyOrNull                  // ARG_PTR_TO_MEM | PTR_MAYBE_NULL | MEM_RDONLY
 	ArgPtrToUninitMem                        // ARG_PTR_TO_UNINIT_MEM
-	ArgMemSize                               // ARG_MEM_SIZE
-	ArgMemSizeOrZero                         // ARG_MEM_SIZE_OR_ZERO
+	ArgConstSize                             // ARG_CONST_SIZE
+	ArgConstSizeOrZero                       // ARG_CONST_SIZE_OR_ZERO
 	ArgPtrToCtx                              // ARG_PTR_TO_CTX
 	ArgAnything                              // ARG_ANYTHING
 	ArgPtrToRingbufMemRelease                // ARG_PTR_TO_RINGBUF_MEM | OBJ_RELEASE
@@ -96,10 +97,17 @@ type Env interface {
 	// bpf_get_smp_processor_id).
 	CPU() int
 
-	// MapValue returns a pointer to a map value a helper found
-	// (map_lookup_elem): a new MapValue region over mem, which the map
-	// keeps 8-byte aligned and valid while held.
-	MapValue(mem []byte) Value
+	// MapValue returns a pointer to a map value a helper found in m
+	// (map_lookup_elem): a new MapValue region over mem, which the map keeps
+	// 8-byte aligned and valid while held. The region gets the access
+	// permissions of m (BPF_F_RDONLY_PROG, BPF_F_WRONLY_PROG), not those of
+	// whatever the program passed in R1.
+	MapValue(m maps.Map, mem []byte) Value
+
+	// Scratch returns an n-byte buffer for Read and Write, valid until the
+	// helper returns, so that a helper does not allocate per call. Buffers
+	// of one call do not overlap. The contents are undefined.
+	Scratch(n int) []byte
 
 	// Reserved returns a pointer to a new ringbuf reservation
 	// (ringbuf_reserve); Record finds the reservation a pointer argument
@@ -135,12 +143,3 @@ type Proto struct {
 	// ok false is a run-time check failure (defect).
 	Run func(env Env, args [5]Value) (ret Value, ok bool)
 }
-
-// Lookup is the *_func_proto selection (milestone 2): the prototype helper
-// id has for a program of type t with expected attach type a, or nil, which
-// the verifier reports as "unknown func" (EINVAL). Test-only prototypes the
-// ported selftests need as scalar sources or memory sinks
-// (bpf_get_prandom_u32 and the like) are registered from _test.go files and
-// never exist in the production table.
-//
-// func Lookup(id int32, t linux.BPFProgramType, a linux.BPFAttachType) *Proto

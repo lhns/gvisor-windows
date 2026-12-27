@@ -1,0 +1,14 @@
+workflow run: 52126523971 (attempt 1) of lhns/gvisor-windows
+repo commit: e6a2a3c41dbf5cc2afee57e49b2e3f94e90d28f7
+judge kernel commit: a79543c10b2022bbe6bc557a4c2f945f3b959e9e
+judge kernel: Linux virtme-ng 7.4.0-ga79543c10b20-dirty #1 SMP PREEMPT_DYNAMIC Sun Dec 27 15:18:09 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+judge config sha256: 1fcb532c5ff5038c8cc40806a08b49add7c70408c9948225e0fe4fbfbacea585
+judge kernel cache hit: 
+judge kernel build seconds (cold): 1160
+judge net.core.bpf_jit_enable: 0
+judge boot and run seconds: 63
+kernel bzImage bytes: 23795200
+clang: Ubuntu clang version 20.1.2 (0ubuntu1~24.04.3)
+pahole: v1.25
+gcc: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+libbpf: tools/lib/bpf of the same commit

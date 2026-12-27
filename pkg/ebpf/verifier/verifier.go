@@ -73,6 +73,10 @@ type Request struct {
 	// verifier never takes or drops references itself.
 	MapByFD func(fd int32) (maps.Map, error)
 
+	// NCPU is nr_cpu_ids: the number of possible CPUs of the sandbox. It
+	// bounds the result of bpf_get_smp_processor_id (0 is taken as 1).
+	NCPU int
+
 	// LogLevel and LogSize as in bpf_attr; the log is returned in Result.
 	// A log that does not fit LogSize is ENOSPC, as Linux.
 	LogLevel uint32
@@ -90,9 +94,11 @@ type Result struct {
 	// Processed is the number of processed instructions (also the
 	// verified_insns of bpf_prog_info).
 	Processed uint32
-}
 
-// Verify is implemented in milestone 2. On failure it returns Linux's errno
-// (EINVAL, EACCES, E2BIG, ENOSPC, ...) and the log so far.
-//
-// func Verify(req *Request) (*Result, []byte, error)
+	// Guarded are the headers of the loops that no trip count bounds: the
+	// kernel gives them may_goto, which cancels the program when its time is
+	// up. Nothing is rewritten here: the interpreter's budget of executed
+	// instructions (ebpf.MaxRunInsns) stops such a loop, and the hook takes
+	// the deny verdict of a defect.
+	Guarded []int
+}
