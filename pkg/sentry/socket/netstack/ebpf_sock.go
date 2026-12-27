@@ -39,7 +39,6 @@ package netstack
 import (
 	"bytes"
 	"encoding/binary"
-	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -55,15 +54,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 )
 
-// bpfRuntime is what the socket hooks need of the sandbox: the runner and the
-// registry whose attach counts gate every site. Set by EnableBPFHooks.
-type bpfRuntime struct {
-	runner *ebpfhooks.Runner
-	reg    *ebpf.Registry
-}
-
-var bpfRT atomic.Pointer[bpfRuntime]
-
 // tcpClose is TCP_CLOSE, the state of a new socket in bpf_sock.state.
 const tcpClose = 7
 
@@ -71,11 +61,11 @@ const tcpClose = 7
 // sock_addr program can reach.
 const sockAddrBufLen = 28
 
-// runtimeFor returns the runtime if programs of the attach type are attached
-// anywhere in the sandbox: one atomic load per site.
-func runtimeFor(at ebpf.CgroupAttachType) *bpfRuntime {
-	rt := bpfRT.Load()
-	if rt == nil || !rt.reg.Attached(at) {
+// runtimeFor returns the sandbox's runner if programs of the attach type are
+// attached anywhere in the sandbox: two atomic loads per site.
+func runtimeFor(at ebpf.CgroupAttachType) *ebpfhooks.Runner {
+	rt := ebpfhooks.SandboxRunner()
+	if rt == nil || !rt.Attached(at) {
 		return nil
 	}
 	return rt
@@ -83,7 +73,7 @@ func runtimeFor(at ebpf.CgroupAttachType) *bpfRuntime {
 
 // hookRT is runtimeFor for a socket: nil if the socket has no BPF state or
 // cgroup.
-func (s *sock) hookRT(at ebpf.CgroupAttachType) *bpfRuntime {
+func (s *sock) hookRT(at ebpf.CgroupAttachType) *ebpfhooks.Runner {
 	if s.bpf == nil || s.bpf.Cgroup() == nil {
 		return nil
 	}
@@ -166,9 +156,9 @@ func bpfSockCreate(t *kernel.Task, ep tcpip.Endpoint, bpf *ebpfhooks.SockState, 
 		return nil
 	}
 	cx := &ebpfhooks.SockCtx{Family: uint32(family), Type: uint32(skType), Protocol: uint32(protocol), State: tcpClose, Sock: bpf}
-	cx.SetClock(rt.runner.Clock())
+	cx.SetClock(rt.Clock())
 	setBPFTask(t, cx)
-	v := rt.runner.RunCgroup(ebpf.CGROUP_INET_SOCK_CREATE, cg, cx, 0)
+	v := rt.RunCgroup(ebpf.CGROUP_INET_SOCK_CREATE, cg, cx, 0)
 	if !v.Allowed() {
 		return bpfError(v.Retval)
 	}
@@ -190,16 +180,16 @@ func (s *sock) bpfRelease(ctx context.Context) {
 	}
 	cx := &ebpfhooks.SockCtx{}
 	s.fillBPFSock(cx)
-	cx.SetClock(rt.runner.Clock())
+	cx.SetClock(rt.Clock())
 	setBPFTask(kernel.TaskFromContext(ctx), cx)
-	rt.runner.RunCgroup(ebpf.CGROUP_INET_SOCK_RELEASE, s.bpf.Cgroup(), cx, 0)
+	rt.RunCgroup(ebpf.CGROUP_INET_SOCK_RELEASE, s.bpf.Cgroup(), cx, 0)
 }
 
 // runSockAddr runs the sock_addr programs of at over a copy of the sockaddr
 // bytes addr (read as far as they go, zero-padded: programs read the family
 // and port of a short address) and returns the possibly rewritten bytes,
 // addr itself if no program changed it.
-func (s *sock) runSockAddr(t *kernel.Task, rt *bpfRuntime, at ebpf.CgroupAttachType, addr []byte) ([]byte, ebpfhooks.Verdict) {
+func (s *sock) runSockAddr(t *kernel.Task, rt *ebpfhooks.Runner, at ebpf.CgroupAttachType, addr []byte) ([]byte, ebpfhooks.Verdict) {
 	var buf [sockAddrBufLen]byte
 	copy(buf[:], addr)
 	le := binary.LittleEndian
@@ -215,9 +205,9 @@ func (s *sock) runSockAddr(t *kernel.Task, rt *bpfRuntime, at ebpf.CgroupAttachT
 		cx.UserIP6[i] = le.Uint32(buf[8+4*i:])
 	}
 	s.fillBPFSock(&cx.Sk)
-	cx.SetClock(rt.runner.Clock())
+	cx.SetClock(rt.Clock())
 	setBPFTask(t, cx)
-	v := rt.runner.RunCgroup(at, s.bpf.Cgroup(), cx, 0)
+	v := rt.RunCgroup(at, s.bpf.Cgroup(), cx, 0)
 
 	nb := buf
 	le.PutUint16(nb[2:], uint16(cx.UserPort))
@@ -400,9 +390,9 @@ func (s *sock) SetSockOpt(t *kernel.Task, level int, name int, optVal []byte) *s
 		copy(cx.Optval, optVal)
 	}
 	s.fillBPFSock(&cx.Sk)
-	cx.SetClock(rt.runner.Clock())
+	cx.SetClock(rt.Clock())
 	setBPFTask(t, cx)
-	v := rt.runner.RunCgroup(ebpf.CGROUP_SETSOCKOPT, cg, cx, 0)
+	v := rt.RunCgroup(ebpf.CGROUP_SETSOCKOPT, cg, cx, 0)
 	if v.Retval < 0 {
 		return bpfError(v.Retval)
 	}
@@ -470,9 +460,9 @@ func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr,
 		}
 	}
 	s.fillBPFSock(&cx.Sk)
-	cx.SetClock(rt.runner.Clock())
+	cx.SetClock(rt.Clock())
 	setBPFTask(t, cx)
-	res := rt.runner.RunCgroup(ebpf.CGROUP_GETSOCKOPT, cg, cx, initRet)
+	res := rt.RunCgroup(ebpf.CGROUP_GETSOCKOPT, cg, cx, initRet)
 	if res.Retval < 0 {
 		if err != nil && res.Retval == initRet {
 			return nil, err

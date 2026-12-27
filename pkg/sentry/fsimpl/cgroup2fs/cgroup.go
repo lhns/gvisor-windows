@@ -42,6 +42,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -168,10 +169,10 @@ type cgroup struct {
 	// +checklocks:fs.treeMu
 	bpf *kernel.Cgroup2BPF
 
-	// bpfEff holds the effective eBPF programs per attach type (nil: none),
-	// replaced as a whole under fs.treeMu and read without a lock. Only with
-	// --ebpf. Not checkpointed.
-	bpfEff atomic.Pointer[effectiveBPF] `state:"nosave"`
+	// bpfEff holds the effective eBPF programs per attach type (empty: none),
+	// each replaced as a whole under fs.treeMu and acquired by runs without a
+	// lock. Only with --ebpf. Not checkpointed.
+	bpfEff [ebpf.MAX_CGROUP_BPF_ATTACH_TYPE]ebpf.ProgListRef `state:"nosave"`
 }
 
 // freezeOrderedLocked reports whether c.freezeRequested is set on this

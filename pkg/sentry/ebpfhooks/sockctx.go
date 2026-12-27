@@ -372,7 +372,12 @@ func NeedsOptval(cg Cgroup, at ebpf.CgroupAttachType) bool {
 	if cg == nil {
 		return false
 	}
-	for _, p := range cg.EffectiveBPF(at) {
+	l := cg.AcquireEffectiveBPF(at)
+	if l == nil {
+		return false
+	}
+	defer l.Release()
+	for _, p := range l.Progs() {
 		if c := p.Code(); c != nil && c.UsesOptval {
 			return true
 		}

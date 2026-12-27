@@ -35,9 +35,10 @@ import (
 )
 
 // Cgroup is what the hooks need of a cgroup v2 node: its effective program
-// array for an attach type (kernel.Cgroup2.EffectiveBPF), nil if none.
+// list for an attach type (kernel.Cgroup2.AcquireEffectiveBPF), nil if none,
+// which the caller releases when its run is over.
 type Cgroup interface {
-	EffectiveBPF(at ebpf.CgroupAttachType) []*ebpf.Program
+	AcquireEffectiveBPF(at ebpf.CgroupAttachType) *ebpf.ProgList
 }
 
 // cookieGen is the sandbox-wide cookie counter (net->net_cookie / gen_cookie
@@ -68,9 +69,15 @@ type SockState struct {
 	uid    atomic.Uint32
 	cookie atomic.Uint64
 
-	// filter is the SO_ATTACH_BPF program (sk_filter), released by
-	// ReleaseFilter when the socket is closed.
+	// filter is the SO_ATTACH_BPF program (sk_filter), released when the socket
+	// is closed.
 	filter SocketFilter
+
+	// unaccepted is set on the state of a TCP connection cloned from a
+	// listener until accept(2) hands it to a socket: the endpoint's cleanup
+	// then releases the inherited filter, which no socket close would for a
+	// connection nobody accepts.
+	unaccepted atomic.Bool
 }
 
 // Filter returns the socket's SO_ATTACH_BPF filter.
@@ -119,10 +126,13 @@ func (s *SockState) Cookie() uint64 {
 func (s *SockState) Cgroup() Cgroup { return s.cg }
 
 // Clone is the state of a socket accepted from s (sk_clone_lock): the same uid
-// and cgroup, and its own, not yet generated, cookie. The creator is shared,
-// as the accepted endpoint shares the listener's owner without --ebpf. The
-// uid is the listener's only until accept: sock_graft then sets it from the
-// new socket's inode (the accepting task's fsuid), which the Sentry does.
+// and cgroup, the listener's socket filter (with a reference of its own, as
+// sk_filter_charge takes) and its own, not yet generated, cookie. The creator
+// is shared, as the accepted endpoint shares the listener's owner without
+// --ebpf. The uid is the listener's only until accept: sock_graft then sets it
+// from the new socket's inode (the accepting task's fsuid), which the Sentry
+// does with Accepted. Until then Release (called when the endpoint is cleaned
+// up) drops the filter, so a connection nobody accepts leaks nothing.
 func (s *SockState) Clone() tcpip.PacketOwner {
 	n := &SockState{
 		creator:  s.creator,
@@ -132,7 +142,23 @@ func (s *SockState) Clone() tcpip.PacketOwner {
 		cg:       s.cg,
 	}
 	n.uid.Store(s.uid.Load())
+	n.unaccepted.Store(true)
+	n.filter.inheritFrom(&s.filter)
 	return n
+}
+
+// Accepted marks the state as belonging to an accepted socket, which releases
+// the filter when it is closed.
+func (s *SockState) Accepted() { s.unaccepted.Store(false) }
+
+// Release drops what a connection that was cloned from a listener but never
+// accepted holds: its inherited socket filter. The TCP endpoint calls it when
+// it is cleaned up; it does nothing for an accepted socket (whose close
+// releases the filter) or any other socket.
+func (s *SockState) Release() {
+	if s.unaccepted.Load() {
+		s.filter.Release()
+	}
 }
 
 // OwnerState returns the SockState behind a packet owner, or nil if o has

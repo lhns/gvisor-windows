@@ -100,9 +100,7 @@ func EnableBPFHooks(k *kernel.Kernel, s *Stack) {
 		return
 	}
 	stack.SetBPFEnabled()
-	runner := ebpfhooks.NewRunner(ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
-	bpfRT.Store(&bpfRuntime{runner: runner, reg: reg})
-	ebpfhooks.SetSandboxRunner(runner)
+	runner := ebpfhooks.NewSandboxRunner(reg, ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
 	bpfStacks.Lock()
 	bpfStacks.hooks = ebpfhooks.NewHooks(runner)
 	bpfStacks.stacks = map[*Stack]struct{}{s: {}}
