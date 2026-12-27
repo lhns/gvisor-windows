@@ -416,6 +416,8 @@ func (e *env) checkLoadMem(in *linux.EBPFInstruction, strictOnce bool) error {
 		return err
 	}
 	srcType := regs[srcNo].typ
+	// a fill copies it from the slot, see markFromUnproven(); dst can be src
+	regs[dstNo].fromUnproven = regs[srcNo].fromUnproven
 	if err := e.checkMemAccess(&regs[srcNo], srcNo, int(in.Offset), in.Code, false, int(dstNo), strictOnce); err != nil {
 		return err
 	}

@@ -340,6 +340,9 @@ type verifierState struct {
 	lastInsnIdx int
 
 	speculative bool
+	// suspectLoops: the loops (suspect_bit) whose precision can prove the insns
+	// that fail in this state.
+	suspectLoops uint64
 	// infeasible: an xreg has no value, the program does not get here.
 	infeasible bool
 

@@ -16,10 +16,10 @@ package verifier
 
 // Join of verifier states: kernel/bpf/join.c at Linux a79543c1.
 //
-// Stub: the equation and pad hooks of bpf_states_join are stage 4's, and so
-// is the part of join_range that moves a bound to the constants of the loop
-// (bpf_xreg_in_deps is false before the first error): a bound that grows in a
-// loop is widened to the built-in thresholds of scalar_widen.
+// Stub: the equation and pad hooks of bpf_states_join are stage 4b's. A bound
+// that grows in a loop moves to the constants of the loop if its xreg is in
+// the deps (a pass after an error), else to the built-in thresholds of
+// scalar_widen.
 
 import (
 	"math"
@@ -29,6 +29,10 @@ import (
 
 type joiner struct {
 	e *env
+	// dst is the state that the xreg is in, for bpf_xreg_in_deps.
+	dst    *verifierState
+	xregno int
+	err    error
 	// leftoverLoop: the states are at its header, in its leftover.
 	leftoverLoop *loop
 	widen        bool
@@ -54,6 +58,38 @@ func (j *joiner) joinRange(dst, src *regState) {
 				}
 				if dst.r64.smin() > -maxVarOff {
 					minThreshold = -maxVarOff + 1
+				}
+			}
+			// at the constant or one before it, and the largest step or this step further
+			inDeps := j.e.xregInDeps(j.dst, j.xregno)
+			if inDeps && j.err == nil {
+				j.err = j.e.collectThresholds(j.leftoverLoop)
+			}
+			l := j.leftoverLoop
+			for i := 0; i < 6 && inDeps && j.err == nil; i++ {
+				var off int64
+				switch {
+				case i&4 != 0:
+					off = dst.r64.smax() - old.r64.smax()
+				case i&2 != 0:
+					off = int64(l.maxStep)
+				}
+				off -= int64(i & 1)
+				n := l.thresholdsBelow(dst.r64.smax() - off)
+				if n < len(l.thresholds) && l.thresholds[n]+off >= dst.r64.smax() {
+					maxThreshold = min(maxThreshold, l.thresholds[n]+off)
+				}
+				off = 0
+				switch {
+				case i&4 != 0:
+					off = dst.r64.smin() - old.r64.smin()
+				case i&2 != 0:
+					off = int64(l.minStep)
+				}
+				off += int64(i & 1)
+				n = l.thresholdsBelow(dst.r64.smin() - off + 1)
+				if n > 0 && l.thresholds[n-1]+off <= dst.r64.smin() {
+					minThreshold = max(minThreshold, l.thresholds[n-1]+off)
 				}
 			}
 			scalarWiden(&dst.scalar, &old.scalar, minThreshold, maxThreshold)
@@ -119,6 +155,7 @@ func (j *joiner) joinPlainMem(dst, src *regState) bool {
 	if size == 0 || typeFlag(dst.typ) != typeFlag(src.typ) || dst.id != src.id {
 		return false
 	}
+	j.e.joinedMem = true
 	dst.typ = ptrToMem | typeFlag(dst.typ)
 	dst.clearUnion()
 	dst.memSize = size
@@ -203,6 +240,7 @@ func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 		d.heldCnt = min(d.heldCnt, s.heldCnt)
 	}
 	for i := 0; i < ebpf.RegFP; i++ {
+		j.xregno = i
 		if liveRegs&(1<<i) != 0 {
 			j.joinReg(&dst.regs[i], &src.regs[i])
 		} else {
@@ -215,6 +253,7 @@ func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 		if i < len(src.stack) {
 			s = &src.stack[i]
 		}
+		j.xregno = maxExtReg + i
 		j.joinSlot(&dst.stack[i], s)
 	}
 	if src.callbackDepth < dst.callbackDepth {
@@ -268,12 +307,17 @@ func (e *env) joinTripIndex(dst, src *verifierState, leftover *loop, widen bool)
 // leftover: the states are at its header, in its leftover. widen: src came
 // around it.
 func (e *env) statesJoin(dst, src *verifierState, leftover *loop, widen bool) error {
-	j := &joiner{e: e, leftoverLoop: leftover, widen: widen}
+	j := &joiner{e: e, dst: dst, leftoverLoop: leftover, widen: widen}
 	e.addCost(uint64(xregCount(dst)), costXreg)
+	e.imprecise = e.imprecise || e.err == nil
+	dst.suspectLoops |= src.suspectLoops
 	e.pktPairs = e.pktPairs[:0]
 	e.joinTripIndex(dst, src, leftover, leftover != nil && widen)
 	for fr := uint32(0); fr <= dst.curframe; fr++ {
 		j.joinFunc(dst.frame[fr], src.frame[fr], e.frameLiveRegs(dst, fr))
+	}
+	if j.err != nil {
+		return j.err
 	}
 	return e.renumberIDs(dst)
 }

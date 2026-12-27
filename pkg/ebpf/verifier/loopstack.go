@@ -50,13 +50,11 @@ func (e *env) pushLoop(f *funcState, l *loop) *loopStackEntry {
 	return en
 }
 
-// tryPeelTrip is try_peel_trip. bpf_loop_partition_is_active is true while
-// the cost of the loop is within its budget, which is 0 before the first
-// error: the loop peels the trips below peel_cnt and max_peel_cnt, and pass 0
-// has none.
+// tryPeelTrip is try_peel_trip: the loop peels the trips below peel_cnt, and
+// those below max_peel_cnt while its partition is active. Pass 0 has none.
 func tryPeelTrip(en *loopStackEntry) bool {
 	l := en.loop
-	if en.trip >= l.peelCnt && en.trip >= l.maxPeelCnt {
+	if en.trip >= l.peelCnt && (en.trip >= l.maxPeelCnt || !l.partitionIsActive()) {
 		return false
 	}
 	l.thisPass.peeledCnt = max(l.thisPass.peeledCnt, en.trip+1)

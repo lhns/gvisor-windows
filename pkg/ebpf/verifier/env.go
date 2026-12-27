@@ -122,6 +122,29 @@ type env struct {
 	// testPeel is testOpts.peel.
 	testPeel uint32
 
+	// The passes (do_check_all): prec is struct bpf_precision, err the first
+	// error of the pass (env->err) at insn errInsn, imprecise: a state before
+	// the first error is imprecise, forLog: the pass that writes the log,
+	// memBase: env->mem without the states of a pass.
+	prec        *precision
+	err         error
+	errInsn     int
+	pass        int
+	forLog      bool
+	imprecise   bool
+	callsJoined bool
+	joinedMem   bool // see join_plain_mem()
+	memBase     uint64
+
+	// insn_aux_data of precision.c: use_regs and def_regs, the stack slots
+	// that an insn may read and write and that are live before it (liveness.c,
+	// see stackmasks.go), the registers that are stack pointers, and
+	// suspect_loops (of the states that got to the insn, a fixup of the pass).
+	useRegs, defRegs             []uint16
+	mayRead, mayWrite, liveStack []uint64
+	stackPtrs                    []uint16
+	suspectAux                   []uint64
+
 	// stackDepth is the deepest stack byte used (grow_stack_state).
 	stackDepth int
 
@@ -262,8 +285,7 @@ func (e *env) mainPass() error {
 		}
 	}
 	e.computeLiveRegs()
-	e.flowPrepare()
-	return e.doCheck()
+	return e.doCheckAll()
 }
 
 // checkStructure is bpf_check up to bpf_compute_postorder: the checks that
