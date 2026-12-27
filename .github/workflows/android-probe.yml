@@ -100,7 +100,7 @@ jobs:
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
           KR=""; [ "${{ matrix.kver }}" = 4.19.0 ] || KR="\"--kernel-release=${{ matrix.kver }}\","
           SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt
-          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--binder\",$KR\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
+          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--binder\",\"--ebpf\",$KR\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
       - name: Boot under runsc
