@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """How far redroid's init got: init actions processed (in order), services
 started and exited, the first fatal sign, failed execs and calls.
-usage: summary.py runsc BOOTLOG   (runsc --strace boot log; kmsg is read from
-                                    init's writes to /dev/kmsg)
-       summary.py native DMESG    (host dmesg of a native boot)
+usage: summary.py runsc BOOTLOG [INSIDE]  (runsc --strace boot log; kmsg is read from
+                                           init's writes to /dev/kmsg)
+       summary.py native DMESG [INSIDE]   (host dmesg of a native boot)
+INSIDE is the inside.sh output dir: crashes found in its tombstones and logcat
+crash buffer are listed as 'crash: ' lines right after the first three lines.
 Prints the summary; the first line is 'actions: N last: <action>'."""
-import collections, os, re, sys
+import collections, glob, os, re, sys
 
 NUM = re.compile(r'\d+')
 # Strongest first: what made init reboot, then aborts, then softer signs.
@@ -54,6 +56,27 @@ def kmsg_native(path):
     return out
 
 
+CRASH = re.compile(r'Abort message:|Fatal signal|signal \d+ \(|^backtrace:|>>> \S+ <<<|Cmdline:|^\s+#0\d pc ')
+
+
+def crashes(inside):
+    """First crash lines per file: tombstones, then the logcat crash buffer and logcat."""
+    out = []
+    names = sorted(glob.glob(os.path.join(inside, 'tombstones', '*'))) + \
+        [os.path.join(inside, n) for n in ('logcat-crash.txt', 'logcat.txt', 'logcat-tail.txt')]
+    for f in names:
+        if f.endswith('.pb') or not os.path.isfile(f):
+            continue
+        seen = []
+        for line in open(f, errors='replace'):
+            if CRASH.search(line):
+                seen.append(re.sub(r'^\S+\s+\S+\s+\d+\s+\d+\s+', '', line.strip())[:300])
+            if len(seen) >= 8:
+                break
+        out += [f'crash: [{os.path.relpath(f, inside)}] {l}' for l in seen]
+    return out
+
+
 def main():
     mode, path = sys.argv[1], sys.argv[2]
     if not os.path.exists(path):
@@ -70,7 +93,8 @@ def main():
     exited = [f'{a}: {b[:120]}' for a, b in re.findall(r"Service '([^']+)' \(pid \d+\) (.*)", text)]
     fatal = next((k for r in FATAL for k in kmsg if r.search(k)), None)
     out = [f'actions: {len(actions)} last: {actions[-1] if actions else "-"}',
-           f'first fatal sign: {fatal}', f'first reboot call: {reboot}',
+           f'first fatal sign: {fatal}', f'first reboot call: {reboot}'] + \
+          (crashes(sys.argv[3]) if len(sys.argv) > 3 else []) + [
            'init actions processed, in order: ' + '; '.join(actions),
            f'services started ({len(set(started))} distinct, {len(started)} starts): ' + ', '.join(sorted(set(started))),
            '\n== service exits (first 120)'] + exited[:120]
