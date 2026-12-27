@@ -32,9 +32,8 @@ package verifier
 // states that result, the source sorts them by a random hash), and
 // flow_keep (it is false for every state without loops and calls).
 //
-// Stub (stage 4): bpf_must_keep_apart is false, which is what the source
-// computes while precision.data_deps does not exist, as in every pass that
-// has no error behind it: bpf_compare_states then has nothing to compare.
+// bpf_must_keep_apart is false in pass 0 (see mustKeepApart); the hash of
+// flow_find keeps states with different live types apart (liveness.go).
 
 import (
 	"container/heap"
@@ -269,10 +268,14 @@ func (e *env) link(s *flowState) {
 // sameJoinKeyStates is flow_same_join_key.
 func (e *env) sameJoinKeyStates(t, s *flowState) bool {
 	e.addCost(uint64(xregCount(t.st)+len(t.st.refs)), costCopy)
-	return t.kind == s.kind && t.st.insnIdx == s.st.insnIdx && sameJoinKey(t.st, s.st)
+	return t.kind == s.kind && t.st.insnIdx == s.st.insnIdx && sameJoinKey(t.st, s.st) &&
+		!e.liveTypesApart(t.st, s.st)
 }
 
-// mustKeepApart is bpf_must_keep_apart. Stub, see the file comment.
+// mustKeepApart is bpf_must_keep_apart. It is false until an error gives the
+// pass data_deps (precision.data_deps is nil in pass 0, so bpf_compare_states
+// has nothing to compare; later passes are stage 4). What keeps states apart in
+// pass 0 is the hash of flow_find: bpf_hash_live_types, see sameJoinKeyStates.
 func (e *env) mustKeepApart(old, new *verifierState) bool { return false }
 
 // pruneOrJoin is flow_prune_or_join for a state outside of any loop. All

@@ -1,9 +1,8 @@
 # Cases of the labelled corpus (testdata/cases.jsonl.gz) that the Go verifier does not match yet:
 # "<id>\t<cause>". The list only shrinks (TestSelftests fails on a listed case that matches).
 # Causes: needs-loops (stage 3), needs-stage4 (what the source decides with precision and equations:
-# bpf_must_keep_apart keeping states with different values of a register that is used later apart,
-# linked scalars and the equations of verifier_equations.c, which the stubs of states.go and flow.go leave
-# out), needs-btf (map_ptr field reads), jit-stack-limit (the judge has a JIT: 2048 byte stack; the Sentry
+# the data_deps passes of precision.c, in which bpf_must_keep_apart keeps states with other values apart after
+# an error; linked scalars and the equations of verifier_equations.c; stack liveness, which liveness.go leaves out), needs-btf (map_ptr field reads), jit-stack-limit (the judge has a JIT: 2048 byte stack; the Sentry
 # interpreter has 512).
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@access-dw#4	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@add-to-mul#15	needs-loops
@@ -59,14 +58,8 @@ mutant/progs/verifier_bounds.c:crossing_64_bit_signed_boundary_2@offset-far-down
 mutant/progs/verifier_bounds.c:crossing_64_bit_signed_boundary_2@offset-far-up#31	needs-loops
 mutant/progs/verifier_bounds.c:crossing_64_bit_signed_boundary_2@pointer-to-scalar#32	needs-loops
 mutant/progs/verifier_bounds.c:crossing_64_bit_signed_boundary_2@write-frame-pointer#51	needs-loops
-progs/verifier_array_access.c:an_array_with_a_constant_1	needs-stage4
 progs/verifier_array_access.c:an_array_with_a_key_compared_after_the_spill	needs-stage4
 progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness	needs-loops
-progs/verifier_array_access.c:an_array_with_a_register_1	needs-stage4
-progs/verifier_array_access.c:an_array_with_a_variable_1	needs-stage4
-progs/verifier_array_access.c:array_with_a_signed_variable	needs-stage4
-progs/verifier_bounds.c:_32_bit_truncation_test_1	needs-stage4
-progs/verifier_bounds.c:_32_bit_truncation_test_2	needs-stage4
 progs/verifier_bounds.c:and_scalar_fork_at_long_loop_head_rejects_oob	needs-loops
 progs/verifier_bounds.c:bound_greater_than_u32_max	needs-loops
 progs/verifier_bounds.c:crossing_32_bit_signed_boundary_1	needs-loops
@@ -183,27 +176,13 @@ progs/verifier_equations.c:write_next_to_spill_bad	needs-stage4
 progs/verifier_equations.c:wrong_step_of_a_constant	needs-loops
 progs/verifier_equations.c:wrong_step_of_the_counter	needs-loops
 progs/verifier_equations.c:xor_const	needs-stage4
-progs/verifier_helper_access_var_len.c:ptr_to_mem_or_null_12	needs-stage4
-progs/verifier_helper_access_var_len.c:ptr_to_mem_or_null_13	needs-stage4
-progs/verifier_helper_access_var_len.c:ptr_to_mem_or_null_5	needs-stage4
-progs/verifier_helper_access_var_len.c:ptr_to_mem_or_null_6	needs-stage4
-progs/verifier_helper_access_var_len.c:ptr_to_mem_or_null_7	needs-stage4
-progs/verifier_helper_value_access.c:adjusted_map_via_const_imm	needs-stage4
-progs/verifier_helper_value_access.c:adjusted_map_via_const_reg	needs-stage4
-progs/verifier_helper_value_access.c:lookup_helper_access_to_map	needs-stage4
-progs/verifier_helper_value_access.c:map_via_variable_full_range	needs-stage4
-progs/verifier_helper_value_access.c:map_via_variable_partial_range	needs-stage4
-progs/verifier_helper_value_access.c:to_adjusted_map_via_variable	needs-stage4
 progs/verifier_jumps_ahead.c:array_of_nulls	needs-loops
-progs/verifier_jumps_ahead.c:flag_add	needs-stage4
 progs/verifier_jumps_ahead.c:flag_for_no	needs-stage4
 progs/verifier_jumps_ahead.c:flag_moves	needs-stage4
 progs/verifier_jumps_ahead.c:flag_next_block	needs-stage4
 progs/verifier_jumps_ahead.c:flag_twice	needs-stage4
 progs/verifier_jumps_ahead.c:one_of_two	needs-stage4
 progs/verifier_jumps_ahead.c:ret_and_range	needs-stage4
-progs/verifier_jumps_ahead.c:ret_and_register	needs-stage4
-progs/verifier_jumps_ahead.c:same_way	needs-stage4
 progs/verifier_jumps_ahead.c:two_numbers	needs-stage4
 progs/verifier_linked_scalars.c:scalars_alu32_big_offset	needs-stage4
 progs/verifier_linked_scalars.c:scalars_double_add	needs-stage4
@@ -214,11 +193,8 @@ progs/verifier_linked_scalars.c:scalars_neg_sub	needs-stage4
 progs/verifier_linked_scalars.c:scalars_pos	needs-stage4
 progs/verifier_linked_scalars.c:scalars_sub_neg_imm	needs-stage4
 progs/verifier_linked_scalars.c:sync_linked_regs_preserves_id	needs-stage4
-progs/verifier_live_stack.c:join_of_r10_and_map_value	needs-stage4
 progs/verifier_live_stack.c:join_of_r10_and_map_value_hidden_store	needs-loops
-progs/verifier_live_stack.c:must_write_not_same_type	needs-stage4
 progs/verifier_live_stack.c:spill_join_with_multi_off	needs-stage4
-progs/verifier_live_stack.c:stack_or_non_stack_write	needs-stage4
 progs/verifier_loop_hierarchy.c:loop_irreducible	needs-loops
 progs/verifier_loop_hierarchy.c:loop_nested	needs-loops
 progs/verifier_loop_hierarchy.c:loop_nested_siblings	needs-loops
@@ -248,8 +224,6 @@ progs/verifier_ptr_off.c:pkt_of_ctx_in_struct	needs-stage4
 progs/verifier_reg_equal.c:subreg_equality_1	needs-stage4
 progs/verifier_reg_equal.c:subreg_equality_2	needs-stage4
 progs/verifier_search_pruning.c:short_loop1	needs-loops
-progs/verifier_search_pruning.c:state_equality_check_way_1	needs-stage4
-progs/verifier_search_pruning.c:state_equality_check_way_2	needs-stage4
 progs/verifier_spill_fill.c:fill_32bit_after_spill_64bit_preserve_id	needs-stage4
 progs/verifier_spill_fill.c:spill_16bit_of_16bit_ok	needs-stage4
 progs/verifier_spill_fill.c:spill_32bit_of_32bit_ok	needs-stage4
@@ -630,32 +604,7 @@ progs/verifier_trip_count.c:zext32_copy_below_0	needs-loops
 progs/verifier_trip_count.c:zext32_copy_wide_step	needs-loops
 progs/verifier_trip_count.c:zext32_iv_below_0	needs-loops
 progs/verifier_trip_count.c:zext32_or_nothing	needs-loops
-progs/verifier_value.c:element_value_with_unaligned_load	needs-stage4
-progs/verifier_value.c:element_value_with_unaligned_store	needs-stage4
-progs/verifier_value.c:is_preserved_across_register_spilling	needs-stage4
-progs/verifier_value_adj_spill.c:is_marked_on_register_spilling	needs-stage4
-progs/verifier_value_adj_spill.c:is_preserved_across_register_spilling	needs-stage4
-progs/verifier_value_or_null.c:lookup_and_null_branch_prediction	needs-stage4
-progs/verifier_value_or_null.c:share_map_lookup_elem_result	needs-stage4
-progs/verifier_value_or_null.c:with_2nd_lookup_in_branch	needs-stage4
-progs/verifier_value_ptr_arith.c:known_scalar_from_different_maps	needs-stage4
-progs/verifier_value_ptr_arith.c:maps_but_same_value_properties	needs-stage4
-progs/verifier_value_ptr_arith.c:ptr_const_vs_const_eq	needs-stage4
-progs/verifier_value_ptr_arith.c:ptr_const_vs_const_ne	needs-stage4
-progs/verifier_value_ptr_arith.c:ptr_unknown_vs_unknown_eq	needs-stage4
-progs/verifier_value_ptr_arith.c:ptr_unknown_vs_unknown_gt	needs-stage4
-progs/verifier_value_ptr_arith.c:ptr_unknown_vs_unknown_lt	needs-stage4
-progs/verifier_value_ptr_arith.c:value_pointer_and_scalar_1	needs-stage4
-progs/verifier_value_ptr_arith.c:value_pointer_and_scalar_2	needs-stage4
-progs/verifier_value_ptr_arith.c:value_ptr_const_vs_unknown	needs-stage4
-progs/verifier_value_ptr_arith.c:value_ptr_from_different_maps	needs-stage4
-progs/verifier_value_ptr_arith.c:value_ptr_unknown_vs_const	needs-stage4
 progs/verifier_var_off.c:ptr_at_one_of_two_offsets	needs-stage4
 progs/verifier_xdp_direct_packet_access.c:pkt_data_bad_access_2_2	needs-stage4
-progs/verifier_xdp_direct_packet_access.c:pkt_data_bad_access_2_4	needs-stage4
 progs/verifier_xdp_direct_packet_access.c:pkt_end_bad_access_2_1	needs-stage4
-progs/verifier_xdp_direct_packet_access.c:pkt_end_bad_access_2_3	needs-stage4
-verifier/ctx_skb.c:access skb fields bad2#3	needs-stage4
-verifier/ctx_skb.c:access skb fields bad3#4	needs-stage4
-verifier/ctx_skb.c:access skb fields bad4#5	needs-stage4
 verifier/precise.c:precise: mark_chain_precision for ARG_CONST_ALLOC_SIZE_OR_ZERO#6	needs-stage4

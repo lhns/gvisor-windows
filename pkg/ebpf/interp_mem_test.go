@@ -522,11 +522,21 @@ func TestPointerArithmetic(t *testing.T) {
 			mov64i(0, 0), jmpr(OpJNE, RegFP, 1, 1), exit(), mov64i(0, 1), exit())},
 		{name: "jmp32 on pointers", want: 0, code: prog(
 			mov64i(0, 0), jmp32r(OpJEQ, RegFP, 1, 1), exit(), mov64i(0, 0), exit())},
-		{name: "pointer returned", bad: true, code: prog(mov64r(0, RegFP), exit())},
-		{name: "ctx pointer returned", bad: true, code: prog(mov64r(0, 1), exit())},
-		{name: "computed pointer returned", bad: true, code: prog(stackPtr(0, -8), exit())},
 		{name: "pointer minus itself is a scalar", want: 0, code: prog(mov64r(0, RegFP), alu64r(OpSUB, 0, RegFP), exit())},
 	})
+
+	// A pointer in R0 at exit is returned as the synthetic value of a pointer
+	// used as data (Linux returns the kernel address; the verifier accepts it
+	// for a privileged program).
+	for name, c := range map[string]*Code{
+		"pointer returned":          prog(mov64r(0, RegFP), exit()),
+		"ctx pointer returned":      prog(mov64r(0, 1), exit()),
+		"computed pointer returned": prog(stackPtr(0, -8), exit()),
+	} {
+		if got, err := runProg(c, cx); err != nil || got < 1<<48 {
+			t.Errorf("%s: %#x, %v, want the synthetic value of a pointer", name, got, err)
+		}
+	}
 
 	// A pointer used as data is the same synthetic value every run, with a
 	// base per region, and no relation to a Go address.

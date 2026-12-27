@@ -59,6 +59,9 @@ type env struct {
 	constRegMask []uint16
 	constRegVals [][10]uint32
 
+	// liveRegsBefore is insn_aux_data[].live_regs_before.
+	liveRegsBefore []uint16
+
 	// The main pass.
 	flow        *flow
 	curState    *verifierState // env->cur_state, nil while the flow has the state
@@ -220,6 +223,7 @@ func (e *env) mainPass() error {
 			}
 		}
 	}
+	e.computeLiveRegs()
 	e.flowPrepare()
 	return e.doCheck()
 }
