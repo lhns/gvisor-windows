@@ -212,6 +212,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.Bool("rdmaproxy", false, "WIP: enable RDMA support for containers with /dev/infiniband/uverbs* devices.")
 	flagSet.Bool("ebpf", false, "enable eBPF in the Sentry: maps, bpffs, verified programs and the cgroup and socket hooks.")
 	flagSet.Bool("tpuproxy", false, "LEGACY: enable support for TPU devices. TPU support gets automatically enabled if TPU devices are present in the OCI spec.")
+	flagSet.Bool("binder", false, "enable the binder filesystem (binderfs) and the Android binder driver in the Sentry.")
 
 	// Test flags, not to be used outside tests, ever.
 	flagSet.Bool("TESTONLY-unsafe-nonroot", false, "TEST ONLY; do not ever use! This skips many security measures that isolate the host from the sandbox.")

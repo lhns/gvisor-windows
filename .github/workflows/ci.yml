@@ -5,7 +5,7 @@ name: ci
 on:
   push:
     branches: [windows]
-    paths: ["pkg/**", "runsc/**", "third_party/**", "tools/**", "vdso/**", "test/guests/**", "test/parity/**", "test/e2e/podman-acceptance/**", "go.mod", "go.sum", ".github/**"]
+    paths: ["pkg/**", "runsc/**", "third_party/**", "tools/**", "vdso/**", "test/guests/**", "test/parity/**", "test/binder/**", "test/e2e/podman-acceptance/**", "go.mod", "go.sum", ".github/**"]
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
@@ -35,6 +35,8 @@ jobs:
       - run: go vet -p 2 ./pkg/tcpip/winnat/
   linux-parity:
     uses: ./.github/workflows/linux-parity.yml
+  linux-binder:
+    uses: ./.github/workflows/linux-binder.yml
   gofmt:
     runs-on: ubuntu-latest
     steps:

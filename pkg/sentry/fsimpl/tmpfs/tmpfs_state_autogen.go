@@ -408,6 +408,7 @@ func (fs *filesystem) StateFields() []string {
 		"allowXattrPrefix",
 		"tarNanosecondTimestamps",
 		"ovlWhiteout",
+		"userns",
 	}
 }
 
@@ -434,6 +435,7 @@ func (fs *filesystem) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(14, &fs.allowXattrPrefix)
 	stateSinkObject.SaveBool(15, &fs.tarNanosecondTimestamps)
 	stateSinkObject.Save(16, &fs.ovlWhiteout)
+	stateSinkObject.Save(17, &fs.userns)
 	stateSinkObject.SaveValue(1, mfValue)
 }
 
@@ -457,6 +459,7 @@ func (fs *filesystem) StateLoad(ctx context.Context, stateSourceObject state.Sou
 	stateSourceObject.Load(14, &fs.allowXattrPrefix)
 	stateSourceObject.LoadBool(15, &fs.tarNanosecondTimestamps)
 	stateSourceObject.Load(16, &fs.ovlWhiteout)
+	stateSourceObject.Load(17, &fs.userns)
 	stateSourceObject.LoadValueTo(1, (*checkpoint.ResourceID)(nil), fs)
 }
 

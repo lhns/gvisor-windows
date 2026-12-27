@@ -8,6 +8,8 @@
 #   // parity-docker-flags: --tmpfs /x    extra docker run flags (both sides)
 #   // parity-mount: REPO_DIR:/dst:ro     bind a directory of the repo (path from its root)
 #   // parity-skip: why                   prepared case, not run yet
+# <case>.fixture.sh, if present, runs on the host first with the /t directory as
+# argument (it may use sudo) and puts the case's input files there.
 # RUNSC_DIR holds runsc and gvisor-bin/gvisor_sentry (default /opt/gv).
 # Env: PARITY_ONLY, a regexp of case names to run.
 # Exit 1 if any case fails natively, or passes natively and not under runsc.
@@ -23,6 +25,9 @@ for c in "$SRC"/*.c; do
   grep -q '^// parity-skip' "$c" && continue
   [[ -n "${PARITY_ONLY:-}" && ! "$n" =~ $PARITY_ONLY ]] && continue
   gcc -O1 -static -pthread -I"$SRC" -o "$BIN/$n" "$c"
+  # Host-side fixtures (disk images and the like): $SRC/<case>.fixture.sh OUTDIR
+  # writes next to the binaries, so they appear in /t.
+  [ -f "$SRC/$n.fixture.sh" ] && bash "$SRC/$n.fixture.sh" "$BIN"
   cases+=("$n")
 done
 [ ${#cases[@]} -gt 0 ] || { echo "no cases"; exit 1; }
@@ -47,6 +52,9 @@ json+='}}'
 echo "$json" | sudo tee /etc/docker/daemon.json
 sudo systemctl restart docker
 docker pull -q ubuntu:24.04 >/dev/null
+# Ubuntu 24.04 lets an unprivileged user namespace in but strips its capabilities
+# (AppArmor); the *_unpriv cases need the plain kernel behaviour.
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
 run() { # run NAME RUNTIME SIDE
   local d m mnt=(); d=$(flag "$1" docker-flags); m=$(flag "$1" mount)
