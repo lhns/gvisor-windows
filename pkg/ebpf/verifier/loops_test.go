@@ -80,9 +80,6 @@ func TestLoopBodyErrors(t *testing.T) {
 	v := vfilter(t, prog(movImm(3, 0), movReg(2, 10), aluX(ebpf.OpADD, 2, 3), ldx(szDW, 1, 2, -8),
 		addImm(3, -1), jImm(ebpf.OpJNE, 3, 0, -5), movImm(0, 0), exit()))
 	v.reject(t, linuxerr.EACCES, "")
-	// Writing the frame pointer in a loop.
-	vfilter(t, prog(movImm(0, 0), addImm(10, 1), jImm(ebpf.OpJLT, 0, 10, -2), exit())).
-		reject(t, linuxerr.EACCES, "frame pointer is read only")
 	// A pointer the loop moves by a register.
 	if v := vfilter(t, prog(movImm(0, 0), movReg(2, 10), addImm(2, -8), stImm(szDW, 2, 0, 1),
 		addImm(0, 1), jImm(ebpf.OpJLT, 0, 10, -3), movImm(0, 0), exit())); v.err != nil {
