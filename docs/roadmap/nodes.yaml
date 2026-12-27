@@ -6256,7 +6256,7 @@
   folded: []
   overview: false
   plain: Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified.
-  notes: 'ADR 0078 (accepted 2026-12-26): restores upstream''s removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc.'
+  notes: 'ADR 0078 (accepted 2026-12-26): restores upstream''s removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc. 2026-12-27: Merged into windows: loop devices (loop-control, 7:N, loop0-7 at boot as Linux, uevents, sysfs, unprivileged and user-namespace rules from native cases), ext2/3/4 read-only restored from upstream 24487496a3^ with fuzz targets, checkpoint refused while bound/mounted. ci 52022430202, merge gate 52022435074 (0 FAIL). Probe 52022468784: apexd pre-allocates loop devices as natively and activates the 3 bootstrap APEXes from the unmodified image; full activation of all 33 happens in post-fs-data, which needs binder, so the ADR 0078 gate is checked with milestone 3.'
 
 - id: sentry-ebpf
   title: Real eBPF in the Sentry
