@@ -590,7 +590,7 @@ func canSetTaskNice(tSrc *kernel.Task, tDst *kernel.Task) bool {
 		srcCreds.HasCapabilityIn(linux.CAP_SYS_NICE, dstCreds.UserNamespace)
 }
 
-const supportedSchedFlags = 0
+const supportedSchedFlags = linux.SCHED_FLAG_RESET_ON_FORK | linux.SCHED_FLAG_KEEP_POLICY | linux.SCHED_FLAG_KEEP_PARAMS
 
 // SchedSetattr implements linux syscall sched_setattr(2).
 func SchedSetattr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *kernel.SyscallControl, error) {
@@ -638,17 +638,6 @@ func SchedSetattr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (ui
 		return 0, nil, linuxerr.EINVAL
 	}
 
-	policy := uint(schedAttr.SchedPolicy)
-	if !isSchedulerSupported(policy) {
-		return 0, nil, linuxerr.EINVAL
-	}
-
-	if schedAttr.SchedPriority != 0 {
-		// SchedPriority only used for rt scheduling policies, which we don't support.
-		// If we ever add it, SchedPriority should be checked against RLIMIT_RTPRIO.
-		return 0, nil, linuxerr.EINVAL
-	}
-
 	if schedAttr.SchedRuntime != 0 || schedAttr.SchedDeadline != 0 || schedAttr.SchedPeriod != 0 {
 		// SCHED_DEADLINE fields (we don't support).
 		return 0, nil, linuxerr.EINVAL
@@ -660,10 +649,26 @@ func SchedSetattr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (ui
 		return 0, nil, linuxerr.EINVAL
 	}
 
-	task.SetScheduler(policy)
+	if schedAttr.SchedPriority > maxRTPrio {
+		return 0, nil, linuxerr.EINVAL
+	}
+	policy := uint(schedAttr.SchedPolicy)
+	oldPolicy, oldPrio, _ := task.SchedPolicy()
+	prio := int32(schedAttr.SchedPriority)
+	if schedAttr.SchedFlags&linux.SCHED_FLAG_KEEP_POLICY != 0 {
+		policy = oldPolicy
+	}
+	keepParams := schedAttr.SchedFlags&linux.SCHED_FLAG_KEEP_PARAMS != 0
+	if keepParams {
+		prio = oldPrio
+	}
+	reset := schedAttr.SchedFlags&linux.SCHED_FLAG_RESET_ON_FORK != 0
+	if err := checkAndSetSched(t, task, policy, prio, reset); err != nil {
+		return 0, nil, err
+	}
 
 	// Niceness is only set for SCHED_NORMAL and SCHED_BATCH
-	if policy == linux.SCHED_NORMAL || policy == linux.SCHED_BATCH {
+	if !keepParams && (policy == linux.SCHED_NORMAL || policy == linux.SCHED_BATCH) {
 		nice := int(schedAttr.SchedNice)
 		task.SetNiceness(nice)
 	}
@@ -740,11 +745,16 @@ func SchedGetattr(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (ui
 		}
 	}
 
-	policy := uint32(task.GetScheduler())
+	policy, prio, reset := task.SchedPolicy()
 
-	ret := linux.SchedAttr{
-		SchedPolicy: policy,
-		SchedNice:   int32(task.Niceness()),
+	ret := linux.SchedAttr{SchedPolicy: uint32(policy)}
+	if reset {
+		ret.SchedFlags |= linux.SCHED_FLAG_RESET_ON_FORK
+	}
+	if isRTPolicy(policy) {
+		ret.SchedPriority = uint32(prio)
+	} else {
+		ret.SchedNice = int32(task.Niceness())
 	}
 
 	if err := copyOutSchedAttr(t, schedAttrAddr, schedAttrSize, &ret); err != nil {

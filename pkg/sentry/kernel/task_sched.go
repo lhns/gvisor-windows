@@ -563,22 +563,59 @@ func (t *Task) GetIOPrio() int {
 	return t.ioprio
 }
 
-// SetScheduler sets t's scheduler.
+// Task.scheduler packs the policy (bits 0-7), the real-time priority (bits
+// 8-15) and linux.SCHED_RESET_ON_FORK, so that the saved state keeps its shape.
+const (
+	schedPolicyMask  = 0xff
+	schedPrioShift   = 8
+	schedPrioMask    = 0xff
+	schedResetOnFork = linux.SCHED_RESET_ON_FORK
+)
+
+// SchedPolicy returns t's scheduling policy, real-time priority and
+// reset-on-fork flag. The Sentry only stores and reports them; it does not
+// schedule real-time.
 //
 // +checklocksexclude:t.mu
-func (t *Task) SetScheduler(scheduler uint) {
+func (t *Task) SchedPolicy() (policy uint, prio int32, resetOnFork bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.scheduler = scheduler
+	s := t.scheduler
+	return s & schedPolicyMask, int32(s >> schedPrioShift & schedPrioMask), s&schedResetOnFork != 0
 }
 
-// GetScheduler fetches t's scheduler.
+// SetSchedPolicy sets t's scheduling policy, real-time priority (0..99) and
+// reset-on-fork flag.
 //
 // +checklocksexclude:t.mu
-func (t *Task) GetScheduler() uint {
+func (t *Task) SetSchedPolicy(policy uint, prio int32, resetOnFork bool) {
+	s := policy&schedPolicyMask | uint(prio)&schedPrioMask<<schedPrioShift
+	if resetOnFork {
+		s |= schedResetOnFork
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.scheduler
+	t.scheduler = s
+}
+
+// schedForkState returns the scheduler state and niceness a child of t
+// inherits (kernel/sched/core.c:sched_fork()): SCHED_RESET_ON_FORK drops
+// real-time policies and negative niceness, and is itself cleared.
+//
+// +checklocksexclude:t.mu
+func (t *Task) schedForkState() (scheduler uint, niceness int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, n := t.scheduler, t.niceness
+	if s&schedResetOnFork == 0 {
+		return s, n
+	}
+	if p := s & schedPolicyMask; p == linux.SCHED_FIFO || p == linux.SCHED_RR {
+		s, n = linux.SCHED_NORMAL, 0
+	} else if n < 0 {
+		n = 0
+	}
+	return s &^ schedResetOnFork, n
 }
 
 // NumaPolicy returns t's current numa policy.
