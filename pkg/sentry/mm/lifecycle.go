@@ -166,6 +166,7 @@ func (mm *MemoryManager) Fork(ctx context.Context) (*MemoryManager, error) {
 		captureInvalidations: true,
 		argv:                 mm.argv,
 		envv:                 mm.envv,
+		imageLayout:          mm.imageLayout,
 		auxv:                 append(arch.Auxv(nil), mm.auxv...),
 		// IncRef'd below, once we know that there isn't an error.
 		executable:        mm.executable,

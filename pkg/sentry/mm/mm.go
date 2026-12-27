@@ -242,6 +242,12 @@ type MemoryManager struct {
 	// +checklocks:metadataMu
 	envv hostarch.AddrRange
 
+	// layout is the image layout reported by /proc/[pid]/stat, set by the
+	// loader at exec and copied on fork, like Linux's mm_struct start_code etc.
+	//
+	// +checklocks:metadataMu
+	imageLayout ImageLayout
+
 	// auxv is the ELF's auxiliary vector.
 	//
 	// +checklocks:metadataMu

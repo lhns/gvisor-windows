@@ -375,6 +375,11 @@ type loadedELF struct {
 	// end is the end of the ELF.
 	end hostarch.Addr
 
+	// codeStart, codeEnd, dataStart and dataEnd are the bounds load_elf_binary
+	// computes for mm->start_code, end_code, start_data and end_data (load
+	// bias applied).
+	codeStart, codeEnd, dataStart, dataEnd hostarch.Addr
+
 	// interpter is the path to the ELF interpreter.
 	interpreter string
 
@@ -407,10 +412,23 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 	first := true
 	var start, end hostarch.Addr
 	var interpreter string
+	// As in fs/binfmt_elf.c:load_elf_binary: code bounds from the executable
+	// segments, start_data is the highest segment start, end_data the highest
+	// file-backed end.
+	codeStart := hostarch.Addr(^uint64(0))
+	var codeEnd, dataStart, dataEnd hostarch.Addr
 	for _, phdr := range info.phdrs {
 		switch phdr.Type {
 		case elf.PT_LOAD:
 			vaddr := hostarch.Addr(phdr.Vaddr)
+			if fileEnd, ok := vaddr.AddLength(phdr.Filesz); ok {
+				if phdr.Flags&elf.PF_X != 0 {
+					codeStart = min(codeStart, vaddr)
+					codeEnd = max(codeEnd, fileEnd)
+				}
+				dataStart = max(dataStart, vaddr)
+				dataEnd = max(dataEnd, fileEnd)
+			}
 			if first {
 				first = false
 				start = vaddr
@@ -530,6 +548,14 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 		}
 	}
 
+	if codeStart == hostarch.Addr(^uint64(0)) {
+		codeStart = 0
+	}
+	codeStart += offset
+	codeEnd += offset
+	dataStart += offset
+	dataEnd += offset
+
 	// Map PT_LOAD segments.
 	for _, phdr := range info.phdrs {
 		switch phdr.Type {
@@ -562,6 +588,10 @@ func loadParsedELF(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescrip
 		entry:       info.entry,
 		start:       start,
 		end:         end,
+		codeStart:   codeStart,
+		codeEnd:     codeEnd,
+		dataStart:   dataStart,
+		dataEnd:     dataEnd,
 		interpreter: interpreter,
 		phdrAddr:    phdrAddr,
 		phdrSize:    info.phdrSize,
