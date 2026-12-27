@@ -676,6 +676,9 @@ func (e *env) doCheckBlock(prevInsnIdx int) error {
 		e.suspectAux[e.insnIdx] |= state.suspectLoops
 		prevInsnIdx = e.insnIdx
 
+		if debugHook != nil {
+			debugHook(e)
+		}
 		fromUnproven := e.readsFromUnproven()
 		in := &e.raw[e.insnIdx]
 		e.equationsBeforeInsn()

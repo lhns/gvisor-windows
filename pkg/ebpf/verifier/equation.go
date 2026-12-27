@@ -2541,7 +2541,7 @@ func (e *env) checkSymEquation(old *bpfEquations, cur *verifierState, se *symEqu
 	if !symHasOneUse(scratch, se.sym[unmatched]) || !isPlusMinusOne(se.coef[unmatched]) {
 		return false
 	}
-	e.evalDiff(cur, &x[b2i(se.coef[unmatched] <= 0)], &x[b2i(se.coef[unmatched] >= 0)], &bounds)
+	e.evalDiff(cur, &x[b2i(se.coef[unmatched] > 0)], &x[b2i(se.coef[unmatched] < 0)], &bounds)
 	return scalarSubsumes(&old.syms[se.sym[unmatched]], &bounds)
 }
 

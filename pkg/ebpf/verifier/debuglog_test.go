@@ -19,8 +19,8 @@ func TestDebugLogs(t *testing.T) {
 	dir, _ := selftest.Dir()
 	known := readKnownFailures(t, dir)
 	for _, c := range cases {
-		cause, ok := known[c.ID]
-		if !ok || !strings.HasPrefix(cause, "bug:equations") && !strings.HasPrefix(cause, "bug:div") && !strings.Contains(c.ID, "copies_in_control") {
+		_ = known
+		if !strings.Contains(c.ID, "op_on_one_path") && !strings.Contains(c.ID, "take_low_half") {
 			continue
 		}
 		slots, _ := selftest.Decode(c.Insns)
@@ -41,10 +41,12 @@ func TestDebugLogs(t *testing.T) {
 				}
 				return ms[fd], nil
 			}}
+		debugHook = dbgState
 		_, log, err := Verify(req)
+		debugHook = nil
 		s := string(log)
-		if len(s) > 1500 {
-			s = s[len(s)-1500:]
+		if len(s) > 14000 {
+			s = s[len(s)-14000:]
 		}
 		t.Errorf("DBG %s want %s/%d err=%v\n%s\nENDDBG", c.ID, c.Expect, c.Native.Errno, err, s)
 	}
