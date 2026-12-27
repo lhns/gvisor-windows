@@ -334,6 +334,27 @@ jobs:
             else { "VDSO HOLD $leg : $($n - $direct) fallbacks" }
           }
           exit $fail
+      - name: Idle processes do not slow the Sentry
+        if: always() && (env.ONLY == '' || contains(env.ONLY, 'idlefork'))
+        shell: pwsh
+        run: |
+          # A busy process's system-call rate with 800 idle processes (children blocked in read) against
+          # its rate alone: idle stubs must cost the Sentry nothing (test/guests/idlefork.c; node
+          # platform-commit-edge-stuck-engine: at cleanstorm's round 700, 1,400 debugger loops polling
+          # every 100 ms held the Go scheduler's run queue). The spinner phases are reported only.
+          . tools/windows/ci/leg.ps1
+          $fail = 0
+          foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
+            Set-Leg $leg
+            $o = & ./sentryguest.exe -timeout=400s out/idlefork 800 4 2>&1 | Out-String
+            "===== idlefork $leg" | Tee-Object -Append -FilePath idlefork.txt
+            $o | Tee-Object -Append -FilePath idlefork.txt
+            if ($o -notmatch 'idlefork ok' -or $o -notmatch 'idlefork ratio ([0-9.]+)') { "FAILED: idlefork guest in leg $leg"; $fail = 1; continue }
+            $ratio = [double]$Matches[1]
+            if ($ratio -lt 0.5) { "FAILED: with 800 idle processes the system-call rate fell to $ratio of the rate alone, want at least 0.5 (leg $leg)"; $fail = 1 }
+            else { "IDLEFORK $leg ratio $ratio" }
+          }
+          exit $fail
       - name: Host commit exhausted fails only the guest
         if: always() && (env.ONLY == '' || contains(env.ONLY, 'commitfail'))
         shell: pwsh
@@ -528,6 +549,7 @@ jobs:
             podman.txt
             diag.txt
             vdso.txt
+            idlefork.txt
             repeat.txt
             waitdiag.txt
             waitstrace-*.txt
