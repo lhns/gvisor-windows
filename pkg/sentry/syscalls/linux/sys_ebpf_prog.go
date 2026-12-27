@@ -45,8 +45,10 @@ import (
 )
 
 const (
-	// BPF_PROG_LOAD_LAST_FIELD is entry_rec_size: the attr ends at 184.
-	attrProgLoadEnd = 184
+	// The attr ends at keyring_id, the last field linux.BPFAttrProgLoad has
+	// (Linux 7.0's last field too); newer fields (entries) are bytes after
+	// the union and E2BIG.
+	attrProgLoadEnd = 168
 	// offsetofend(union bpf_attr, log_true_size), and the field's offset.
 	attrLogTrueSizeEnd = 144
 	attrLogTrueSizeOff = 140
@@ -185,8 +187,6 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 	tokenFD := int32(le.Uint32(attr[144:]))
 	fdArrayCnt := le.Uint32(attr[148:])
 	signature := le.Uint64(attr[152:])
-	entries := le.Uint64(attr[168:])
-	entryCnt := le.Uint32(attr[176:])
 	progBTFFD := int32(le.Uint32(attr[72:]))
 
 	// bpf_prog_alloc_attr.
@@ -247,9 +247,9 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 	if err != nil {
 		return 0, err
 	}
-	// Only fentry/fexit/fmod_ret, lsm, iter, uprobe and struct_ops programs
-	// can be sleepable (check_attach_btf_id).
-	if progFlags&progFlagSleepable != 0 {
+	// can_be_sleepable: of the verified types only KPROBE (uprobes) and
+	// TRACEPOINT.
+	if progFlags&progFlagSleepable != 0 && !progNeedsPerfmon(typ) {
 		return 0, linuxerr.EINVAL
 	}
 
@@ -257,18 +257,21 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 	if !logAttrValid(logLevel, uint64(logBuf), logSize) {
 		return 0, linuxerr.EINVAL
 	}
-	if fdArrayCnt != 0 || fdArray != 0 || signature != 0 || entries != 0 || entryCnt != 0 || coreReloCnt != 0 {
+	if fdArrayCnt != 0 || fdArray != 0 || signature != 0 || coreReloCnt != 0 {
 		return 0, linuxerr.EINVAL
 	}
 	// finish is bpf_vlog_finalize and the log_true_size write that follow the
 	// main pass of bpf_check; ret is the result so far. The verifier's log is
 	// the whole log: it is cut to the user's size here, which also gives
 	// log_true_size when the log did not fit.
-	logged := logLevel != 0 && logBuf != 0
+	logged := logLevel != 0
 	finish := func(log []byte, ret error) error {
 		var trueSize uint32
 		if logged {
+			// len_max counts the log also without a buffer.
 			trueSize = uint32(len(log) + 1)
+		}
+		if logBuf != 0 {
 			room := int(logSize) - 1
 			out := log
 			if len(log) > room {
