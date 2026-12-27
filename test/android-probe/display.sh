@@ -4,7 +4,7 @@
 c=$1 d=$2; mkdir -p "$d"
 {
   ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$c"); echo "ip=$ip"
-  command -v adb >/dev/null || sudo apt-get install -y -qq adb scrcpy >/dev/null 2>&1
+  command -v adb >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq adb scrcpy 2>&1 | tail -3; }
   timeout 20 adb connect "$ip:5555"; sleep 2; adb devices -l
   timeout 30 adb -s "$ip:5555" exec-out screencap -p > "$d/adb-screencap.png"; echo "adb screencap bytes: $(stat -c %s "$d/adb-screencap.png")"
   scrcpy --version | head -1
