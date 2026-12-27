@@ -17,7 +17,10 @@ sudo apt-get install -y -q flex bison libssl-dev libelf-dev bc dwarves cpio rsyn
 KSRC=/mnt/ksrc
 sudo mkdir -p "$KSRC" && sudo chown "$(id -u):$(id -g)" "$KSRC"
 echo "::group::fetch $KREF"
-curl -fsSL "https://codeload.github.com/torvalds/linux/tar.gz/$KREF" | tar -xz --strip-components=1 -C "$KSRC"
+git -C "$KSRC" init -q .
+git -C "$KSRC" remote add origin https://github.com/torvalds/linux
+git -C "$KSRC" fetch -q --depth 1 origin "$KREF"
+git -C "$KSRC" checkout -q FETCH_HEAD
 echo "::endgroup::"
 cd "$KSRC"
 SELC=tools/testing/selftests/bpf
