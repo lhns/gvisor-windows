@@ -17,7 +17,7 @@ func (fd *ProgramFD) StateFields() []string {
 		"vfsfd",
 		"FileDescriptionDefaultImpl",
 		"DentryMetadataFileDescriptionImpl",
-		"NoLockFD",
+		"LockFD",
 		"program",
 	}
 }
@@ -30,7 +30,7 @@ func (fd *ProgramFD) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(0, &fd.vfsfd)
 	stateSinkObject.Save(1, &fd.FileDescriptionDefaultImpl)
 	stateSinkObject.Save(2, &fd.DentryMetadataFileDescriptionImpl)
-	stateSinkObject.Save(3, &fd.NoLockFD)
+	stateSinkObject.Save(3, &fd.LockFD)
 	stateSinkObject.Save(4, &fd.program)
 }
 
@@ -41,7 +41,7 @@ func (fd *ProgramFD) StateLoad(ctx context.Context, stateSourceObject state.Sour
 	stateSourceObject.Load(0, &fd.vfsfd)
 	stateSourceObject.Load(1, &fd.FileDescriptionDefaultImpl)
 	stateSourceObject.Load(2, &fd.DentryMetadataFileDescriptionImpl)
-	stateSourceObject.Load(3, &fd.NoLockFD)
+	stateSourceObject.Load(3, &fd.LockFD)
 	stateSourceObject.Load(4, &fd.program)
 }
 

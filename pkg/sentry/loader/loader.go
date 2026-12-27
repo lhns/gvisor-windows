@@ -421,6 +421,14 @@ func Load(ctx context.Context, args LoadArgs, extraAuxv []arch.AuxEntry, vdso *V
 	m.SetArgvEnd(sl.ArgvEnd)
 	m.SetEnvvStart(sl.EnvvStart)
 	m.SetEnvvEnd(sl.EnvvEnd)
+	m.SetImageLayout(mm.ImageLayout{
+		StartCode:  loaded.codeStart,
+		EndCode:    loaded.codeEnd,
+		StartData:  loaded.dataStart,
+		EndData:    loaded.dataEnd,
+		StartBrk:   e,
+		StartStack: stack.Bottom,
+	})
 	m.SetAuxv(auxv)
 	m.SetExecutable(ctx, file)
 	m.SetVDSOSigReturn(uint64(vdsoAddr) + vdsoSigreturnOffset - vdsoPrelink)

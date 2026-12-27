@@ -33,7 +33,7 @@ type MapFD struct {
 	vfsfd vfs.FileDescription
 	vfs.FileDescriptionDefaultImpl
 	vfs.DentryMetadataFileDescriptionImpl
-	vfs.NoLockFD
+	vfs.LockFD
 
 	// obj holds a reference for the life of the fd.
 	obj *Map
@@ -46,6 +46,7 @@ var _ vfs.FileDescriptionImpl = (*MapFD)(nil)
 // reference on obj.
 func NewMapFD(ctx context.Context, vfsObj *vfs.VirtualFilesystem, accMode uint32, obj *Map) (*vfs.FileDescription, error) {
 	fd := &MapFD{obj: obj}
+	fd.LockFD.Init(vfsObj.AnonFileLocks())
 	vd := vfsObj.NewAnonVirtualDentry("bpf-map")
 	defer vd.DecRef(ctx)
 	if err := fd.vfsfd.Init(fd, accMode, auth.CredentialsFromContext(ctx), vd.Mount(), vd.Dentry(), &vfs.FileDescriptionOptions{

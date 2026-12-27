@@ -17,6 +17,8 @@ gcc -static -no-pie -O1 -o $O/avx512 $G/avx512.c
 gcc -static -no-pie -O1 -o $O/halfclose $G/halfclose.c
 gcc -static -no-pie -O1 -o $O/commitfail $G/commitfail.c
 gcc -static -no-pie -O1 -o $O/commitchurn $G/commitchurn.c
+# Idle processes must not slow the Sentry down (node platform-commit-edge-stuck-engine).
+gcc -static -no-pie -O1 -pthread -o $O/idlefork $G/idlefork.c
 # 4 KiB of table in .text that no FDE covers, with syscall and %fs byte patterns in it. (A static
 # link has no .eh_frame_hdr by default, and the rule needs it: --eh-frame-hdr.)
 gcc -o $O/ttgen $G/ttgen.c && $O/ttgen >$O/tt.S

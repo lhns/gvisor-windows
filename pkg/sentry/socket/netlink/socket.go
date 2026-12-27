@@ -115,6 +115,11 @@ type Socket struct {
 	// round-trip.
 	boolOpts atomicbitops.Uint32
 
+	// timestamp is the SO_TIMESTAMP (1) or SO_TIMESTAMPNS (2) setting, 0 if
+	// neither. Linux keeps both in one flag pair. Netlink receive never
+	// attaches a timestamp, so it is only stored for getsockopt.
+	timestamp atomicbitops.Uint32
+
 	// mu protects the fields below. In lock order it follows the per-netns multicast
 	// table lock.
 	mu sync.Mutex `state:"nosave"`
@@ -611,6 +616,13 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 			}
 			return &passcred, nil
 
+		case linux.SO_TIMESTAMP, linux.SO_TIMESTAMPNS:
+			var v primitive.Int32
+			if s.timestamp.Load() == timestampMode(name) {
+				v = 1
+			}
+			return &v, nil
+
 		case linux.SO_SNDTIMEO:
 			sendTimeout := linux.NsecToTimeval(s.SendTimeout())
 			return &sendTimeout, nil
@@ -642,6 +654,14 @@ func (s *Socket) GetSockOpt(t *kernel.Task, level int, name int, outPtr hostarch
 	}
 	// TODO(b/68878065): other sockopts are not supported.
 	return nil, syserr.ErrProtocolNotAvailable
+}
+
+// timestampMode maps SO_TIMESTAMP and SO_TIMESTAMPNS to their Socket.timestamp value.
+func timestampMode(name int) uint32 {
+	if name == linux.SO_TIMESTAMPNS {
+		return 2
+	}
+	return 1
 }
 
 // memberships is the NETLINK_LIST_MEMBERSHIPS result. As in Linux
@@ -721,6 +741,17 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 				}
 				return syserr.FromError(s.bpf.Attach(t, int32(hostarch.ByteOrder.Uint32(opt))))
 			}
+
+		case linux.SO_TIMESTAMP, linux.SO_TIMESTAMPNS:
+			if len(opt) < sizeOfInt32 {
+				return syserr.ErrInvalidArgument
+			}
+			if hostarch.ByteOrder.Uint32(opt) != 0 {
+				s.timestamp.Store(timestampMode(name))
+			} else {
+				s.timestamp.Store(0)
+			}
+			return nil
 
 		case linux.SO_ATTACH_FILTER:
 			// TODO(gvisor.dev/issue/1119): We don't actually
