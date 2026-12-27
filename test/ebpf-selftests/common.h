@@ -278,7 +278,7 @@ static void emit_case(struct cs *c,
 		putc(']', jout);
 	}
 	if (c->expect)
-		fprintf(jout, ",\"expect\":\"%s\",\"expect_source\":\"%s\"", c->expect, c->expect_source);
+		fprintf(jout, ",\"annotation\":\"%s\"", c->expect);
 	if (err == -1) {
 		fputs(",\"native\":{\"verdict\":\"\"}", jout);
 	} else {

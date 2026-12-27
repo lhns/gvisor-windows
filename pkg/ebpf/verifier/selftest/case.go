@@ -38,12 +38,9 @@ const (
 	Reject = "reject"
 )
 
-// Where the expected verdict comes from.
-const (
-	ExpectAnnotation = "annotation" // __success/__failure
-	ExpectTable      = "table"      // .result of a raw table
-	ExpectNative     = "native"     // mutants: what the native kernel did
-)
+// ExpectJudge is the source of every expected verdict: the a79543c1 kernel
+// booted in CI (ADR 0080), loading the program as privileged.
+const ExpectJudge = "judge"
 
 // Map is a map a program refers to, as the kernel reports it after creation.
 type Map struct {
@@ -62,7 +59,7 @@ type Map struct {
 	Special bool `json:"special,omitempty"`
 }
 
-// Native is what the native kernel (Linux 7.0 of the runner) did with the
+// Native is what the judge kernel (Linux a79543c1 under KVM) did with the
 // program loaded as privileged, log level 0.
 type Native struct {
 	Verdict string `json:"verdict"`
@@ -109,15 +106,18 @@ type Case struct {
 	NInsns int    `json:"ninsns,omitempty"` // slots, also when Insns is empty
 	Maps   []Map  `json:"maps,omitempty"`
 
-	// Expect is the privileged verdict the source asks for ("" when it has
-	// none, e.g. only unprivileged expectations).
+	// Annotation is the privileged verdict the source itself asks for
+	// (__success/__failure, .result), "" when it has none (only
+	// unprivileged expectations) and for mutants.
+	Annotation string `json:"annotation,omitempty"`
+
+	// Expect is the verdict the Go verifier must give: the judge's
+	// (ExpectSource is ExpectJudge); Native is its full record. Expect differs
+	// from Annotation only where the judge disagrees with the source, which
+	// the corpus report lists.
 	Expect       string `json:"expect,omitempty"`
 	ExpectSource string `json:"expect_source,omitempty"`
 	Native       Native `json:"native"`
-
-	// DumpNative is the verdict the dumper saw when it differs from the
-	// replay of this record (Native), which is what counts.
-	DumpNative *Native `json:"dump_native,omitempty"`
 
 	// Runs is the test run the source asks for (progs: __retval; tables:
 	// .retval/.runs), for the interpreter later.

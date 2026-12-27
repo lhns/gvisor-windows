@@ -21,7 +21,7 @@ import (
 
 func TestClassifyRules(t *testing.T) {
 	exit := Encode([]Insn{{Code: ClassALU64 | 0xb0, Dst: 0, Imm: 0}, {Code: ClassJMP | OpEXIT}})
-	base := Case{ID: "x", ProgType: 1, Insns: exit, Expect: Accept, Native: Native{Verdict: Accept}}
+	base := Case{ID: "x", ProgType: 1, Insns: exit, Annotation: Accept, Expect: Accept, Native: Native{Verdict: Accept}}
 	if r := Classify(base); r != "" {
 		t.Fatalf("plain program excluded: %q", r)
 	}
@@ -31,7 +31,7 @@ func TestClassifyRules(t *testing.T) {
 		want string
 	}{
 		{"prog type", func(c *Case) { c.ProgType = 15 }, ReasonProgType},
-		{"no expectation", func(c *Case) { c.Expect = "" }, ReasonNoPriv},
+		{"no expectation", func(c *Case) { c.Annotation = "" }, ReasonNoPriv},
 		{"flags", func(c *Case) { c.ProgFlags = 1 << 2 }, ReasonProgFlags},
 		{"state freq ok", func(c *Case) { c.ProgFlags = 1 << 3 }, ""},
 		{"map type", func(c *Case) { c.Maps = []Map{{Type: 12}} }, ReasonMapType},
@@ -48,7 +48,7 @@ func TestClassifyRules(t *testing.T) {
 		{"second slot is data", func(c *Case) {
 			c.Insns = Encode([]Insn{{Code: CodeLDImm64}, {Code: CodeCall, Imm: 12345}})
 		}, ""},
-		{"native disagrees", func(c *Case) { c.Native.Verdict = Reject }, ReasonNative},
+		{"judge disagrees stays", func(c *Case) { c.Native.Verdict = Reject; c.Expect = Reject }, ""},
 	}
 	for _, tc := range tests {
 		c := base
@@ -72,11 +72,11 @@ func TestCorpus(t *testing.T) {
 		ids[c.ID] = true
 		switch c.Source {
 		case SourceProgs, SourceVerifier:
-			if c.ExpectSource != ExpectAnnotation && c.ExpectSource != ExpectTable && c.Expect != "" {
+			if c.Expect != c.Native.Verdict || (c.Expect != "" && c.ExpectSource != ExpectJudge) {
 				t.Errorf("%s: expect source %q", c.ID, c.ExpectSource)
 			}
 		case SourceMutant:
-			if c.Expect != Reject || c.ExpectSource != ExpectNative || c.Native.Verdict != Reject ||
+			if c.Expect != Reject || c.ExpectSource != ExpectJudge || c.Native.Verdict != Reject ||
 				c.Native.Errno == 0 || c.Parent == "" || c.Operator == "" {
 				t.Errorf("%s: malformed mutant %+v", c.ID, c)
 			}

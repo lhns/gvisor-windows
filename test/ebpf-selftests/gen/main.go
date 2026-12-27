@@ -89,6 +89,9 @@ func main() {
 	replayed, replayDiff := 0, 0
 	for i := range cases {
 		c := &cases[i]
+		if c.Native.Verdict != "" {
+			c.Expect, c.ExpectSource = c.Native.Verdict, ExpectJudge
+		}
 		if Prefilter(*c) != "" || c.Native.Verdict == "" {
 			continue
 		}
@@ -104,17 +107,19 @@ func main() {
 		if n.Verdict != c.Native.Verdict || n.Errno != c.Native.Errno {
 			replayDiff++
 			d := c.Native
-			c.DumpNative = &d
 			fmt.Fprintf(&replayLog, "%s: dumper %s/%d, replay %s/%d\n", c.ID, d.Verdict, d.Errno, n.Verdict, n.Errno)
 			n.Msg = ""
 			c.Native = n
+			c.Expect = n.Verdict
 		}
 	}
-	for _, c := range cases {
-		if Prefilter(c) == "" && c.Native.Verdict != c.Expect {
-			fmt.Fprintf(&mismatchLog, "%s: expected %s (%s), native %s errno %d: %s\n",
-				c.ID, c.Expect, c.ExpectSource, c.Native.Verdict, c.Native.Errno, c.Native.Msg)
+	for _, c := range Disagreements(cases) {
+		r := Classify(c)
+		if r == "" {
+			r = "kept"
 		}
+		fmt.Fprintf(&mismatchLog, "%s: annotation %s, judge %s errno %d (%s): %s\n",
+			c.ID, c.Annotation, c.Native.Verdict, c.Native.Errno, r, c.Native.Msg)
 	}
 
 	// Mutants.
@@ -157,7 +162,6 @@ func main() {
 				m := *p
 				m.Insns = Encode(q)
 				m.Runs = nil
-				m.DumpNative = nil
 				m.Features = nil
 				k := key(&m)
 				if have[k] {
@@ -177,7 +181,8 @@ func main() {
 				cnt[op.name]++
 				m.ID = fmt.Sprintf("mutant/%s@%s#%d", p.ID, op.name, cnt[op.name])
 				m.Source = SourceMutant
-				m.Expect, m.ExpectSource = Reject, ExpectNative
+				m.Annotation = ""
+				m.Expect, m.ExpectSource = Reject, ExpectJudge
 				m.Native = n
 				m.Parent, m.Operator = p.ID, op.name
 				if r := Classify(m); r != "" {
@@ -207,7 +212,7 @@ func main() {
 		fmt.Fprintf(&rep, "  %-28s %5d\n", o, perOp[o])
 	}
 	fmt.Fprintf(&rep, "\nreplayed %d cases natively from the records, %d differ from the dumper\n", replayed, replayDiff)
-	fmt.Fprintf(&rep, "annotation or table disagrees with the native kernel: %d cases\n", strings.Count(mismatchLog.String(), "\n"))
+	fmt.Fprintf(&rep, "annotation or table disagrees with the judge: %d cases\n", strings.Count(mismatchLog.String(), "\n"))
 	write := func(name, s string) {
 		if err := os.WriteFile(filepath.Join(*outDir, name), []byte(s), 0o644); err != nil {
 			fatalf("%v", err)

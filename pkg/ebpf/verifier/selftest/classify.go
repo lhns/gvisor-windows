@@ -20,7 +20,7 @@ import (
 )
 
 // Exclusion reasons: the mechanical rules of testdata/selftests.txt, decided
-// from the case alone, never from the verdict (except ReasonNative).
+// from the case alone, never from the verdict.
 const (
 	ReasonNotBuilt   = "not built"
 	ReasonOversized  = "oversized"
@@ -41,7 +41,6 @@ const (
 	ReasonCPUv4      = "cpu v4 opcode"
 	ReasonMayGoto    = "may_goto"
 	ReasonAtomic     = "atomic fetch/xchg/cmpxchg/logic/acquire/release"
-	ReasonNative     = "native disagrees"
 )
 
 // Program types of ADR 0079 (enum bpf_prog_type).
@@ -106,7 +105,10 @@ func Prefilter(c Case) string {
 	if !progTypes[c.ProgType] {
 		return ReasonProgType
 	}
-	if c.Expect == "" {
+	if c.Native.Verdict == "" {
+		return ReasonNotBuilt
+	}
+	if c.Source != SourceMutant && c.Annotation == "" {
 		return ReasonNoPriv
 	}
 	if c.ProgFlags&^(progFlagStrictAlignment|progFlagAnyAlignment|progFlagTestStateFreq) != 0 {
@@ -195,27 +197,30 @@ func insnReason(in Insn) string {
 }
 
 // Classify returns why a case is left out of the gate ("" when it is kept):
-// the mechanical exclusions of selftests.txt, and a source whose expected
-// verdict the native kernel (7.0) does not give.
-func Classify(c Case) string {
-	if r := Prefilter(c); r != "" {
-		return r
+// the mechanical exclusions of selftests.txt. A case whose annotation the
+// judge does not confirm is kept (the judge's verdict is the expectation)
+// and listed by Disagreements.
+func Classify(c Case) string { return Prefilter(c) }
+
+// Disagreements lists the sources whose annotation differs from the judge.
+func Disagreements(cases []Case) []Case {
+	var out []Case
+	for _, c := range cases {
+		if c.Annotation != "" && c.Native.Verdict != "" && c.Annotation != c.Native.Verdict {
+			out = append(out, c)
+		}
 	}
-	if c.Native.Verdict != c.Expect {
-		return ReasonNative
-	}
-	return ""
+	return out
 }
 
 // Counts is the tally of a corpus.
 type Counts struct {
-	Total        int
-	Excluded     map[string]int
-	KeptAccept   int
-	KeptReject   int
-	ByFile       map[string]*FileCounts
-	BySource     map[string]*FileCounts
-	NativeAgrees int // kept + excluded sources whose annotation matches native
+	Total      int
+	Excluded   map[string]int
+	KeptAccept int
+	KeptReject int
+	ByFile     map[string]*FileCounts
+	BySource   map[string]*FileCounts
 }
 
 // FileCounts is the tally of one source file (or one source).

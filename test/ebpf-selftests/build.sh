@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Builds everything the corpus needs from the kernel tree at $KREF (default
-# v7.0): sparse checkout, libbpf, bpftool, vmlinux.h, the listed progs/*.c
-# (as the selftests Makefile does) and the two dumpers.
-#   usage: bash build.sh <workdir>      (Linux, sudo for apt)
+# Builds what the corpus needs from the kernel tree at $KREF (default: the
+# commit ADR 0080 pins).
+#   usage: bash build.sh <workdir> tree    sparse tree, libbpf, bpftool (bootstrap)
+#          bash build.sh <workdir> progs   the listed progs/*.c (as the selftests
+#                                          Makefile does) and the two dumpers;
+#                                          needs <workdir>/kernel/vmlinux.h,
+#                                          made by kernel.sh from the judge kernel
 # Outputs in <workdir>: linux/ (tree), objs/*.o, build-failures.txt,
 # dump_progs, dump_raw, kernel-commit, clang-version.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mkdir -p "$1" && cd "$1" && pwd)
-KREF=${KREF:-v7.0}
+KREF=${KREF:-a79543c10b2022bbe6bc557a4c2f945f3b959e9e}
+PHASE=${2:?phase: tree or progs}
 LIST=$HERE/../../pkg/ebpf/verifier/testdata/selftests.txt
 K=$W/linux
 SEL=$K/tools/testing/selftests/bpf
 S=$W/scratch B=$W/build
 mkdir -p "$S/include" "$B/libbpf" "$B/bpftool" "$W/objs"
 
+if [ "$PHASE" = tree ]; then
 echo "::group::tools"
 sudo apt-get update -q
 CLANG=""
@@ -44,19 +49,16 @@ echo "::group::libbpf"
 make -C "$K/tools/lib/bpf" OUTPUT="$B/libbpf/" DESTDIR="$S" prefix= EXTRA_CFLAGS="-g -O1" all install_headers -j"$(nproc)"
 echo "::endgroup::"
 
-echo "::group::vmlinux.h"
-BPFTOOL=""
-if make -C "$K/tools/bpf/bpftool" OUTPUT="$B/bpftool/" bootstrap -j"$(nproc)"; then
-  BPFTOOL=$B/bpftool/bootstrap/bpftool
-fi
-if [ -z "$BPFTOOL" ] || [ ! -x "$BPFTOOL" ]; then
-  sudo apt-get install -y -q "linux-tools-$(uname -r)" || sudo apt-get install -y -q linux-tools-generic || true
-  BPFTOOL=$(command -v bpftool || ls /usr/lib/linux-tools/*/bpftool | tail -1)
-fi
-sudo "$BPFTOOL" btf dump file /sys/kernel/btf/vmlinux format c >"$S/include/vmlinux.h"
-wc -l "$S/include/vmlinux.h"
-echo "::endgroup::"
 
+echo "::group::bpftool"
+make -C "$K/tools/bpf/bpftool" OUTPUT="$B/bpftool/" bootstrap -j"$(nproc)"
+echo "::endgroup::"
+fi
+
+if [ "$PHASE" = progs ]; then
+CLANG=$(ls /usr/bin/clang-[0-9]* | sort -V | tail -1 | xargs basename)
+[ -f "$W/kernel/vmlinux.h" ] || { echo "no $W/kernel/vmlinux.h (kernel.sh)"; exit 1; }
+cp "$W/kernel/vmlinux.h" "$S/include/vmlinux.h"
 echo "::group::progs"
 SYSINC=$($CLANG -v -E - </dev/null 2>&1 | sed -n '/<...> search starts here:/,/End of search list./{ s| \(/.*\)|-idirafter \1|p }' | tr '\n' ' ')
 : >"$W/build-failures.txt"
@@ -86,3 +88,4 @@ RAWFILES=$(sed -n '/^\[verifier\]/,$p' "$LIST" | grep '\.c$')
 python3 "$HERE/mkraw.py" "$SEL" "$SEL" $RAWFILES
 gcc -O1 -g -w $INC "$SEL/raw_dump.c" "$SEL/cap_helpers.c" $LIBS -o "$W/dump_raw"
 echo "::endgroup::"
+fi
