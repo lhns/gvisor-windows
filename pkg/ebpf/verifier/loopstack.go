@@ -20,8 +20,7 @@ package verifier
 // bpf_flow_start_leftover, bpf_flow_loop_enter) and bpf_equations_next_trip of
 // equation.c (the trip index).
 //
-// Cut from the source: the loops of callbacks and of recursion, the
-// path-sensitive run (failing_path_trip, fast_forward_trips: stage 4), and
+// Cut from the source: the loops of callbacks and of recursion, and
 // the may_goto sites (check_loop_guard and its landing pads: the loop that
 // needs a guard is recorded in Result.Guarded, nothing is rewritten).
 // bpf_same_insns_unproven is false until an error gives the pass its unproven
@@ -96,7 +95,7 @@ func (e *env) loopStackPush() (pushed bool, err error) {
 		if e.log.level&logLevel2 != 0 {
 			e.log.printf("entering loop %d\n", h)
 		}
-		if h != e.insnIdx && !tryPeelTrip(top) {
+		if h != e.insnIdx && !e.pathSensitive && !tryPeelTrip(top) {
 			e.leavePeeledTrips(top)
 		}
 	}
@@ -195,6 +194,9 @@ func (e *env) nextTrip(en *loopStackEntry, startsLeftover *bool) (int, error) {
 	if e.infeasibleStateEnds() || (e.bypassSpecV1 && en.tripIndex.r64.isEmpty()) {
 		return 1, nil
 	}
+	if e.pathSensitive {
+		return e.failingPathTrip(en)
+	}
 	if !en.peeled {
 		return e.checkHeldInLeftover(en)
 	}
@@ -232,6 +234,15 @@ func (e *env) flowLoopEnter() (backedge *loop, startsLeftover, ends bool, err er
 	top := f.topLoop()
 	if top == nil || top.loop != e.loops[e.insnIdx] {
 		return nil, false, false, nil
+	}
+	if e.pathSensitive {
+		var n int
+		if pushed {
+			n, err = e.failingPathTrip(top)
+		} else {
+			n, err = e.nextTrip(top, &startsLeftover)
+		}
+		return top.loop, false, n == 1, err
 	}
 	if pushed {
 		startsLeftover = !tryPeelTrip(top)

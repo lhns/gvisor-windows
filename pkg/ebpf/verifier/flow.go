@@ -143,6 +143,14 @@ type flowState struct {
 	// The frame and loop of the innermost loop that keeps the state, see
 	// flowKeep.
 	keptFrameno, keptDepth int
+	// A path-sensitive run goes depth first to the state that is nearer to
+	// an unproven insn (flow_set_pending): priority, and no order of insns.
+	priority uint64
+	psOrder  bool
+	// fromApart: it comes from a state that was not alone (live_types_over).
+	fromApart bool
+	// logPos is the end of the log when the state was made.
+	logPos int
 }
 
 type flowKind int
@@ -184,6 +192,15 @@ func cmpTrips(fa, fb *funcState) int {
 // speculative state goes after the others (there is none in a privileged
 // load), then by creation.
 func flowLess(a, b *flowState) bool {
+	if a.priority != b.priority {
+		return a.priority < b.priority
+	}
+	if a.psOrder {
+		if a.st.speculative != b.st.speculative {
+			return b.st.speculative
+		}
+		return a.seq < b.seq
+	}
 	if cmp := cmpTrips(a.st.frame[0], b.st.frame[0]); cmp != 0 {
 		return cmp < 0
 	}
@@ -233,6 +250,11 @@ type flow struct {
 	done       []*flowState // instance->done: states kept while the states are in their loop
 	seq        uint32
 	liveStates uint32
+
+	// live_types_over: the cost of the states that were not alone.
+	lastIsApart bool
+	apartCost   uint64
+	chargedCost uint64
 }
 
 // isCfgJump is is_cfg_jump of loops.c.
@@ -304,7 +326,7 @@ func (e *env) flowPrepare() {
 func (e *env) newFlowState(prevInsnIdx int) *flowState {
 	f := e.flow
 	f.seq++
-	s := &flowState{seq: f.seq, prevInsnIdx: prevInsnIdx}
+	s := &flowState{seq: f.seq, prevInsnIdx: prevInsnIdx, fromApart: f.lastIsApart, logPos: len(e.log.buf)}
 	e.addCost(1, costState)
 	e.totalStates++
 	f.liveStates++
@@ -372,6 +394,14 @@ func (e *env) link(s *flowState) {
 	f := e.flow
 	e.insert(s)
 	s.pos = f.pos[s.st.insnIdx]
+	if e.pathSensitive {
+		s.psOrder = true
+		low := uint64(e.failingPathHops(s.st))
+		if e.fp.fallthroughFirst {
+			low = uint64(b2i(s.st.insnIdx != s.prevInsnIdx+1))
+		}
+		s.priority = uint64(^e.insnProcessed)<<32 | low
+	}
 	s.pending = true
 	heap.Push(&f.pending, s)
 }
@@ -651,9 +681,11 @@ func (e *env) flowEdgeUnproven(st *verifierState, idx int, err error) error {
 	}
 	cur, curIdx := e.curState, e.insnIdx
 	e.insnIdx = idx
-	last := !errorIsRecoverable(err) || e.sameInsnsUnproven()
+	last := !errorIsRecoverable(err) || e.pathSensitive || e.sameInsnsUnproven()
 	e.curState = st
-	e.noteError(err)
+	if !e.pathSensitive {
+		e.noteError(err)
+	}
 	e.curState = cur
 	if last {
 		return err
@@ -688,7 +720,11 @@ func (e *env) flowAdd(s *flowState, startsLeftover bool) error {
 	if err == nil && ends {
 		err = errPathEnds
 	}
-	if err == nil && l != nil && flowLoopEntry(s.st, l).peeled && e.flowPrunePeeled(s, l) {
+	if err == nil && e.pathSensitive {
+		if f := e.flow; f.joinPoints[s.st.insnIdx] && e.failingPathWasHere(s.st) {
+			err = errPathEnds
+		}
+	} else if err == nil && l != nil && flowLoopEntry(s.st, l).peeled && e.flowPrunePeeled(s, l) {
 		err = errPathEnds
 	}
 	if err != nil {
@@ -697,6 +733,10 @@ func (e *env) flowAdd(s *flowState, startsLeftover bool) error {
 			return nil
 		}
 		return err
+	}
+	if e.pathSensitive {
+		e.link(s)
+		return nil
 	}
 	if leftover {
 		s.kind = flowLeftover
@@ -719,6 +759,10 @@ func (e *env) flowDeliver(st *verifierState, insnIdx, prevInsnIdx int, again boo
 	s.st = st
 	st.insnIdx = insnIdx
 	st.lastInsnIdx = prevInsnIdx
+	if e.pathSensitive && (st.infeasible || st.speculative || e.failingPathHops(st) == math.MaxUint32) {
+		e.freeState(s)
+		return nil
+	}
 	if err := e.cleanVerifierState(st); err != nil {
 		e.freeState(s)
 		return err
@@ -767,7 +811,7 @@ func (e *env) flowKeepPeeled(en *loopStackEntry) bool {
 func (e *env) flowKeep(s *flowState) bool {
 	st := s.st
 	f := e.flow
-	if !f.joinPoints[st.insnIdx] || s.kind == flowAgain {
+	if !f.joinPoints[st.insnIdx] || e.pathSensitive || s.kind == flowAgain {
 		return false
 	}
 	headerEntry := flowHeaderEntry(st)
@@ -847,11 +891,25 @@ func flowLoopIsLeft(s, next *flowState) bool {
 func (e *env) flowNext() (prevInsnIdx int, err error) {
 	f := e.flow
 	for {
+		if f.lastIsApart {
+			f.apartCost += e.cost - f.chargedCost
+		}
+		// A state with the old hash would not meet the state that comes around
+		// its loop: the tree here is a list and liveTypesApart is asked when
+		// two states are compared, so there is no rehash to do.
+		e.liveTypesGoOver(f.apartCost)
+		f.chargedCost = e.cost
 		if len(f.pending) == 0 {
 			return 0, errNoMorePending
 		}
 		s := heap.Pop(&f.pending).(*flowState)
 		s.pending = false
+		// Is another state at this insn? In a loop the states go one by one,
+		// and only the join points of a leftover keep them.
+		if f.joinPoints[s.st.insnIdx] && !flowInPeeledTrip(s.st) {
+			s.fromApart = false
+		}
+		f.lastIsApart = s.fromApart || f.nrStates[s.st.insnIdx] > 1
 		// The states that were kept for a loop are not needed once the states
 		// have left it.
 		for len(f.done) > 0 {
@@ -863,6 +921,9 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 		}
 		e.insnIdx = s.st.insnIdx
 		prevInsnIdx = s.prevInsnIdx
+		if e.pathSensitive {
+			e.logPos = s.logPos
+		}
 		leftover := s.kind == flowLeftover
 		switch {
 		case !e.flowKeep(s):
@@ -936,4 +997,16 @@ func (e *env) guardedLoops() []int {
 	}
 	sort.Ints(hs)
 	return hs
+}
+
+// flowInPeeledTrip is flow_in_peeled_trip.
+func flowInPeeledTrip(st *verifierState) bool {
+	for _, f := range st.frame {
+		for i := range f.loopStack {
+			if f.loopStack[i].peeled {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -77,7 +77,9 @@ func (e *env) noteError(err error) {
 	if st == nil {
 		st = noState
 	}
-	e.noteUnprovenInsn(st, e.insnIdx)
+	if !e.pathSensitive {
+		e.noteUnprovenInsn(st, e.insnIdx)
+	}
 }
 
 // readsFromUnproven is reads_from_unproven: does the insn read what an
@@ -189,6 +191,7 @@ func (e *env) resetPass() {
 	n := len(e.raw)
 	e.err, e.errInsn = nil, 0
 	e.imprecise, e.overLimit, e.callsJoined, e.joinedMem = false, false, false, false
+	e.tooDeep, e.runOverBudget = false, false
 	e.seen = make([]bool, n)
 	e.ptrType = make([]regType, n)
 	e.ctxAux = make([]ctxAux, n)
@@ -213,13 +216,18 @@ func (e *env) resetPass() {
 	}
 }
 
-// checkPass is check_pass and check_funcs: run a pass. Returns the first
-// error.
+// checkPass is check_pass.
 func (e *env) checkPass() error {
 	if e.pass != 0 && e.log.level&logLevel2 != 0 {
 		e.log.printf("pass %d\n", e.pass)
 	}
 	e.precisionNewPass()
+	return e.checkFuncs()
+}
+
+// checkFuncs is check_funcs: run a pass from the initial state. Returns the
+// first error.
+func (e *env) checkFuncs() error {
 	level := e.log.level
 	e.resetPass()
 	ret := e.doCheck()
@@ -231,16 +239,114 @@ func (e *env) checkPass() error {
 	return ret
 }
 
+// runPathSensitive is run_path_sensitive: if the error of a pass is real, the
+// next passes get a small budget and the log gets a path to the error. To see
+// if it is real, reproduce it with no joins. Check one path after another,
+// depth first from the entry of the function, until the check of an insn in
+// err_insns fails:
+//   - there are no joins, each trip is peeled
+//   - a state is dropped if a state with the same values in the deps was at the insn
+//   - only a loop that is found to be infinite gets may_goto, see failingPathTrip
+//
+// That path is the failing path. The run accepts nothing. It is not the
+// verdict: a path has ranges too, and a check can fail on it where the joined
+// state is proven. runHasGuess: the run made a guess, on any of its paths.
+// Then the failing path can be false, see fastForwardTrips. repeat: see
+// logFailingPath. Returns the error on the path, nil if there is none.
+func (e *env) runPathSensitive(repeat bool) error {
+	budget := e.fp.budget
+	e.pathSensitive = true
+	e.runHasGuess = false
+	e.err = nil
+	ret := e.failingPathPrepare(repeat)
+	if ret == nil {
+		ret = e.checkFuncs()
+	}
+	e.pathSensitive = false
+	// for the repeat
+	if e.err != nil {
+		e.fp.budget = budget
+		if e.runHasGuess {
+			e.log.printf("this path has a guess, its values can be wrong\n")
+		}
+		return e.err
+	}
+	return nil
+}
+
+// findFailingPath is find_failing_path: the path-sensitive runs, in their
+// order:
+//
+//	trips of a loop without a trip count	1, any number, 3, 7, ...
+//	which edge goes first			the shortest path; if over budget, the fall-through
+//
+// A function gets half of the budget that is left. last: the budget is twice
+// the cost so far.
+func (e *env) findFailingPath(last bool) error {
+	fp := &e.fp
+	if e.log.level&logLevel2 != 0 {
+		e.log.printf("path-sensitive run after pass %d\n", e.pass)
+	}
+	if last {
+		fp.budgetShift, fp.budget = 20, 2*e.cost
+	} else {
+		fp.budgetShift, fp.budget = uint32(min(e.pass+3, 20)), e.prec.budget/4
+	}
+	trips := uint32(1)
+	fp.maxTrips = 1
+	fp.fallthroughFirst = false
+	for {
+		start := e.cost
+		err := e.runPathSensitive(false)
+		if err != nil || e.overLimit || e.cost-start >= fp.budget {
+			return err
+		}
+		fp.budget -= e.cost - start
+		fp.fallthroughFirst = !fp.fallthroughFirst && e.runOverBudget
+		if fp.fallthroughFirst {
+			continue
+		}
+		if !e.runOverBudget && !e.tooDeep {
+			return nil
+		}
+		if fp.maxTrips == 1 {
+			fp.maxTrips = math.MaxUint32
+		} else {
+			trips = 2*trips + 1
+			fp.maxTrips = trips
+		}
+	}
+}
+
+// logFailingPath is log_failing_path: repeat the last run. The verdict does
+// not depend on the log, so it has no cost.
+func (e *env) logFailingPath(level uint32, pos *int) error {
+	insns, states, cost := e.insnProcessed, e.totalStates, e.cost
+	e.restartLog(level, pos)
+	ret := e.runPathSensitive(true)
+	e.log.level = 0
+	e.cost, e.insnProcessed, e.totalStates = cost, insns, states
+	return ret
+}
+
 // doCheckAll is do_check_all: passes with more precision until a pass has no
 // error, or no partition keeps more apart.
+//
+// Not ported, because the program has one function and no pads: hand_over_more,
+// take_refs and try_more (nothing to hand over, so the answer is always no),
+// pass_needs_restart (no may_goto sites, pads or late faults), the replay for
+// an offloaded driver. The good pass and bpf_partition_for_pessimized are not
+// either: a pass without error accepts, and the good pass that a later error
+// falls back to would accept too; only the requirements that it reports can
+// differ.
 func (e *env) doCheckAll() error {
 	e.precisionInit()
 	e.maxMem = min(e.maxMem, e.mem+passMemBase+passMemPerInsn*uint64(len(e.raw)))
 	e.memBase = e.mem
 	level, pos := e.log.level, len(e.log.buf)
 	quiet := level != 0 && level&logLevel2 == 0
-	var err error
-	limit := false
+	var err, pathErr error
+	limit, logged, guess := false, false, false
 	for e.pass = 0; ; e.pass += b2i(!e.forLog) {
 		if e.pass == 0 || !quiet {
 			e.restartLog(level, &pos)
@@ -267,25 +373,44 @@ func (e *env) doCheckAll() error {
 		if e.forLog {
 			break
 		}
-		err = ret
+		err = pathErr
+		if err == nil {
+			err = ret
+		}
 		limit = e.err == nil
 		if !limit {
 			// a valid program that no precision can prove must not use up the limit
 			e.maxCost = min(e.maxCost, max(2*e.cost, partitionBudget))
 			last := !e.imprecise
+			real := last
 			more, merr = e.partitionMore()
 			if merr != nil && merr != linuxerr.E2BIG {
 				err = merr
 			}
 			limit = merr != nil
 			last = last || more != 1
+			if !limit && pathErr == nil && (last || e.failingPathDue()) {
+				pathErr = e.findFailingPath(last)
+				if pathErr != nil {
+					err = pathErr
+					guess = e.runHasGuess
+					logged = quiet && e.logFailingPath(level, &pos) == err
+				}
+				if pathErr != nil && !guess {
+					e.maxCost = min(e.maxCost, e.cost+2*e.precisionFirstBudget())
+				}
+			}
+			if real && guess && err == pathErr && pathErr != nil {
+				err = ret
+				logged = false
+			}
 			if !last {
 				continue
 			}
 		}
 		// reject: run a pass with an error once more, for the log. It has a
 		// limit of its own.
-		if !quiet || (limit && e.pass == 0) {
+		if logged || !quiet || (limit && e.pass == 0) {
 			break
 		}
 		e.forLog = true
@@ -296,7 +421,7 @@ func (e *env) doCheckAll() error {
 	if err == nil {
 		e.restartLog(level, &pos)
 	}
-	if err != nil && (limit || (e.forLog && e.err == nil)) {
+	if err != nil && (pathErr == nil || guess) && (limit || (e.forLog && e.err == nil)) {
 		e.log.printf("the limit on cost or memory ended pass %d\n", e.pass)
 	}
 	return err
@@ -349,7 +474,7 @@ func (e *env) cutRange(in *linux.EBPFInstruction, regno uint8, taken, notTaken *
 		return false, nil
 	}
 	e.imprecise = e.imprecise || e.err == nil
-	if !e.xregInDeps(st, int(regno)) {
+	if !e.pathSensitive && !e.xregInDeps(st, int(regno)) {
 		return false, nil
 	}
 	if in.Code&7 == ebpf.ClassJMP32 {

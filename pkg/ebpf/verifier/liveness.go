@@ -204,6 +204,9 @@ func (e *env) liveTypeEqual(a, b *regState) bool {
 // one in a live register or slot stay apart. Not ported: the budget after
 // which a pass joins them anyway (live_types_over).
 func (e *env) liveTypesApart(old, cur *verifierState) bool {
+	if e.pathSensitive || (e.prec != nil && e.prec.liveTypesOver) {
+		return false
+	}
 	for fr := uint32(0); fr <= old.curframe; fr++ {
 		live := e.frameLiveRegs(old, fr)
 		fa, fb := old.frame[fr], cur.frame[fr]

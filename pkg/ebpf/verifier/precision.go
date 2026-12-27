@@ -52,6 +52,7 @@ const (
 	// BPF_MIN_BUDGET and BPF_PARTITION_BUDGET.
 	minBudget       = maxCost >> 12
 	partitionBudget = maxCost / 3
+	liveTypesPart   = 64 // LIVE_TYPES_PART: of the limits
 )
 
 // xmask is a set of xregs.
@@ -245,6 +246,11 @@ type precision struct {
 	partitionedBy, tooCostly                             uint16 // bits of partition*
 	budgetGrew, newNospec                                bool
 	joinLiveTypes                                        bool
+	// bpf_hash_live_types is over its budget: states are joined whatever
+	// their types, see liveTypesGoOver.
+	liveTypesOver               bool
+	liveTypesCost, liveTypesMem uint64
+	startMem                    uint64
 
 	// apartXregno is per insn, see bpf_range_of_data_dep: what kept two states
 	// apart at the insn. Only noted: flow_find's interval is not ported.
@@ -265,6 +271,8 @@ func (e *env) precisionInit() {
 	p.thisPass = newPrecPass(n)
 	p.lastPass = newPrecPass(n)
 	p.passCost = e.cost
+	p.liveTypesCost = e.maxCost / liveTypesPart
+	p.liveTypesMem = e.maxMem / liveTypesPart
 	p.budget = max(2*p.passCost, minBudget)
 	p.budgetLeft = p.budget
 	for i := range e.loops {
@@ -762,7 +770,9 @@ func (e *env) suspectLoopsOfInsn(idx int) {
 }
 
 // insnIsUnproven is bpf_insn_is_unproven.
-func (e *env) insnIsUnproven() bool { return e.prec.thisPass.unproven[e.insnIdx] }
+func (e *env) insnIsUnproven() bool {
+	return !e.pathSensitive && e.prec.thisPass.unproven[e.insnIdx]
+}
 
 // sameInsnsUnproven is bpf_same_insns_unproven: all unproven insns of the
 // last pass are unproven again, so the pass can stop.
@@ -841,6 +851,9 @@ func (e *env) computeDeps(masks []xmask, seeds bitset) error {
 				}
 			}
 			e.computeInsnDeps(idx, seeds[idx], &in)
+			if idx == e.fp.loopCarriedAt {
+				in.or(&e.fp.loopCarried)
+			}
 			if !in.subsetOf(&masks[idx]) {
 				changed = true
 				masks[idx].or(&in)
@@ -1232,6 +1245,7 @@ func (e *env) partitionNext() (int, error) {
 	p.budget = min(4*p.budget, e.maxCost-e.cost)
 	p.budgetLeft = p.budget
 	p.budgetGrew = true
+	e.fp.due = true
 	return b2i(wait), nil
 }
 
@@ -1274,6 +1288,7 @@ func (e *env) undoPrecision() (int, error) {
 		return 0, nil
 	}
 	e.overLimit = false
+	p.liveTypesOver = false
 	p.maskSet.copyFrom(&p.undo)
 	overBudget, again := false, false
 	for _, l := range p.loops {
@@ -1369,6 +1384,7 @@ func (e *env) partitionMore() (int, error) {
 	if helped {
 		p.keepPrecision(true)
 	}
+	e.fp.due = e.fp.due || helped
 	p.firstUnprovenInsn = e.errInsn
 	return e.partitionNext()
 }
@@ -1406,6 +1422,10 @@ func (e *env) precisionNewPass() {
 		p.partitionedBy, p.passCost = 0, 0
 	}
 	p.budgetGrew, p.newNospec = false, false
+	// the pass for the log has to join where the last pass did
+	p.joinLiveTypes = p.joinLiveTypes || (p.liveTypesOver && !e.forLog)
+	p.liveTypesOver = p.joinLiveTypes
+	p.startMem = e.mem
 	p.startCost = e.cost
 	p.lastUnprovenLeft = p.lastUnproven.weight()
 	// ADD_DEPS has no alternative, so it has no limit of its own

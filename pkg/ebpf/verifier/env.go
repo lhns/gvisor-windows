@@ -91,6 +91,14 @@ type env struct {
 	thresholdsEpoch []uint32
 	ivOperand       []uint8
 
+	// The path-sensitive run (failing_path.c, passes.go): pathSensitive is
+	// env->path_sensitive, runHasGuess, tooDeep and runOverBudget the fields of
+	// the same names. tooDeep and runOverBudget are written by a pass (see
+	// resetPass). logPos is where the log of the current path ends.
+	pathSensitive, runHasGuess, tooDeep, runOverBudget bool
+	logPos                                             int
+	fp                                                 failingPath
+
 	// extraValues is env->extra_values: a guess gave values that the code does not.
 	extraValues bool
 
@@ -159,8 +167,8 @@ type env struct {
 	// that helperStackAccess looks at.
 	stackMasks *frameMasks
 	curInsn    int
-	stackPtrs                    []uint16
-	suspectAux                   []uint64
+	stackPtrs  []uint16
+	suspectAux []uint64
 
 	// stackDepth is the deepest stack byte used (grow_stack_state).
 	stackDepth int

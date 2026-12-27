@@ -18,7 +18,7 @@
 # bug:loop_peel_stops   "invalid read from stack" in a loop with trip count 3: the judge presumably peels the loop in later
 #                       passes until the stack read is on no path. Here the passes end after pass 1, with the
 #                       trip index thresholds 1, 2 and 3 known.
-progs/verifier_equations.c:op_on_one_path	bug:equations_stack_var_off
+progs/verifier_equations.c:op_on_one_path	needs-stage4:failing-path
 progs/verifier_map_ptr.c:ptr_read_ops_field_accepted	needs-btf
 progs/verifier_trip_count.c:conditional_assignment_on_second_iteration	bug:loop_peel_stops
 progs/verifier_trip_count.c:sum_with_product_that_wraps_above	needs-stage4:failing-path
