@@ -44,9 +44,9 @@ import (
 )
 
 const (
-	maxErrno   = 4095  // MAX_ERRNO
-	maxVarSiz  = 1<<29 // BPF_MAX_VAR_SIZ
-	numArgRegs = 5     // MAX_BPF_FUNC_REG_ARGS
+	maxErrno   = 4095    // MAX_ERRNO
+	maxVarSiz  = 1 << 29 // BPF_MAX_VAR_SIZ
+	numArgRegs = 5       // MAX_BPF_FUNC_REG_ARGS
 )
 
 // callMeta is struct bpf_call_arg_meta, as far as helpers use it.

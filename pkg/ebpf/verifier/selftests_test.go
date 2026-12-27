@@ -153,6 +153,9 @@ func TestSelftests(t *testing.T) {
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
 			byCause[listed]++
+			if listed == "needs-call" {
+				t.Errorf("KFM\t%s\twant %s/%d got %s/%d: %v", c.ID, c.Expect, c.Native.Errno, verdict, errno, verr)
+			}
 			// needs-loops is exact; the others (the verifier gives an
 			// errno) are explained by hand.
 			if (listed == causeLoops && cause != causeLoops) ||
