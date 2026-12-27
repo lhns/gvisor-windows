@@ -37,6 +37,7 @@ func (fs *anonFilesystem) StateFields() []string {
 	return []string{
 		"vfsfs",
 		"devMinor",
+		"locks",
 	}
 }
 
@@ -47,6 +48,7 @@ func (fs *anonFilesystem) StateSave(stateSinkObject state.Sink) {
 	fs.beforeSave()
 	stateSinkObject.Save(0, &fs.vfsfs)
 	stateSinkObject.SaveUint32(1, &fs.devMinor)
+	stateSinkObject.Save(2, &fs.locks)
 }
 
 func (fs *anonFilesystem) afterLoad(context.Context) {}
@@ -55,6 +57,7 @@ func (fs *anonFilesystem) afterLoad(context.Context) {}
 func (fs *anonFilesystem) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &fs.vfsfs)
 	stateSourceObject.LoadUint32(1, &fs.devMinor)
+	stateSourceObject.Load(2, &fs.locks)
 }
 
 func (d *anonDentry) StateTypeName() string {

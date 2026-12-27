@@ -42,6 +42,14 @@ func (vfs *VirtualFilesystem) NewAnonVirtualDentry(name string) VirtualDentry {
 	}
 }
 
+// AnonFileLocks returns the lock table shared by all anonymous files. Linux
+// backs every anon_inode_getfile() file with one inode, and fcntl/flock locks
+// live on the inode, so such files (bpf maps and programs, for example) lock
+// against each other.
+func (vfs *VirtualFilesystem) AnonFileLocks() *FileLocks {
+	return &vfs.anonMount.fs.impl.(*anonFilesystem).locks
+}
+
 // anonfsBlockSize returns the block size of anonfs, which is the page size.
 func anonfsBlockSize() uint32 {
 	return uint32(hostarch.PageSize)
@@ -83,6 +91,10 @@ type anonFilesystem struct {
 	vfsfs Filesystem
 
 	devMinor uint32
+
+	// locks is the lock space shared by every anon file, as all of them
+	// live on the single anon_inode_inode in Linux.
+	locks FileLocks
 }
 
 // +stateify savable
