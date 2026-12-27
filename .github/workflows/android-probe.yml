@@ -59,7 +59,8 @@ jobs:
         run: |
           mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
           uname -r | tee out/uname.txt; docker pull -q "$IMG"
-          sudo sysctl -qw kernel.printk_devkmsg=on; sudo dmesg -C; t0=$(date +%s); end=""
+          # init logs to /dev/kmsg: no rate limit, and follow it (the ring buffer wraps during a boot)
+          sudo sysctl -qw kernel.printk_devkmsg=on; sudo dmesg -C; sudo sh -c 'dmesg -w > /tmp/dmesg.txt' & t0=$(date +%s); end=""
           docker run -d --name rd --privileged "$IMG" $RDARGS
           for i in $(seq 1 60); do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
@@ -69,7 +70,7 @@ jobs:
           echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           sleep 10
           bash $P/inside.sh rd out/inside
-          sudo dmesg > out/dmesg.txt; docker rm -f rd >/dev/null
+          sudo pkill -f 'dmesg -w'; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
           python3 $P/summary.py native out/dmesg.txt > out/summary.txt 2>&1 || true
           head -5 out/summary.txt
       - uses: actions/upload-artifact@v4
@@ -106,11 +107,14 @@ jobs:
         run: |
           t0=$(date +%s); end=""; M=${{ github.event.inputs.minutes || '8' }}
           docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee out/run.txt
-          for i in $(seq 1 $((M * 12))); do
+          # Snapshot the gates every few seconds: init may reboot (a reboot_on_failure
+          # service) before the end, and the last answers are what got up.
+          while [ $(( $(date +%s) - t0 )) -lt $((M * 60)) ]; do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
-            if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then sleep 15; end="init reboot"; break; fi
-            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null)" = 1 ] && { end=BOOTED; break; }
-            sleep 5
+            if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
+            bash $P/inside.sh rd out/inside quick
+            grep -q '^sys.boot_completed=1$' out/inside/checks.txt && { end=BOOTED; break; }
+            sleep 1
           done
           echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           bash $P/inside.sh rd out/inside
