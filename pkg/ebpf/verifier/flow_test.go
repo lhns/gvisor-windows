@@ -421,12 +421,6 @@ func TestFlowNotYet(t *testing.T) {
 	vfilter(t, loop).reject(t, ErrLoopsNotImplemented, "")
 	// A loop whose back-edge is a dead branch is pruned first (const_fold).
 	vfilter(t, prog(movImm(0, 0), movImm(1, 1), jImm(ebpf.OpJEQ, 1, 2, -2), exit())).accept(t, 4)
-
-	// Helper calls are chunk 3.
-	v := vfilter(t, prog(call(7), exit()))
-	if !errors.Is(v.err, ErrPointersNotImplemented) {
-		t.Errorf("call: err = %v, want ErrPointersNotImplemented (log %q)", v.err, v.log)
-	}
 }
 
 func TestFlowLogAttributes(t *testing.T) {

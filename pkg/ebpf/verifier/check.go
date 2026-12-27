@@ -24,8 +24,7 @@ package verifier
 //
 // Register typing (memory access, pointer arithmetic, pointer operands of
 // jumps, map loads) is in memaccess.go, stack.go, ptralu.go and branch.go.
-// CALL (check_helper_call) and the reference leak check in processBPFExit
-// are chunk 3's.
+// CALL (check_helper_call) is in call.go.
 //
 // Stubs (stage 4): the source continues past an error that may not be real
 // (error_is_recoverable, skip_unproven_insn), collects the unproven insns
@@ -572,7 +571,9 @@ func (e *env) checkReturnCode() error {
 
 // processBPFExit is process_bpf_exit_full for the main program.
 func (e *env) processBPFExit() (int, error) {
-	// check_resource_leak: chunk 3 (acquired references).
+	if err := e.checkResourceLeak("BPF_EXIT instruction in main prog"); err != nil {
+		return 0, err
+	}
 	if err := e.checkReturnCode(); err != nil {
 		return 0, err
 	}
@@ -597,8 +598,12 @@ func (e *env) doCheckInsn() (int, error) {
 	case ebpf.ClassJMP, ebpf.ClassJMP32:
 		switch in.Code & 0xf0 {
 		case ebpf.OpCALL:
-			// check_helper_call: chunk 3.
-			return retNext, ErrPointersNotImplemented
+			if in.Registers>>4 != 0 {
+				// Subprogram and kernel function calls are rejected by
+				// checkStructure.
+				return retNext, linuxerr.EFAULT
+			}
+			return retNext, e.checkHelperCall(in)
 		case ebpf.OpJA:
 			e.insnIdx += int(jmpOffset(in)) + 1
 			return retIdxUpdated, nil
