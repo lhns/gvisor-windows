@@ -422,22 +422,10 @@ func TestFlowNotYet(t *testing.T) {
 	// A loop whose back-edge is a dead branch is pruned first (const_fold).
 	vfilter(t, prog(movImm(0, 0), movImm(1, 1), jImm(ebpf.OpJEQ, 1, 2, -2), exit())).accept(t, 4)
 
-	// What needs pointer typing is chunk 2.
-	ldx := raw(ebpf.ClassLDX|ebpf.ModeMEM|ebpf.SizeW, 0, 1, 0, 0)
-	stx := raw(ebpf.ClassSTX|ebpf.ModeMEM|ebpf.SizeW, 10, 0, -4, 0)
-	for name, p := range map[string][]insn{
-		"ldx":      prog(ldx, exit()),
-		"stx":      prog(movImm(0, 0), stx, exit()),
-		"ptr add":  prog(addImm(1, 8), movImm(0, 0), exit()),
-		"ptr jmp":  prog(jImm(ebpf.OpJEQ, 1, 0, 0), movImm(0, 0), exit()),
-		"call":     prog(call(7), exit()),
-		"ld abs":   prog(raw(ebpf.ClassLD|ebpf.ModeABS|ebpf.SizeW, 0, 0, 0, 0), exit()),
-		"fp store": prog(movImm(0, 0), raw(ebpf.ClassST|ebpf.ModeMEM|ebpf.SizeW, 10, 0, -4, 1), exit()),
-	} {
-		v := verify(t, linux.BPF_PROG_TYPE_SOCKET_FILTER, 0, p)
-		if !errors.Is(v.err, ErrPointersNotImplemented) {
-			t.Errorf("%s: err = %v, want ErrPointersNotImplemented (log %q)", name, v.err, v.log)
-		}
+	// Helper calls are chunk 3.
+	v := vfilter(t, prog(call(7), exit()))
+	if !errors.Is(v.err, ErrPointersNotImplemented) {
+		t.Errorf("call: err = %v, want ErrPointersNotImplemented (log %q)", v.err, v.log)
 	}
 }
 

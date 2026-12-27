@@ -18,9 +18,7 @@ package verifier
 //
 // Only the joins of a loop-free CFG are ported: leftover_loop is always nil,
 // so join_range does not widen (the thresholds of loops.c are stage 3).
-// Stubs: join_pkt and join_plain_mem are chunk 2's (a packet pointer joins
-// to an unreadable register, plain memory is not joined); the equation and
-// pad hooks of bpf_states_join are stage 4's.
+// Stub: the equation and pad hooks of bpf_states_join are stage 4's.
 
 import "gvisor.dev/gvisor/pkg/ebpf"
 
@@ -40,8 +38,66 @@ func (j *joiner) joinRange(dst, src *regState) {
 	}
 }
 
-// joinPlainMem is join_plain_mem: chunk 2 (bpf_plain_mem_size).
-func (j *joiner) joinPlainMem(dst, src *regState) bool { return false }
+// joinPktID is join_pkt_id: pointers to the packet that share an id keep
+// their displacement. No id is an id too: the start of the packet plus a
+// constant, see find_good_pkt_pointers().
+func (j *joiner) joinPktID(ra, rb *regState) uint32 {
+	e := j.e
+	n := pktPair{ra.id, rb.id, rb.r64.base - ra.r64.base, ra.typ, ra.id}
+	taken := ra.id == 0
+	e.addCost(uint64(len(e.pktPairs)), costScan)
+	for _, p := range e.pktPairs {
+		if p.old == n.old && p.cur == n.cur && p.delta == n.delta && p.typ == n.typ {
+			return p.id
+		}
+		taken = taken || p.id == ra.id
+	}
+	if taken && (n.old != 0 || n.cur != 0 || n.delta != 0) {
+		n.id = e.newID()
+	}
+	e.pktPairs = append(e.pktPairs, n)
+	return n.id
+}
+
+// joinPkt is join_pkt: the bytes that are left after the pointer in both
+// states are left in the join.
+func (j *joiner) joinPkt(dst, src *regState) {
+	old := *dst
+	both := cnum64Union(old.r64, src.r64)
+	dst.id = j.joinPktID(&old, src)
+	j.joinRange(dst, src)
+	dst.pktMinLen = min(pktMinLen(&old), pktMinLen(src))
+	if old.r64.size == dst.r64.size && src.r64.size == dst.r64.size {
+		if old.rng != src.rng {
+			dst.rng = max(min(old.rng, src.rng), 0)
+		}
+		return
+	}
+	if pktHasBytesLeft(&old) && pktHasBytesLeft(src) && pktHasBytesLeft(dst) {
+		dst.rng = int32(dst.r64.smax() + min(pktBytesLeft(&old), pktBytesLeft(src)))
+	} else {
+		dst.rng = 0
+	}
+	dst.rng = max(dst.rng, dst.pktMinLen)
+	// Pointers that share an id have ranges of the same size.
+	if dst.r64.umax() > maxPacketOff || dst.r64.size != both.size {
+		dst.id = j.e.newID()
+	}
+}
+
+// joinPlainMem is join_plain_mem: two pointers to plain memory point to mem
+// of the smaller size.
+func (j *joiner) joinPlainMem(dst, src *regState) bool {
+	size := min(j.e.plainMemSize(dst), j.e.plainMemSize(src))
+	if size == 0 || typeFlag(dst.typ) != typeFlag(src.typ) || dst.id != src.id {
+		return false
+	}
+	dst.typ = ptrToMem | typeFlag(dst.typ)
+	dst.clearUnion()
+	dst.memSize = size
+	dst.mapUID = 0
+	return true
+}
 
 // joinReg is join_reg.
 func (j *joiner) joinReg(dst, src *regState) {
@@ -51,8 +107,7 @@ func (j *joiner) joinReg(dst, src *regState) {
 		!(j.e.sameTypeAndObject(dst, src) || j.joinPlainMem(dst, src)):
 		markRegNotInit(dst)
 	case typeIsPktPointer(dst.typ):
-		// join_pkt: chunk 2.
-		markRegNotInit(dst)
+		j.joinPkt(dst, src)
 	case baseType(dst.typ) != ptrToArena: // its offset is not tracked
 		j.joinRange(dst, src)
 	}
@@ -140,6 +195,7 @@ func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 func (e *env) statesJoin(dst, src *verifierState) error {
 	j := &joiner{e: e}
 	e.addCost(uint64(xregCount(dst)), costXreg)
+	e.pktPairs = e.pktPairs[:0]
 	for fr := uint32(0); fr <= dst.curframe; fr++ {
 		j.joinFunc(dst.frame[fr], src.frame[fr], e.frameLiveRegs(dst, fr))
 	}

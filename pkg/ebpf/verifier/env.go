@@ -19,6 +19,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf"
+	"gvisor.dev/gvisor/pkg/ebpf/ctx"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
@@ -27,10 +28,16 @@ import (
 // back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
 var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
 
-// ErrPointersNotImplemented is what Verify returns for an instruction that
-// needs register typing (memory access, pointer arithmetic, calls, map
-// loads): ADR 0080 stage 2, chunk 2. It is not a Linux errno.
-var ErrPointersNotImplemented = errors.New("verifier: pointer typing is not implemented yet (stage 2, chunk 2)")
+// ErrPointersNotImplemented is what Verify returns for a helper call:
+// ADR 0080 stage 2, chunk 3. It is not a Linux errno.
+var ErrPointersNotImplemented = errors.New("verifier: helper calls are not implemented yet (stage 2, chunk 3)")
+
+// The prog_flags that decide env->strict_alignment (the host is x86 with
+// efficient unaligned access).
+const (
+	progFlagStrictAlignment = 1 << 0 // BPF_F_STRICT_ALIGNMENT
+	progFlagAnyAlignment    = 1 << 1 // BPF_F_ANY_ALIGNMENT
+)
 
 // env is struct bpf_verifier_env, for a program of one function.
 type env struct {
@@ -75,6 +82,40 @@ type env struct {
 	allowPtrLeaks    bool
 	bypassSpecV1     bool
 	allowUninitStack bool
+
+	// strictAlignment is env->strict_alignment.
+	strictAlignment bool
+
+	// idGen is env->id_gen (bpf_new_id).
+	idGen uint32
+
+	// pktPairs are env->pkt_pairs (check_pkt_ids, join_pkt_id).
+	pktPairs []pktPair
+
+	// exitIdx is the last exit insn (subprog_info->exit_idx), or -1.
+	exitIdx int
+
+	// ptrType is insn_aux_data[].ptr_type (save_aux_ptr_type).
+	ptrType []regType
+
+	// ctxAux is what the interpreter needs for an insn that accesses the
+	// context or a socket.
+	ctxAux []ctxAux
+
+	// stackDepth is the deepest stack byte used (grow_stack_state).
+	stackDepth int
+
+	// code collects what the verified program tells the hook.
+	code struct {
+		packetWrite, directPacketAccess, usesOptval bool
+	}
+}
+
+// ctxAux is Insn.Aux's CtxField, CtxShift and CtxKind of one insn.
+type ctxAux struct {
+	field uint16
+	shift uint8
+	kind  ctx.Kind
 }
 
 // Verify checks a program as bpf_check() does for a privileged load. On
@@ -93,6 +134,8 @@ func Verify(req *Request) (*Result, []byte, error) {
 		allowPtrLeaks:    true,
 		bypassSpecV1:     true,
 		allowUninitStack: true,
+		strictAlignment:  req.ProgFlags&progFlagStrictAlignment != 0 && req.ProgFlags&progFlagAnyAlignment == 0,
+		exitIdx:          -1,
 	}
 	ret := e.check()
 	e.printVerificationStats()
@@ -129,12 +172,19 @@ func (e *env) buildCode() (*ebpf.Code, error) {
 	for i := range insns {
 		insns[i].Aux.Seen = e.seen[i]
 		insns[i].Aux.MapIdx = e.mapIdx[i]
+		a := &e.ctxAux[i]
+		insns[i].Aux.CtxField, insns[i].Aux.CtxShift, insns[i].Aux.CtxKind = a.field, a.shift, a.kind
 	}
 	return &ebpf.Code{
 		Type:           e.req.Type,
 		ExpectedAttach: e.req.ExpectedAttach,
 		Insns:          insns,
 		Maps:           e.maps,
+
+		StackDepth:         uint32(e.stackDepth),
+		DirectPacketAccess: e.code.directPacketAccess,
+		PacketWrite:        e.code.packetWrite,
+		UsesOptval:         e.code.usesOptval,
 	}, nil
 }
 
@@ -151,6 +201,8 @@ func (e *env) check() error {
 // mainPass is bpf_check from bpf_compute_const_regs on.
 func (e *env) mainPass() error {
 	e.seen = make([]bool, len(e.raw))
+	e.ptrType = make([]regType, len(e.raw))
+	e.ctxAux = make([]ctxAux, len(e.raw))
 	if err := e.computeConstRegs(); err != nil {
 		return err
 	}
