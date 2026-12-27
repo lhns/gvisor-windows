@@ -663,3 +663,48 @@ func TestRingbufConcurrent(t *testing.T) {
 	}
 	r.mem.checkGuards(t)
 }
+
+// TestRingbufConcurrentConsumer runs producers against a consumer that moves
+// consumer_pos up behind them, as a guest reading the ring does (-race).
+func TestRingbufConcurrentConsumer(t *testing.T) {
+	const workers, perWorker = 4, 2000
+	r := newRing(t, 1<<16, nil)
+	defer r.m.Release()
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if r.rb.Readable() {
+				r.setConsumer(r.mem.producerPos())
+			}
+		}
+	}()
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				rec, ok := r.rb.Reserve(24)
+				if !ok {
+					continue // full until the consumer catches up
+				}
+				if err := r.rb.RecordWrite(rec, 0, make([]byte, 24)); err != nil {
+					t.Errorf("RecordWrite: %v", err)
+					return
+				}
+				r.rb.Submit(rec, i%5 == 0, 0)
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(stop)
+	<-done
+	r.mem.checkGuards(t)
+}
