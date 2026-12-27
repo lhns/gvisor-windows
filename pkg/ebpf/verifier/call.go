@@ -306,8 +306,7 @@ func (e *env) checkMemSizeReg(memReg, sizeReg *regState, memArgno, sizeArgno uin
 		e.log.printf("R%d unbounded memory access, use 'var &= const' or 'if (var < const)'\n", sizeArgno)
 		return linuxerr.EACCES
 	}
-	// size_at_max_offset without equations.
-	size := int(sizeReg.r64.umax())
+	size := int(e.sizeAtMaxOffset(memReg, sizeReg, memArgno, sizeArgno))
 	var err error
 	if read {
 		err = e.checkHelperMemAccess(memReg, memArgno, size, false, zeroSizeAllowed, meta)
@@ -769,4 +768,25 @@ func (e *env) checkHelperCall(in *linux.EBPFInstruction) error {
 		e.clearAllPktPointers()
 	}
 	return nil
+}
+
+// sizeAtMaxOffset is size_at_max_offset: the check looks at the bytes from the
+// smallest offset to the largest offset plus the size. The largest offset and
+// the largest size do not have to go together:
+//
+//	read(buf + off, 64 - off);
+//
+// So the result is not the size of the access. It is 0 for off = 0..64. The
+// checked bytes of a packet pointer are relative to the pointer. It needs the
+// largest size.
+func (e *env) sizeAtMaxOffset(memReg, sizeReg *regState, memArgno, sizeArgno uint8) uint32 {
+	t := baseType(memReg.typ)
+	if (t != ptrToMapValue && t != ptrToMem && t != ptrToStack) ||
+		memReg.r64.smin() <= -maxVarOff || memReg.r64.smax() >= maxVarOff {
+		return uint32(sizeReg.r64.umax())
+	}
+	end := e.equationsMaxSum(int(memArgno), int(sizeArgno))
+	smax := memReg.r64.smax()
+	end = min(max(end, smax+int64(sizeReg.r64.umin())), smax+int64(sizeReg.r64.umax()))
+	return uint32(end - smax)
 }

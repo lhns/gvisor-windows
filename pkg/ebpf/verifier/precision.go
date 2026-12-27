@@ -28,7 +28,7 @@ package verifier
 // references (held_insns, reads_held: an unproven insn that acquires or
 // releases a reference does not ask for the regs that do it), the fork of a
 // stack load (needs_ptr_insns, makes_ptr_insns), hops and the failing path
-// (4c), bpf_equations_join_forgets, linear_xregs, the range of one data dep
+// (4c), linear_xregs, the range of one data dep
 // that flow_find sorts by (the gap test of bpf_must_keep_apart decides the
 // same), the budget of bpf_hash_live_types (live_types_over).
 //
@@ -565,6 +565,16 @@ func (e *env) compareStates(old, new *verifierState, only *[]xmask, ivLoop *loop
 		all.or(&deps)
 		deps.or(&dataDeps)
 		e.addCost(uint64(4+all.weight()), costCopy)
+		// r1 == r6 in one state only: two xregs differ, count both
+		var jf uint32
+		if e.equationsJoinForgets(old, new, fr, &dataDeps, &deps, n) {
+			jf |= cmpNew
+		}
+		if e.equationsJoinForgets(new, old, fr, &dataDeps, &deps, n) {
+			jf |= cmpOld
+		}
+		noteCmp(c, jf, true, true)
+		noteCmp(c, jf, true, true)
 		for x := 0; x < n; x++ {
 			if !all.has(x) {
 				continue

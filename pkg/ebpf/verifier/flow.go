@@ -102,6 +102,7 @@ func stateBytes(st *verifierState) uint64 {
 	for _, f := range st.frame {
 		n += sizeofFuncState + uint64(len(f.stack))*sizeofStackSlot + uint64(len(f.loopStack))*sizeofLoopEntry
 	}
+	n += equationsBytes(&st.equations)
 	return n
 }
 
@@ -116,6 +117,14 @@ func (e *env) chargeState(st *verifierState) {
 func (e *env) uncharge(st *verifierState) {
 	e.mem -= st.bytes
 	st.bytes = 0
+}
+
+// refineHeaderEquations: the state at the header stays as it was widened, else
+// the sequence possibly never ends.
+func (e *env) refineHeaderEquations() {
+	if e.curState.equations.needsRefine {
+		e.equationsRefineAll(e.curState)
+	}
 }
 
 // errNoMorePending is -ENOENT of bpf_flow_next: nothing is pending.
@@ -857,6 +866,7 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 				f.liveStates--
 				// All ids have names (renumberIDs at delivery).
 				e.idGen = 0
+				e.refineHeaderEquations()
 				return prevInsnIdx, nil
 			}
 		case !leftover:
@@ -866,6 +876,7 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 				e.flowInsertPeeled(s)
 			}
 			e.idGen = 0
+			e.refineHeaderEquations()
 			return prevInsnIdx, nil
 		default:
 			t := s

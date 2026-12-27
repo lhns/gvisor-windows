@@ -261,47 +261,6 @@ func (j *joiner) joinFunc(dst, src *funcState, liveRegs uint16) {
 	}
 }
 
-// joinTripIndex is join_trip_index (equation.c). Without equations nothing
-// limits the trip index: bpf_guess_trip_threshold gives S64_MAX when widen,
-// so the loop has no trip count (flowCheckTripCounts).
-func (e *env) joinTripIndex(dst, src *verifierState, leftover *loop, widen bool) {
-	for fr := uint32(0); fr <= dst.curframe; fr++ {
-		d, s := dst.frame[fr].loopStack, src.frame[fr].loopStack
-		for i := range d {
-			en, sr := &d[i], &s[i]
-			old := en.tripIndex
-			scalarUnion(&en.tripIndex, &sr.tripIndex)
-			// An outer loop still has to find its thresholds.
-			en.tripWidened = en.tripWidened || sr.tripWidened ||
-				(widen && old.grewOnce && en.loop.header == dst.insnIdx)
-			if en.loop == leftover {
-				en.exitThreshold = sr.exitThreshold
-			} else {
-				en.exitThreshold = max(en.exitThreshold, sr.exitThreshold)
-			}
-			if leftover == nil || scalarEqual(&en.tripIndex, &old) {
-				continue
-			}
-			var threshold uint64
-			if widen {
-				threshold = math.MaxInt64
-			}
-			en.tripIndex.grewOnce = true
-			if threshold == 0 || threshold < en.tripIndex.r64.umax() {
-				continue
-			}
-			en.tripWidened = true
-			if threshold != math.MaxInt64 {
-				en.loop.exitTrip = max(en.loop.exitTrip, threshold+1)
-			}
-			scalarSetUnknown(&old)
-			old.r64 = cnum64FromURange(en.tripIndex.r64.umin(), threshold)
-			scalarBoundsSync(&old)
-			scalarUnion(&en.tripIndex, &old)
-		}
-	}
-}
-
 // statesJoin is bpf_states_join: make dst describe all that dst or src
 // describe. They have the same join_key. Both are speculative, or neither.
 // leftover: the states are at its header, in its leftover. widen: src came
@@ -312,10 +271,11 @@ func (e *env) statesJoin(dst, src *verifierState, leftover *loop, widen bool) er
 	e.imprecise = e.imprecise || e.err == nil
 	dst.suspectLoops |= src.suspectLoops
 	e.pktPairs = e.pktPairs[:0]
-	e.joinTripIndex(dst, src, leftover, leftover != nil && widen)
+	e.equationsPreJoin(dst, src, leftover, leftover != nil && widen)
 	for fr := uint32(0); fr <= dst.curframe; fr++ {
 		j.joinFunc(dst.frame[fr], src.frame[fr], e.frameLiveRegs(dst, fr))
 	}
+	e.equationsPostJoin(dst, src)
 	if j.err != nil {
 		return j.err
 	}

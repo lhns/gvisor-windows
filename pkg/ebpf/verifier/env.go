@@ -87,6 +87,12 @@ type env struct {
 	maxMem      uint64
 	overLimit   bool
 
+	// newLinearXreg is env->new_linear_xreg.
+	newLinearXreg bool
+
+	// eq is env->eq_env.
+	eq *eqEnv
+
 	// loopEntryCnt is env->loop_entry_cnt.
 	loopEntryCnt uint32
 
@@ -181,6 +187,7 @@ func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	}
 	// The pass rewrites instructions (bpf_prune_dead_branches): work on a copy.
 	e := &env{
+		eq:               &eqEnv{},
 		req:              req,
 		log:              l,
 		raw:              append([]linux.EBPFInstruction(nil), req.Insns...),
