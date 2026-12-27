@@ -143,6 +143,14 @@ func (p *provider) Socket(t *kernel.Task, stype linux.SockType, protocol int) (*
 		return nil, syserr.TranslateNetstackError(e)
 	}
 
+	// CGROUP_SOCK create programs (inet_create): a deny is EPERM.
+	if t.Kernel().EBPF() != nil {
+		if serr := bpfSockCreate(t, ep, bpf, p.family, stype, int(transProto)); serr != nil {
+			ep.Close()
+			return nil, serr
+		}
+	}
+
 	// Nagle's algorithm is enabled by default on new stream sockets. Sockets
 	// returned by accept(2) instead inherit TCP_NODELAY from the listener.
 	if stype == linux.SOCK_STREAM {

@@ -72,5 +72,6 @@ func EnableBPFHooks(k *kernel.Kernel, s *Stack) {
 		return
 	}
 	runner := ebpfhooks.NewRunner(ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
+	bpfRT.Store(&bpfRuntime{runner: runner, reg: reg})
 	reg.OnSkbAttachChange = ebpfhooks.NewHooks(runner).AttachCallback(s.Stack)
 }
