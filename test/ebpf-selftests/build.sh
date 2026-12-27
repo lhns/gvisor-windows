@@ -79,7 +79,7 @@ cat "$W/build-failures.txt"
 echo "::endgroup::"
 
 echo "::group::dumpers"
-INC="-I$HERE -I$SEL -I$S/include -I$K/tools/include/uapi -I$K/tools/include -I$K/tools/arch/x86/include/uapi -I$K/tools/arch/x86/include"
+INC="-I$HERE -I$SEL -I$S/include -I$K/tools/include -I$K/tools/arch/x86/include -I$K/tools/include/uapi -I$K/tools/arch/x86/include/uapi"
 LIBS="$B/libbpf/libbpf.a -lelf -lz"
 gcc -O1 -g -w $INC "$HERE/dump_progs.c" $LIBS -o "$W/dump_progs"
 RAWFILES=$(sed -n '/^\[verifier\]/,$p' "$LIST" | grep '\.c$')
