@@ -82,6 +82,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.String("coverage-report", "", "file path where Go coverage reports are written. Reports will only be generated if runsc is built with --collect_code_coverage and --instrumentation_filter Bazel flags.")
 	flagSet.Bool("log-packets", false, "enable network packet logging.")
 	flagSet.String("pcap-log", "", "location of PCAP log file.")
+	flagSet.String("kernel-release", "", "kernel release (MAJOR.MINOR.PATCH) the sandbox reports in uname(2) and /proc; empty keeps the default.")
 	flagSet.String("debug-log-format", "text", "log format: text (default), json, or json-k8s.")
 	flagSet.Bool(flagDebugToUserLog, false, "also emit Sentry logs to user-visible logs")
 	// Only register -alsologtostderr flag if it is not already defined on this flagSet.
