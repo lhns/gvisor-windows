@@ -2,6 +2,7 @@ package verifier
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -20,5 +21,5 @@ func TestTmpLP(t *testing.T) {
 	}
 	req := &Request{Type: 6, ExpectedAttach: 37, Insns: insns, GPL: true, LogLevel: 2, LogSize: 1 << 24}
 	_, log, err := Verify(req)
-	t.Errorf("TMPLP err=%v\n%s", err, log)
+	t.Errorf("TMPLP err=%v\n%s\nDBG\n%s", err, log, strings.Join(dbgLines, "\n"))
 }

@@ -1095,7 +1095,11 @@ func (e *env) partitionSuspectLoops() (int, error) {
 	var cnt uint64
 	var bitsSet uint64
 	more := 0
+	dbgf("    partitionSuspectLoops by=%b last.suspect=%x first=%x budget=%d", p.partitionedBy, p.lastPass.suspectLoops, p.lastPass.firstSuspectLoops, p.budget)
 	for _, l := range p.loops {
+		defer func(l *loop) {
+			dbgf("    loop %d bit=%x partitioned=%v tried=%b peelCnt=%d maxPeel=%d exitTrip=%d budget=%d last.hasLeftover=%v last.peelPruned=%v last.cost=%d", l.header, l.suspectBit, l.partitioned, l.tried, l.peelCnt, l.maxPeelCnt, l.exitTrip, l.budget, l.lastPass.hasLeftover, l.lastPass.peelPruned, l.lastPass.cost)
+		}(l)
 		l.partitioned = p.lastPass.suspectLoops&l.suspectBit != 0 &&
 			l.tried&p.partitionedBy == 0 &&
 			partitionLoop(l, bits.TrailingZeros16(p.partitionedBy))
@@ -1343,6 +1347,10 @@ func (e *env) partitionMore() (int, error) {
 		e.errInsn = p.thisPass.unproven.first()
 	}
 	helped := e.partitionHelped()
+	dbgf("  helped=%v firstUnproven=%d", helped, p.firstUnprovenInsn)
+	for _, l := range p.loops {
+		dbgf("  loop %d partitioned=%v hasBudget=%v starves=%v thisPass: peeled=%d cost=%d budget=%d maxPeel=%d peelCnt=%d", l.header, l.partitioned, l.hasBudget(), l.thisPass.starves, l.thisPass.peeledCnt, l.thisPass.cost, l.budget, l.maxPeelCnt, l.peelCnt)
+	}
 	undone := false
 	for _, l := range p.loops {
 		if l.partitioned && !helped && (!l.hasBudget() || l.thisPass.starves) {
