@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/ebpf"
+	"gvisor.dev/gvisor/pkg/ebpf/helpers"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
 
@@ -164,4 +165,85 @@ func TestLoopTripCounts(t *testing.T) {
 	// An error in the body is still found, the equations do not hide it.
 	bad := prog(movImm(0, 0), aluX(ebpf.OpADD, 0, 5), jImm(ebpf.OpJLT, 0, 100, -2), exit())
 	vfilter(t, bad).reject(t, linuxerr.EACCES, "R5 !read_ok")
+}
+
+func accepted(t *testing.T, v verdict) {
+	t.Helper()
+	if v.err != nil {
+		t.Fatalf("rejected: %v\nlog: %s", v.err, v.log)
+	}
+}
+
+// toEnd is the placeholder offset of a jump to the end of an index test.
+const toEnd = int16(-0x7000)
+
+// indexTest is ONE_TEST of selftests/bpf/progs/verifier_equations.c: r6 is
+// unknown, body leaves an index in r7, and r10 - size + r7 is written. The
+// jumps with the offset toEnd go to "r0 = 0; exit".
+func indexTest(size int32, body ...any) []insn {
+	b := prog(body...)
+	tail := prog(movReg(1, 10), addImm(1, -size), aluX(ebpf.OpADD, 1, 7), stImm(szB, 1, 0, 0))
+	for i := range b {
+		if b[i].Offset == toEnd {
+			b[i].Offset = int16(len(b) - 1 - i + len(tail))
+		}
+	}
+	return prog(call(helpers.FuncKtimeGetNS), movReg(6, 0), b, tail, movImm(0, 0), exit())
+}
+
+// TestEquationIndexes: the index fits into size bytes and not into size - 1.
+// The bounds come from the equations of truncations and carries (expr_low_bits,
+// refine_carry).
+func TestEquationIndexes(t *testing.T) {
+	const badIndex = "invalid variable-offset write to stack R1"
+	for _, tc := range []struct {
+		name string
+		size int32
+		body []any
+	}{
+		// u8 n; if ((u8)(n - 1) > 99) return; a[n]
+		{"low 8 bits of sum", 101, []any{
+			movReg(7, 6), aluK(ebpf.OpAND, 7, 255),
+			mov32X(2, 7), alu32K(ebpf.OpADD, 2, -1), alu32K(ebpf.OpAND, 2, 255),
+			jmp32K(ebpf.OpJGT, 2, 99, toEnd)}},
+		// One number is truncated twice.
+		{"same truncation twice", 101, []any{
+			mov32X(7, 6), alu32K(ebpf.OpAND, 7, 0xffff),
+			aluK(ebpf.OpAND, 6, 0xffff),
+			jImm(ebpf.OpJGT, 6, 100, toEnd)}},
+		// r7 is 2^32 - 8 .. 2^32 + 55, the index 2^32 + 55 - r7. "x != (u32)x" is a carry.
+		{"carry", 56, []any{
+			ldimm64(8, 0, 0x100000000), movReg(7, 6), aluK(ebpf.OpAND, 7, 63), aluX(ebpf.OpADD, 7, 8), addImm(7, -8),
+			movReg(2, 7), aluK(ebpf.OpLSH, 2, 32), aluK(ebpf.OpRSH, 2, 32),
+			jmpX(ebpf.OpJEQ, 2, 7, toEnd),
+			aluX(ebpf.OpSUB, 7, 8), negR(7), addImm(7, 55)}},
+		// A negative number is above U32_MAX too.
+		{"borrow", 8, []any{
+			movReg(7, 6), aluK(ebpf.OpAND, 7, 15), addImm(7, -8), mov32X(2, 7),
+			jmpX(ebpf.OpJEQ, 2, 7, toEnd),
+			addImm(7, 8)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accepted(t, vfilter(t, indexTest(tc.size, tc.body...)))
+		})
+		t.Run(tc.name+" bad", func(t *testing.T) {
+			vfilter(t, indexTest(tc.size-1, tc.body...)).reject(t, linuxerr.EINVAL, badIndex)
+		})
+	}
+}
+
+// TestEquationFillOfNarrowSpill: a 64-bit fill of a 32-bit spill takes its low
+// bytes from the spilled register, so w2 is a copy of w8.
+func TestEquationFillOfNarrowSpill(t *testing.T) {
+	p := func(size int32) []insn {
+		return prog(
+			call(helpers.FuncKtimeGetNS), movReg(8, 0),
+			call(helpers.FuncKtimeGetNS), movReg(7, 0),
+			stx(szDW, 10, 7, -16), stx(szW, 10, 8, -16), ldx(szDW, 2, 10, -16), mov32X(2, 2),
+			mov32X(3, 8), jImm(ebpf.OpJGT, 2, 63, 4),
+			movReg(1, 10), addImm(1, -size), aluX(ebpf.OpADD, 1, 3), stImm(szB, 1, 0, 0),
+			movImm(0, 0), exit())
+	}
+	accepted(t, vfilter(t, p(64)))
+	vfilter(t, p(63)).reject(t, linuxerr.EINVAL, "invalid variable-offset write to stack R1")
 }
