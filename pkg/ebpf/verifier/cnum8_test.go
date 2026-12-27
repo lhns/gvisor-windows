@@ -20,7 +20,6 @@ package verifier
 
 import "math"
 
-
 // cnum8 is struct cnum8: an arc of the 8-bit circle, size+1 values
 // starting at base (cnum_defs.h with T = 8).
 type cnum8 struct {
