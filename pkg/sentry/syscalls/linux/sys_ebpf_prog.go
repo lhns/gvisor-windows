@@ -33,13 +33,17 @@ package linux
 //     CGROUP_SKB program can attach in either direction.
 
 import (
+	stderrors "errors"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 	"gvisor.dev/gvisor/pkg/ebpf/verifier"
+	"gvisor.dev/gvisor/pkg/errors"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/ebpffd"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 )
@@ -339,7 +343,7 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 		req.LogLevel = logLevel
 		req.LogSize = maxLogSize // cut by finish
 	}
-	res, log, verr := verifier.Verify(req)
+	res, log, verr := verifyGuarded(req)
 	if err := finish(log, verr); err != nil {
 		releaseMaps()
 		return 0, err
@@ -378,4 +382,25 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 		return 0, err
 	}
 	return uintptr(fd), nil
+}
+
+// verifyGuarded runs the verifier so that a verifier bug cannot take the
+// Sentry down: a panic, or an error that is not an errno, rejects the program
+// with EINVAL and is logged once.
+func verifyGuarded(req *verifier.Request) (res *verifier.Result, vlog []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Warningf("eBPF verifier panic, program rejected: %v", r)
+			res, vlog, err = nil, nil, linuxerr.EINVAL
+		}
+	}()
+	res, vlog, err = verifier.Verify(req)
+	if err != nil {
+		var e *errors.Error
+		if !stderrors.As(err, &e) {
+			log.Warningf("eBPF verifier returned a non-errno error, program rejected: %v", err)
+			err = linuxerr.EINVAL
+		}
+	}
+	return res, vlog, err
 }
