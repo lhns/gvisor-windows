@@ -13,7 +13,7 @@ mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@of
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@offset-far-up#12	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@pointer-to-scalar#13	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@stack-above#12	needs-loops
-mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@stack-below#7	needs-loops
+mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@stack-below#12	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@write-frame-pointer#22	needs-loops
 mutant/progs/verifier_bounds.c:bound_greater_than_u32_max@access-dw#7	needs-loops
 mutant/progs/verifier_bounds.c:bound_greater_than_u32_max@access-next-size#4	needs-loops
@@ -194,7 +194,6 @@ progs/verifier_linked_scalars.c:scalars_pos	needs-stage4
 progs/verifier_linked_scalars.c:scalars_sub_neg_imm	needs-stage4
 progs/verifier_linked_scalars.c:sync_linked_regs_preserves_id	needs-stage4
 progs/verifier_live_stack.c:join_of_r10_and_map_value_hidden_store	needs-loops
-progs/verifier_live_stack.c:spill_below_512_stays_precise	jit-stack-limit
 progs/verifier_live_stack.c:spill_join_with_multi_off	needs-stage4
 progs/verifier_loop_hierarchy.c:loop_irreducible	needs-loops
 progs/verifier_loop_hierarchy.c:loop_nested	needs-loops
@@ -232,10 +231,7 @@ progs/verifier_spill_fill.c:spill_32bit_range_track	needs-stage4
 progs/verifier_spill_fill.c:spill_64bit_of_64bit_ok	needs-stage4
 progs/verifier_spill_fill.c:spill_8bit_of_8bit_ok	needs-stage4
 progs/verifier_spill_fill.c:spill_unbounded	needs-stage4
-progs/verifier_stack_ptr.c:stack_check_size_gt_512	jit-stack-limit
 progs/verifier_stack_ptr.c:stack_ptr_subrange_in_loop	needs-loops
-progs/verifier_stack_ptr.c:to_stack_check_low_2_large	jit-stack-limit
-progs/verifier_stack_ptr.c:to_stack_check_low_3	jit-stack-limit
 progs/verifier_trip_count.c:add_add	needs-loops
 progs/verifier_trip_count.c:and_0_or_64	needs-loops
 progs/verifier_trip_count.c:and_64_to_127	needs-loops

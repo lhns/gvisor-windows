@@ -30,4 +30,5 @@ CONFIG_UNIX=y
 CONFIG_BPF_SYSCALL=y
 CONFIG_DEBUG_INFO_BTF=y
 CONFIG_BPF_JIT=y
-CONFIG_BPF_JIT_ALWAYS_ON=y
+# JIT off: no JIT in the Sentry; bpf_prog_stack_limit() gives MAX_BPF_STACK (512)
+# CONFIG_BPF_JIT_ALWAYS_ON is not set
