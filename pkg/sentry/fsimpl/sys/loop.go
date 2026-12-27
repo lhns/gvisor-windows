@@ -53,13 +53,15 @@ type childSpec struct {
 	make func() kernfs.Inode
 }
 
-// specKey identifies a child: the device it belongs to and whether it is a
+// specKey identifies a child: the device it belongs to (a loop device or a
+// network interface) and whether it is a
 // directory (as opposed to a file or link).
 //
 // +stateify savable
 type specKey struct {
-	dev   *loop.Device
-	isDir bool
+	dev     *loop.Device
+	ifindex int32 // network interface (net.go), else 0
+	isDir   bool
 }
 
 // dynSource says which children a dynDir has.

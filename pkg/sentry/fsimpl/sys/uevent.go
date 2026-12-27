@@ -56,6 +56,8 @@ type ueventFile struct {
 	// loopDev, if set, supplies the environment instead (a loop device's
 	// DISKSEQ changes).
 	loopDev *loop.Device
+	// ifEnv, if set, is the environment of a network device.
+	ifEnv []string
 }
 
 var _ vfs.WritableDynamicBytesSource = (*ueventFile)(nil)
@@ -72,6 +74,9 @@ func (fs *filesystem) newUeventFile(ctx context.Context, creds *auth.Credentials
 func (f *ueventFile) env() []string {
 	if f.loopDev != nil {
 		return f.loopDev.UeventEnv()
+	}
+	if f.ifEnv != nil {
+		return f.ifEnv
 	}
 	var env []string
 	if f.devname != "" {

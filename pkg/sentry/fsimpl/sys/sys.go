@@ -280,6 +280,7 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 
 	fs.addDMIDirs(ctx, creds, classSub, devicesSub)
 	fs.addLoopBlockDirs(ctx, creds, classSub, devicesSub)
+	fs.addNetDirs(ctx, creds, classSub, devicesSub)
 	root := fs.newDir(ctx, creds, defaultSysDirMode, map[string]kernfs.Inode{
 		"block": fs.newSysBlockDir(ctx, creds),
 		"bus":   fs.newDir(ctx, creds, defaultSysDirMode, busSub),
