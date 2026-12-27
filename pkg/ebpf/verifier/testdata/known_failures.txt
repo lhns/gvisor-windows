@@ -4,6 +4,9 @@
 # the data_deps passes of precision.c, in which bpf_must_keep_apart keeps states with other values apart after
 # an error; linked scalars and the equations of verifier_equations.c; stack liveness, which liveness.go leaves out), needs-btf (map_ptr field reads), jit-stack-limit (the judge has a JIT: 2048 byte stack; the Sentry
 # interpreter has 512).
+# needs-stage4:data_deps: bpf_must_keep_apart has nothing to compare in pass 0 (precision.data_deps is
+# nil); the judge joins and fails in pass 0 too, and a later pass keeps the states apart by the numbers
+# in the deps. Never joining matches the judge on these cases.
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@access-dw#4	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@add-to-mul#15	needs-loops
 mutant/progs/verifier_array_access.c:an_array_with_a_loop_counter_no_nullness@bound-plus-1#3	needs-loops
@@ -94,10 +97,10 @@ progs/verifier_equations.c:chain_after_other_path	needs-stage4
 progs/verifier_equations.c:chain_of_adds32	needs-stage4
 progs/verifier_equations.c:chain_of_adds32_bad	needs-stage4
 progs/verifier_equations.c:chain_of_sums_then_join	needs-stage4
-progs/verifier_equations.c:cond_of_low_half	needs-stage4
-progs/verifier_equations.c:cond_of_low_half_bad	needs-stage4
+progs/verifier_equations.c:cond_of_low_half	needs-stage4:data_deps
+progs/verifier_equations.c:cond_of_low_half_bad	needs-stage4:data_deps
 progs/verifier_equations.c:cond_tells_what_is_checked	needs-stage4
-progs/verifier_equations.c:cond_then_zero_bad	needs-stage4
+progs/verifier_equations.c:cond_then_zero_bad	needs-stage4:data_deps
 progs/verifier_equations.c:copies_in_control_deps	needs-stage4
 progs/verifier_equations.c:distance_has_step	needs-loops
 progs/verifier_equations.c:distance_has_step_bad	needs-loops
@@ -177,13 +180,13 @@ progs/verifier_equations.c:wrong_step_of_a_constant	needs-loops
 progs/verifier_equations.c:wrong_step_of_the_counter	needs-loops
 progs/verifier_equations.c:xor_const	needs-stage4
 progs/verifier_jumps_ahead.c:array_of_nulls	needs-loops
-progs/verifier_jumps_ahead.c:flag_for_no	needs-stage4
-progs/verifier_jumps_ahead.c:flag_moves	needs-stage4
-progs/verifier_jumps_ahead.c:flag_next_block	needs-stage4
-progs/verifier_jumps_ahead.c:flag_twice	needs-stage4
-progs/verifier_jumps_ahead.c:one_of_two	needs-stage4
-progs/verifier_jumps_ahead.c:ret_and_range	needs-stage4
-progs/verifier_jumps_ahead.c:two_numbers	needs-stage4
+progs/verifier_jumps_ahead.c:flag_for_no	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:flag_moves	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:flag_next_block	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:flag_twice	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:one_of_two	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:ret_and_range	needs-stage4:data_deps
+progs/verifier_jumps_ahead.c:two_numbers	needs-stage4:data_deps
 progs/verifier_linked_scalars.c:scalars_alu32_big_offset	needs-stage4
 progs/verifier_linked_scalars.c:scalars_double_add	needs-stage4
 progs/verifier_linked_scalars.c:scalars_neg	needs-stage4
@@ -194,7 +197,7 @@ progs/verifier_linked_scalars.c:scalars_pos	needs-stage4
 progs/verifier_linked_scalars.c:scalars_sub_neg_imm	needs-stage4
 progs/verifier_linked_scalars.c:sync_linked_regs_preserves_id	needs-stage4
 progs/verifier_live_stack.c:join_of_r10_and_map_value_hidden_store	needs-loops
-progs/verifier_live_stack.c:spill_join_with_multi_off	needs-stage4
+progs/verifier_live_stack.c:spill_join_with_multi_off	needs-stage4:data_deps
 progs/verifier_loop_hierarchy.c:loop_irreducible	needs-loops
 progs/verifier_loop_hierarchy.c:loop_nested	needs-loops
 progs/verifier_loop_hierarchy.c:loop_nested_siblings	needs-loops
@@ -219,8 +222,8 @@ progs/verifier_loops1.c:loop_start_in_the_middle	needs-loops
 progs/verifier_loops1.c:not_an_inifinite_loop	needs-loops
 progs/verifier_map_ptr.c:ptr_read_ops_field_accepted	needs-btf
 progs/verifier_ptr_off.c:offset_changes_in_a_loop	needs-loops
-progs/verifier_ptr_off.c:pkt_len_and_kind	needs-stage4
-progs/verifier_ptr_off.c:pkt_of_ctx_in_struct	needs-stage4
+progs/verifier_ptr_off.c:pkt_len_and_kind	needs-stage4:data_deps
+progs/verifier_ptr_off.c:pkt_of_ctx_in_struct	needs-stage4:data_deps
 progs/verifier_reg_equal.c:subreg_equality_1	needs-stage4
 progs/verifier_reg_equal.c:subreg_equality_2	needs-stage4
 progs/verifier_search_pruning.c:short_loop1	needs-loops
@@ -351,7 +354,7 @@ progs/verifier_trip_count.c:partial_spill32_unknown	needs-loops
 progs/verifier_trip_count.c:path_sensitive_does_not_skip_a_ring	needs-loops
 progs/verifier_trip_count.c:path_sensitive_does_not_skip_a_sum	needs-loops
 progs/verifier_trip_count.c:phi_operands_have_no_defs	needs-loops
-progs/verifier_trip_count.c:phis_not_linked_on_one_of_three_edges	needs-stage4
+progs/verifier_trip_count.c:phis_not_linked_on_one_of_three_edges	needs-stage4:data_deps
 progs/verifier_trip_count.c:phis_with_other_delta_on_one_path	needs-stage4
 progs/verifier_trip_count.c:pointer_minus_index	needs-stage4
 progs/verifier_trip_count.c:post32_ge	needs-loops
@@ -604,7 +607,7 @@ progs/verifier_trip_count.c:zext32_copy_below_0	needs-loops
 progs/verifier_trip_count.c:zext32_copy_wide_step	needs-loops
 progs/verifier_trip_count.c:zext32_iv_below_0	needs-loops
 progs/verifier_trip_count.c:zext32_or_nothing	needs-loops
-progs/verifier_var_off.c:ptr_at_one_of_two_offsets	needs-stage4
-progs/verifier_xdp_direct_packet_access.c:pkt_data_bad_access_2_2	needs-stage4
-progs/verifier_xdp_direct_packet_access.c:pkt_end_bad_access_2_1	needs-stage4
-verifier/precise.c:precise: mark_chain_precision for ARG_CONST_ALLOC_SIZE_OR_ZERO#6	needs-stage4
+progs/verifier_var_off.c:ptr_at_one_of_two_offsets	needs-stage4:data_deps
+progs/verifier_xdp_direct_packet_access.c:pkt_data_bad_access_2_2	needs-stage4:data_deps
+progs/verifier_xdp_direct_packet_access.c:pkt_end_bad_access_2_1	needs-stage4:data_deps
+verifier/precise.c:precise: mark_chain_precision for ARG_CONST_ALLOC_SIZE_OR_ZERO#6	needs-stage4:data_deps
