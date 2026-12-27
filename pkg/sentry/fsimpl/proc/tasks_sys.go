@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"net/netip"
 	"runtime"
 	"strings"
 
@@ -128,10 +129,11 @@ func (d *lazySysDir) Lookup(ctx context.Context, name string) (kernfs.Inode, err
 		return in, err
 	}
 	// Linux has a conf/<ifname> directory for every interface of the
-	// task's network namespace. We build it on demand: netavark sets
+	// task's network namespace, and the same under neigh. We build it on demand: netavark sets
 	// conf/<bridge>/route_localnet in the host netns and conf/eth0/arp_notify in
 	// the container's.
-	if d.path == "net/ipv4/conf" || d.path == "net/ipv6/conf" {
+	switch d.path {
+	case "net/ipv4/conf", "net/ipv6/conf", "net/ipv4/neigh", "net/ipv6/neigh":
 		if t := kernel.TaskFromContext(ctx); t != nil {
 			if stack := t.NetworkNamespace().Stack(); stack != nil {
 				for _, iface := range stack.Interfaces() {
@@ -177,7 +179,7 @@ func sysSubdirs(path string) []string {
 	case "net":
 		return []string{"ipv4", "core", "ipv6"}
 	case "net/ipv4", "net/ipv6":
-		return []string{"conf"}
+		return []string{"conf", "neigh"}
 	case "net/ipv4/conf", "net/ipv6/conf":
 		return []string{"all", "default"}
 	default:
@@ -222,7 +224,7 @@ func (fs *filesystem) sysDirChildren(ctx context.Context, root *auth.Credentials
 // root network namespace.
 func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k *kernel.Kernel, stack inet.Stack, path string) map[string]kernfs.Inode {
 	switch path {
-	case "", "net", "net/ipv4/conf", "net/ipv6/conf":
+	case "", "net", "net/ipv4/conf", "net/ipv6/conf", "net/ipv4/neigh", "net/ipv6/neigh":
 		// These directories only contain subdirectories.
 		return nil
 	case "kernel":
@@ -374,21 +376,33 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 			"auto_flowlabels":  fs.newInode(ctx, root, 0444, newStaticFile("1")),
 		}
 	case "net/ipv6/conf/all":
-		return map[string]kernfs.Inode{
+		files := map[string]kernfs.Inode{
 			"forwarding":        fs.newInode(ctx, root, 0644, &ipForwarding{stack: stack, protocol: ipv6.ProtocolNumber}),
 			"keep_addr_on_down": fs.newInode(ctx, root, 0644, &ipv6KeepAddrOnDown{stack: stack}),
 		}
+		fs.addIPv6RAConf(ctx, root, files)
+		return files
 	case "net/ipv6/conf/default":
 		// Stub for conf/default/forwarding.
-		return map[string]kernfs.Inode{
+		files := map[string]kernfs.Inode{
 			"forwarding": fs.newInode(ctx, root, 0644, &atomicInt32File{val: new(atomicbitops.Int32), min: 0, max: 1}),
 		}
+		fs.addIPv6RAConf(ctx, root, files)
+		return files
+	}
+	if strings.HasPrefix(path, "net/ipv4/neigh/") {
+		return fs.neighFiles(ctx, root, false /* ipv6 */)
+	}
+	if strings.HasPrefix(path, "net/ipv6/neigh/") {
+		return fs.neighFiles(ctx, root, true /* ipv6 */)
 	}
 	if strings.HasPrefix(path, "net/ipv4/conf/") {
 		return fs.ifaceConfFiles(ctx, root, ipv4IfaceConf)
 	}
 	if strings.HasPrefix(path, "net/ipv6/conf/") {
-		return fs.ifaceConfFiles(ctx, root, ipv6IfaceConf)
+		files := fs.ifaceConfFiles(ctx, root, ipv6IfaceConf)
+		fs.addIPv6RAConf(ctx, root, files)
+		return files
 	}
 	panic(fmt.Sprintf("unknown /proc/sys directory %q", path))
 }
@@ -815,7 +829,7 @@ func (ipf *ipForwarding) Write(ctx context.Context, _ *vfs.FileDescription, src 
 // kept (as Linux would); netstack does not act on them.
 var (
 	ipv4IfaceConf = []string{"arp_accept", "arp_announce", "arp_filter", "arp_ignore", "arp_notify", "accept_local", "accept_redirects", "accept_source_route", "forwarding", "log_martians", "proxy_arp", "route_localnet", "rp_filter", "send_redirects", "promote_secondaries"}
-	ipv6IfaceConf = []string{"accept_dad", "accept_ra", "accept_redirects", "addr_gen_mode", "autoconf", "dad_transmits", "disable_ipv6", "forwarding", "keep_addr_on_down", "use_tempaddr"}
+	ipv6IfaceConf = []string{"accept_dad", "accept_ra", "accept_redirects", "autoconf", "dad_transmits", "disable_ipv6", "forwarding", "keep_addr_on_down", "use_tempaddr"}
 )
 
 // ifaceConfFiles returns stub files for a conf/<ifname> directory.
@@ -825,6 +839,155 @@ func (fs *filesystem) ifaceConfFiles(ctx context.Context, root *auth.Credentials
 		files[n] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: new(atomicbitops.Int32), min: 0, max: 1 << 20})
 	}
 	return files
+}
+
+// addIPv6RAConf adds to an ipv6/conf directory the files that netd writes when
+// it provisions an interface (InterfaceController::setProcSysNet and
+// setIPv6AddrGenMode). Like the other knobs they only hold their value.
+func (fs *filesystem) addIPv6RAConf(ctx context.Context, root *auth.Credentials, files map[string]kernfs.Inode) {
+	genMode := newInt32(0)
+	// addrconf_sysctl_addr_gen_mode accepts the four IN6_ADDR_GEN_MODE_* values.
+	files["addr_gen_mode"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: genMode, min: 0, max: 3})
+	files["stable_secret"] = fs.newInode(ctx, root, 0600, &ipv6StableSecret{genMode: genMode})
+	files["accept_ra_defrtr"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(1), min: math.MinInt32, max: math.MaxInt32})
+	files["accept_ra_min_lft"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(0), min: math.MinInt32, max: math.MaxInt32})
+}
+
+// ipv6StableSecret implements conf/<if>/stable_secret (addrconf_sysctl_stable_secret):
+// reading it is EIO until an IPv6 address is written, and writing one (also
+// EIO if it is not an address) switches the interface to addr_gen_mode 2
+// (IN6_ADDR_GEN_MODE_STABLE_PRIVACY). Netstack takes no stable-privacy
+// addresses, so the secret is only stored.
+//
+// +stateify savable
+type ipv6StableSecret struct {
+	kernfs.DynamicBytesFile
+
+	// genMode is the addr_gen_mode of the same directory.
+	genMode *atomicbitops.Int32
+
+	mu     sync.Mutex `state:"nosave"`
+	set    bool
+	secret [16]byte
+}
+
+var _ vfs.WritableDynamicBytesSource = (*ipv6StableSecret)(nil)
+
+// Generate implements vfs.DynamicBytesSource.Generate.
+func (f *ipv6StableSecret) Generate(ctx context.Context, buf *bytes.Buffer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.set {
+		return linuxerr.EIO
+	}
+	// Linux prints it with %pI6: all eight groups, zero padded.
+	for i := 0; i < 16; i += 2 {
+		if i > 0 {
+			buf.WriteByte(':')
+		}
+		fmt.Fprintf(buf, "%02x%02x", f.secret[i], f.secret[i+1])
+	}
+	buf.WriteByte('\n')
+	return nil
+}
+
+// Write implements vfs.WritableDynamicBytesSource.Write.
+func (f *ipv6StableSecret) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
+	if offset != 0 {
+		return 0, linuxerr.EINVAL
+	}
+	n := src.NumBytes()
+	b := make([]byte, min(n, 64))
+	if _, err := src.TakeFirst64(int64(len(b))).CopyIn(ctx, b); err != nil {
+		return 0, err
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(b)))
+	if err != nil || !addr.Is6() {
+		return 0, linuxerr.EIO
+	}
+	f.mu.Lock()
+	f.set = true
+	f.secret = addr.As16()
+	f.mu.Unlock()
+	f.genMode.Store(2)
+	return n, nil
+}
+
+// neighFiles returns the files of a neigh/<if> directory (neigh_sysctl_register):
+// the neighbour table's per-interface parameters. Only the host's netns also
+// has neigh/default with the table-wide gc_* files; the Sentry's has not.
+// Values start at Linux's defaults for ARP or NDISC, are stored as written,
+// and have no effect on netstack. The millisecond and the USER_HZ (ARP) or
+// second spellings of a time share one value; NDISC shows retrans_time and
+// base_reachable_time in milliseconds.
+func (fs *filesystem) neighFiles(ctx context.Context, root *auth.Credentials, ipv6 bool) map[string]kernfs.Inode {
+	intFile := func(v int32) kernfs.Inode {
+		return fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(v), min: math.MinInt32, max: math.MaxInt32})
+	}
+	timeFile := func(ms *atomicbitops.Int32, msPerUnit int32) kernfs.Inode {
+		return fs.newInode(ctx, root, 0644, &neighTimeFile{ms: ms, msPerUnit: msPerUnit})
+	}
+	locktime, retransUnit, reachableUnit := int32(100), int32(10), int32(1000)
+	if ipv6 {
+		locktime, retransUnit, reachableUnit = 0, 1, 1
+	}
+	retrans, reachable := newInt32(1000), newInt32(30000)
+	files := map[string]kernfs.Inode{
+		"mcast_solicit":          intFile(3),
+		"ucast_solicit":          intFile(3),
+		"app_solicit":            intFile(0),
+		"mcast_resolicit":        intFile(0),
+		"delay_first_probe_time": intFile(5),
+		"gc_stale_time":          intFile(60),
+		"unres_qlen":             intFile(101),
+		"unres_qlen_bytes":       intFile(212992),
+		"proxy_qlen":             intFile(64),
+		"anycast_delay":          intFile(100),
+		"proxy_delay":            intFile(80),
+		"locktime":               intFile(locktime),
+		"interval_probe_time_ms": intFile(5000),
+		"retrans_time_ms":        timeFile(retrans, 1),
+		"retrans_time":           timeFile(retrans, retransUnit),
+		"base_reachable_time_ms": timeFile(reachable, 1),
+		"base_reachable_time":    timeFile(reachable, reachableUnit),
+	}
+	return files
+}
+
+// neighTimeFile is a neighbour time parameter that is kept in milliseconds
+// and shown in units of msPerUnit milliseconds.
+//
+// +stateify savable
+type neighTimeFile struct {
+	kernfs.DynamicBytesFile
+
+	ms        *atomicbitops.Int32
+	msPerUnit int32
+}
+
+var _ vfs.WritableDynamicBytesSource = (*neighTimeFile)(nil)
+
+// Generate implements vfs.DynamicBytesSource.Generate.
+func (f *neighTimeFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
+	_, err := fmt.Fprintf(buf, "%d\n", f.ms.Load()/f.msPerUnit)
+	return err
+}
+
+// Write implements vfs.WritableDynamicBytesSource.Write.
+func (f *neighTimeFile) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
+	if offset != 0 {
+		return 0, linuxerr.EINVAL
+	}
+	v := make([]int32, 1)
+	n, err := ParseInt32Vec(ctx, src, v)
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	if v[0] < 0 || int64(v[0])*int64(f.msPerUnit) > math.MaxInt32 {
+		return 0, linuxerr.EINVAL
+	}
+	f.ms.Store(v[0] * f.msPerUnit)
+	return n, nil
 }
 
 // routeLocalnetData implements vfs.WritableDynamicBytesSource for
