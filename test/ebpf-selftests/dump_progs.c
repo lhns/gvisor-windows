@@ -382,7 +382,7 @@ int main(int argc, char **argv)
 			bpf_object__close(tobj);
 			continue;
 		}
-		bpf_program__add_flags(tprog, sp->prog_flags);
+		bpf_program__set_flags(tprog, bpf_program__flags(tprog) | sp->prog_flags);
 		err = bpf_object__prepare(tobj);
 		if (err) {
 			add_feature(&c, "build_failed:prepare %d", err);
