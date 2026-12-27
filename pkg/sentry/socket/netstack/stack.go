@@ -19,6 +19,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math/bits"
 	"net/netip"
 	"slices"
 
@@ -1100,6 +1101,85 @@ func (s *Stack) removeInterfaceAddr(ctx context.Context, nicID tcpip.NICID, prot
 	}
 
 	return nil
+}
+
+// classfulPrefixLen returns the prefix length that Linux's inet_abc_len gives
+// an IPv4 address that SIOCSIFADDR sets, or -1 for a multicast address.
+func classfulPrefixLen(addr [4]byte) int {
+	switch {
+	case addr[0] == 0 || addr == [4]byte{255, 255, 255, 255}:
+		return 0
+	case addr[0]&0x80 == 0:
+		return 8
+	case addr[0]&0xc0 == 0x80:
+		return 16
+	case addr[0]&0xe0 == 0xc0:
+		return 24
+	case addr[0]&0xf0 == 0xf0:
+		return 32
+	}
+	return -1
+}
+
+// primaryIPv4Addr returns the first IPv4 address of nicID, which the address
+// ioctls replace.
+func (s *Stack) primaryIPv4Addr(nicID tcpip.NICID) (netip.Prefix, bool) {
+	nicInfo, ok := s.Stack.SingleNICInfo(nicID)
+	if !ok {
+		return netip.Prefix{}, false
+	}
+	for _, pa := range nicInfo.ProtocolAddresses {
+		if pa.Protocol == ipv4.ProtocolNumber {
+			return pa.AddressWithPrefix, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+// SetInterfaceIPv4Addr implements SIOCSIFADDR like Linux's devinet_ioctl: it
+// replaces the primary IPv4 address of nicID with addr and the classful
+// default prefix, or adds it if the NIC has none. Setting the address it
+// already has does nothing.
+func (s *Stack) SetInterfaceIPv4Addr(ctx context.Context, nicID tcpip.NICID, addr netip.Addr) *syserr.Error {
+	prefixLen := classfulPrefixLen(addr.As4())
+	if prefixLen < 0 {
+		return syserr.ErrInvalidArgument
+	}
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	if cur, ok := s.primaryIPv4Addr(nicID); ok {
+		if cur.Addr() == addr {
+			return nil
+		}
+		if err := s.removeInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: cur}); err != nil {
+			return err
+		}
+	}
+	return s.addInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(addr, prefixLen)})
+}
+
+// SetInterfaceIPv4Netmask implements SIOCSIFNETMASK: it changes the prefix of
+// the primary IPv4 address of nicID, and with it the connected route.
+func (s *Stack) SetInterfaceIPv4Netmask(ctx context.Context, nicID tcpip.NICID, mask [4]byte) *syserr.Error {
+	m := uint32(mask[0])<<24 | uint32(mask[1])<<16 | uint32(mask[2])<<8 | uint32(mask[3])
+	prefixLen := bits.LeadingZeros32(^m)
+	if m<<prefixLen != 0 {
+		// Not a run of ones followed by zeros.
+		return syserr.ErrInvalidArgument
+	}
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	cur, ok := s.primaryIPv4Addr(nicID)
+	if !ok {
+		return syserr.ErrBadLocalAddress
+	}
+	if cur.Bits() == prefixLen {
+		return nil
+	}
+	if err := s.removeInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: cur}); err != nil {
+		return err
+	}
+	return s.addInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(cur.Addr(), prefixLen)})
 }
 
 // IPv6KeepAddrOnDown implements inet.Stack.IPv6KeepAddrOnDown.

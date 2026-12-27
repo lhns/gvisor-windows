@@ -3573,7 +3573,7 @@ func Ioctl(ctx context.Context, ep commonEndpoint, io usermem.IO, sysno uintptr,
 		_, err := ifr.CopyOut(t, args[2].Pointer())
 		return 0, err
 
-	case linux.SIOCSIFFLAGS:
+	case linux.SIOCSIFFLAGS, linux.SIOCSIFADDR, linux.SIOCSIFNETMASK:
 		var ifr linux.IFReq
 		if _, err := ifr.CopyIn(t, args[2].Pointer()); err != nil {
 			return 0, err
@@ -3716,16 +3716,27 @@ func interfaceIoctl(ctx context.Context, _ usermem.IO, arg int, ifr *linux.IFReq
 		flags := uint32(hostarch.ByteOrder.Uint16(ifr.Data[:2]))
 		return epstack.SetInterfaceFlags(ctx, tcpip.NICID(index), flags)
 
-	case linux.SIOCGIFADDR:
-		// Copy the IPv4 address out.
-		for _, addr := range stk.InterfaceAddrs()[index] {
-			// This ioctl is only compatible with AF_INET addresses.
-			if addr.Family != linux.AF_INET {
-				continue
-			}
-			copy(ifr.Data[4:8], addr.Addr)
-			break
+	case linux.SIOCSIFADDR, linux.SIOCSIFNETMASK:
+		// sockaddr_in: family (2 bytes), port (2), address (4).
+		epstack, ok := stk.(*Stack)
+		if !ok {
+			return errStackType
 		}
+		var in4 [4]byte
+		copy(in4[:], ifr.Data[4:8])
+		if arg == linux.SIOCSIFADDR {
+			return epstack.SetInterfaceIPv4Addr(ctx, tcpip.NICID(index), netip.AddrFrom4(in4))
+		}
+		return epstack.SetInterfaceIPv4Netmask(ctx, tcpip.NICID(index), in4)
+
+	case linux.SIOCGIFADDR:
+		// Copy the IPv4 address out. Like Linux's devinet_ioctl, fail
+		// if the device has none.
+		addr, ok := primaryIPv4(stk, index)
+		if !ok {
+			return syserr.ErrBadLocalAddress
+		}
+		copy(ifr.Data[4:8], addr.Addr)
 
 	case linux.SIOCGIFMETRIC:
 		// Gets the metric of the device. As per netdevice(7), this
@@ -3749,25 +3760,34 @@ func interfaceIoctl(ctx context.Context, _ usermem.IO, arg int, ifr *linux.IFReq
 		// TODO(gvisor.dev/issue/505): Implement.
 
 	case linux.SIOCGIFBRDADDR:
-		// Gets the broadcast address of a device.
-		// TODO(gvisor.dev/issue/505): Implement.
+		// Gets the broadcast address of a device: the primary address
+		// with the host bits set, as Linux sets it for a broadcast
+		// device with a prefix shorter than 31. Loopback has none.
+		addr, ok := primaryIPv4(stk, index)
+		if !ok {
+			return syserr.ErrBadLocalAddress
+		}
+		if iface.Flags&linux.IFF_LOOPBACK == 0 && addr.PrefixLen < 31 {
+			hostarch.ByteOrder.PutUint16(ifr.Data[0:], uint16(linux.AF_INET))
+			copy(ifr.Data[4:8], addr.Addr)
+			for i := int(addr.PrefixLen); i < 32; i++ {
+				ifr.Data[4+i/8] |= 0x80 >> (i % 8)
+			}
+		}
 
 	case linux.SIOCGIFNETMASK:
 		// Gets the network mask of a device.
-		for _, addr := range stk.InterfaceAddrs()[index] {
-			// This ioctl is only compatible with AF_INET addresses.
-			if addr.Family != linux.AF_INET {
-				continue
-			}
-			// Populate ifr.ifr_netmask (type sockaddr).
-			hostarch.ByteOrder.PutUint16(ifr.Data[0:], uint16(linux.AF_INET))
-			hostarch.ByteOrder.PutUint16(ifr.Data[2:], 0)
-			var mask uint32 = 0xffffffff << (32 - addr.PrefixLen)
-			// Netmask is expected to be returned as a big endian
-			// value.
-			binary.BigEndian.PutUint32(ifr.Data[4:8], mask)
-			break
+		addr, ok := primaryIPv4(stk, index)
+		if !ok {
+			return syserr.ErrBadLocalAddress
 		}
+		// Populate ifr.ifr_netmask (type sockaddr).
+		hostarch.ByteOrder.PutUint16(ifr.Data[0:], uint16(linux.AF_INET))
+		hostarch.ByteOrder.PutUint16(ifr.Data[2:], 0)
+		var mask uint32 = 0xffffffff << (32 - addr.PrefixLen)
+		// Netmask is expected to be returned as a big endian
+		// value.
+		binary.BigEndian.PutUint32(ifr.Data[4:8], mask)
 
 	case linux.SIOCETHTOOL:
 		// Stubbed out for now, Ideally we should implement the required
@@ -3783,6 +3803,17 @@ func interfaceIoctl(ctx context.Context, _ usermem.IO, arg int, ifr *linux.IFReq
 	}
 
 	return nil
+}
+
+// primaryIPv4 returns the first IPv4 address of interface index, the one that
+// the address ioctls act on.
+func primaryIPv4(stk inet.Stack, index int32) (inet.InterfaceAddr, bool) {
+	for _, addr := range stk.InterfaceAddrs()[index] {
+		if addr.Family == linux.AF_INET {
+			return addr, true
+		}
+	}
+	return inet.InterfaceAddr{}, false
 }
 
 // ifconfIoctl populates a struct ifconf for the SIOCGIFCONF ioctl.
