@@ -77,8 +77,6 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 		ExpectedAttach: linux.BPFAttachType(c.ExpectedAttach),
 		Insns:          insns,
 		GPL:            true,
-		LogLevel:       2,
-		LogSize:        1 << 22,
 		ProgFlags:      c.ProgFlags,
 		MapByFD: func(fd int32) (maps.Map, error) {
 			if fd < 0 || int(fd) >= len(ms) {
@@ -87,13 +85,10 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 			return ms[fd], nil
 		},
 	}
-	_, buf, err := Verify(req)
+	_, _, err = Verify(req)
 	switch {
 	case err == nil:
 		return selftest.Accept, 0, "", nil
-	}
-	if diagIDs[c.ID] {
-		err = fmt.Errorf("%w | %s", err, strings.ReplaceAll(string(buf), "\n", " / "))
 	}
 	return selftest.Reject, errnoOf(err), causeOther, err
 }
@@ -155,9 +150,6 @@ func TestSelftests(t *testing.T) {
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
 			byCause[listed]++
-			if diagIDs[c.ID] {
-				t.Errorf("KFD\t%s\t%v", c.ID, verr)
-			}
 			t.Logf("KFK\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, listed, c.Expect, c.Native.Errno, verdict, errno, verr)
 			if cause != causeOther {
 				t.Errorf("KFC\t%s\tlisted as %q, now %q: %v", c.ID, listed, cause, verr)
@@ -175,15 +167,4 @@ func TestSelftests(t *testing.T) {
 		t.Errorf("KFS\t%s\tlisted but not a kept case", id)
 	}
 	t.Logf("kept %d, matching %d, known failures %d %v", kept, matched, len(known), byCause)
-}
-
-// TEMPORARY diagnostics.
-var diagIDs = map[string]bool{
-	"progs/verifier_spill_fill.c:spill_8bit_of_8bit_ok":                      true,
-	"progs/verifier_spill_fill.c:fill_32bit_after_spill_64bit_preserve_id":   true,
-	"progs/verifier_trip_count.c:conditional_assignment_on_second_iteration": true,
-	"progs/verifier_trip_count.c:sum_with_product_that_wraps_above":          true,
-	"progs/verifier_linked_scalars.c:scalars_neg_alu32_add":                  true,
-	"progs/verifier_equations.c:int_goes_to_zero":                            true,
-	"progs/verifier_equations.c:copies_in_control_deps_bad":                  true,
 }
