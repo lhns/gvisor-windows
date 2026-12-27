@@ -233,6 +233,16 @@ func (l *listenContext) createConnectingEndpoint(s *segment, rcvdSynOpts header.
 	return n, nil
 }
 
+// cloneOwner returns the owner of a socket accepted from a listener owned by
+// owner: its own copy (sk_clone) for owners that carry per-socket state, else
+// owner itself.
+func cloneOwner(owner tcpip.PacketOwner) tcpip.PacketOwner {
+	if c, ok := owner.(interface{ Clone() tcpip.PacketOwner }); ok {
+		return c.Clone()
+	}
+	return owner
+}
+
 // startHandshake creates a new endpoint in connecting state and then sends
 // the SYN-ACK for the TCP 3-way handshake. It returns the state of the
 // handshake in progress, which includes the new endpoint in the SYN-RCVD
@@ -253,7 +263,7 @@ func (l *listenContext) startHandshake(s *segment, opts header.TCPSynOptions, qu
 		return nil, err // +checklocksignore
 	}
 
-	ep.owner = owner
+	ep.owner = cloneOwner(owner)
 
 	// listenEP is nil when listenContext is used by tcp.Forwarder.
 	deferAccept := time.Duration(0)
@@ -681,6 +691,12 @@ func (e *Endpoint) handleListenSegment(ctx *listenContext, s *segment) tcpip.Err
 		// Propagate any inheritable options from the listening endpoint
 		// to the newly created endpoint.
 		e.propagateInheritableOptionsLocked(n)
+
+		// Owners with per-socket state (eBPF) also reach sockets accepted
+		// through a SYN cookie; plain owners keep today's behaviour (none).
+		if _, ok := e.owner.(interface{ Clone() tcpip.PacketOwner }); ok {
+			n.owner = cloneOwner(e.owner)
+		}
 
 		if !n.reserveTupleLocked() {
 			n.mu.Unlock()

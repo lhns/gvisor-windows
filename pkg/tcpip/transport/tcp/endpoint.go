@@ -1423,6 +1423,12 @@ func (e *Endpoint) SetOwner(owner tcpip.PacketOwner) {
 	e.owner = owner
 }
 
+// Owner returns the owner of e. For an accepted endpoint it is fixed from the
+// handshake on, so it may be read without the lock after Accept.
+func (e *Endpoint) Owner() tcpip.PacketOwner {
+	return e.owner
+}
+
 // +checklocks:e.mu
 func (e *Endpoint) hardErrorLocked() tcpip.Error {
 	err := e.hardError

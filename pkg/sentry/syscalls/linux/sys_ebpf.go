@@ -158,10 +158,10 @@ func bpfProgQuery(t *kernel.Task, attr *linux.BPFAttrProgQuery, attrAddr hostarc
 		return 0, linuxerr.EPERM
 	}
 
-	if attr.QueryFlags != 0 {
-		// We currently support no flags.
+	if attr.QueryFlags&^linux.BPF_F_QUERY_EFFECTIVE != 0 {
 		return 0, linuxerr.EINVAL
 	}
+	effective := attr.QueryFlags&linux.BPF_F_QUERY_EFFECTIVE != 0
 
 	if attr.ProgAttachFlags != 0 {
 		// We currently support no prog attach flags.
@@ -186,16 +186,11 @@ func bpfProgQuery(t *kernel.Task, attr *linux.BPFAttrProgQuery, attrAddr hostarc
 
 		// then, access the filters
 		var accessErr error
-		var outProgs []*kernel.Cgroup2BPFProgram
+		var outProgs []*ebpf.Program
 		var flags uint32
 		var revision uint64
 		var progCount uint32
-		cgroup.IfBPF(func(bpf *kernel.Cgroup2BPF) {
-			slot := &bpf.Slots[attachType]
-			flags = uint32(slot.Flags)
-			revision = slot.Revision
-			progCount = uint32(len(slot.Progs))
-
+		clamp := func() {
 			if count > progCount {
 				// User requested too many programs: clamp
 				count = progCount
@@ -204,14 +199,32 @@ func bpfProgQuery(t *kernel.Task, attr *linux.BPFAttrProgQuery, attrAddr hostarc
 				// (but we will still copy out what we can)
 				accessErr = linuxerr.ENOSPC
 			}
-
-			outProgs = append(outProgs, slot.Progs[:count]...)
-		})
+		}
+		if effective {
+			// BPF_F_QUERY_EFFECTIVE: what runs for this cgroup, inherited
+			// programs included; attach_flags and revision read as 0.
+			progs := cgroup.EffectiveBPF(attachType)
+			progCount = uint32(len(progs))
+			clamp()
+			outProgs = progs[:count]
+			attr.Revision = 0
+		} else {
+			cgroup.IfBPF(func(bpf *kernel.Cgroup2BPF) {
+				slot := &bpf.Slots[attachType]
+				flags = uint32(slot.Flags)
+				revision = slot.Revision
+				progCount = uint32(len(slot.Progs))
+				clamp()
+				for _, p := range slot.Progs[:count] {
+					outProgs = append(outProgs, p.Prog)
+				}
+			})
+			attr.Revision = revision + 1
+		}
 
 		// Update the attach flags, count, and revision for userspace
 		attr.AttachFlags = flags
 		attr.Count = progCount
-		attr.Revision = revision + 1
 		if _, err := attr.CopyOutN(t, attrAddr, int(size)); err != nil {
 			return 0, err
 		}
@@ -220,7 +233,7 @@ func bpfProgQuery(t *kernel.Task, attr *linux.BPFAttrProgQuery, attrAddr hostarc
 			// If requested, copy out the program IDs
 			progIDsAddr := hostarch.Addr(attr.ProgIDs)
 			for i, prog := range outProgs {
-				if _, err := primitive.CopyUint32Out(t, progIDsAddr+hostarch.Addr(i*4), uint32(prog.Prog.ID())); err != nil {
+				if _, err := primitive.CopyUint32Out(t, progIDsAddr+hostarch.Addr(i*4), uint32(prog.ID())); err != nil {
 					return 0, err
 				}
 			}
@@ -305,6 +318,7 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 		}
 
 		// Take the cgroup tree lock
+		attached := false
 		err = cgroup.WriteBPF(func(bpf *kernel.Cgroup2BPF, ancestors []*kernel.Cgroup2BPF) error {
 			// check if the cgroup's parent(s) allow the attach
 			if err := cgroupBPFAttachCheckAncestors(ancestors, attachType); err != nil {
@@ -341,16 +355,20 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 				Flags: flags,
 			}
 			slot.Progs = append(slot.Progs, newProg)
-			if t.Kernel().EBPF() != nil {
-				// The cgroup holds the program until it is detached, which
-				// bpf(2) cannot do yet.
+			if reg := t.Kernel().EBPF(); reg != nil {
+				// The cgroup holds the program until it is detached or the
+				// cgroup is removed.
 				prog.IncRef()
+				attached = true
 			}
 			slot.Flags = slotFlags
 			slot.Revision++
 
 			return nil
 		})
+		if attached {
+			t.Kernel().EBPF().AttachChange(attachType, 1)
+		}
 		return 0, err
 
 	default:
@@ -358,6 +376,52 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 		return 0, linuxerr.EINVAL
 
 	}
+}
+
+// bpfProgDetach is BPF_PROG_DETACH of a cgroup attach type
+// (bpf_prog_detach, cgroup_bpf_prog_detach, __cgroup_bpf_detach in Linux
+// a79543c1). Deviation: expected_revision must be 0 (as for attach).
+func bpfProgDetach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, error) {
+	attachType := ebpf.ParseAttachmentType(linux.BPFAttachType(attr.AttachType))
+	cgroupType, ok := attachType.(ebpf.CgroupAttachType)
+	if !ok {
+		// attach_type_to_prog_type gives UNSPEC: EINVAL whatever else is set.
+		return 0, linuxerr.EINVAL
+	}
+	if attr.AttachFlags != 0 || attr.Relative != 0 || attr.ExpectedRevision != 0 {
+		return 0, linuxerr.EINVAL
+	}
+	cgroup, err := t.GetCgroup2NodeFromFD(uint64(attr.Target))
+	if err != nil {
+		return 0, err
+	}
+
+	// A program fd of the wrong type or none is not an error: it is detached
+	// by position, if the caller may.
+	var prog *ebpf.Program
+	if f := t.GetFile(int32(attr.AttachBPFFD)); f != nil {
+		if pfd, ok := f.Impl().(*ebpffd.ProgramFD); ok && pfd.Program().ProgType() == attachType.MatchingProgType() {
+			prog = pfd.Program()
+		}
+		f.DecRef(t)
+	}
+	netCapable := t.Credentials().HasRootCapability(linux.CAP_NET_ADMIN) || t.Credentials().HasRootCapability(linux.CAP_SYS_ADMIN)
+
+	var removed *ebpf.Program
+	err = cgroup.WriteBPF(func(bpf *kernel.Cgroup2BPF, _ []*kernel.Cgroup2BPF) error {
+		var err error
+		removed, err = bpf.Detach(cgroupType, prog, netCapable)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	if reg := t.Kernel().EBPF(); reg != nil {
+		// The reference the cgroup held.
+		removed.DecRef()
+		reg.AttachChange(cgroupType, -1)
+	}
+	return 0, nil
 }
 
 // Bpf implements Linux syscall bpf(2).
@@ -393,6 +457,10 @@ func Bpf(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *k
 		return ret, nil, err
 
 	case *linux.BPFAttrProgAttach:
+		if cmd == linux.BPF_PROG_DETACH {
+			ret, err := bpfProgDetach(t, attr)
+			return ret, nil, err
+		}
 		ret, err := bpfProgAttach(t, attr)
 		return ret, nil, err
 
@@ -423,7 +491,7 @@ func copyInBPFAttr(t *kernel.Task, cmd int32, addr hostarch.Addr, size int) (lin
 		bpfAttr = &linux.BPFAttrProgLoad{}
 	case linux.BPF_PROG_QUERY:
 		bpfAttr = &linux.BPFAttrProgQuery{}
-	case linux.BPF_PROG_ATTACH:
+	case linux.BPF_PROG_ATTACH, linux.BPF_PROG_DETACH:
 		bpfAttr = &linux.BPFAttrProgAttach{}
 	default:
 		return nil, nil

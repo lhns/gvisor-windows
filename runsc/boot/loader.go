@@ -1121,6 +1121,8 @@ func (l *Loader) ConfigureNetwork(s inet.Stack) error {
 		if err := setTCPDelayedACK(eps.Stack, l.root.conf.TCPDelayedACK); err != nil {
 			return err
 		}
+		// With --ebpf, install the cgroup-skb hooks while programs are attached.
+		netstack.EnableBPFHooks(l.k, eps)
 	}
 
 	if l.networkArgs == nil {
@@ -1850,6 +1852,13 @@ func (l *Loader) startSubcontainer(spec *specs.Spec, conf *config.Config, cid st
 
 	if err := l.checkSubcontainerHostFSAccess(conf, spec, goferMountConfs, devGoferFD != nil, cid); err != nil {
 		return err
+	}
+
+	// With --ebpf each container needs a cgroup2 subtree of its own.
+	if !l.noRootContainer.enabled {
+		if err := l.root.conf.CheckEBPFSubcontainer(specHasCgroupMount(l.root.spec), specHasCgroupMount(spec)); err != nil {
+			return err
+		}
 	}
 
 	// Create credentials. We reuse the root user namespace because the
