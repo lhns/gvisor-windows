@@ -624,7 +624,7 @@ func (e *env) guessEquations(dst, src *verifierState, leftover *loop, widen bool
 	dn, sn := len(dst.equations.syms), len(src.equations.syms)
 	j.sym2phi[0] = make([]uint32, dn)
 	j.sym2phi[1] = make([]uint32, sn)
-	j.phiLists = make([]uint32, 2*dn+2)
+	j.phiLists = make([]uint32, dn+sn+2)
 	q.equationAdded = true
 	for fr := int(dst.curframe); fr >= 0; fr-- {
 		for i := len(dst.frame[fr].loopStack) - 1; i >= 0; i-- {
@@ -719,4 +719,315 @@ func (e *env) equationsJoinForgets(a, b *verifierState, fr uint32, dataDeps, xre
 		}
 	}
 	return false
+}
+
+// Thresholds
+
+// addIvThreshold is add_iv_threshold: a jump gives thresholds in many states.
+// Keep the last one in the direction of step. No step: value is for the syms
+// of the current state only.
+func (e *env) addIvThreshold(l *loop, value, step int64, kind ivThresholdKind, idx uint32) {
+	var th *ivThreshold
+	for _, t := range l.forThresholds(e, kind) {
+		if t.insnIdx == uint32(e.insnIdx) && t.idx == idx {
+			th = t
+			break
+		}
+	}
+	if th != nil {
+		if value == th.value || (step != 0 && (step > 0) == (value < th.value)) {
+			return
+		}
+		th.value = value
+	} else {
+		l.ivThresholds = append(l.ivThresholds, ivThreshold{value, kind, uint32(e.insnIdx), idx})
+	}
+	if e.log.level&logLevel2 != 0 {
+		what := "a number"
+		if kind <= thresholdBodyJump {
+			what = "the trip index"
+		}
+		e.log.printf("loop at %d: %s has threshold %d\n", l.header, what, value)
+	}
+}
+
+// matchIv writes x as a function of tripVar. It starts from the far end of what
+// is added.
+func (e *env) matchIv(st *verifierState, x *expr, tripVar uint64, low32, startIsRange *bool) bool {
+	var bounds scalar
+
+	for n := 0; x.coef != 0 && x.vr != tripVar && n < len(st.equations.symEqs); n++ {
+		if !varIsSym(x.vr) || e.overLimitNow() {
+			return false
+		}
+		var ext *symEquation
+		e.addCost(uint64(len(st.equations.symEqs)), costCopy)
+		for k := range st.equations.symEqs {
+			se := &st.equations.symEqs[k]
+			if se.isOp() {
+				continue
+			}
+			i := findSymPos(se, varSymno(x.vr))
+			if i == 3 {
+				continue
+			}
+			kk := findSymPos(se, varSymno(tripVar))
+			if i == 0 && uint8(se.coef[2]) == 0 {
+				ext = se
+			}
+			if kk == 3 || !isPlusMinusOne(se.coef[i]) {
+				continue
+			}
+			m := 3 - i - kk
+			rest := symExpr(-x.coef*se.coef[i]*se.coef[m], se.sym[m],
+				x.off-uint64(x.coef*se.coef[i])*se.off)
+			e.evalExpr(st, &rest, &bounds)
+			*x = makeExpr(-x.coef*se.coef[i]*se.coef[kk], tripVar, bounds.r64.base)
+			if bounds.r64.size > math.MaxUint32 && bounds.r32.size == math.MaxUint32 {
+				return false
+			}
+			*startIsRange = bounds.r64.size != 0
+			*low32 = *low32 || bounds.r64.size >= math.MaxUint32
+			if *low32 {
+				x.off = uint64(bounds.r32.base)
+				if x.coef < 0 {
+					x.off += uint64(bounds.r32.size)
+				}
+			} else if x.coef < 0 {
+				x.off += bounds.r64.size
+			}
+			return x.coef != 0
+		}
+		if ext == nil {
+			return false
+		}
+		*x = exprScale(rhsExpr(ext, 0), x.coef, x.off)
+	}
+	return x.coef != 0 && x.vr == tripVar
+}
+
+func extendLow32(x uint64, sext bool) uint64 {
+	if sext {
+		return uint64(int64(int32(x)))
+	}
+	return uint64(uint32(x))
+}
+
+// computeTripCount: "*x op bound" holds in the trips that continue. In how many,
+// if each adds step to it? *x becomes the end of the range in which they
+// continue.
+func computeTripCount(step int64, x *uint64, op uint8, jmp32 bool, bound scalar) uint64 {
+	var bodyRange scalar
+	var arc cnum64
+
+	if op == ebpf.OpJNE && jmp32 {
+		s := uint32(0)
+		if step > 0 {
+			s = bound.r32.size
+		}
+		scalarSetConst(&bound, uint64(bound.r32.base+s))
+	} else if op == ebpf.OpJNE {
+		s := uint64(0)
+		if step > 0 {
+			s = bound.r64.size
+		}
+		scalarSetConst(&bound, bound.r64.base+s)
+	}
+	scalarSetUnknown(&bodyRange)
+	scalarsRefineCondOp(&bodyRange, &bound, op, jmp32)
+	if jmp32 {
+		arc = cnum64{uint64(bodyRange.r32.base), uint64(bodyRange.r32.size)}
+	} else {
+		arc = bodyRange.r64
+	}
+	left := *x - arc.base
+	if jmp32 {
+		left = uint64(uint32(left))
+	}
+	if left > arc.size {
+		return 0
+	}
+	*x = arc.base
+	if step > 0 {
+		*x += arc.size
+	}
+	switch {
+	case !jmp32:
+	case op == bpfSignedOpcode(op) && op != ebpf.OpJNE:
+		*x = uint64(int64(int32(*x)))
+	default:
+		*x = uint64(uint32(*x))
+	}
+	n := left
+	if step > 0 {
+		n = arc.size - left
+	}
+	return min(n/abs64(step), math.MaxUint64-1) + 1
+}
+
+// loopCondOpcode: the jump stays in the loop if operand 0 or 1, or their
+// difference, is "op" the bound.
+func loopCondOpcode(in *ebpf.Insn, taken bool, i int) uint8 {
+	op := in.Op & 0xf0
+	if !taken {
+		op = bpfRevOpcode(op)
+	}
+	switch i {
+	case 0:
+		return op
+	case 1:
+		return bpfFlipOpcode(op)
+	}
+	return bpfSignedOpcode(op)
+}
+
+// clampDiffStart: the difference starts from x, but not further out than
+// bound[1] - bound[0] can be.
+func clampDiffStart(bound *[3]scalar, x, step int64) int64 {
+	a, b := bound[1].r64.smin(), bound[0].r64.smax()
+	if step < 0 {
+		a, b = bound[1].r64.smax(), bound[0].r64.smin()
+	}
+	d, o := subOverflowS64(a, b)
+	if o {
+		return x
+	}
+	if step < 0 {
+		return min(x, d)
+	}
+	return max(x, d)
+}
+
+// insnIsInLoop is insn_is_in_loop.
+func (e *env) insnIsInLoop(l *loop, idx int) bool {
+	if idx < 0 || idx >= len(e.raw) {
+		return false
+	}
+	h := e.loopAtIndex(idx)
+	return h == l.header || e.isNestedLoop(h, l.header)
+}
+
+// collectIvThresholds is bpf_collect_iv_thresholds: the jump at insnIdx tests a
+// number that moves with the trip index. Find thresholds.
+func (e *env) collectIvThresholds() {
+	in := decodeInsn(&e.raw[e.insnIdx])
+	st := e.curState
+	f := st.curFunc()
+	top := f.topLoop()
+	var isIv, low32, startIsRange [3]bool
+	var staysInLoop [2]bool
+	var x [3]expr
+	var bound [3]scalar
+	var pos equationPos
+	var isPtr bool
+	tripCarry := false
+
+	if e.eq == nil || top == nil || len(st.equations.xregEqs) == 0 {
+		return
+	}
+	if e.thresholdsEpoch == nil {
+		e.thresholdsEpoch = make([]uint32, len(e.raw))
+		e.ivOperand = make([]uint8, len(e.raw))
+	}
+	if top.tripWidened && e.thresholdsEpoch[e.insnIdx] == top.loop.leftoverEpoch {
+		return
+	}
+	x[1] = makeExpr(0, 0, uint64(int64(in.Imm)))
+	if !e.xregExpr(st, regToXreg(st, uint32(in.Dst)), &x[0], &isPtr) ||
+		(in.Op&ebpf.SrcX != 0 && !e.xregExpr(st, regToXreg(st, uint32(in.Src)), &x[1], &isPtr)) {
+		return
+	}
+	e.evalExpr(st, &x[1], &bound[0])
+	e.evalExpr(st, &x[0], &bound[1])
+	scalarSetConst(&bound[2], 0)
+	staysInLoop[0] = e.insnIsInLoop(top.loop, e.insnIdx+1)
+	staysInLoop[1] = e.insnIsInLoop(top.loop, e.insnIdx+int(in.Off)+1)
+	isBodyJump := staysInLoop[0] && staysInLoop[1]
+	for i := range low32 {
+		low32[i] = in.Op&7 == ebpf.ClassJMP32
+	}
+	var trip expr
+	tx := makeXreg(st.curframe, xregTrip+uint32(len(f.loopStack))-1)
+	if !e.xregExpr(st, tx, &trip, &isPtr) || !varIsSym(trip.vr) {
+		return
+	}
+	if x[0].coef != 0 && x[1].coef != 0 && e.findNextDiff(&st.equations, &x[0], &x[1], &pos, &x[2]) {
+		// it gets to 0
+		e.addIvThreshold(top.loop, int64(x[0].off-x[1].off), 0, thresholdDiff, 0)
+		e.addIvThreshold(top.loop, int64(x[1].off-x[0].off), 0, thresholdDiff, 1)
+		e.addIvThreshold(top.loop, -x[2].coef*int64(x[2].off), 0, thresholdDiff, 2)
+	} else {
+		x[2].coef = 0
+	}
+	for i := 0; i < 3; i++ {
+		isIv[i] = e.matchIv(st, &x[i], trip.vr, &low32[i], &startIsRange[i])
+		// the step in one trip
+		step := makeExpr(0, 0, uint64(x[i].coef))
+		isIv[i] = isIv[i] && exprDivExact(&step, 0, trip.coef)
+		x[i].coef = int64(step.off)
+	}
+	// they do not get closer
+	if isIv[0] && isIv[1] && !startIsRange[0] && !startIsRange[1] && x[0].coef == x[1].coef {
+		// but 'x != (u32)x' is 'x > U32_MAX', see refineCarry(). Operand i is x.
+		i := b2i(bound[1].r64.umax() <= math.MaxUint32)
+		if (in.Op != ebpf.ClassJMP|ebpf.OpJNE|ebpf.SrcX && in.Op != ebpf.ClassJMP|ebpf.OpJEQ|ebpf.SrcX) ||
+			x[0].off == x[1].off || uint32(x[0].off-x[1].off) != 0 ||
+			bound[i].r64.umax() > math.MaxUint32 {
+			return
+		}
+		scalarSetConst(&bound[i], math.MaxUint32)
+		isIv[1-i], isIv[2], low32[i] = false, false, false
+		tripCarry = true
+	}
+	start := top.tripIndex.r64.base
+	n0 := 0
+	if isIv[0] && isIv[1] && isIv[2] {
+		n0 = 4
+	}
+	for n := n0; n < 6; n++ {
+		i := n / 2
+		if !isIv[i] || !staysInLoop[n&1] || (isBodyJump && startIsRange[i]) {
+			continue
+		}
+		e.thresholdsEpoch[e.insnIdx] = top.loop.leftoverEpoch
+		// note_trips_left() takes the other operand as the bound
+		if i < 2 && !tripCarry {
+			e.ivOperand[e.insnIdx] = uint8(i + 1)
+		}
+		xv := uint64(x[i].coef)*(start-trip.off) + x[i].off
+		if i == 2 && startIsRange[i] {
+			v := int64(xv)
+			if low32[i] {
+				v = int64(int32(xv))
+			}
+			xv = uint64(clampDiffStart(&bound, v, x[i].coef))
+		}
+		op := loopCondOpcode(in, n&1 != 0, i)
+		if tripCarry {
+			if op == ebpf.OpJNE {
+				op = ebpf.OpJGT
+			} else {
+				op = ebpf.OpJLE
+			}
+		}
+		cnt := computeTripCount(x[i].coef, &xv, op, low32[i], bound[i])
+		// its start is not known, so the trip index does not give its end
+		if cnt != 0 && startIsRange[i] && i < 2 {
+			e.addIvThreshold(top.loop, int64(xv), x[i].coef, thresholdSym, uint32(2*n))
+			e.addIvThreshold(top.loop, int64(xv)+x[i].coef, x[i].coef, thresholdSym, uint32(2*n+1))
+		}
+		if cnt == 0 || cnt > maxTrips {
+			continue
+		}
+		kind := thresholdExitJump
+		if isBodyJump {
+			kind = thresholdBodyJump
+		}
+		e.addIvThreshold(top.loop, int64(start+cnt), 1, kind, uint32(2*n))
+		if isBodyJump {
+			e.addIvThreshold(top.loop, int64(start+cnt+1), 1, kind, uint32(2*n+1))
+		} else {
+			top.exitThreshold = min(top.exitThreshold, start+cnt)
+		}
+	}
 }

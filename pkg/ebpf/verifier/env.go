@@ -87,6 +87,13 @@ type env struct {
 	maxMem      uint64
 	overLimit   bool
 
+	// thresholdsEpoch and ivOperand are insn_aux_data's (collectIvThresholds).
+	thresholdsEpoch []uint32
+	ivOperand       []uint8
+
+	// extraValues is env->extra_values: a guess gave values that the code does not.
+	extraValues bool
+
 	// newLinearXreg is env->new_linear_xreg.
 	newLinearXreg bool
 

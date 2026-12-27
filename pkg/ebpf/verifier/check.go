@@ -380,6 +380,7 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 
 	isJmp32 := in.Code&7 == ebpf.ClassJMP32
 again:
+	e.collectIvThresholds()
 	// env->false_reg1 and the others: the operands for each branch.
 	false1, false2, true1, true2 := *dst, *src, *dst, *src
 	b := branchRegs{false1.scalar, false2.scalar, true1.scalar, true2.scalar}
