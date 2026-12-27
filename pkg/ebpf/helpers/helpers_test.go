@@ -21,6 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
 	"gvisor.dev/gvisor/pkg/ebpf/ctx"
+	"gvisor.dev/gvisor/pkg/ebpf/internal/testonly"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
@@ -169,7 +170,7 @@ func TestProtoFields(t *testing.T) {
 func TestTestProtos(t *testing.T) {
 	avail := func(id int32, typ linux.BPFProgramType) bool { return Lookup(id, typ, 0) != nil }
 	t.Run("registered", func(t *testing.T) {
-		RegisterTestProtos(t)
+		t.Cleanup(RegisterTestProtos(testonly.Token{}))
 		for _, typ := range allTypes {
 			for _, id := range []int32{6, 7, 113, 130, 133} {
 				if !avail(id, typ) {
@@ -619,7 +620,7 @@ func TestSkbLoadBytesRelative(t *testing.T) {
 }
 
 func TestRingbufHelpers(t *testing.T) {
-	RegisterTestProtos(t)
+	t.Cleanup(RegisterTestProtos(testonly.Token{}))
 	e := newEnv(fakeCtx{})
 	rb := &fakeRB{limit: 100}
 	mp := e.mapPtr(rb)

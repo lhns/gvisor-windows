@@ -16,14 +16,14 @@ package helpers
 
 import (
 	"sync"
-	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/ebpf/internal/testonly"
 )
 
 // Test-only prototypes: the helpers the ported verifier selftests use as
-// scalar sources or memory sinks. They are not in the production table and
-// RegisterTestProtos panics outside a test binary (testing.Testing).
+// scalar sources or memory sinks. They are not in the production table, and
+// only code under pkg/ebpf can enable them (it needs a testonly.Token).
 // Availability follows the kernel selectors (base: every type; skb_load_bytes
 // the skb types; csum_diff tc and XDP).
 
@@ -74,19 +74,16 @@ func init() {
 }
 
 // RegisterTestProtos makes the test-only prototypes visible to Lookup until
-// tb's test ends. It panics when called from a non-test binary.
-func RegisterTestProtos(tb testing.TB) {
-	if !testing.Testing() {
-		panic("helpers.RegisterTestProtos called outside a test binary")
-	}
+// the returned function is called (pass it to t.Cleanup).
+func RegisterTestProtos(testonly.Token) (unregister func()) {
 	testMu.Lock()
 	testActive++
 	testMu.Unlock()
-	tb.Cleanup(func() {
+	return func() {
 		testMu.Lock()
 		testActive--
 		testMu.Unlock()
-	})
+	}
 }
 
 func testProto(id int32, t linux.BPFProgramType, _ linux.BPFAttachType) *Proto {
