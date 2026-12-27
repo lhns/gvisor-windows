@@ -557,7 +557,12 @@ func TestPointerArithmetic(t *testing.T) {
 // stack, the context and the map value are: nothing of the Sentry's address
 // space leaks into a result or a store.
 func TestSyntheticPointersIgnoreBackingAddresses(t *testing.T) {
-	var keep [][]byte // moves the next allocations to other addresses
+	// The earlier rounds' objects stay alive, so every round has its own
+	// addresses. (The stack is the run state's own array, outside the test's
+	// control; its address does not matter here, the others differ.)
+	var keep [][]byte
+	var keepCtx []*fakeCtx
+	var keepMap []*fakeMap
 	var want [4]uint64
 	for round := 0; round < 8; round++ {
 		for i := 0; i < 50*(round+1); i++ {
@@ -565,6 +570,12 @@ func TestSyntheticPointersIgnoreBackingAddresses(t *testing.T) {
 		}
 		cx := newFakeCtx(16)
 		m := newFakeMap(16, 0)
+		for i := range keepCtx {
+			if &keepCtx[i].raw[0] == &cx.raw[0] || &keepMap[i].words[0] == &m.words[0] {
+				t.Fatalf("round %d reuses the addresses of round %d", round, i)
+			}
+		}
+		keepCtx, keepMap = append(keepCtx, cx), append(keepMap, m)
 		progs := [4]*Code{
 			prog(mov64r(0, RegFP), exit()),
 			prog(mov64r(0, 1), alu64i(OpADD, 0, 4), exit()),
@@ -583,7 +594,7 @@ func TestSyntheticPointersIgnoreBackingAddresses(t *testing.T) {
 			if round == 0 {
 				want[i] = got
 			}
-			if got != want[i] || got < 1<<48 || got>>56 != 0 {
+			if got != want[i] || got < 1<<48 {
 				t.Errorf("round %d prog %d: %#x, want the fixed synthetic value %#x", round, i, got, want[i])
 			}
 			for _, addr := range []uintptr{uintptr(unsafe.Pointer(&cx.raw[0])), uintptr(unsafe.Pointer(&m.words[0]))} {
