@@ -101,4 +101,10 @@ type Result struct {
 	// instructions (ebpf.MaxRunInsns) stops such a loop, and the hook takes
 	// the deny verdict of a defect.
 	Guarded []int
+
+	// RunBound is an upper bound of the instructions that a run executes,
+	// from the processed instructions and the trip counts of the loops
+	// (math.MaxUint64 if a loop has none). A run that exhausts
+	// ebpf.MaxRunInsns with a lower bound is a termination bug.
+	RunBound uint64
 }

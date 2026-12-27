@@ -311,7 +311,18 @@ type loopStackEntry struct {
 	// exitThreshold is the trip index at which a jump that the state passed
 	// leaves the loop.
 	exitThreshold uint64
+
+	// The path-sensitive run (failing_path_trip): the state in which the path
+	// started an earlier trip (shared by the paths that continue), the jump
+	// that tests the iv, its value in the last trip, and the trips left.
+	headerState *headerState
+	ivJumpIdx   uint32
+	ivPrev      uint64
+	tripsLeft   uint64
 }
+
+// headerState is struct bpf_header_state. It is never changed once saved.
+type headerState struct{ st *verifierState }
 
 // tripIsSaved is bpf_trip_is_saved: the states of trip 0, 1, 2, 4, 8, ... are
 // saved; a compare with them finds any period.
@@ -340,8 +351,14 @@ type verifierState struct {
 	lastInsnIdx int
 
 	speculative bool
+	// suspectLoops: the loops (suspect_bit) whose precision can prove the insns
+	// that fail in this state.
+	suspectLoops uint64
 	// infeasible: an xreg has no value, the program does not get here.
 	infeasible bool
+
+	// equations are the equations of the state (equation.go).
+	equations bpfEquations
 
 	// bytes is what the flow charged for the state (bpf_charge_state).
 	bytes uint64
@@ -363,6 +380,7 @@ func copyFuncState(f *funcState) *funcState {
 func copyVerifierState(s *verifierState) *verifierState {
 	n := *s
 	n.bytes = 0
+	copyEquations(&n.equations, &s.equations)
 	n.refs = append([]refState(nil), s.refs...)
 	n.frame = make([]*funcState, len(s.frame))
 	for i, f := range s.frame {

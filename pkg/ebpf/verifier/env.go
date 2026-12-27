@@ -87,6 +87,27 @@ type env struct {
 	maxMem      uint64
 	overLimit   bool
 
+	// thresholdsEpoch and ivOperand are insn_aux_data's (collectIvThresholds).
+	thresholdsEpoch []uint32
+	ivOperand       []uint8
+
+	// The path-sensitive run (failing_path.c, passes.go): pathSensitive is
+	// env->path_sensitive, runHasGuess, tooDeep and runOverBudget the fields of
+	// the same names. tooDeep and runOverBudget are written by a pass (see
+	// resetPass). logPos is where the log of the current path ends.
+	pathSensitive, runHasGuess, tooDeep, runOverBudget bool
+	logPos                                             int
+	fp                                                 failingPath
+
+	// extraValues is env->extra_values: a guess gave values that the code does not.
+	extraValues bool
+
+	// newLinearXreg is env->new_linear_xreg.
+	newLinearXreg bool
+
+	// eq is env->eq_env.
+	eq *eqEnv
+
 	// loopEntryCnt is env->loop_entry_cnt.
 	loopEntryCnt uint32
 
@@ -122,6 +143,33 @@ type env struct {
 	// testPeel is testOpts.peel.
 	testPeel uint32
 
+	// The passes (do_check_all): prec is struct bpf_precision, err the first
+	// error of the pass (env->err) at insn errInsn, imprecise: a state before
+	// the first error is imprecise, forLog: the pass that writes the log,
+	// memBase: env->mem without the states of a pass.
+	prec        *precision
+	err         error
+	errInsn     int
+	pass        int
+	forLog      bool
+	imprecise   bool
+	callsJoined bool
+	joinedMem   bool // see join_plain_mem()
+	memBase     uint64
+
+	// insn_aux_data of precision.c: use_regs and def_regs, the stack slots
+	// that an insn may read and write and that are live before it (liveness.c,
+	// see stackmasks.go), the registers that are stack pointers, and
+	// suspect_loops (of the states that got to the insn, a fixup of the pass).
+	useRegs, defRegs             []uint16
+	mayRead, mayWrite, liveStack []uint64
+	// stackMasks has the masks of half-slots (frame_masks), curInsn the insn
+	// that helperStackAccess looks at.
+	stackMasks *frameMasks
+	curInsn    int
+	stackPtrs  []uint16
+	suspectAux []uint64
+
 	// stackDepth is the deepest stack byte used (grow_stack_state).
 	stackDepth int
 
@@ -156,8 +204,28 @@ func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	e := newEnv(req, l, o)
+	ret := e.check()
+	e.printVerificationStats()
+	buf, lerr := l.finalize()
+	if lerr != nil {
+		ret = lerr
+	}
+	if ret != nil {
+		return nil, buf, ret
+	}
+	code, err := e.buildCode()
+	if err != nil {
+		return nil, buf, err
+	}
+	return &Result{Code: code, Log: buf, Processed: e.insnProcessed, Guarded: e.guardedLoops(), RunBound: e.runBound()}, buf, nil
+}
+
+// newEnv is the state of bpf_check for a request.
+func newEnv(req *Request, l *vlog, o testOpts) *env {
 	// The pass rewrites instructions (bpf_prune_dead_branches): work on a copy.
 	e := &env{
+		eq:               &eqEnv{},
 		req:              req,
 		log:              l,
 		raw:              append([]linux.EBPFInstruction(nil), req.Insns...),
@@ -178,20 +246,7 @@ func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	if o.maxMem != 0 {
 		e.maxMem = o.maxMem
 	}
-	ret := e.check()
-	e.printVerificationStats()
-	buf, lerr := l.finalize()
-	if lerr != nil {
-		ret = lerr
-	}
-	if ret != nil {
-		return nil, buf, ret
-	}
-	code, err := e.buildCode()
-	if err != nil {
-		return nil, buf, err
-	}
-	return &Result{Code: code, Log: buf, Processed: e.insnProcessed, Guarded: e.guardedLoops()}, buf, nil
+	return e
 }
 
 // printVerificationStats is print_verification_stats, without the
@@ -242,6 +297,14 @@ func (e *env) check() error {
 
 // mainPass is bpf_check from bpf_compute_const_regs on.
 func (e *env) mainPass() error {
+	if err := e.prepare(); err != nil {
+		return err
+	}
+	return e.doCheckAll()
+}
+
+// prepare is the part of mainPass before do_check_all.
+func (e *env) prepare() error {
 	e.seen = make([]bool, len(e.raw))
 	e.ptrType = make([]regType, len(e.raw))
 	e.ctxAux = make([]ctxAux, len(e.raw))
@@ -261,9 +324,7 @@ func (e *env) mainPass() error {
 			l.peelCnt = e.testPeel
 		}
 	}
-	e.computeLiveRegs()
-	e.flowPrepare()
-	return e.doCheck()
+	return e.computeLiveRegs()
 }
 
 // checkStructure is bpf_check up to bpf_compute_postorder: the checks that

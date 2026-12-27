@@ -37,8 +37,7 @@ package verifier
 // tree of flow_find (a per-insn list with bpf_same_join_key is the same set of
 // candidates; the order in which candidates are visited does not change the
 // states that result, the source sorts them by a random hash), the budget of
-// the passes and of the partitions (stage 4), bpf_guess_first_trips (it needs
-// the equations).
+// the passes and of the partitions (stage 4).
 //
 // bpf_must_keep_apart is false in pass 0 (see mustKeepApart); the hash of
 // flow_find keeps states with different live types apart (liveness.go).
@@ -46,6 +45,8 @@ package verifier
 import (
 	"container/heap"
 	"errors"
+	"math"
+	"math/bits"
 	"sort"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -102,6 +103,7 @@ func stateBytes(st *verifierState) uint64 {
 	for _, f := range st.frame {
 		n += sizeofFuncState + uint64(len(f.stack))*sizeofStackSlot + uint64(len(f.loopStack))*sizeofLoopEntry
 	}
+	n += equationsBytes(&st.equations)
 	return n
 }
 
@@ -116,6 +118,14 @@ func (e *env) chargeState(st *verifierState) {
 func (e *env) uncharge(st *verifierState) {
 	e.mem -= st.bytes
 	st.bytes = 0
+}
+
+// refineHeaderEquations: the state at the header stays as it was widened, else
+// the sequence possibly never ends.
+func (e *env) refineHeaderEquations() {
+	if e.curState.equations.needsRefine {
+		e.equationsRefineAll(e.curState)
+	}
 }
 
 // errNoMorePending is -ENOENT of bpf_flow_next: nothing is pending.
@@ -133,6 +143,14 @@ type flowState struct {
 	// The frame and loop of the innermost loop that keeps the state, see
 	// flowKeep.
 	keptFrameno, keptDepth int
+	// A path-sensitive run goes depth first to the state that is nearer to
+	// an unproven insn (flow_set_pending): priority, and no order of insns.
+	priority uint64
+	psOrder  bool
+	// fromApart: it comes from a state that was not alone (live_types_over).
+	fromApart bool
+	// logPos is the end of the log when the state was made.
+	logPos int
 }
 
 type flowKind int
@@ -174,6 +192,15 @@ func cmpTrips(fa, fb *funcState) int {
 // speculative state goes after the others (there is none in a privileged
 // load), then by creation.
 func flowLess(a, b *flowState) bool {
+	if a.priority != b.priority {
+		return a.priority < b.priority
+	}
+	if a.psOrder {
+		if a.st.speculative != b.st.speculative {
+			return b.st.speculative
+		}
+		return a.seq < b.seq
+	}
 	if cmp := cmpTrips(a.st.frame[0], b.st.frame[0]); cmp != 0 {
 		return cmp < 0
 	}
@@ -223,6 +250,11 @@ type flow struct {
 	done       []*flowState // instance->done: states kept while the states are in their loop
 	seq        uint32
 	liveStates uint32
+
+	// live_types_over: the cost of the states that were not alone.
+	lastIsApart bool
+	apartCost   uint64
+	chargedCost uint64
 }
 
 // isCfgJump is is_cfg_jump of loops.c.
@@ -294,7 +326,7 @@ func (e *env) flowPrepare() {
 func (e *env) newFlowState(prevInsnIdx int) *flowState {
 	f := e.flow
 	f.seq++
-	s := &flowState{seq: f.seq, prevInsnIdx: prevInsnIdx}
+	s := &flowState{seq: f.seq, prevInsnIdx: prevInsnIdx, fromApart: f.lastIsApart, logPos: len(e.log.buf)}
 	e.addCost(1, costState)
 	e.totalStates++
 	f.liveStates++
@@ -362,6 +394,14 @@ func (e *env) link(s *flowState) {
 	f := e.flow
 	e.insert(s)
 	s.pos = f.pos[s.st.insnIdx]
+	if e.pathSensitive {
+		s.psOrder = true
+		low := uint64(e.failingPathHops(s.st))
+		if e.fp.fallthroughFirst {
+			low = uint64(b2i(s.st.insnIdx != s.prevInsnIdx+1))
+		}
+		s.priority = uint64(^e.insnProcessed)<<32 | low
+	}
 	s.pending = true
 	heap.Push(&f.pending, s)
 }
@@ -370,14 +410,8 @@ func (e *env) link(s *flowState) {
 func (e *env) sameJoinKeyStates(t, s *flowState) bool {
 	e.addCost(uint64(xregCount(t.st)+len(t.st.refs)), costCopy)
 	return t.kind == s.kind && t.st.insnIdx == s.st.insnIdx && sameJoinKey(t.st, s.st) &&
-		!e.liveTypesApart(t.st, s.st)
+		!e.liveTypesApart(t.st, s.st) && e.apartXregsEqual(t.st, s.st, s.kind == flowPeeled)
 }
-
-// mustKeepApart is bpf_must_keep_apart. It is false until an error gives the
-// pass data_deps (precision.data_deps is nil in pass 0, so bpf_compare_states
-// has nothing to compare; later passes are stage 4). What keeps states apart in
-// pass 0 is the hash of flow_find: bpf_hash_live_types, see sameJoinKeyStates.
-func (e *env) mustKeepApart(old, new *verifierState) bool { return false }
 
 // flowLoopEntry is flow_loop_entry: the entry of l in the top frame of st.
 func flowLoopEntry(st *verifierState, l *loop) *loopStackEntry {
@@ -430,6 +464,7 @@ func (e *env) flowCheckTripCounts(t, s *flowState) {
 				if e.log.level&logLevel2 != 0 && !en.loop.thisPass.needsGuard {
 					e.log.printf("loop at %d has trip count %d\n", en.loop.header, maxTrip+1)
 				}
+				en.loop.thisPass.tripBound = max(en.loop.thisPass.tripBound, maxTrip+1)
 				continue
 			}
 			e.flowNeedsGuard(en.loop)
@@ -493,7 +528,11 @@ again:
 		if leftoverLoop != nil {
 			en = flowLoopEntry(s.st, leftoverLoop)
 		}
-		if e.mustKeepApart(t.st, s.st) {
+		kind := joinPointPlain
+		if en != nil && flowSameEntry(leftoverLoop, t, s) {
+			kind = joinPointHeader
+		}
+		if e.mustKeepApart(t.st, s.st, kind, en) {
 			continue
 		}
 		if en != nil && en.peeled {
@@ -551,7 +590,13 @@ again:
 		}
 		e.log.printf("from %d to %d: %s\n", prev, insnIdx, what)
 	}
-	// bpf_guess_first_trips (enters && !widened) needs the equations: stage 4.
+	if enters && !widened {
+		// flow_find after a guess only recomputes the key of s: the tree here is a list.
+		if _, err := e.guessFirstTrips(s.st, l); err != nil {
+			e.freeState(s)
+			return err
+		}
+	}
 	e.link(s)
 	return nil
 }
@@ -601,7 +646,7 @@ func (e *env) flowPrunePeeled(s *flowState, l *loop) bool {
 // trip. An earlier trip can have all that it has in the deps. Then more
 // peeled trips cannot help, and the leftover starts. If the earlier trip
 // subsumes the full state, the trip counts as new: flowPrunePeeled prunes it.
-// bpf_values_grew_in_deps is false before the first error (no data_deps).
+// bpf_values_grew_in_deps is false before the first error (no deps).
 func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 	s := e.curFlow
 	trip := en.trip
@@ -612,7 +657,7 @@ func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 	en.trip = 0
 	s.kind = flowPeeled
 	for _, t := range append([]*flowState(nil), e.flow.tree[s.st.insnIdx]...) {
-		if !e.sameJoinKeyStates(t, s) {
+		if !e.sameJoinKeyStates(t, s) || e.valuesGrewInDeps(t.st, s.st) {
 			continue
 		}
 		isNew = e.stateSubsumes(t.st, s.st)
@@ -627,13 +672,26 @@ func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 }
 
 // flowEdgeUnproven is bpf_flow_edge_unproven: st cannot take the edge to idx.
-// Returns 1 if only its path ends. An error in a speculative state is no
-// error. Without the unproven insns of stage 4 the first error is final.
-func (e *env) flowEdgeUnproven(st *verifierState, err error) error {
+// Returns errPathEnds (the 1) if only its path ends. An error in a speculative
+// state is no error. The edge is an unproven insn of st, and the pass goes on
+// unless the error is not recoverable or the same insns are unproven again.
+func (e *env) flowEdgeUnproven(st *verifierState, idx int, err error) error {
 	if st.speculative {
 		return errPathEnds
 	}
-	return err
+	cur, curIdx := e.curState, e.insnIdx
+	e.insnIdx = idx
+	last := !errorIsRecoverable(err) || e.pathSensitive || e.sameInsnsUnproven()
+	e.curState = st
+	if !e.pathSensitive {
+		e.noteError(err)
+	}
+	e.curState = cur
+	if last {
+		return err
+	}
+	e.insnIdx = curIdx
+	return errPathEnds
 }
 
 // errPathEnds is the 1 of bpf_flow_edge_unproven: the path ends, no error.
@@ -657,12 +715,16 @@ func (e *env) flowAdd(s *flowState, startsLeftover bool) error {
 	}
 	e.curState, e.insnIdx, e.curFlow = cur, curIdx, curFlow
 	if err != nil {
-		err = e.flowEdgeUnproven(s.st, err)
+		err = e.flowEdgeUnproven(s.st, s.st.insnIdx, err)
 	}
 	if err == nil && ends {
 		err = errPathEnds
 	}
-	if err == nil && l != nil && flowLoopEntry(s.st, l).peeled && e.flowPrunePeeled(s, l) {
+	if err == nil && e.pathSensitive {
+		if f := e.flow; f.joinPoints[s.st.insnIdx] && e.failingPathWasHere(s.st) {
+			err = errPathEnds
+		}
+	} else if err == nil && l != nil && flowLoopEntry(s.st, l).peeled && e.flowPrunePeeled(s, l) {
 		err = errPathEnds
 	}
 	if err != nil {
@@ -671,6 +733,10 @@ func (e *env) flowAdd(s *flowState, startsLeftover bool) error {
 			return nil
 		}
 		return err
+	}
+	if e.pathSensitive {
+		e.link(s)
+		return nil
 	}
 	if leftover {
 		s.kind = flowLeftover
@@ -693,6 +759,10 @@ func (e *env) flowDeliver(st *verifierState, insnIdx, prevInsnIdx int, again boo
 	s.st = st
 	st.insnIdx = insnIdx
 	st.lastInsnIdx = prevInsnIdx
+	if e.pathSensitive && (st.infeasible || st.speculative || e.failingPathHops(st) == math.MaxUint32) {
+		e.freeState(s)
+		return nil
+	}
 	if err := e.cleanVerifierState(st); err != nil {
 		e.freeState(s)
 		return err
@@ -741,7 +811,7 @@ func (e *env) flowKeepPeeled(en *loopStackEntry) bool {
 func (e *env) flowKeep(s *flowState) bool {
 	st := s.st
 	f := e.flow
-	if !f.joinPoints[st.insnIdx] || s.kind == flowAgain {
+	if !f.joinPoints[st.insnIdx] || e.pathSensitive || s.kind == flowAgain {
 		return false
 	}
 	headerEntry := flowHeaderEntry(st)
@@ -821,11 +891,25 @@ func flowLoopIsLeft(s, next *flowState) bool {
 func (e *env) flowNext() (prevInsnIdx int, err error) {
 	f := e.flow
 	for {
+		if f.lastIsApart {
+			f.apartCost += e.cost - f.chargedCost
+		}
+		// A state with the old hash would not meet the state that comes around
+		// its loop: the tree here is a list and liveTypesApart is asked when
+		// two states are compared, so there is no rehash to do.
+		e.liveTypesGoOver(f.apartCost)
+		f.chargedCost = e.cost
 		if len(f.pending) == 0 {
 			return 0, errNoMorePending
 		}
 		s := heap.Pop(&f.pending).(*flowState)
 		s.pending = false
+		// Is another state at this insn? In a loop the states go one by one,
+		// and only the join points of a leftover keep them.
+		if f.joinPoints[s.st.insnIdx] && !flowInPeeledTrip(s.st) {
+			s.fromApart = false
+		}
+		f.lastIsApart = s.fromApart || f.nrStates[s.st.insnIdx] > 1
 		// The states that were kept for a loop are not needed once the states
 		// have left it.
 		for len(f.done) > 0 {
@@ -837,6 +921,9 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 		}
 		e.insnIdx = s.st.insnIdx
 		prevInsnIdx = s.prevInsnIdx
+		if e.pathSensitive {
+			e.logPos = s.logPos
+		}
 		leftover := s.kind == flowLeftover
 		switch {
 		case !e.flowKeep(s):
@@ -848,6 +935,7 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 				f.liveStates--
 				// All ids have names (renumberIDs at delivery).
 				e.idGen = 0
+				e.refineHeaderEquations()
 				return prevInsnIdx, nil
 			}
 		case !leftover:
@@ -857,6 +945,7 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 				e.flowInsertPeeled(s)
 			}
 			e.idGen = 0
+			e.refineHeaderEquations()
 			return prevInsnIdx, nil
 		default:
 			t := s
@@ -878,6 +967,27 @@ func (e *env) addCostAndCheck(cnt, weight uint64) error {
 }
 
 // guardedLoops are the headers of the loops that need may_goto, ascending.
+// runBound is an upper bound of the insns that a run of the accepted program
+// executes, from the insns the verifier processed and the trip counts of its
+// loops; math.MaxUint64 if a loop has no trip count (it gets may_goto).
+func (e *env) runBound() uint64 {
+	bound := uint64(e.insnProcessed)
+	for _, l := range e.loops {
+		switch {
+		case l == nil:
+		case l.guarded:
+			return math.MaxUint64
+		case l.thisPass.tripBound > 1:
+			hi, lo := bits.Mul64(bound, l.thisPass.tripBound)
+			if hi != 0 {
+				return math.MaxUint64
+			}
+			bound = lo
+		}
+	}
+	return bound
+}
+
 func (e *env) guardedLoops() []int {
 	var hs []int
 	for h, l := range e.loops {
@@ -887,4 +997,16 @@ func (e *env) guardedLoops() []int {
 	}
 	sort.Ints(hs)
 	return hs
+}
+
+// flowInPeeledTrip is flow_in_peeled_trip.
+func flowInPeeledTrip(st *verifierState) bool {
+	for _, f := range st.frame {
+		for i := range f.loopStack {
+			if f.loopStack[i].peeled {
+				return true
+			}
+		}
+	}
+	return false
 }

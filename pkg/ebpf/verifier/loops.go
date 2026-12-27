@@ -56,11 +56,27 @@ type backedge struct {
 // loopPerPass is struct bpf_loop_per_pass, as far as pass 0 uses it.
 type loopPerPass struct {
 	needsGuard   bool   // see flowNeedsGuard
+	tripBound    uint64 // the most trips that a state of a pruned cycle made, see flowCheckTripCounts
 	hasLeftover  bool   // the peeled trips were not enough
 	peelPruned   bool   // see flowPrunePeeled
 	lastPeeled   uint32 // last_peeled_trip, see flowKeepPeeled
 	peeledCnt    uint32 // trips that the pass peeled
 	noGuardEdges bool
+	// a check failed in a state that the loop kept apart, with no other suspect
+	hasUnproven      bool
+	starves, starved bool   // see chargeLoops
+	cost             uint64 // for the states that the loop keeps apart
+}
+
+// loopPrecision is struct bpf_loop_precision: what one pass gives to the next
+// pass.
+type loopPrecision struct {
+	peelCnt       uint32 // trips before the leftover
+	budget        uint64 // while loopPerPass.cost is not above it
+	maxPeelCnt    uint32 // peel up to this trip
+	peeledApart   bool   // the join rule holds for states that start a peeled trip
+	disjointApart bool   // disjoint values in data_deps stay apart, also in the leftover
+	noPeelPrune   bool   // a larger earlier trip does not prune, see flowPrunePeeled
 }
 
 // loop is struct bpf_loop of a loop of jumps.
@@ -75,14 +91,35 @@ type loop struct {
 	rtBounded bool
 	nrInsns   uint32 // insns in the loop, nested loops included
 
-	// What a later pass gives to the next (precision.c, stage 4): the trips
-	// that are peeled. Pass 0 peels none.
-	peelCnt     uint32
-	maxPeelCnt  uint32
-	noPeelPrune bool
+	// What a later pass gives to the next (precision.c): the trips that are
+	// peeled. Pass 0 peels none.
+	loopPrecision
+	undo, kept, good loopPrecision // before the last partition, see keepPrecision, see restore
+	lastPass         loopPerPass   // of the last pass whose partition was kept
+	fullPeelCost     uint64        // to peel all trips, estimated from a partition over its budget
+	tried            uint16        // bits of partition*, with this budget
+	partitioned      bool          // the last partition was for this loop
+	peeledJoined     bool          // at the start of a peeled trip, against the join rule
+	changed          bool
+	suspectBit       uint64 // in verifierState.suspectLoops
+	// they move with the trip index (no equations: never set)
+	linearXregs, nonlinearXregs xmask
+	// sorted constants of the loop, the largest and the smallest constant
+	// that an insn adds (bpf_loop_collect_thresholds)
+	thresholds       []int64
+	maxStep, minStep int32
+	// ivThresholds are where an iv can stop, see eqjoin.go (iv_thresholds).
+	ivThresholds []ivThreshold
+	// steps is bpf_loop.steps (findSteps); noFirstTripsGuess: a state had no
+	// trip count, steps can be wrong.
+	steps             *loopSteps
+	noFirstTripsGuess bool
 
 	leftoverEpoch uint32
 	exitTrip      uint64
+	// The path-sensitive run: a loop that it found infinite (it gets may_goto),
+	// at the start of the last run, and if that was a guess.
+	infinite, wasInfinite, infiniteIsGuess bool
 	// guarded: states take the edges of may_goto (the loop had no trip count
 	// in a pass).
 	guarded  bool
