@@ -4,8 +4,9 @@
 // CGROUP_SKB ingress/egress, CGROUP_SOCK create/release, CGROUP_SOCKOPT
 // get/set and CGROUP_SOCK_ADDR, with flags 0, ALLOW_OVERRIDE and
 // ALLOW_MULTI; attach type and program mismatches are EINVAL. The programs
-// stay attached after their fds are closed. (Detach is not supported yet and
-// not tested.)
+// stay attached after their fds are closed. A child cgroup created after the
+// attach inherits the programs (effective query); BPF_PROG_DETACH follows
+// the flag rules and updates the descendants.
 // parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2
 #include <sys/mount.h>
 
@@ -107,8 +108,92 @@ int main(void) {
   expect(c1, AT_INGRESS, w_in, 1, 0, "ingress after the fds closed");
   expect(c1, AT_EGRESS, w_eg, 2, F_ALLOW_MULTI, "egress after the fds closed");
 
+  // A child created after the attach: its own list is empty, its effective
+  // list is the inherited one (own programs first, flags reported as 0).
+  CHECK_OK(mkdir("/tmp/cg/q1/kid", 0755));
+  int kid = cg_open("/tmp/cg/q1/kid");
+  CHECK(kid >= 0, "child cgroup fd");
+  if (kid >= 0) {
+    expect(kid, AT_EGRESS, NULL, 0, 0, "child egress, own list");
+    uint32_t ids2[8] = {0}, n2 = 8, f2 = 99;
+    CHECK_OK(prog_query_f(kid, AT_EGRESS, QUERY_EFFECTIVE, ids2, &n2, &f2));
+    CHECK(n2 == 2 && f2 == 0 && ids2[0] == id_skb && ids2[1] == id_skb2, "child effective egress: n %u flags %u ids %u %u", n2, f2, ids2[0], ids2[1]);
+    // ingress was attached with flags 0 to the parent: inherited too.
+    n2 = 8;
+    CHECK_OK(prog_query_f(kid, AT_INGRESS, QUERY_EFFECTIVE, ids2, &n2, &f2));
+    CHECK(n2 == 1 && ids2[0] == id_skb, "child effective ingress: n %u id %u", n2, ids2[0]);
+    // The parent's effective list is its own.
+    n2 = 8;
+    CHECK_OK(prog_query_f(c1, AT_EGRESS, QUERY_EFFECTIVE, ids2, &n2, &f2));
+    CHECK(n2 == 2 && f2 == 0, "parent effective egress: n %u flags %u", n2, f2);
+    CHECK_ERRNO(prog_query_f(kid, AT_EGRESS, 2, ids2, &n2, &f2), EINVAL);
+  }
+
+  // BPF_PROG_DETACH on fresh programs and a fresh pair of cgroups.
+  CHECK_OK(mkdir("/tmp/cg/d1", 0755));
+  int d1 = cg_open("/tmp/cg/d1");
+  CHECK(d1 >= 0, "detach cgroup fd");
+  int e1 = load_t(PT_CGROUP_SKB, 0, ret1, NINSN(ret1));
+  int e2 = load_t(PT_CGROUP_SKB, 0, ret1, NINSN(ret1));
+  int e3 = load_t(PT_CGROUP_SKB, 0, ret1, NINSN(ret1));
+  CHECK(e1 >= 0 && e2 >= 0 && e3 >= 0 && d1 >= 0, "detach setup");
+  if (e1 >= 0 && e2 >= 0 && e3 >= 0 && d1 >= 0) {
+    uint32_t ie1 = prog_id(e1), ie2 = prog_id(e2), ie3 = prog_id(e3);
+    // Nothing attached: ENOENT. Bad cgroup fd: EBADF. Flags are not allowed.
+    CHECK_ERRNO(prog_detach(d1, e1, AT_EGRESS), ENOENT);
+    CHECK_ERRNO(prog_detach(9999, e1, AT_EGRESS), EBADF);
+    CHECK_ERRNO(prog_detach(d1, e1, 255), EINVAL);
+    // Flag 0 slot: detach with the fd, with no fd, with another program's fd.
+    CHECK_OK(prog_attach(d1, e1, AT_EGRESS, 0));
+    CHECK_OK(prog_detach(d1, e1, AT_EGRESS));
+    expect(d1, AT_EGRESS, NULL, 0, 0, "after detach");
+    CHECK_OK(prog_attach(d1, e1, AT_EGRESS, F_ALLOW_OVERRIDE));
+    CHECK_OK(prog_detach(d1, 0, AT_EGRESS));
+    expect(d1, AT_EGRESS, NULL, 0, 0, "after detach without fd");
+    CHECK_OK(prog_attach(d1, e1, AT_EGRESS, 0));
+    CHECK_OK(prog_detach(d1, e2, AT_EGRESS));
+    expect(d1, AT_EGRESS, NULL, 0, 0, "after detach with another fd");
+    // The slot is free again for another flag mode.
+    CHECK_OK(prog_attach(d1, e1, AT_EGRESS, F_ALLOW_MULTI));
+    CHECK_OK(prog_attach(d1, e2, AT_EGRESS, F_ALLOW_MULTI));
+    CHECK_OK(prog_attach(d1, e3, AT_INGRESS, F_ALLOW_MULTI));
+    CHECK_OK(mkdir("/tmp/cg/d1/k1", 0755));
+    int k1 = cg_open("/tmp/cg/d1/k1");
+    // Multi: the program must be given and attached.
+    CHECK_ERRNO(prog_detach(d1, 0, AT_EGRESS), EINVAL);
+    CHECK_ERRNO(prog_detach(d1, e3, AT_EGRESS), ENOENT);
+    CHECK_OK(prog_detach(d1, e1, AT_EGRESS));
+    uint32_t w2[] = {ie2};
+    expect(d1, AT_EGRESS, w2, 1, F_ALLOW_MULTI, "after multi detach");
+    if (k1 >= 0) {
+      // The existing child follows.
+      uint32_t ids3[8] = {0}, n3 = 8, f3 = 99;
+      CHECK_OK(prog_query_f(k1, AT_EGRESS, QUERY_EFFECTIVE, ids3, &n3, &f3));
+      CHECK(n3 == 1 && ids3[0] == ie2, "child effective after detach: n %u id %u", n3, ids3[0]);
+      n3 = 8;
+      CHECK_OK(prog_query_f(k1, AT_INGRESS, QUERY_EFFECTIVE, ids3, &n3, &f3));
+      CHECK(n3 == 1 && ids3[0] == ie3, "child effective ingress: n %u", n3);
+      close(k1);
+    }
+    // A program of another type cannot be detached by its fd, and the attach
+    // type decides the type: e3 is skb, SOCK_CREATE wants a sock program.
+    CHECK_ERRNO(prog_detach(d1, e3, AT_SOCK_CREATE), ENOENT);
+    CHECK_OK(prog_detach(d1, e2, AT_EGRESS));
+    CHECK_OK(prog_detach(d1, e3, AT_INGRESS));
+    expect(d1, AT_EGRESS, NULL, 0, 0, "all detached");
+    CHECK_ERRNO(prog_detach(d1, e2, AT_EGRESS), ENOENT);
+  }
+  if (d1 >= 0) close(d1);
+  if (e1 >= 0) close(e1);
+  if (e2 >= 0) close(e2);
+  if (e3 >= 0) close(e3);
+  rmdir("/tmp/cg/d1/k1");
+  rmdir("/tmp/cg/d1");
+
   close(c1);
   close(c2);
+  if (kid >= 0) close(kid);
+  rmdir("/tmp/cg/q1/kid");
   rmdir("/tmp/cg/q1");
   rmdir("/tmp/cg/q2");
   umount("/tmp/cg");
