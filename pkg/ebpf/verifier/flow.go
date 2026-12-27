@@ -646,7 +646,7 @@ func (e *env) flowPrunePeeled(s *flowState, l *loop) bool {
 // trip. An earlier trip can have all that it has in the deps. Then more
 // peeled trips cannot help, and the leftover starts. If the earlier trip
 // subsumes the full state, the trip counts as new: flowPrunePeeled prunes it.
-// bpf_values_grew_in_deps is false before the first error (no data_deps).
+// bpf_values_grew_in_deps is false before the first error (no deps).
 func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 	s := e.curFlow
 	trip := en.trip
@@ -657,7 +657,7 @@ func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 	en.trip = 0
 	s.kind = flowPeeled
 	for _, t := range append([]*flowState(nil), e.flow.tree[s.st.insnIdx]...) {
-		if !e.sameJoinKeyStates(t, s) {
+		if !e.sameJoinKeyStates(t, s) || e.valuesGrewInDeps(t.st, s.st) {
 			continue
 		}
 		isNew = e.stateSubsumes(t.st, s.st)
