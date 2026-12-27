@@ -133,7 +133,7 @@ func TestStructuralAccept(t *testing.T) {
 	cases := map[string][]insn{
 		"mov exit":    prog(movImm(0, 0), exit()),
 		"forward jmp": prog(movImm(0, 0), jImm(ebpf.OpJEQ, 0, 0, 1), movImm(0, 1), exit()),
-		"ja":          prog(movImm(0, 0), ja(1), movImm(0, 1), exit()),
+		"ja":          prog(movImm(0, 0), jImm(ebpf.OpJNE, 0, 5, 1), ja(1), movImm(0, 1), exit()),
 		// A back-edge: allowed for a privileged load.
 		"loop":  prog(movImm(0, 0), addImm(0, 1), jImm(ebpf.OpJLT, 0, 10, -2), exit()),
 		"ld64":  prog(ldimm64(0, 0, 0x1122334455667788), exit()),
