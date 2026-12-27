@@ -1139,7 +1139,7 @@ func (s *Stack) primaryIPv4Addr(nicID tcpip.NICID) (netip.Prefix, bool) {
 // SetInterfaceIPv4Addr implements SIOCSIFADDR like Linux's devinet_ioctl: it
 // replaces the primary IPv4 address of nicID with addr and the classful
 // default prefix, or adds it if the NIC has none. Setting the address it
-// already has does nothing.
+// already has does nothing, and 0.0.0.0 only removes the primary address.
 func (s *Stack) SetInterfaceIPv4Addr(ctx context.Context, nicID tcpip.NICID, addr netip.Addr) *syserr.Error {
 	prefixLen := classfulPrefixLen(addr.As4())
 	if prefixLen < 0 {
@@ -1154,6 +1154,11 @@ func (s *Stack) SetInterfaceIPv4Addr(ctx context.Context, nicID tcpip.NICID, add
 		if err := s.removeInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: cur}); err != nil {
 			return err
 		}
+	}
+	if addr.IsUnspecified() {
+		// Linux deletes the old address, then frees the new ifa without
+		// inserting it since ifa_local is 0: this is how netd clears IPv4.
+		return nil
 	}
 	return s.addInterfaceAddr(ctx, nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(addr, prefixLen)})
 }
