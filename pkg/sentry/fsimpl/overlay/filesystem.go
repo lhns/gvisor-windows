@@ -877,6 +877,10 @@ func (fs *filesystem) OpenAt(ctx context.Context, rp *vfs.ResolvingPath, opts vf
 	}
 	defer unlock()
 
+	if opts.Flags&linux.O_TMPFILE != 0 {
+		return fs.openTmpfileLocked(ctx, rp, &opts, &ds)
+	}
+
 	start := rp.Start().Impl().(*dentry)
 	if rp.Done() {
 		if mayCreate && rp.MustBeDir() {
@@ -956,6 +960,98 @@ afterTrailingSymlink:
 		return nil, err
 	}
 	return child.openCopiedUp(ctx, rp, &opts)
+}
+
+// openTmpfileLocked implements open(O_TMPFILE), following Linux's
+// fs/overlayfs/dir.c:ovl_tmpfile (6.6): copy up the directory, create the
+// unnamed file in its upper directory and wrap it in a dentry that has no
+// parent and no name. LinkAt gives it a name by linking the upper file.
+//
+// Preconditions: fs.renameMu must be locked for reading.
+func (fs *filesystem) openTmpfileLocked(ctx context.Context, rp *vfs.ResolvingPath, opts *vfs.OpenOptions, ds **[]*dentry) (*vfs.FileDescription, error) {
+	dir, err := fs.resolveLocked(ctx, rp, ds)
+	if err != nil {
+		return nil, err
+	}
+	creds := rp.Credentials()
+	if err := dir.checkPermissions(creds, vfs.MayWrite|vfs.MayExec); err != nil {
+		return nil, err
+	}
+	if dir.vfsd.IsDead() {
+		return nil, linuxerr.ENOENT
+	}
+	mnt := rp.Mount()
+	if err := mnt.CheckBeginWrite(); err != nil {
+		return nil, err
+	}
+	defer mnt.EndWrite()
+	if err := rp.CheckLandlockCreateOpen(ctx, &dir.vfsd, opts); err != nil {
+		return nil, err
+	}
+	dirIdx := dir.dirLockIndex(dirLockD1)
+	dir.dirMu.NestedLock(dirIdx)
+	err = dir.copyUpLocked(ctx)
+	dir.dirMu.NestedUnlock(dirIdx)
+	if err != nil {
+		return nil, err
+	}
+
+	vfsObj := fs.vfsfs.VirtualFilesystem()
+	upperFD, err := vfsObj.OpenAt(ctx, dir.credsForCreate(creds, dir.isSGIDSet()), &vfs.PathOperation{
+		Root:  dir.upperVD,
+		Start: dir.upperVD,
+	}, &vfs.OpenOptions{Flags: opts.Flags, Mode: opts.Mode})
+	if err != nil {
+		return nil, err
+	}
+	upperVD := upperFD.VirtualDentry()
+	if err := fs.checkLayerOpen(ctx, upperVD, opts); err != nil {
+		upperFD.DecRef(ctx)
+		return nil, err
+	}
+	stat, err := upperFD.Stat(ctx, vfs.StatOptions{
+		Mask: linux.STATX_TYPE | linux.STATX_MODE | linux.STATX_UID | linux.STATX_GID | linux.STATX_INO,
+	})
+	if err != nil {
+		upperFD.DecRef(ctx)
+		return nil, err
+	}
+	pop := &vfs.PathOperation{Root: upperVD, Start: upperVD}
+	acl, err := vfsObj.GetPosixACLAt(ctx, fs.creds, pop, vfs.AccessACL)
+	if err != nil {
+		upperFD.DecRef(ctx)
+		return nil, err
+	}
+
+	child := fs.newDentry()
+	upperVD.IncRef()
+	child.upperVD = upperVD
+	child.copiedUp = atomicbitops.FromUint32(1)
+	child.mode = atomicbitops.FromUint32(uint32(stat.Mode))
+	child.accessACL.Store(acl)
+	child.uid = atomicbitops.FromUint32(stat.UID)
+	child.gid = atomicbitops.FromUint32(stat.GID)
+	child.devMajor = atomicbitops.FromUint32(stat.DevMajor)
+	child.devMinor = atomicbitops.FromUint32(stat.DevMinor)
+	child.ino = atomicbitops.FromUint64(stat.Ino)
+	// The dentry has no references yet; if Init fails, the drop list
+	// destroys it.
+	*ds = appendDentry(*ds, child)
+
+	upperFlags := upperFD.StatusFlags()
+	fd := &regularFileFD{
+		copiedUp:    true,
+		cachedFD:    upperFD,
+		cachedFlags: upperFlags,
+	}
+	fd.LockFD.Init(&child.locks)
+	upperFDOpts := upperFD.Options()
+	if err := fd.vfsfd.Init(fd, upperFlags, creds, mnt, &child.vfsd, &upperFDOpts); err != nil {
+		upperFD.DecRef(ctx)
+		return nil, err
+	}
+	fd.vfsfd.SetCreated()
+	return &fd.vfsfd, nil
 }
 
 // ensureOpenableLocked may temporarily release filesystem.renameMu while
