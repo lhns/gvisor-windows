@@ -140,11 +140,13 @@ func stackPtr(dst uint8, off int32) []Insn {
 // Fake context.
 
 const (
-	fData    ctx.FieldID = 1 // pointer field: data (offset 0)
-	fDataEnd ctx.FieldID = 2 // pointer field: data_end (len)
-	fMark    ctx.FieldID = 3 // scalar, read-write
-	fLen     ctx.FieldID = 4 // scalar, read-only by convention
-	fRefuse  ctx.FieldID = 5 // scalar whose Store is refused
+	fData     ctx.FieldID = 1  // pointer field: data (offset 0)
+	fDataEnd  ctx.FieldID = 2  // pointer field: data_end (len)
+	fMark     ctx.FieldID = 3  // scalar, read-write
+	fLen      ctx.FieldID = 4  // scalar, read-only by convention
+	fRefuse   ctx.FieldID = 5  // scalar whose Store is refused
+	fSk       ctx.FieldID = 6  // pointer field: the socket (0 or 1)
+	fSockMark ctx.FieldID = 20 // a field of the socket, through LoadSock
 )
 
 const guardLen = 64
@@ -187,6 +189,9 @@ func (f *fakeCtx) Store(id ctx.FieldID, v uint64) bool {
 }
 
 func (f *fakeCtx) Packet() []byte { return f.pkt }
+
+// LoadSock makes fakeCtx a ctx.SockContext: Sock fields are ids 20 and up.
+func (f *fakeCtx) LoadSock(id ctx.FieldID) uint64 { return f.fields[id] }
 
 func (f *fakeCtx) checkGuards(t testing.TB) {
 	t.Helper()
@@ -363,6 +368,8 @@ func (r *fakeRing) checkGuards(t testing.TB) {
 
 // Fake helpers: bodies that use every part of helpers.Env.
 
+var noAllocKey [8]byte
+
 var (
 	// r1 = map, r2 = &key: returns the value pointer or NULL.
 	protoLookup = &helpers.Proto{ID: 1, Name: "t_lookup", Run: func(env helpers.Env, a [5]helpers.Value) (helpers.Value, bool) {
@@ -379,6 +386,24 @@ var (
 			return helpers.Value{}, false
 		}
 		mem := pm.LookupProg(key, env.CPU())
+		if mem == nil {
+			return helpers.Value{}, true
+		}
+		return env.MapValue(mem), true
+	}}
+
+	// protoLookupNoAlloc is protoLookup without the per-call key buffer (for
+	// the allocation test, which runs single-threaded).
+	protoLookupNoAlloc = &helpers.Proto{ID: 12, Name: "t_lookup_noalloc", Run: func(env helpers.Env, a [5]helpers.Value) (helpers.Value, bool) {
+		m, ok := env.Map(a[0])
+		if !ok {
+			return helpers.Value{}, false
+		}
+		pm := m.(maps.ProgMap)
+		if !env.Read(a[1], noAllocKey[:4]) {
+			return helpers.Value{}, false
+		}
+		mem := pm.LookupProg(noAllocKey[:4], env.CPU())
 		if mem == nil {
 			return helpers.Value{}, true
 		}

@@ -85,6 +85,10 @@ func TestDecodeRejects(t *testing.T) {
 		"second slot has an opcode":    {ld, rawInsn(ClassJMP|OpEXIT, 0, 0, 0, 0)},
 		"second slot is a ld_imm64":    {ld, ld},
 		"second slot is a nonzero mov": {ld, rawInsn(ClassALU64|OpMOV, 0, 0, 0, 0)},
+		"second slot has a dst":        {ld, rawInsn(0, 1, 0, 0, 0)},
+		"second slot has a src":        {ld, rawInsn(0, 0, 1, 0, 0)},
+		"second slot has an offset":    {ld, rawInsn(0, 0, 0, 1, 0)},
+		"first slot has an offset":     {rawInsn(ClassLD|ModeIMM|SizeDW, 1, 0, 2, 1), rawInsn(0, 0, 0, 0, 0)},
 	} {
 		if got, err := Decode(raw); !linuxerr.Equals(linuxerr.EINVAL, err) {
 			t.Errorf("%s: got (%v, %v), want EINVAL", name, got, err)

@@ -134,7 +134,7 @@ func (s *runState) newRegion(r region) (uint16, bool) {
 
 // ldx is LDX|MEM.
 func (s *runState) ldx(in *Insn) string {
-	if in.Dst == RegFP {
+	if in.Dst&15 == RegFP {
 		return "write to the frame pointer"
 	}
 	b := s.regs[in.Src&15]
@@ -164,9 +164,21 @@ func (s *runState) ldx(in *Insn) string {
 			out.v = v >> (uint(in.Aux.CtxShift) * 8) & maskOf(size)
 		case ctx.Packet, ctx.PacketEnd, ctx.PacketMeta:
 			out = reg{v: v & maskOf(size), kind: k, region: regionPacket}
+		case ctx.SockCommon, ctx.Socket:
+			// The socket pointer has no region; NULL is the scalar 0.
+			if v = v & maskOf(size); v != 0 {
+				out = reg{v: v, kind: k}
+			}
 		default:
 			return "context field of an unexpected kind"
 		}
+	case ctx.SockCommon, ctx.Socket:
+		// A load through the context's socket: never memory.
+		sc, ok := s.cx.(ctx.SockContext)
+		if in.Aux.CtxField == 0 || !ok {
+			return "socket load not through a verified field"
+		}
+		out.v = sc.LoadSock(ctx.FieldID(in.Aux.CtxField)) >> (uint(in.Aux.CtxShift) * 8) & maskOf(size)
 	case ctx.RingbufRecord:
 		r, ok := s.ringRegion(b)
 		if !ok {
@@ -216,7 +228,14 @@ func (s *runState) store(in *Insn, src reg) string {
 		if in.Aux.CtxField == 0 || b.v != 0 || s.cx == nil {
 			return "context store not through a verified field"
 		}
-		if !s.cx.Store(ctx.FieldID(in.Aux.CtxField), synth(src)&maskOf(size)) {
+		f := ctx.FieldID(in.Aux.CtxField)
+		v := synth(src) & maskOf(size)
+		if sh := uint(in.Aux.CtxShift) * 8; size < 4 || sh != 0 {
+			// A narrow store (__sk_buff.cb): merge into the field.
+			m := maskOf(size) << sh
+			v = s.cx.Load(f)&^m | v<<sh&m
+		}
+		if !s.cx.Store(f, v) {
 			s.storeRefused = true
 			return "context store refused"
 		}
@@ -284,7 +303,7 @@ const atomicAddImm = 0x00
 
 // ldImm64 is LD_IMM64, including the map loads.
 func (s *runState) ldImm64(in *Insn, pc int) string {
-	if in.Dst == RegFP {
+	if in.Dst&15 == RegFP {
 		return "write to the frame pointer"
 	}
 	dst := &s.regs[in.Dst&15]
@@ -316,11 +335,11 @@ func (s *runState) ldImm64(in *Insn, pc int) string {
 		if mem == nil {
 			return "direct value access on a map without key 0"
 		}
-		i, ok := s.newRegion(region{kind: ctx.MapValue, perm: mapPerm(pm.Flags()), mem: mem})
-		if !ok {
-			return "too many regions"
+		v := s.mapValue(mem, mapPerm(pm.Flags()))
+		if s.pending != "" {
+			return s.pending
 		}
-		*dst = reg{v: uint64(int64(s.code.Insns[pc+1].Imm)), kind: ctx.MapValue, region: i}
+		*dst = reg{v: uint64(int64(s.code.Insns[pc+1].Imm)), kind: ctx.MapValue, region: v.Region}
 	default:
 		return "unsupported pseudo LD_IMM64"
 	}
@@ -444,15 +463,19 @@ func (s *runState) CPU() int { return s.cpu }
 // (a lookup in a loop) gets the region it made last, so the table stays
 // small.
 func (s *runState) MapValue(mem []byte) helpers.Value {
+	return s.mapValue(mem, s.callPerm)
+}
+
+func (s *runState) mapValue(mem []byte, perm uint8) helpers.Value {
 	if len(mem) > 0 {
 		for i := len(s.regions) - 1; i >= firstDynamic && i >= len(s.regions)-4; i-- {
 			r := &s.regions[i]
-			if r.kind == ctx.MapValue && r.perm == s.callPerm && len(r.mem) == len(mem) && &r.mem[0] == &mem[0] {
+			if r.kind == ctx.MapValue && r.perm == perm && len(r.mem) == len(mem) && &r.mem[0] == &mem[0] {
 				return helpers.Value{Kind: ctx.MapValue, Region: uint16(i)}
 			}
 		}
 	}
-	i, ok := s.newRegion(region{kind: ctx.MapValue, perm: s.callPerm, mem: mem})
+	i, ok := s.newRegion(region{kind: ctx.MapValue, perm: perm, mem: mem})
 	if !ok {
 		s.pending = "too many regions"
 		return helpers.Value{}

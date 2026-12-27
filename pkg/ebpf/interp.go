@@ -290,8 +290,13 @@ loop:
 
 		switch class := in.Op & 7; class {
 		case ClassALU64, ClassALU:
-			if in.Dst == RegFP {
+			if in.Dst&15 == RegFP {
 				msg = "write to the frame pointer"
+				break loop
+			}
+			if in.Off != 0 {
+				// cpu v4: MOVSX, SDIV/SMOD, high-half MUL (ADR 0079).
+				msg = "ALU instruction with an offset (cpu v4)"
 				break loop
 			}
 			d := &regs[in.Dst&15]

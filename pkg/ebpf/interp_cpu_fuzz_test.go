@@ -17,6 +17,7 @@ package ebpf
 import (
 	"encoding/binary"
 	"errors"
+	"math/rand"
 	"sync"
 	"testing"
 
@@ -201,9 +202,9 @@ func fuzzAux(i *Insn, a []byte) {
 		a = append(append([]byte{}, a...), make([]byte, 4-len(a))...)
 	}
 	i.Aux.Seen = a[0]&1 == 0
-	i.Aux.CtxKind = ctx.Kind(a[0] >> 1 & 0xf % 10)
+	i.Aux.CtxKind = ctx.Kind(a[0] >> 1 & 0xf % 11)
 	i.Aux.CtxShift = a[0] >> 5
-	i.Aux.CtxField = uint16(a[1] % 8)
+	i.Aux.CtxField = uint16(a[1] % 24)
 	for _, p := range allProtos {
 		if uint8(p.ID) == a[2] {
 			i.Aux.Helper = p
@@ -212,7 +213,8 @@ func fuzzAux(i *Insn, a []byte) {
 	i.Aux.MapIdx = uint16(a[3] % 6)
 }
 
-func FuzzInterp(f *testing.F) {
+func fuzzSeeds() [][]byte {
+	var out [][]byte
 	data := ctxld(SizeW, 2, 1, 0, fData, ctx.Packet, 0)
 	end := ctxld(SizeW, 3, 1, 4, fDataEnd, ctx.PacketEnd, 0)
 	for _, c := range []*Code{
@@ -227,61 +229,103 @@ func FuzzInterp(f *testing.F) {
 		}(),
 		prog(stx(SizeDW, RegFP, 1, -8), st(SizeB, RegFP, -8, 0), ldx(SizeDW, 1, RegFP, -8), ctxld(SizeW, 0, 1, 0, fMark, ctx.Scalar, 0), exit()),
 		prog(ldimm64(1, 7), alu64i(OpMOD, 1, 0), alu32r(OpARSH, 1, 1), endian(EndToBE, 1, 32), mov64r(0, 1), exit()),
+		prog(ctxld(SizeW, 2, 1, 0, fSk, ctx.SockCommon, 0), ctxld(SizeW, 0, 2, 0, fSockMark, ctx.Scalar, 0), exit()),
+		prog(mov64i(2, 0x1ff), ctxst(SizeB, 1, 2, 0, fMark), mov64i(0, 0), exit()),
 		prog(ja(-1)),
 	} {
-		f.Add(fuzzEncode(0x15, c))
+		out = append(out, fuzzEncode(0x15, c))
 	}
-	f.Add([]byte{})
-	f.Add([]byte{0xff, 0x18, 0x01, 0, 0, 1, 2, 3, 4})
+	return append(out, []byte{}, []byte{0xff, 0x18, 0x01, 0, 0, 1, 2, 3, 4})
+}
 
-	cpus := NewCPUSlots(2)
-	f.Fuzz(func(t *testing.T, in []byte) {
-		if len(in) == 0 {
-			return
-		}
-		flags, in := in[0], in[1:]
-		const maxSlots = 96
-		n := len(in) / 12
-		if n > maxSlots {
-			n = maxSlots
-		}
-		raw := make([]linux.EBPFInstruction, n)
-		for i := range raw {
-			b := in[i*12:]
-			raw[i] = linux.EBPFInstruction{Code: b[0], Registers: b[1], Offset: int16(binary.LittleEndian.Uint16(b[2:])), Immediate: int32(binary.LittleEndian.Uint32(b[4:]))}
-		}
-		insns, err := Decode(raw)
-		if err != nil {
-			return
-		}
-		for i := range insns {
-			fuzzAux(&insns[i], in[i*12+8:i*12+12])
-		}
+// The seeds are f.Add only (no testdata/fuzz corpus): they run as part of go
+// test, and TestInterpRandomInputs feeds the same body mutated seeds and
+// random bytes.
+func FuzzInterp(f *testing.F) {
+	for _, s := range fuzzSeeds() {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in []byte) { fuzzOne(t, in) })
+}
 
-		m0 := newFakeMap(16, 0)
-		m1 := newFakeMap(8, linux.BPF_F_RDONLY_PROG)
-		ring := newFakeRing()
-		cx := newFakeCtx(int(flags>>2) % 40)
-		cx.fields[fMark] = uint64(flags) * 0x0101010101010101
-		code := &Code{Insns: insns, Maps: []maps.Map{m0, m1, ring}, PacketWrite: flags&1 != 0}
-		var cxi ctx.Context = cx
-		if flags&2 != 0 {
-			cxi = loaderCtx{cx}
+func TestInterpRandomInputs(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	seeds := fuzzSeeds()
+	for i := 0; i < 30000; i++ {
+		var in []byte
+		switch i % 3 {
+		case 0: // pure noise
+			in = make([]byte, 1+rng.Intn(12*40))
+			rng.Read(in)
+		default: // a seed with a few mutated bytes (or a mutated Aux)
+			in = append([]byte(nil), seeds[rng.Intn(len(seeds))]...)
+			for k := rng.Intn(4); k >= 0 && len(in) > 0; k-- {
+				if i%3 == 2 && len(in) > 12 {
+					// Aux bytes of a random slot.
+					j := 1 + rng.Intn((len(in)-1)/12)*12 + 8 + rng.Intn(4)
+					if j < len(in) {
+						in[j] = byte(rng.Intn(256))
+					}
+					continue
+				}
+				in[rng.Intn(len(in))] = byte(rng.Intn(256))
+			}
 		}
+		fuzzOne(t, in)
+	}
+}
 
-		_, executed, err := run(code, cxi, cpus, false)
-		if err != nil && !errors.Is(err, ErrDefect) && !errors.Is(err, ErrCtxStoreRefused) {
-			t.Fatalf("unexpected error %v", err)
-		}
-		if executed > MaxRunInsns {
-			t.Fatalf("executed %d instructions, budget %d", executed, MaxRunInsns)
-		}
-		cx.checkGuards(t)
-		m0.checkGuards(t)
-		m1.checkGuards(t)
-		ring.checkGuards(t)
-		if ring.reserved != 0 {
-			t.Fatalf("%d ring reservations left behind", ring.reserved)
-		}
-	})
+var fuzzCPUs = NewCPUSlots(2)
+
+// fuzzOne runs one fuzz input without the panic net: a panic, a stray write
+// or an unbounded run fails the test.
+func fuzzOne(t testing.TB, in []byte) {
+	if len(in) == 0 {
+		return
+	}
+	flags, in := in[0], in[1:]
+	const maxSlots = 96
+	n := len(in) / 12
+	if n > maxSlots {
+		n = maxSlots
+	}
+	raw := make([]linux.EBPFInstruction, n)
+	for i := range raw {
+		b := in[i*12:]
+		raw[i] = linux.EBPFInstruction{Code: b[0], Registers: b[1], Offset: int16(binary.LittleEndian.Uint16(b[2:])), Immediate: int32(binary.LittleEndian.Uint32(b[4:]))}
+	}
+	insns, err := Decode(raw)
+	if err != nil {
+		return
+	}
+	for i := range insns {
+		fuzzAux(&insns[i], in[i*12+8:i*12+12])
+	}
+
+	m0 := newFakeMap(16, 0)
+	m1 := newFakeMap(8, linux.BPF_F_RDONLY_PROG)
+	ring := newFakeRing()
+	cx := newFakeCtx(int(flags>>2) % 40)
+	cx.fields[fMark] = uint64(flags) * 0x0101010101010101
+	cx.fields[fSk] = uint64(flags & 1)
+	code := &Code{Insns: insns, Maps: []maps.Map{m0, m1, ring}, PacketWrite: flags&1 != 0}
+	var cxi ctx.Context = cx
+	if flags&2 != 0 {
+		cxi = loaderCtx{cx}
+	}
+
+	_, executed, err := run(code, cxi, fuzzCPUs, false)
+	if err != nil && !errors.Is(err, ErrDefect) && !errors.Is(err, ErrCtxStoreRefused) {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if executed > MaxRunInsns {
+		t.Fatalf("executed %d instructions, budget %d", executed, MaxRunInsns)
+	}
+	cx.checkGuards(t)
+	m0.checkGuards(t)
+	m1.checkGuards(t)
+	ring.checkGuards(t)
+	if ring.reserved != 0 {
+		t.Fatalf("%d ring reservations left behind", ring.reserved)
+	}
 }
