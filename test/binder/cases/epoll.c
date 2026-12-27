@@ -2,9 +2,9 @@
 // enters the looper, adds its fd to an epoll set (EPOLLIN), sees nothing while
 // idle and is woken when a transaction arrives. Rules are those of the native
 // driver (binder_poll).
-#include <sys/epoll.h>
-
 #include "bhelp.h"
+
+#include <sys/epoll.h>
 
 int main(void) {
   bsetup();
