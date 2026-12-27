@@ -97,10 +97,17 @@ type Env interface {
 	// bpf_get_smp_processor_id).
 	CPU() int
 
-	// MapValue returns a pointer to a map value a helper found
-	// (map_lookup_elem): a new MapValue region over mem, which the map
-	// keeps 8-byte aligned and valid while held.
-	MapValue(mem []byte) Value
+	// MapValue returns a pointer to a map value a helper found in m
+	// (map_lookup_elem): a new MapValue region over mem, which the map keeps
+	// 8-byte aligned and valid while held. The region gets the access
+	// permissions of m (BPF_F_RDONLY_PROG, BPF_F_WRONLY_PROG), not those of
+	// whatever the program passed in R1.
+	MapValue(m maps.Map, mem []byte) Value
+
+	// Scratch returns an n-byte buffer for Read and Write, valid until the
+	// helper returns, so that a helper does not allocate per call. Buffers
+	// of one call do not overlap. The contents are undefined.
+	Scratch(n int) []byte
 
 	// Reserved returns a pointer to a new ringbuf reservation
 	// (ringbuf_reserve); Record finds the reservation a pointer argument

@@ -158,12 +158,15 @@ type runState struct {
 	loader  PacketLoader
 	cpu     int
 
-	callPerm     uint8  // permissions of the map values the current helper returns
 	outstanding  int    // reserved ringbuf records not yet released
 	pending      string // a defect noticed inside a helper call
 	storeRefused bool
 
 	tmp [8]byte
+
+	// scratch backs helpers.Env.Scratch; scratchOff is reset per helper call.
+	scratch    []byte
+	scratchOff int
 }
 
 var statePool = sync.Pool{New: func() any {
@@ -502,11 +505,7 @@ func (s *runState) callHelper(h *helpers.Proto) string {
 		r := regs[i+1]
 		args[i] = helpers.Value{Val: r.v, Kind: r.kind, Region: r.region}
 	}
-	// Map values the helper returns get the permissions of the map argument.
-	s.callPerm = permRW
-	if r1 := regs[1]; r1.kind == ctx.MapPtr && int(r1.region) < len(s.code.Maps) {
-		s.callPerm = mapPerm(s.code.Maps[r1.region].Flags())
-	}
+	s.scratchOff = 0
 
 	ret, ok := h.Run(s, args)
 	if s.pending != "" {

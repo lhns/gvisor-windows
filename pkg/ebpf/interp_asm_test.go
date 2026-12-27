@@ -389,7 +389,7 @@ var (
 		if mem == nil {
 			return helpers.Value{}, true
 		}
-		return env.MapValue(mem), true
+		return env.MapValue(m, mem), true
 	}}
 
 	// protoLookupNoAlloc is protoLookup without the per-call key buffer (for
@@ -407,7 +407,7 @@ var (
 		if mem == nil {
 			return helpers.Value{}, true
 		}
-		return env.MapValue(mem), true
+		return env.MapValue(m, mem), true
 	}}
 
 	// r1 = ring, r2 = size: returns the record or NULL.
