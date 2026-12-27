@@ -18,44 +18,8 @@
 # bug:loop_peel_stops   "invalid read from stack" in a loop with trip count 3: the judge presumably peels the loop in later
 #                       passes until the stack read is on no path. Here the passes end after pass 1, with the
 #                       trip index thresholds 1, 2 and 3 known.
-progs/verifier_equations.c:after_constant	bug:equations_stack_var_off
-progs/verifier_equations.c:after_constant_bad	bug:equations_stack_var_off
-progs/verifier_equations.c:after_division	bug:equations_stack_var_off
-progs/verifier_equations.c:after_division_bad	bug:equations_stack_var_off
-progs/verifier_equations.c:and_of_two_values	bug:equations_stack_var_off
-progs/verifier_equations.c:borrow	bug:equations_stack_var_off
-progs/verifier_equations.c:carry	bug:equations_stack_var_off
-progs/verifier_equations.c:carry_swapped	bug:equations_stack_var_off
-progs/verifier_equations.c:chain_of_adds32	bug:equations_stack_var_off
-progs/verifier_equations.c:chain_of_adds32_bad	bug:equations_stack_var_off
-progs/verifier_equations.c:int_goes_through_zero	bug:equations_stack_var_off
-progs/verifier_equations.c:int_goes_to_zero	needs-stage4:failing-path
-progs/verifier_equations.c:int_goes_to_zero_bad	needs-stage4:failing-path
-progs/verifier_equations.c:low_16_bits_of_sum	bug:equations_stack_var_off
-progs/verifier_equations.c:low_16_bits_tell_low_8_bits	bug:equations_stack_var_off
-progs/verifier_equations.c:low_8_bits_of_sum	bug:equations_stack_var_off
 progs/verifier_equations.c:op_on_one_path	bug:equations_stack_var_off
-progs/verifier_equations.c:op_reads_truncation_made_before	bug:equations_stack_var_off
-progs/verifier_equations.c:op_reads_truncation_made_later	bug:equations_stack_var_off
-progs/verifier_equations.c:op_reads_truncation_tested_before	bug:equations_stack_var_off
-progs/verifier_equations.c:same_truncation_twice	bug:equations_stack_var_off
-progs/verifier_equations.c:sum_of_low_half	bug:equations_stack_var_off
-progs/verifier_equations.c:truncation_with_sign	bug:equations_stack_var_off
-progs/verifier_equations.c:write_next_to_spill	bug:equations_stack_var_off
-progs/verifier_equations.c:write_next_to_spill_bad	bug:equations_stack_var_off
-progs/verifier_linked_scalars.c:scalars_alu32_big_offset	bug:div_by_zero_check_on_accepted
-progs/verifier_linked_scalars.c:scalars_neg_alu32_add	bug:div_by_zero_check_on_accepted
-progs/verifier_linked_scalars.c:scalars_neg_alu32_sub	bug:div_by_zero_check_on_accepted
 progs/verifier_map_ptr.c:ptr_read_ops_field_accepted	needs-btf
-progs/verifier_spill_fill.c:fill_32bit_after_spill_64bit_preserve_id	bug:equations_fill_truncation
-progs/verifier_spill_fill.c:spill_16bit_of_16bit_ok	bug:equations_fill_truncation
-progs/verifier_spill_fill.c:spill_32bit_of_32bit_ok	bug:equations_fill_truncation
-progs/verifier_spill_fill.c:spill_8bit_of_8bit_ok	bug:equations_fill_truncation
 progs/verifier_trip_count.c:conditional_assignment_on_second_iteration	bug:loop_peel_stops
-progs/verifier_trip_count.c:masked_copy_tested	bug:equations_range
-progs/verifier_trip_count.c:outermost_common_base	bug:equations_range
-progs/verifier_trip_count.c:spill_32_bits_fill_64_take_low_half	bug:equations_range
-progs/verifier_trip_count.c:spill_32_bits_on_two_paths_fill_64_take_low_half	bug:equations_range
 progs/verifier_trip_count.c:sum_with_product_that_wraps_above	needs-stage4:failing-path
-progs/verifier_equations.c:carry_of_extended_copy_bad	bug:equations_stack_var_off
 progs/verifier_equations.c:copies_in_control_deps_bad	needs-stage4:failing-path

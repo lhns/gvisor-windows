@@ -1465,7 +1465,7 @@ func (e *env) equationsBeforeInsn() {
 		return
 	}
 	e.ensureScratch(len(eqs.syms))
-	if st.speculative || uint32(len(eqs.syms)) > 2*eqs.cleanSymCnt+ebpf.NumRegs-1 {
+	if st.speculative || uint32(len(eqs.syms)) > 2*eqs.cleanSymCnt+ebpf.NumRegs {
 		e.equationsClean(st)
 	}
 	q.insnIdx = int32(e.insnIdx)
@@ -1633,7 +1633,7 @@ func (e *env) exprLowBits(res *scalar, x *expr, nbits uint32) bool {
 	if nbits == 64 {
 		return true
 	}
-	if uint64(x.coef)&lowBits(nbits) != 0 {
+	if uint64(x.coef)&lowBits(nbits) == 0 {
 		return false
 	}
 	if e.takeExprIfFits(res, x, *x, nbits) {
@@ -2541,7 +2541,7 @@ func (e *env) checkSymEquation(old *bpfEquations, cur *verifierState, se *symEqu
 	if !symHasOneUse(scratch, se.sym[unmatched]) || !isPlusMinusOne(se.coef[unmatched]) {
 		return false
 	}
-	e.evalDiff(cur, &x[b2i(se.coef[unmatched] <= 0)], &x[b2i(se.coef[unmatched] >= 0)], &bounds)
+	e.evalDiff(cur, &x[b2i(se.coef[unmatched] > 0)], &x[b2i(se.coef[unmatched] < 0)], &bounds)
 	return scalarSubsumes(&old.syms[se.sym[unmatched]], &bounds)
 }
 
