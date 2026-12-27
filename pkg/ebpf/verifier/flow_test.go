@@ -38,7 +38,7 @@ func aluX(op uint8, dst, src uint8) insn {
 	return raw(ebpf.ClassALU64|op|ebpf.SrcX, dst, src, 0, 0)
 }
 func alu32K(op uint8, dst uint8, imm int32) insn { return raw(ebpf.ClassALU|op, dst, 0, 0, imm) }
-func mov32K(dst uint8, imm int32) insn            { return alu32K(ebpf.OpMOV, dst, imm) }
+func mov32K(dst uint8, imm int32) insn           { return alu32K(ebpf.OpMOV, dst, imm) }
 func mov32X(dst, src uint8) insn {
 	return raw(ebpf.ClassALU|ebpf.OpMOV|ebpf.SrcX, dst, src, 0, 0)
 }
@@ -392,8 +392,8 @@ func TestFlowALU(t *testing.T) {
 
 	// Constants fold through the scalar domain: 3 * 4 - 12 == 0.
 	vsock(t, prog(movImm(0, 3), aluK(ebpf.OpMUL, 0, 4), addImm(0, -12), exit())).accept(t, 4)
-	vsock(t, prog(movImm(0, 3), aluK(ebpf.OpMUL, 0, 4), addImm(0, -11), exit())).
-		reject(t, linuxerr.EINVAL, "smin=1 smax=1")
+	vsock(t, prog(movImm(0, 3), aluK(ebpf.OpMUL, 0, 4), addImm(0, -10), exit())).
+		reject(t, linuxerr.EINVAL, "smin=2 smax=2")
 	// 32-bit ALU zero-extends: w0 = -1 is 0xffffffff.
 	vsock(t, prog(mov32K(0, -1), aluK(ebpf.OpRSH, 0, 32), exit())).accept(t, 3)
 	vsock(t, prog(mov32K(0, -1), exit())).reject(t, linuxerr.EINVAL, "smin=4294967295 smax=4294967295")

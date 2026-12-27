@@ -398,24 +398,36 @@ func scalarsRefineCondOp(a, b *scalar, opcode uint8, isJmp32 bool) {
 	}
 }
 
+// branchRegs are the operands of a conditional jump as each branch refines
+// them (env->false_reg1, false_reg2, true_reg1, true_reg2).
+type branchRegs struct{ f1, f2, t1, t2 scalar }
+
 // simulateBothBranchesTaken is simulate_both_branches_taken: refine copies
 // of both operands for both branches; an empty result means that branch is
 // dead. Returns 1 (only the jump), 0 (only the fall-through) or -1.
 func simulateBothBranchesTaken(r1, r2 *scalar, opcode uint8, isJmp32 bool) int {
-	f1, f2, t1, t2 := *r1, *r2, *r1, *r2
+	var b branchRegs
+	return simulateBothBranchesTakenInto(r1, r2, opcode, isJmp32, &b)
+}
+
+// simulateBothBranchesTakenInto is simulate_both_branches_taken, leaving the
+// refined operands in b (the kernel refines env->false_reg1 and the others
+// in place, and check_cond_jmp_op takes them from there).
+func simulateBothBranchesTakenInto(r1, r2 *scalar, opcode uint8, isJmp32 bool, b *branchRegs) int {
+	b.f1, b.f2, b.t1, b.t2 = *r1, *r2, *r1, *r2
 
 	// Fallthrough (FALSE) branch.
-	scalarsRefineCondOp(&f1, &f2, bpfRevOpcode(opcode), isJmp32)
-	scalarBoundsSync(&f1)
-	scalarBoundsSync(&f2)
+	scalarsRefineCondOp(&b.f1, &b.f2, bpfRevOpcode(opcode), isJmp32)
+	scalarBoundsSync(&b.f1)
+	scalarBoundsSync(&b.f2)
 	// Jump (TRUE) branch.
-	scalarsRefineCondOp(&t1, &t2, opcode, isJmp32)
-	scalarBoundsSync(&t1)
-	scalarBoundsSync(&t2)
-	if scalarIsEmpty(&f1) || scalarIsEmpty(&f2) {
+	scalarsRefineCondOp(&b.t1, &b.t2, opcode, isJmp32)
+	scalarBoundsSync(&b.t1)
+	scalarBoundsSync(&b.t2)
+	if scalarIsEmpty(&b.f1) || scalarIsEmpty(&b.f2) {
 		return 1
 	}
-	if scalarIsEmpty(&t1) || scalarIsEmpty(&t2) {
+	if scalarIsEmpty(&b.t1) || scalarIsEmpty(&b.t2) {
 		return 0
 	}
 	return -1
@@ -425,6 +437,15 @@ func simulateBothBranchesTaken(r1, r2 *scalar, opcode uint8, isJmp32 bool) int {
 // r2) goto": 1 taken, 0 not taken, -1 unknown. same says r1 and r2 are the
 // same register. Both must be scalars.
 func scalarBranchTaken(r1, r2 *scalar, opcode uint8, isJmp32, same bool) int {
+	var b branchRegs
+	return scalarBranchTakenInto(r1, r2, opcode, isJmp32, same, &b)
+}
+
+// scalarBranchTakenInto is is_scalar_branch_taken. When it has to simulate
+// both branches, b gets the refined operands: they stand for the operands
+// as they were passed, not as swapped for JSET below.
+func scalarBranchTakenInto(r1, r2 *scalar, opcode uint8, isJmp32, same bool, b *branchRegs) int {
+	o1, o2 := r1, r2
 	sub := func(s *scalar) (t ebpf.Tnum, umin, umax uint64, smin, smax int64) {
 		if isJmp32 {
 			return ebpf.TnumSubreg(s.varOff), uint64(s.r32.umin()), uint64(s.r32.umax()),
@@ -568,5 +589,5 @@ func scalarBranchTaken(r1, r2 *scalar, opcode uint8, isJmp32, same bool) int {
 			return 0
 		}
 	}
-	return simulateBothBranchesTaken(r1, r2, opcode, isJmp32)
+	return simulateBothBranchesTakenInto(o1, o2, opcode, isJmp32, b)
 }

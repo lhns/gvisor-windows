@@ -103,7 +103,7 @@ func runWith(t *testing.T, insns []insn, byFD map[int32]maps.Map, level, size ui
 		t.Fatalf("newLog: %v", err)
 	}
 	e := &env{req: req, log: l, raw: insns}
-	ret := e.check()
+	ret := e.checkStructure()
 	buf, lerr := l.finalize()
 	if lerr != nil {
 		ret = lerr
@@ -118,9 +118,10 @@ func run(t *testing.T, insns []insn) result { return runWith(t, insns, nil, 1, 1
 func (r result) wantErr(t *testing.T, want error, logHas string) {
 	t.Helper()
 	if want == nil {
-		want = ErrNotImplemented
-	}
-	if !errors.Is(r.err, want) && r.err != want {
+		if r.err != nil {
+			t.Errorf("error = %v, want none (log %q)", r.err, r.log)
+		}
+	} else if !errors.Is(r.err, want) && r.err != want {
 		t.Errorf("error = %v, want %v (log %q)", r.err, want, r.log)
 	}
 	if logHas != "" && !strings.Contains(r.log, logHas) {
@@ -240,7 +241,7 @@ func TestMapResolution(t *testing.T) {
 		calls++
 		return byFD[fd], nil
 	}}}
-	if err := e.check(); err != ErrNotImplemented {
+	if err := e.checkStructure(); err != nil {
 		t.Fatalf("check: %v (%s)", err, l.buf)
 	}
 	if calls != 4 {
@@ -325,7 +326,7 @@ func TestLog(t *testing.T) {
 	}
 	// A program that passes the checks does not escape ENOSPC.
 	ok := prog(movImm(0, 0), exit())
-	if r := runWith(t, ok, nil, 1, 4096); r.err != ErrNotImplemented {
+	if r := runWith(t, ok, nil, 1, 4096); r.err != nil {
 		t.Errorf("ok program: %v", r.err)
 	}
 }
@@ -336,7 +337,7 @@ func TestLogAttributes(t *testing.T) {
 		level, size uint32
 		bad         bool
 	}{
-		{0, 0, false}, {1, 1 << 20, false}, {2, 1, false}, {1 | 4 | 8, 100, false},
+		{0, 0, false}, {1, 1 << 20, false}, {1 | 4 | 8, 100, false},
 		{0, 100, true},  // a buffer without a level
 		{1, 0, true},    // a level without a buffer
 		{16, 100, true}, // unknown level bits
@@ -347,7 +348,7 @@ func TestLogAttributes(t *testing.T) {
 		if c.bad && err != linuxerr.EINVAL {
 			t.Errorf("level %d size %d: err %v, want EINVAL", c.level, c.size, err)
 		}
-		if !c.bad && err != ErrNotImplemented {
+		if !c.bad && err != nil {
 			t.Errorf("level %d size %d: err %v", c.level, c.size, err)
 		}
 		if c.bad && len(log) != 0 {

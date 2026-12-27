@@ -23,11 +23,6 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
 
-// ErrNotImplemented is what Verify returns for a program that passes every
-// check done so far: the main pass (ADR 0080 stages 2 to 4) does not exist
-// yet. It is not a Linux errno.
-var ErrNotImplemented = errors.New("verifier: the main pass is not implemented yet")
-
 // ErrLoopsNotImplemented is what Verify returns for a program with a live
 // back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
 var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
@@ -54,6 +49,32 @@ type env struct {
 	// postorder is the instruction order of bpf_compute_postorder.
 	postorder    []int
 	postorderNum []int
+
+	// constRegMask and constRegVals are insn_aux_data's const_reg_mask and
+	// const_reg_vals (bpf_compute_const_regs).
+	constRegMask []uint16
+	constRegVals [][10]uint32
+
+	// The main pass.
+	flow        *flow
+	curState    *verifierState // env->cur_state, nil while the flow has the state
+	head        []*stackElem   // env->head: states pushed by the insn
+	insnIdx     int
+	prevInsnIdx int
+	seen        []bool // insn_aux_data[].seen
+
+	insnProcessed    uint32
+	maxStatesPerInsn uint32
+	totalStates      uint32
+	peakStates       uint32
+	cost             uint64
+
+	// What a privileged load has (bpf_allow_ptr_leaks, bpf_bypass_spec_v1,
+	// bpf_allow_uninit_stack); callers reject unprivileged loads before
+	// Verify. The checks of the next chunks read them.
+	allowPtrLeaks    bool
+	bypassSpecV1     bool
+	allowUninitStack bool
 }
 
 // Verify checks a program as bpf_check() does for a privileged load. On
@@ -64,8 +85,17 @@ func Verify(req *Request) (*Result, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	e := &env{req: req, log: l, raw: req.Insns}
+	// The pass rewrites instructions (bpf_prune_dead_branches): work on a copy.
+	e := &env{
+		req:              req,
+		log:              l,
+		raw:              append([]linux.EBPFInstruction(nil), req.Insns...),
+		allowPtrLeaks:    true,
+		bypassSpecV1:     true,
+		allowUninitStack: true,
+	}
 	ret := e.check()
+	e.printVerificationStats()
 	buf, lerr := l.finalize()
 	if lerr != nil {
 		ret = lerr
@@ -73,11 +103,76 @@ func Verify(req *Request) (*Result, []byte, error) {
 	if ret != nil {
 		return nil, buf, ret
 	}
-	return &Result{Log: buf}, buf, nil
+	code, err := e.buildCode()
+	if err != nil {
+		return nil, buf, err
+	}
+	return &Result{Code: code, Log: buf, Processed: e.insnProcessed}, buf, nil
+}
+
+// printVerificationStats is print_verification_stats, without the
+// BPF_LOG_STATS lines (timing and per-subprogram counters). User space
+// parses the last line.
+func (e *env) printVerificationStats() {
+	e.log.printf("processed %d insns (limit 0) max_states_per_insn %d total_states %d peak_states %d mark_read 0\n",
+		e.insnProcessed, e.maxStatesPerInsn, e.totalStates, e.peakStates)
+}
+
+// buildCode is the decoded program of a successful check: the instructions
+// as the pass left them (a branch with a constant outcome is the jump it
+// takes), what the verifier saw, and the maps.
+func (e *env) buildCode() (*ebpf.Code, error) {
+	insns, err := ebpf.Decode(e.raw)
+	if err != nil {
+		return nil, err
+	}
+	for i := range insns {
+		insns[i].Aux.Seen = e.seen[i]
+		insns[i].Aux.MapIdx = e.mapIdx[i]
+	}
+	return &ebpf.Code{
+		Type:           e.req.Type,
+		ExpectedAttach: e.req.ExpectedAttach,
+		Insns:          insns,
+		Maps:           e.maps,
+	}, nil
 }
 
 // check is bpf_check up to the main pass.
+// check is the part of bpf_check from the instruction checks to the end of
+// the main pass.
 func (e *env) check() error {
+	if err := e.checkStructure(); err != nil {
+		return err
+	}
+	return e.mainPass()
+}
+
+// mainPass is bpf_check from bpf_compute_const_regs on.
+func (e *env) mainPass() error {
+	e.seen = make([]bool, len(e.raw))
+	if err := e.computeConstRegs(); err != nil {
+		return err
+	}
+	if err := e.pruneDeadBranches(); err != nil {
+		return err
+	}
+	// bpf_compute_loops, stage 3: a back-edge of the pruned CFG is a loop.
+	for _, u := range e.postorder {
+		for _, s := range e.insnSuccessors(u) {
+			if e.postorderNum[s] >= e.postorderNum[u] {
+				e.log.printf("back-edge from insn %d to %d: loops are not implemented yet\n", u, s)
+				return ErrLoopsNotImplemented
+			}
+		}
+	}
+	e.flowPrepare()
+	return e.doCheck()
+}
+
+// checkStructure is bpf_check up to bpf_compute_postorder: the checks that
+// need no state.
+func (e *env) checkStructure() error {
 	if len(e.raw) == 0 {
 		return linuxerr.EINVAL
 	}
@@ -101,7 +196,7 @@ func (e *env) check() error {
 		return err
 	}
 	e.computePostorder()
-	return ErrNotImplemented
+	return nil
 }
 
 // addKfuncs is add_kfuncs: a kfunc call needs the kernel's BTF, which the
