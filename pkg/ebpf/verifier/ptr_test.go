@@ -270,17 +270,20 @@ func TestPacketAccess(t *testing.T) {
 	// The other forms of the comparison: pkt_end >= pkt', pkt' < pkt_end, ...
 	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
 		jmpX(ebpf.OpJGE, 3, 4, 1), exit(), ldx(szB, 0, 2, 7), exit())).ok(t)
-	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
-		jmpX(ebpf.OpJLT, 4, 3, 1), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
-	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
-		jmpX(ebpf.OpJLE, 4, 3, 1), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
-	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
-		jmpX(ebpf.OpJLE, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 7), exit())).ok(t)
-	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
-		jmpX(ebpf.OpJLT, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 6), exit())).ok(t)
-	// A strict "<" proves one byte less.
-	vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
-		jmpX(ebpf.OpJLT, 4, 3, 2), movImm(0, 0), exit(), ldx(szB, 0, 2, 7), exit())).eacces(t, "invalid access to packet")
+	// pkt' < pkt_end proves the byte at pkt' too: 9 bytes; pkt' <= pkt_end 8.
+	for _, c := range []struct {
+		op  uint8
+		off int16
+		ok  bool
+	}{{ebpf.OpJLT, 8, true}, {ebpf.OpJLT, 9, false}, {ebpf.OpJLE, 7, true}, {ebpf.OpJLE, 8, false}} {
+		v := vxdp(t, prog(movImm(0, 0), ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), movReg(4, 2), aluK(ebpf.OpADD, 4, 8),
+			jmpX(c.op, 4, 3, 1), exit(), ldx(szB, 0, 2, c.off), exit()))
+		if c.ok {
+			v.ok(t)
+		} else {
+			v.eacces(t, "invalid access to packet")
+		}
+	}
 	// Variable offsets: a bounded one before the check is part of the range.
 	vxdp(t, prog(ldx(szW, 2, 1, 0), ldx(szW, 3, 1, 4), ldx(szW, 5, 2, 0), aluK(ebpf.OpAND, 5, 15),
 		movReg(4, 2), aluXr(ebpf.OpADD, 4, 5), aluK(ebpf.OpADD, 4, 1),
