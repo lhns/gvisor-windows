@@ -1,42 +1,63 @@
-# 0080. eBPF verifier port source: Linux v7.0, not a79543c1
+# 0080. eBPF verifier: port the a79543c1 rewrite, judged by an a79543c1 kernel in CI
 
-- Status: Proposed (draft for the owner)
+- Status: Accepted (owner, 2026-12-27)
 - Date: 2026-12-27
-- Amends: ADR 0079 ("Provenance", "Verifier", the milestone 2 selftest gate)
+- Amends: ADR 0079 ("Verifier", its size estimate, the milestone 2 selftest gate)
 
 ## Context
-- ADR 0079 ports everything from Linux a79543c1 "unless a file says otherwise", and describes the verifier it ports:
-  `bpf_reg_state` with s64/u64/s32/u32 bounds, `reg_bounds_sync`, `is_state_visited`, liveness and precision marking.
-- At a79543c1 that verifier no longer exists. `include/linux/bpf_verifier.h` holds a `struct scalar` (cnum64/cnum32
-  circular ranges, congruences, no min/max fields), `do_check` is a fixpoint over the CFG (`flow.c`, `join.c`,
-  `loops.c` with peeling and widening), plus equations, failing-path search and other new files: about 26,000 lines
-  besides verifier.c's 28,000. `is_state_visited` and `BPF_COMPLEXITY_LIMIT_JMP_SEQ` are gone.
-- Linux v7.0 (26,243 lines of verifier.c) is the classic design ADR 0079 describes. It is also the native judge: the
-  CI runners run 7.0, so every parity verdict, the census loader case and the native labels of the reject corpus come
-  from it.
-- The rest of the eBPF code does not depend on this: the 23 helper prototypes and filter.c's `*_is_valid_access` are
-  identical in v7.0 and a79543c1 except three argument-type names (`ARG_CONST_SIZE[_OR_ZERO]` became
-  `ARG_MEM_SIZE[_OR_ZERO]`); maps, bpffs, syscalls and the interpreter were built from a79543c1 and stay so.
+- ADR 0079 ports the verifier from Linux a79543c1 but describes the classic design (min/max bounds,
+  `is_state_visited`, precision marking). At a79543c1 that design is gone: `struct scalar` with cnum64/cnum32
+  circular ranges and congruences, `do_check` as a fixpoint over the CFG with joins, loop peeling and widening
+  (`flow.c`, `join.c`, `loops.c`, `cfg.c`, `states.c`), equations (`equation*.c`), precision, diagnostics and a
+  failing-path search. `is_state_visited` has 0 occurrences there and 13 at v7.0.
+- Size at a79543c1 (C lines): verifier.c 28,157 plus about 25,000 in new files (fixups 4,319, pads 3,846, liveness
+  3,033, equation 2,423, diagnostics 2,373, flow 1,871, precision 1,855, equation_join 1,505, cfg 904, states 707,
+  loops 675, check_btf 462, const_fold 427, cnum 473, join 281, failing_path 271, keys 73). v7.0's verifier.c is
+  26,243 lines and was the classic design.
+- The CI runners run 7.0, so a native check on the runner judges with the classic verifier, not the one ported.
+- Other eBPF parts (maps, bpffs, syscalls, context tables, helper prototypes, the interpreter) do not depend on the
+  verifier's internal design; context checks and helper prototypes are identical at both versions except three
+  argument-type names.
 
-## Decision
-- The verifier (`pkg/ebpf/verifier`, `pkg/ebpf/tnum.go`) ports `kernel/bpf/verifier.c`, `include/linux/bpf_verifier.h`
-  and `kernel/bpf/tnum.c` at **Linux v7.0**. The context tables and helper prototypes follow v7.0 where it differs.
-  Each file names v7.0 in its header, as ADR 0079's provenance rule allows.
-- The milestone 2 selftest gate uses the selftests at **v7.0**, so the annotations, the port and the native judge are
-  the same kernel. The list in `pkg/ebpf/verifier/testdata/selftests.txt` keeps its feature-based selection; the seven
-  listed files that exist only at a79543c1 (verifier_loop_hierarchy, verifier_jumps_ahead, verifier_trip_count,
-  verifier_alu_range, verifier_bounds_step, verifier_equations, verifier_ptr_off) drop out because they do not exist at
-  v7.0, not by result. The reject-corpus rule (rejects outnumber accepts, native labels) is unchanged.
-- Everything else in ADR 0079 stands.
+## Decision (owner, 2026-12-27)
+- **Port the a79543c1 verifier rewrite** (`kernel/bpf/verifier.c` and the files above, `include/linux/bpf_verifier.h`,
+  `kernel/bpf/tnum.c`) to Go, limited to what the census programs and the ported selftests exercise. Files that only
+  serve the JIT, BTF-typed programs, kfuncs, subprograms, arenas or struct_ops stay out (most of `pads.c`, `fixups.c`'s
+  JIT and helper-inlining rewrites, `check_btf.c`), as in ADR 0079's scope. Each Go file names its a79543c1 source.
+- **The judge is the same kernel.** A CI job builds Linux at a79543c1 with a BPF-test kernel config, caches the image
+  by commit, and boots it under QEMU with KVM on the Linux runner (virtme-ng or an equivalent minimal boot). Inside
+  that VM a static loader runs the selftest corpus and the mutation corpus and records each verdict and errno. That
+  record is the expected result for the Go verifier. The selftests and their annotations are taken at a79543c1. The
+  mutation corpus is relabelled by this judge, not by the runner's 7.0.
+- **7.0 stays a second reference for Android only.** The census objects (the image's BPF ELF files at both reported
+  versions, 4.19.0 and 6.6.0 program sets) must load on both the runner's 7.0 and the a79543c1 VM, with the same
+  verdicts as the Go verifier. A disagreement between the two kernels on a census object is reported, not hidden.
+- **Staged build**, each stage gated on the judge's verdicts for its subset of the corpus (known-failures list that
+  only shrinks):
+  1. decode, CFG construction and checks (`cfg.c`), the scalar domain (`cnum`, tnum, congruences) with unit tests;
+  2. the abstract interpreter over the CFG (`flow.c`, `join.c`, `states.c`) without loops, register and stack typing,
+     pointer and context/packet/map-value access rules, helper argument checks;
+  3. loops: peeling and widening (`loops.c`), the instruction and complexity limits;
+  4. equations and precision (`equation*.c`, `precision.c`), liveness, the failing-path search and the remaining
+     error classes, until the census programs and the corpus match.
+- The interpreter keeps not trusting the verifier for memory safety (ADR 0079); a verifier bug can wrongly accept or
+  reject a program, not corrupt the Sentry.
 
 ## Consequences
-- The verifier's accept/reject matches the kernel the parity cases run on. Android's programs were written against the
-  classic verifier (4.19 to 6.x), which is what it will now be checked by.
-- Later kernel verifier changes (the a79543c1 rewrite) are not followed. A program that only the rewritten verifier
-  accepts would be rejected here; none is known (the census objects load on 7.0).
-- Size stays within ADR 0079's estimate (9,000 to 12,000 lines). Porting a79543c1's design instead would roughly
-  double it and diverge from the native judge.
+- Size, honestly: ADR 0079's 9,000 to 12,000 lines for the verifier become about 18,000 to 26,000 lines of Go (about
+  53,000 C lines in scope files, roughly half of them exercised by the census and selftests), plus the judge job and
+  its loader (about 1,000 lines) and the ported tests. The verifier is now the largest part of eBPF and the slowest
+  milestone.
+- A new CI cost: building a kernel (cached by commit; rebuilt only when the pinned commit changes) and a KVM boot per
+  corpus run, on Linux runners only. The judge job runs when the verifier, the corpus or the pinned commit change, not
+  on every push.
+- Linux keeps changing the rewrite; later fixes are carried over by file, like the binder port. The pinned commit
+  moves only deliberately (judge, corpus and port together).
+- Android's programs were written for the classic verifier; the census check on both kernels catches a program the
+  rewrite treats differently.
 
 ## Alternatives considered
-- Port a79543c1's verifier: far larger, and its verdicts may differ from the 7.0 runners that judge every case.
-- Write the classic bounds logic from the ADR's description without a source: rejected; nothing is written from memory.
+- Port v7.0's classic verifier (the proposed version of this ADR): smaller and judged by the runners as they are;
+  not chosen by the owner, who wants the current design.
+- Judge a79543c1's port with the 7.0 runner: wrong judge; the verdicts of the two designs differ on edge cases.
+- Write either design without a source: rejected; nothing is written from memory.
