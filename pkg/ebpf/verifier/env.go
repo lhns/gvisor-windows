@@ -155,6 +155,10 @@ type env struct {
 	// suspect_loops (of the states that got to the insn, a fixup of the pass).
 	useRegs, defRegs             []uint16
 	mayRead, mayWrite, liveStack []uint64
+	// stackMasks has the masks of half-slots (frame_masks), curInsn the insn
+	// that helperStackAccess looks at.
+	stackMasks *frameMasks
+	curInsn    int
 	stackPtrs                    []uint16
 	suspectAux                   []uint64
 
@@ -192,6 +196,25 @@ func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	e := newEnv(req, l, o)
+	ret := e.check()
+	e.printVerificationStats()
+	buf, lerr := l.finalize()
+	if lerr != nil {
+		ret = lerr
+	}
+	if ret != nil {
+		return nil, buf, ret
+	}
+	code, err := e.buildCode()
+	if err != nil {
+		return nil, buf, err
+	}
+	return &Result{Code: code, Log: buf, Processed: e.insnProcessed, Guarded: e.guardedLoops(), RunBound: e.runBound()}, buf, nil
+}
+
+// newEnv is the state of bpf_check for a request.
+func newEnv(req *Request, l *vlog, o testOpts) *env {
 	// The pass rewrites instructions (bpf_prune_dead_branches): work on a copy.
 	e := &env{
 		eq:               &eqEnv{},
@@ -215,20 +238,7 @@ func verifyWith(req *Request, o testOpts) (*Result, []byte, error) {
 	if o.maxMem != 0 {
 		e.maxMem = o.maxMem
 	}
-	ret := e.check()
-	e.printVerificationStats()
-	buf, lerr := l.finalize()
-	if lerr != nil {
-		ret = lerr
-	}
-	if ret != nil {
-		return nil, buf, ret
-	}
-	code, err := e.buildCode()
-	if err != nil {
-		return nil, buf, err
-	}
-	return &Result{Code: code, Log: buf, Processed: e.insnProcessed, Guarded: e.guardedLoops()}, buf, nil
+	return e
 }
 
 // printVerificationStats is print_verification_stats, without the
@@ -279,6 +289,14 @@ func (e *env) check() error {
 
 // mainPass is bpf_check from bpf_compute_const_regs on.
 func (e *env) mainPass() error {
+	if err := e.prepare(); err != nil {
+		return err
+	}
+	return e.doCheckAll()
+}
+
+// prepare is the part of mainPass before do_check_all.
+func (e *env) prepare() error {
 	e.seen = make([]bool, len(e.raw))
 	e.ptrType = make([]regType, len(e.raw))
 	e.ctxAux = make([]ctxAux, len(e.raw))
@@ -298,8 +316,7 @@ func (e *env) mainPass() error {
 			l.peelCnt = e.testPeel
 		}
 	}
-	e.computeLiveRegs()
-	return e.doCheckAll()
+	return e.computeLiveRegs()
 }
 
 // checkStructure is bpf_check up to bpf_compute_postorder: the checks that

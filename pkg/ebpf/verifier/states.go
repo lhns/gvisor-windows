@@ -361,20 +361,80 @@ func sameJoinKey(a, b *verifierState) bool {
 	return true
 }
 
-// cleanVerifierState is bpf_clean_verifier_state. The stack is all live (see
-// liveness.go): a dead register is cleared, and the ids are renamed.
+// cleanVerifierState is bpf_clean_verifier_state: dead registers and stack
+// halves are cleared (stackmasks.go), and the ids are renamed.
 func (e *env) cleanVerifierState(st *verifierState) error {
 	e.addCost(uint64(xregCount(st)), costXreg)
 	for i := uint32(0); i <= st.curframe; i++ {
-		live := e.frameLiveRegs(st, i)
-		for r := 0; r < ebpf.RegFP; r++ {
-			if live&(1<<r) == 0 {
-				markRegNotInit(&st.frame[i].regs[r])
-			}
-		}
+		e.cleanFuncState(st, st.frame[i], e.frameLiveRegs(st, i))
 	}
 	e.equationsClean(st)
 	return e.renumberIDs(st)
+}
+
+// cleanFuncState is __clean_func_state for the one frame: a dead register or
+// stack byte is cleared, to make the comparison of states simpler.
+func (e *env) cleanFuncState(st *verifierState, f *funcState, liveRegs uint16) {
+	for i := 0; i < ebpf.RegFP; i++ {
+		if liveRegs&(1<<i) == 0 {
+			markRegNotInit(&f.regs[i])
+		}
+	}
+	// Clean the dead 4-byte halves of each slot on their own: half 2*i is
+	// slotType[0..3], closer to FP, half 2*i+1 is slotType[4..7].
+	for i := range f.stack {
+		loLive := e.stackSlotAlive(st, 2*i)
+		hiLive := e.stackSlotAlive(st, 2*i+1)
+		slot := &f.stack[i]
+		// Nothing ahead gets the pointer back into a register: what reads the slot
+		// sees unknown bytes, whatever the pointer is.
+		if e.allowPtrLeaks && slot.isSpilledReg() && slot.spilled.typ != scalarValue &&
+			!e.stackSlotFilled(st, 2*i) && !e.stackSlotFilled(st, 2*i+1) {
+			markRegNotInit(&slot.spilled)
+			for j := range slot.slotType {
+				slot.slotType[j] = stackMisc
+			}
+		}
+		if hiLive && loLive {
+			continue
+		}
+		start, end := 0, regSize
+		if loLive {
+			start = regSize / 2
+		}
+		if hiLive {
+			end = regSize / 2
+		}
+		// special slots stay: overwrites and double-creates look at their type
+		switch slot.slotType[7] {
+		case stackDynptr, stackIter, stackIrqFlag:
+			continue
+		}
+		// When the half closer to FP is dead, what remains of a 64-bit spill looks like
+		// a 32-bit spill (little endian: stackNarrowAccessOK is true for offset 0).
+		if !hiLive {
+			spill := &slot.spilled
+			if loLive && slot.slotType[7] == stackSpill {
+				// pointer spills need their metadata: a partial fill is rejected
+				if spill.typ != scalarValue {
+					continue
+				}
+				// keep what is known about the low half
+				if registerIsNull(spill) {
+					continue
+				}
+				for j := 0; j < 4; j++ {
+					if slot.slotType[j] == stackSpill {
+						slot.slotType[j] = stackMisc
+					}
+				}
+			}
+			markRegNotInit(spill)
+		}
+		for j := start; j < end; j++ {
+			slot.slotType[j] = stackPoison
+		}
+	}
 }
 
 // xregCount is bpf_xreg_cnt (the cost of a state): registers and stack slots.
