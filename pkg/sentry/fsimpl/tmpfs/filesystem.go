@@ -278,12 +278,20 @@ func (fs *filesystem) LinkAt(ctx context.Context, rp *vfs.ResolvingPath, vd vfs.
 			return linuxerr.EPERM
 		}
 		if i.nlink.Load() == 0 {
-			return linuxerr.ENOENT
+			// Only a file from open(O_TMPFILE) without O_EXCL can be linked
+			// once (I_LINKABLE in Linux); it then holds the link reference.
+			if !i.linkable {
+				return linuxerr.ENOENT
+			}
+			i.linkable = false
+			i.nlink.Store(1)
+			i.incRef()
+		} else {
+			if i.nlink.Load() == maxLinks {
+				return linuxerr.EMLINK
+			}
+			i.incLinksLocked()
 		}
-		if i.nlink.Load() == maxLinks {
-			return linuxerr.EMLINK
-		}
-		i.incLinksLocked()
 		i.watches.Notify(ctx, "", linux.IN_ATTRIB, 0, vfs.InodeEvent, false /* unlinked */)
 		parentDir.insertChildLocked(fs.newDentry(i), name)
 		return nil
@@ -344,8 +352,7 @@ func (fs *filesystem) MknodAt(ctx context.Context, rp *vfs.ResolvingPath, opts v
 // OpenAt implements vfs.FilesystemImpl.OpenAt.
 func (fs *filesystem) OpenAt(ctx context.Context, rp *vfs.ResolvingPath, opts vfs.OpenOptions) (*vfs.FileDescription, error) {
 	if opts.Flags&linux.O_TMPFILE != 0 {
-		// Not yet supported.
-		return nil, linuxerr.EOPNOTSUPP
+		return fs.openTmpfile(ctx, rp, opts)
 	}
 
 	// Handle O_CREAT and !O_CREAT separately, since in the latter case we
@@ -465,6 +472,59 @@ afterTrailingSymlink:
 	defer child.DecRef(ctx)
 	unlock()
 	return child.open(ctx, rp, &opts, false)
+}
+
+// openTmpfile implements open(O_TMPFILE): an unnamed regular file in the
+// directory rp resolves to, like mm/shmem.c:shmem_tmpfile.
+func (fs *filesystem) openTmpfile(ctx context.Context, rp *vfs.ResolvingPath, opts vfs.OpenOptions) (*vfs.FileDescription, error) {
+	fs.mu.Lock()
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			fs.mu.Unlock()
+			unlocked = true
+		}
+	}
+	defer unlock()
+	d, err := resolveLocked(ctx, rp)
+	if err != nil {
+		return nil, err
+	}
+	parentDir, ok := d.inode.impl.(*directory)
+	if !ok {
+		return nil, linuxerr.ENOTDIR
+	}
+	creds := rp.Credentials()
+	if err := parentDir.inode.checkPermissions(creds, vfs.MayWrite|vfs.MayExec); err != nil {
+		return nil, err
+	}
+	if parentDir.dentry.vfsd.IsDead() {
+		return nil, linuxerr.ENOENT
+	}
+	if err := rp.Mount().CheckBeginWrite(); err != nil {
+		return nil, err
+	}
+	defer rp.Mount().EndWrite()
+	if err := rp.CheckLandlockCreateOpen(ctx, &parentDir.dentry.vfsd, &opts); err != nil {
+		return nil, err
+	}
+	childInode, err := fs.newRegularFile(creds.FilesystemKUID, creds.FilesystemKGID, opts.Mode, parentDir)
+	if err != nil {
+		return nil, err
+	}
+	// The file has no name; the initial reference stands for the (absent)
+	// link and is dropped once the FD holds its own.
+	childInode.nlink.Store(0)
+	childInode.linkable = opts.Flags&linux.O_EXCL == 0
+	child := fs.newDentry(childInode)
+	defer child.DecRef(ctx)
+	unlock()
+	fd, err := child.open(ctx, rp, &opts, true /* afterCreate */)
+	if err != nil {
+		return nil, err
+	}
+	fd.SetCreated()
+	return fd, nil
 }
 
 // Preconditions: The caller must hold no locks (since opening pipes may block
