@@ -16,6 +16,7 @@ package netstack
 
 import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -30,7 +31,7 @@ import (
 // fsuid (sk_uid), the cgroup its cgroup2 at creation (sk_cgrp_data).
 func newSockBPF(t *kernel.Task, family int, skType linux.SockType, protocol int) *ebpfhooks.SockState {
 	var cg ebpfhooks.Cgroup
-	if c, ok := t.Cgroup2().(ebpfhooks.Cgroup); ok {
+	if c := t.Cgroup2(); c != nil {
 		cg = c
 	}
 	return ebpfhooks.NewSockState(t, uint32(t.Credentials().FilesystemKUID), cg, family, int(skType), protocol)
@@ -51,4 +52,25 @@ func acceptedSockBPF(ep tcpip.Endpoint) *ebpfhooks.SockState {
 		return ebpfhooks.OwnerState(o.Owner())
 	}
 	return nil
+}
+
+// kernelClock gives eBPF programs the application's CLOCK_MONOTONIC and
+// CLOCK_BOOTTIME (bpf_ktime_get_ns, bpf_ktime_get_boot_ns).
+type kernelClock struct{ k *kernel.Kernel }
+
+func (c kernelClock) MonotonicNS() uint64 { return uint64(c.k.MonotonicClock().Now().Nanoseconds()) }
+func (c kernelClock) BootNS() uint64      { return uint64(c.k.BoottimeClock().Now().Nanoseconds()) }
+
+// EnableBPFHooks makes the sandbox's eBPF registry install the cgroup-skb
+// hooks on s while programs are attached (ADR 0079): until then netstack's
+// hook sites cost one atomic load. Call it once with --ebpf, before the first
+// task runs, for the root network namespace's stack. Programs run on the
+// sandbox's virtual-CPU slots and the application clocks.
+func EnableBPFHooks(k *kernel.Kernel, s *Stack) {
+	reg := k.EBPF()
+	if reg == nil {
+		return
+	}
+	runner := ebpfhooks.NewRunner(ebpf.NewCPUSlots(int(k.ApplicationCores())), kernelClock{k})
+	reg.OnSkbAttachChange = ebpfhooks.NewHooks(runner).AttachCallback(s.Stack)
 }

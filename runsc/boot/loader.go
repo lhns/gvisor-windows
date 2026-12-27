@@ -1121,6 +1121,8 @@ func (l *Loader) ConfigureNetwork(s inet.Stack) error {
 		if err := setTCPDelayedACK(eps.Stack, l.root.conf.TCPDelayedACK); err != nil {
 			return err
 		}
+		// With --ebpf, install the cgroup-skb hooks while programs are attached.
+		netstack.EnableBPFHooks(l.k, eps)
 	}
 
 	if l.networkArgs == nil {
