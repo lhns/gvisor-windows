@@ -61,7 +61,7 @@ CRASH = re.compile(r'Abort message:|Fatal signal|signal \d+ \(|^backtrace:|>>> \
 
 def crashes(inside):
     """First crash lines per file: tombstones, then the logcat crash buffer and logcat."""
-    out = []
+    out, cmds = [], collections.Counter()
     names = sorted(glob.glob(os.path.join(inside, 'tombstones', '*'))) + \
         [os.path.join(inside, n) for n in ('logcat-crash.txt', 'logcat.txt', 'logcat-tail.txt')]
     for f in names:
@@ -69,12 +69,17 @@ def crashes(inside):
             continue
         seen = []
         for line in open(f, errors='replace'):
+            if 'tombstones' in f and line.startswith('Cmdline:'):
+                cmds[line] += 1
+                if cmds[line] > 1:  # a restart loop writes the same tombstone again and again
+                    seen = []
+                    break
             if CRASH.search(line):
                 seen.append(re.sub(r'^\S+\s+\S+\s+\d+\s+\d+\s+', '', line.strip())[:300])
             if len(seen) >= 8:
                 break
         out += [f'crash: [{os.path.relpath(f, inside)}] {l}' for l in seen]
-    return out
+    return out + [f'crash: {c.strip()} dumped {n} tombstones' for c, n in cmds.items()]
 
 
 def main():

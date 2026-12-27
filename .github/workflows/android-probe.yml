@@ -99,7 +99,7 @@ jobs:
           mkdir -p out; sudo tar -xzf gv.tgz -C /opt; /opt/gv/runsc --version | tee out/runsc-version.txt
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
           KR=""; [ "${{ matrix.kver }}" = 4.19.0 ] || KR="\"--kernel-release=${{ matrix.kver }}\","
-          SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt
+          SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt,sendmsg,sendto,recvmsg
           echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--binder\",\"--ebpf\",$KR\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
@@ -133,7 +133,7 @@ jobs:
           python3 $P/compare.py native out > out/compare.txt 2>&1 || true
           {
             echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
-            head -3 out/summary.txt; grep '^crash: ' out/summary.txt | head -25; cat out/inside/checks.txt; echo; head -5 out/compare.txt
+            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
             echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 20000 out/summary.txt; cat out/compare.txt
@@ -142,7 +142,7 @@ jobs:
             if command -v zstd >/dev/null; then zstd -q -T0 -12 -c "$f" > "out/runsc-logs/$(basename "$f").zst"
             else gzip -6 -c "$f" > "out/runsc-logs/$(basename "$f").gz"; fi
           done || true
-          ls -la out/runsc-logs | head -20
+          ls -la out/runsc-logs
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'probe-${{ matrix.kver }}', path: out}

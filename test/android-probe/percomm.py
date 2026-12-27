@@ -3,7 +3,7 @@
 the runsc boot log into DIR/<comm>.txt, capped at 60 MB each.
 usage: percomm.py BOOTLOG DIR"""
 import os, re, sys
-COMMS = ('netd', 'zygote', 'system_server', 'app_process', 'surfaceflinger')
+COMMS = ('netd', 'logd', 'logcat', 'zygote', 'system_server', 'app_process', 'surfaceflinger')
 CAP = 60_000_000
 LINE = re.compile(r'\] (\S+) [EX] ')
 os.makedirs(sys.argv[2], exist_ok=True)
