@@ -162,6 +162,161 @@ static int possible_cpus(void) {
   return (dash ? atoi(dash + 1) : 0) + 1;
 }
 
+// --- PROG_LOAD through the verifier (ebpf_prog_*.c) ---
+
+enum {
+  B_PROG_ATTACH = 8,
+  B_PROG_QUERY = 16,
+};
+
+enum {
+  PT_SOCKET_FILTER = 1,
+  PT_KPROBE = 2,
+  PT_SCHED_CLS = 3,
+  PT_SCHED_ACT = 4,
+  PT_TRACEPOINT = 5,
+  PT_XDP = 6,
+  PT_CGROUP_SKB = 8,
+  PT_CGROUP_SOCK = 9,
+  PT_CGROUP_SOCK_ADDR = 18,
+  PT_CGROUP_SOCKOPT = 25,
+};
+
+// bpf_attach_type values.
+enum {
+  AT_INGRESS = 0,
+  AT_EGRESS = 1,
+  AT_SOCK_CREATE = 2,
+  AT_INET4_BIND = 8,
+  AT_INET4_CONNECT = 10,
+  AT_INET6_CONNECT = 11,
+  AT_UDP4_SENDMSG = 14,
+  AT_GETSOCKOPT = 21,
+  AT_SETSOCKOPT = 22,
+  AT_SOCK_RELEASE = 34,
+};
+
+#define F_ALLOW_OVERRIDE 1
+#define F_ALLOW_MULTI 2
+
+// struct bpf_insn.
+struct insn {
+  uint8_t code;
+  uint8_t regs;
+  int16_t off;
+  int32_t imm;
+};
+#define INSN(c, d, s, o, i) {(c), (uint8_t)(((s) << 4) | (d)), (o), (i)}
+#define NINSN(a) ((uint32_t)(sizeof(a) / sizeof((a)[0])))
+#define I_MOV_IMM 0xb7
+#define I_MOV_REG 0xbf
+#define I_ADD_IMM 0x07
+#define I_EXIT 0x95
+#define I_CALL 0x85
+#define I_LDX_DW 0x79
+#define I_ST_W 0x62
+#define I_LD_IMM64 0x18
+
+// r0 = v; exit.
+#define RET_PROG(name, v) static const struct insn name[] = {INSN(I_MOV_IMM, 0, 0, 0, (v)), INSN(I_EXIT, 0, 0, 0, 0)}
+
+// The options of a PROG_LOAD. Zero values are the usual defaults.
+struct pl {
+  uint32_t type, expected, flags, kern_version;
+  const char* name;
+  int no_license;
+  char* log;
+  uint32_t log_level, log_size;
+  uint32_t prog_btf_fd, func_info_cnt, attach_btf_id;
+  uint32_t attr_size;  // 0: 128; log_true_size (offset 140) needs more
+  const void* insns;   // overrides the insns argument (for a bad pointer)
+};
+#define PL_TRUE_SIZE_OFF 140
+
+// Returns the fd or -1; the attr after the call is in *out if out is set.
+static int prog_load_ex(const struct pl* o, const void* insns, uint32_t n, struct attr* out) {
+  struct attr a;
+  memset(&a, 0, sizeof(a));
+  p32(&a, 0, o->type);
+  p32(&a, 4, n);
+  p64(&a, 8, (uintptr_t)(o->insns ? o->insns : insns));
+  p64(&a, 16, o->no_license ? 0 : (uintptr_t) "GPL");
+  p32(&a, 24, o->log_level);
+  p32(&a, 28, o->log_size);
+  p64(&a, 32, (uintptr_t)o->log);
+  p32(&a, 40, o->kern_version);
+  p32(&a, 44, o->flags);
+  if (o->name) strncpy((char*)a.b + 48, o->name, 16);
+  p32(&a, 68, o->expected);
+  p32(&a, 72, o->prog_btf_fd);
+  p32(&a, 88, o->func_info_cnt);
+  p32(&a, 108, o->attach_btf_id);
+  int r = (int)bpf(B_PROG_LOAD, &a, o->attr_size ? o->attr_size : ASZ);
+  if (out) *out = a;
+  return r;
+}
+
+// A program of the type with the expected attach type, no log.
+static int load_t(uint32_t type, uint32_t expected, const struct insn* insns, uint32_t n) {
+  struct pl o;
+  memset(&o, 0, sizeof(o));
+  o.type = type;
+  o.expected = expected;
+  return prog_load_ex(&o, insns, n, NULL);
+}
+
+// bpf_prog_info of a program fd: the first 224 bytes (through verified_insns).
+#define PROG_INFO_LEN 224
+static long prog_info(int fd, void* buf) {
+  memset(buf, 0, PROG_INFO_LEN);
+  return obj_info(fd, buf, PROG_INFO_LEN);
+}
+static uint32_t prog_id(int fd) {
+  char info[PROG_INFO_LEN];
+  if (prog_info(fd, info) < 0) return 0;
+  return g32(info, 4);
+}
+static uint32_t map_id(int fd) {
+  char info[88];
+  memset(info, 0, sizeof(info));
+  if (obj_info(fd, info, sizeof(info)) < 0) return 0;
+  return g32(info, 4);
+}
+
+static long prog_attach(int target, int prog, uint32_t atype, uint32_t flags) {
+  struct attr a;
+  memset(&a, 0, sizeof(a));
+  p32(&a, 0, target);
+  p32(&a, 4, prog);
+  p32(&a, 8, atype);
+  p32(&a, 12, flags);
+  return bpf(B_PROG_ATTACH, &a, ASZ);
+}
+
+// BPF_PROG_QUERY of a cgroup: *cnt is the room in ids on input and the number
+// attached on output.
+static long prog_query(int target, uint32_t atype, uint32_t* ids, uint32_t* cnt, uint32_t* flags) {
+  struct attr a;
+  memset(&a, 0, sizeof(a));
+  p32(&a, 0, target);
+  p32(&a, 4, atype);
+  p64(&a, 16, (uintptr_t)ids);
+  p32(&a, 24, *cnt);
+  long r = bpf(B_PROG_QUERY, &a, ASZ);
+  *cnt = g32(a.b, 24);
+  *flags = g32(a.b, 12);
+  return r;
+}
+
+static int sysctl_unpriv(void) {
+  char b[16] = {0};
+  int fd = open("/proc/sys/kernel/unprivileged_bpf_disabled", O_RDONLY);
+  if (fd < 0) return -1;
+  if (read(fd, b, sizeof(b) - 1) <= 0) b[0] = 0;
+  close(fd);
+  return atoi(b);
+}
+
 static uint32_t round8(uint32_t v) { return (v + 7) & ~7u; }
 
 // Mounts a fresh bpffs on path (created if needed).
