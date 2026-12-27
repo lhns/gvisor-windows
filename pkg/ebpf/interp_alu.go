@@ -193,7 +193,10 @@ type reg struct {
 
 // synth is the scalar a register has when it is used as data: itself for a
 // scalar, for a pointer a fixed base per (kind, region) plus the offset. It
-// has no relation to any Sentry address.
+// has no relation to any Sentry address. It must never be given a real
+// address: the value is built only from (kind, region index, offset), so
+// nothing of the Sentry's memory layout can reach a program's result, a map or
+// the context (TestSyntheticPointersIgnoreBackingAddresses).
 func synth(r reg) uint64 {
 	if r.kind == ctx.Scalar {
 		return r.v
