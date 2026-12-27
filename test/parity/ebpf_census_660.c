@@ -11,7 +11,6 @@
 #include "parity.h"
 
 int main(void) {
-  setvbuf(stdout, NULL, _IONBF, 0);
   struct census_result r;
   CHECK(census_run("/census", "6.6.0", stdout, &r) == 0, "census_run");
   CHECK(r.progs_set == 63, "selected programs %d, want 63", r.progs_set);
