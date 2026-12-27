@@ -221,7 +221,7 @@ func TestHelperReturnRanges(t *testing.T) {
 	callVerify(t, linux.BPF_PROG_TYPE_SOCKET_FILTER, nil, nil, pp(call(helpers.FuncKtimeGetNS), exit())).ok(t)
 	callVerify(t, linux.BPF_PROG_TYPE_SOCKET_FILTER, nil, nil,
 		pp(call(helpers.FuncKtimeGetNS), movReg(1, 10), aluXr(ebpf.OpADD, 1, 0), stImm(szB, 1, -8, 0), exit())).
-		eacces(t, "invalid unbounded variable-offset write to stack")
+		reject(t, linuxerr.EINVAL, "math between fp pointer and register with unbounded min value is not allowed")
 }
 
 func TestHelperRingbuf(t *testing.T) {
@@ -317,7 +317,7 @@ func TestHelperMemSize(t *testing.T) {
 	callVerify(t, filter, nil, nil, load(fp(-8), pp(movImm(4, 0)))).eacces(t, "invalid zero-sized read")
 	callVerify(t, filter, nil, nil, load(fp(-8), pp(movImm(4, 16)))).reject(t, linuxerr.EINVAL, "invalid write to stack")
 	callVerify(t, filter, nil, nil, load(fp(-8), pp(movImm(4, -1)))).eacces(t, "min value is negative")
-	callVerify(t, filter, nil, nil, load(fp(-8), pp(ldx(szW, 4, 6, 0)))).eacces(t, "unbounded memory access")
+	callVerify(t, filter, nil, nil, load(fp(-8), pp(ldx(szW, 4, 6, 0), aluK(ebpf.OpOR, 4, 1)))).eacces(t, "unbounded memory access")
 	// A bounded size: [1, 7].
 	callVerify(t, filter, nil, nil, load(fp(-8), pp(ldx(szW, 4, 6, 0), aluK(ebpf.OpAND, 4, 7), aluK(ebpf.OpOR, 4, 1)))).ok(t)
 	// ... that includes zero.

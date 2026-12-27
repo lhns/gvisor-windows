@@ -273,7 +273,7 @@ func (e *env) sameJoinKeyStates(t, s *flowState) bool {
 }
 
 // mustKeepApart is bpf_must_keep_apart. Stub, see the file comment.
-func (e *env) mustKeepApart(old, new *verifierState) bool { return false }
+func (e *env) mustKeepApart(old, new *verifierState) bool { return true }
 
 // pruneOrJoin is flow_prune_or_join for a state outside of any loop. All
 // states arrive here. s is
