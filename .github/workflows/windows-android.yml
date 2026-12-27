@@ -9,10 +9,6 @@
 # `gh workflow run windows-android --ref <branch> -f only=<regexp> -f legs=native`.
 name: windows-android
 on:
-  # TEMPORARY (removed before handing over): a workflow that is not on the default branch cannot be dispatched.
-  push:
-    branches: [android-win]
-    paths: [".github/workflows/windows-android.yml", "tools/windows/ci/android-cases.ps1", "pkg/**", "runsc/**", "test/parity/**", "test/binder/**"]
   workflow_call:
     inputs:
       only: {type: string, default: ''}
