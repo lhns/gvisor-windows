@@ -57,3 +57,9 @@ func LinuxRelease() string {
 func UseRDMARelease() {
 	release = rdmaRelease
 }
+
+// SetRelease advertises v (MAJOR.MINOR.PATCH) plus the "-gvisor" suffix as the
+// release. It must only be called during early boot, like UseRDMARelease.
+func SetRelease(v string) {
+	release = v + "-gvisor"
+}
