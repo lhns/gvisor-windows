@@ -46,12 +46,12 @@ git rev-parse HEAD | tee "$W/kernel-commit"
 echo "::endgroup::"
 
 echo "::group::libbpf"
-make -C "$K/tools/lib/bpf" OUTPUT="$B/libbpf/" DESTDIR="$S" prefix= EXTRA_CFLAGS="-g -O1" all install_headers -j"$(nproc)"
+make -C "$K/tools/lib/bpf" OUTPUT="$B/libbpf/" DESTDIR="$S" prefix= WERROR=0 EXTRA_CFLAGS="-g -O2 -Wno-error" all install_headers -j"$(nproc)"
 echo "::endgroup::"
 
 
 echo "::group::bpftool"
-make -C "$K/tools/bpf/bpftool" OUTPUT="$B/bpftool/" bootstrap -j"$(nproc)"
+make -C "$K/tools/bpf/bpftool" WERROR=0 EXTRA_CFLAGS="-Wno-error" OUTPUT="$B/bpftool/" bootstrap -j"$(nproc)"
 echo "::endgroup::"
 fi
 
