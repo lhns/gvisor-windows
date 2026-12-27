@@ -311,8 +311,7 @@ func (e *env) stateSubsumes(old, cur *verifierState) bool {
 			return false
 		}
 	}
-	// bpf_equations_subsume: no equations yet (stage 4).
-	return true
+	return e.equationsSubsume(old, cur)
 }
 
 // sameJoinKey is bpf_same_join_key: states have a join only if what is held
@@ -374,6 +373,7 @@ func (e *env) cleanVerifierState(st *verifierState) error {
 			}
 		}
 	}
+	e.equationsClean(st)
 	return e.renumberIDs(st)
 }
 

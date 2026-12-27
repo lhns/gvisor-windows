@@ -346,6 +346,9 @@ type verifierState struct {
 	// infeasible: an xreg has no value, the program does not get here.
 	infeasible bool
 
+	// equations are the equations of the state (equation.go).
+	equations bpfEquations
+
 	// bytes is what the flow charged for the state (bpf_charge_state).
 	bytes uint64
 }
@@ -366,6 +369,7 @@ func copyFuncState(f *funcState) *funcState {
 func copyVerifierState(s *verifierState) *verifierState {
 	n := *s
 	n.bytes = 0
+	copyEquations(&n.equations, &s.equations)
 	n.refs = append([]refState(nil), s.refs...)
 	n.frame = make([]*funcState, len(s.frame))
 	for i, f := range s.frame {

@@ -107,6 +107,12 @@ type loop struct {
 	// that an insn adds (bpf_loop_collect_thresholds)
 	thresholds       []int64
 	maxStep, minStep int32
+	// ivThresholds are where an iv can stop, see eqjoin.go (iv_thresholds).
+	ivThresholds []ivThreshold
+	// steps is bpf_loop.steps (findSteps); noFirstTripsGuess: a state had no
+	// trip count, steps can be wrong.
+	steps             *loopSteps
+	noFirstTripsGuess bool
 
 	leftoverEpoch uint32
 	exitTrip      uint64

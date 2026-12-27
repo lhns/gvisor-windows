@@ -125,6 +125,9 @@ search:
 		}
 	}
 	f.loopStack = f.loopStack[:newCnt]
+	if newCnt != cnt {
+		e.equationsClean(e.curState)
+	}
 }
 
 // xregHasID is xreg_has_id.
@@ -168,16 +171,6 @@ func (e *env) checkHeldInLeftover(en *loopStackEntry) (int, error) {
 	return 0, linuxerr.EINVAL
 }
 
-// equationsNextTrip is bpf_equations_next_trip without the equations: the
-// state came back to the header of the loop at depth. A trip count or may_goto
-// ends the loop long before the trip index gets to 2^63.
-func equationsNextTrip(st *verifierState, depth int) {
-	ti := &st.curFunc().loopStack[depth].tripIndex
-	scalarAddConst(ti, 1)
-	ti.r64 = cnum64Intersect(ti.r64, cnum64FromURange(0, 1<<63-1))
-	scalarBoundsSync(ti)
-}
-
 // infeasibleStateEnds is infeasible_state_ends: the cpu can speculate past the
 // jump that the equations decide. The removal of dead code can delete an edge
 // only from a conditional jump.
@@ -196,7 +189,7 @@ func (e *env) infeasibleStateEnds() bool {
 // of en. Returns 1 if it ends here.
 func (e *env) nextTrip(en *loopStackEntry, startsLeftover *bool) (int, error) {
 	en.trip++
-	equationsNextTrip(e.curState, len(e.curState.curFunc().loopStack)-1)
+	e.equationsNextTrip(e.curState, len(e.curState.curFunc().loopStack)-1)
 	// No run makes 2^63 trips. The header is not dead code: a trip started
 	// there.
 	if e.infeasibleStateEnds() || (e.bypassSpecV1 && en.tripIndex.r64.isEmpty()) {
@@ -246,14 +239,4 @@ func (e *env) flowLoopEnter() (backedge *loop, startsLeftover, ends bool, err er
 	}
 	n, err := e.nextTrip(top, &startsLeftover)
 	return top.loop, startsLeftover, n == 1, err
-}
-
-// scalarAddConst is scalar_add_const (equation.c).
-func scalarAddConst(dst *scalar, off uint64) {
-	if off == 0 {
-		return
-	}
-	var tmp scalar
-	scalarSetConst(&tmp, off)
-	scalarAdd(dst, dst, &tmp)
 }

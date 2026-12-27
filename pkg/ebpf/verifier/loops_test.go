@@ -44,9 +44,9 @@ func TestLoopAccepted(t *testing.T) {
 	if v.err != nil {
 		t.Fatalf("rejected: %v\n%s", v.err, v.log)
 	}
-	// No equations yet: no trip count, the loop gets may_goto.
-	if g := v.res.Guarded; len(g) != 1 || g[0] != 1 {
-		t.Errorf("Guarded = %v, want [1]", g)
+	// The loop has a trip count: no may_goto.
+	if g := v.res.Guarded; len(g) != 0 {
+		t.Errorf("Guarded = %v, want none", g)
 	}
 	// The same with a counter that has no bound but zero.
 	if v := vfilter(t, prog(movImm(0, 0), addImm(0, 1), jImm(ebpf.OpJNE, 0, 0, -2), exit())); v.err != nil {
@@ -59,8 +59,8 @@ func TestLoopAccepted(t *testing.T) {
 	if v.err != nil {
 		t.Fatalf("nested: rejected: %v\n%s", v.err, v.log)
 	}
-	if g := v.res.Guarded; len(g) != 2 {
-		t.Errorf("nested: Guarded = %v, want both loops", g)
+	if g := v.res.Guarded; len(g) != 0 {
+		t.Errorf("nested: Guarded = %v, want none", g)
 	}
 }
 
@@ -127,8 +127,8 @@ func TestLoopPeeled(t *testing.T) {
 		if v.err != nil {
 			t.Fatalf("peel %d: %v\n%s", peel, v.err, v.log)
 		}
-		if len(v.res.Guarded) != 1 {
-			t.Errorf("peel %d: Guarded = %v, want [1]", peel, v.res.Guarded)
+		if len(v.res.Guarded) != 0 {
+			t.Errorf("peel %d: Guarded = %v, want none", peel, v.res.Guarded)
 		}
 	}
 	// An error in a peeled trip is found.
@@ -142,7 +142,7 @@ func TestLoopLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"loop at 1\n", "backedge from 2, latch at 2", "first exit to 3", "entering loop 1", "no trip count"} {
+	for _, want := range []string{"loop at 1\n", "backedge from 2, latch at 2", "first exit to 3", "entering loop 1"} {
 		if !strings.Contains(string(log), want) {
 			t.Errorf("log lacks %q", want)
 		}

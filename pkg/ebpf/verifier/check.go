@@ -180,6 +180,8 @@ func (e *env) maybeForkScalars(in *linux.EBPFInstruction, dst *regState, src *sc
 		markRegKnown(reg, 0)
 		markRegKnown(dst, ^uint64(0))
 	}
+	e.equationsFork(branch, &reg.scalar)
+	e.equationsFork(e.curState, &dst.scalar)
 	// The insn is done with in the branch too.
 	return e.adjustScalarMinMaxVals(in, reg, *src)
 }
@@ -378,6 +380,7 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 
 	isJmp32 := in.Code&7 == ebpf.ClassJMP32
 again:
+	e.collectIvThresholds()
 	// env->false_reg1 and the others: the operands for each branch.
 	false1, false2, true1, true2 := *dst, *src, *dst, *src
 	b := branchRegs{false1.scalar, false2.scalar, true1.scalar, true2.scalar}
@@ -389,10 +392,12 @@ again:
 		// Only follow the goto, ignore fall-through (a privileged load does
 		// not simulate the speculative path).
 		e.refineLiveBranch(in, &true1, &true2)
+		e.equationsJump(st, e.insnIdx, true)
 		e.insnIdx += int(in.Offset)
 		return nil
 	case 0:
 		e.refineLiveBranch(in, &false1, &false2)
+		e.equationsJump(st, e.insnIdx, false)
 		return nil
 	}
 
@@ -464,6 +469,9 @@ again:
 	} else {
 		tryMatchPktPointers(in.Code, isX, dstNo, srcNo, dst, &regs[srcNo], st, other)
 	}
+	// last: the code above takes the operands of one branch for both
+	e.equationsJump(st, e.insnIdx, false)
+	e.equationsJump(other, e.insnIdx, true)
 	return nil
 }
 
@@ -670,7 +678,11 @@ func (e *env) doCheckBlock(prevInsnIdx int) error {
 
 		fromUnproven := e.readsFromUnproven()
 		in := &e.raw[e.insnIdx]
+		e.equationsBeforeInsn()
 		ret, err := e.doCheckInsn()
+		if err == nil {
+			e.equationsAfterInsn()
+		}
 		switch {
 		case errorIsRecoverable(err):
 			// A check failed: the insn is unproven. The pass goes on as if it
