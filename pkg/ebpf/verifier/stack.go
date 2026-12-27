@@ -296,6 +296,9 @@ func (e *env) checkStackReadFixedOff(rs *funcState, off, size, dstRegno int) err
 			}
 			// The low bytes are from the spill.
 			fillExceedsSpill := size > spillSize && off%regSize == 0
+			if fillExceedsSpill {
+				e.equationsFill(rs, spi, spillSize)
+			}
 			spillCnt, zeroCnt := 0, 0
 			for i := 0; i < size; i++ {
 				switch t := stype[(slot-i)%regSize]; {
