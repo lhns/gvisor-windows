@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 90
     env:
       KREF: ${{ inputs.kernel_ref || 'v7.0' }}
-      W: ${{ github.workspace }}/../ebpf-work
+      W: ${{ github.workspace }}/ebpf-work
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -68,10 +68,10 @@ jobs:
         with:
           name: corpus
           path: |
-            ${{ github.workspace }}/../ebpf-work/out/cases.jsonl.gz
-            ${{ github.workspace }}/../ebpf-work/out/PROVENANCE.txt
+            ${{ github.workspace }}/ebpf-work/out/cases.jsonl.gz
+            ${{ github.workspace }}/ebpf-work/out/PROVENANCE.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: logs
-          path: ${{ github.workspace }}/../ebpf-work/logs
+          path: ${{ github.workspace }}/ebpf-work/logs

@@ -34,7 +34,7 @@ cd "$K"
 git init -q .
 git remote add origin https://github.com/torvalds/linux
 git sparse-checkout set --cone tools/testing/selftests/bpf tools/lib/bpf tools/include \
-  tools/scripts tools/build tools/bpf/bpftool tools/arch/x86/include include/uapi
+  tools/scripts tools/build tools/bpf/bpftool tools/arch/x86/include include/uapi scripts
 git fetch -q --depth 1 --filter=blob:none origin "$KREF"
 git checkout -q FETCH_HEAD
 git rev-parse HEAD | tee "$W/kernel-commit"
