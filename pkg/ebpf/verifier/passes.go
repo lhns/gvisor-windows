@@ -356,7 +356,6 @@ func (e *env) doCheckAll() error {
 			e.log.level = 0
 		}
 		more, merr := e.undoPrecision()
-		dbgf("pass %d ret=%v err=%v errInsn=%d imprecise=%v more=%d merr=%v unproven=%v", e.pass, ret, e.err, e.errInsn, e.imprecise, more, merr, e.prec.thisPass.unproven)
 		if merr != nil {
 			err = merr
 			break
@@ -385,7 +384,6 @@ func (e *env) doCheckAll() error {
 			last := !e.imprecise
 			real := last
 			more, merr = e.partitionMore()
-			dbgf("  partitionMore more=%d merr=%v by=%b imprecise=%v failingPathDue=%v", more, merr, e.prec.partitionedBy, e.imprecise, e.failingPathDue())
 			if merr != nil && merr != linuxerr.E2BIG {
 				err = merr
 			}
