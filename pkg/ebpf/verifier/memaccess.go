@@ -17,7 +17,7 @@ package verifier
 // Memory access rules: kernel/bpf/verifier.c at Linux a79543c1
 // (check_mem_access and its per-type parts: __check_mem_access,
 // check_mem_region_access, __check_ptr_off_reg, check_map_access_type,
-// check_map_access, check_packet_access, may_access_direct_pkt_data,
+// check_map_access, check_packet_access,
 // check_ctx_access, mark_ctx_reg, check_sock_access, check_ptr_alignment;
 // check_load_mem, check_store_reg, check_atomic_rmw, save_aux_ptr_type,
 // check_ld_abs).
@@ -135,25 +135,6 @@ func (e *env) checkMapAccessType(reg *regState, off, size int, write bool) error
 // checkMapAccess is check_map_access (no BTF record, so no special fields).
 func (e *env) checkMapAccess(reg *regState, argno uint8, off, size int, zeroSizeAllowed bool) error {
 	return e.checkMemRegionAccess(reg, argno, off, size, reg.mapPtr.Spec().ValueSize, zeroSizeAllowed)
-}
-
-// mayAccessDirectPktData is may_access_direct_pkt_data without a helper
-// (meta is nil): chunk 3 adds the helper's pkt_access.
-func (e *env) mayAccessDirectPktData(write bool) bool {
-	switch e.req.Type {
-	case linux.BPF_PROG_TYPE_CGROUP_SKB:
-		if write {
-			return false
-		}
-		return true
-	case linux.BPF_PROG_TYPE_SCHED_CLS, linux.BPF_PROG_TYPE_SCHED_ACT, linux.BPF_PROG_TYPE_XDP,
-		linux.BPF_PROG_TYPE_CGROUP_SOCKOPT:
-		if write {
-			e.code.packetWrite = true
-		}
-		return true
-	}
-	return false
 }
 
 // checkPacketAccess is check_packet_access.
@@ -348,7 +329,7 @@ func (e *env) checkMemAccess(reg *regState, argno uint8, off int, sizeCode uint8
 			err = e.checkStackWrite(reg, off, size, valueRegno)
 		}
 	case typeIsPktPointer(reg.typ):
-		if write && !e.mayAccessDirectPktData(true) {
+		if write && !e.mayAccessDirectPktData(nil, true) {
 			e.log.printf("cannot write into packet\n")
 			return linuxerr.EACCES
 		}

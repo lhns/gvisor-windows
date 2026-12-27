@@ -20,6 +20,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/ebpf/ctx"
+	"gvisor.dev/gvisor/pkg/ebpf/helpers"
 	"gvisor.dev/gvisor/pkg/ebpf/maps"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
@@ -27,10 +28,6 @@ import (
 // ErrLoopsNotImplemented is what Verify returns for a program with a live
 // back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
 var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
-
-// ErrPointersNotImplemented is what Verify returns for a helper call:
-// ADR 0080 stage 2, chunk 3. It is not a Linux errno.
-var ErrPointersNotImplemented = errors.New("verifier: helper calls are not implemented yet (stage 2, chunk 3)")
 
 // The prog_flags that decide env->strict_alignment (the host is x86 with
 // efficient unaligned access).
@@ -97,6 +94,9 @@ type env struct {
 
 	// ptrType is insn_aux_data[].ptr_type (save_aux_ptr_type).
 	ptrType []regType
+
+	// helperAux is Insn.Aux.Helper of each CALL.
+	helperAux []*helpers.Proto
 
 	// ctxAux is what the interpreter needs for an insn that accesses the
 	// context or a socket.
@@ -172,6 +172,7 @@ func (e *env) buildCode() (*ebpf.Code, error) {
 	for i := range insns {
 		insns[i].Aux.Seen = e.seen[i]
 		insns[i].Aux.MapIdx = e.mapIdx[i]
+		insns[i].Aux.Helper = e.helperAux[i]
 		a := &e.ctxAux[i]
 		insns[i].Aux.CtxField, insns[i].Aux.CtxShift, insns[i].Aux.CtxKind = a.field, a.shift, a.kind
 	}
@@ -203,6 +204,7 @@ func (e *env) mainPass() error {
 	e.seen = make([]bool, len(e.raw))
 	e.ptrType = make([]regType, len(e.raw))
 	e.ctxAux = make([]ctxAux, len(e.raw))
+	e.helperAux = make([]*helpers.Proto, len(e.raw))
 	if err := e.computeConstRegs(); err != nil {
 		return err
 	}

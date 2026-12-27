@@ -73,6 +73,10 @@ type Request struct {
 	// verifier never takes or drops references itself.
 	MapByFD func(fd int32) (maps.Map, error)
 
+	// NCPU is nr_cpu_ids: the number of possible CPUs of the sandbox. It
+	// bounds the result of bpf_get_smp_processor_id (0 is taken as 1).
+	NCPU int
+
 	// LogLevel and LogSize as in bpf_attr; the log is returned in Result.
 	// A log that does not fit LogSize is ENOSPC, as Linux.
 	LogLevel uint32
