@@ -37,14 +37,6 @@ func errToRet(err error) uint64 {
 	return negErrno(linuxerr.EINVAL)
 }
 
-// scratch returns a n-byte buffer, on the stack when it is small.
-func scratch(small []byte, n int) []byte {
-	if n <= len(small) {
-		return small[:n]
-	}
-	return make([]byte, n)
-}
-
 func progMap(env Env, v Value) (maps.ProgMap, bool) {
 	m, ok := env.Map(v)
 	if !ok {
@@ -59,8 +51,7 @@ func runMapLookup(env Env, a [5]Value) (Value, bool) {
 	if !ok {
 		return Value{}, false
 	}
-	var kb [64]byte
-	key := scratch(kb[:], int(m.Spec().KeySize))
+	key := env.Scratch(int(m.Spec().KeySize))
 	if !env.Read(a[1], key) {
 		return Value{}, false
 	}
@@ -68,7 +59,7 @@ func runMapLookup(env Env, a [5]Value) (Value, bool) {
 	if mem == nil {
 		return scalar(0)
 	}
-	return env.MapValue(mem), true
+	return env.MapValue(m, mem), true
 }
 
 func runMapUpdate(env Env, a [5]Value) (Value, bool) {
@@ -77,9 +68,8 @@ func runMapUpdate(env Env, a [5]Value) (Value, bool) {
 		return Value{}, false
 	}
 	spec := m.Spec()
-	var kb, vb [64]byte
-	key := scratch(kb[:], int(spec.KeySize))
-	val := scratch(vb[:], int(spec.ValueSize))
+	key := env.Scratch(int(spec.KeySize))
+	val := env.Scratch(int(spec.ValueSize))
 	if !env.Read(a[1], key) || !env.Read(a[2], val) {
 		return Value{}, false
 	}
@@ -94,8 +84,7 @@ func runMapDelete(env Env, a [5]Value) (Value, bool) {
 	if !ok {
 		return Value{}, false
 	}
-	var kb [64]byte
-	key := scratch(kb[:], int(m.Spec().KeySize))
+	key := env.Scratch(int(m.Spec().KeySize))
 	if !env.Read(a[1], key) {
 		return Value{}, false
 	}

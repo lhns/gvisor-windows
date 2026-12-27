@@ -462,8 +462,21 @@ func (s *runState) CPU() int { return s.cpu }
 // MapValue implements helpers.Env. A helper that finds the same value again
 // (a lookup in a loop) gets the region it made last, so the table stays
 // small.
-func (s *runState) MapValue(mem []byte) helpers.Value {
-	return s.mapValue(mem, s.callPerm)
+func (s *runState) MapValue(m maps.Map, mem []byte) helpers.Value {
+	return s.mapValue(mem, mapPerm(m.Flags()))
+}
+
+// Scratch implements helpers.Env: slices of one buffer that lives as long as
+// the pooled run state, so a helper call does not allocate once it has grown.
+func (s *runState) Scratch(n int) []byte {
+	if s.scratchOff+n > len(s.scratch) {
+		// Buffers handed out earlier in this call stay valid in the old array.
+		s.scratch = make([]byte, max(2*len(s.scratch), n, 256))
+		s.scratchOff = 0
+	}
+	b := s.scratch[s.scratchOff : s.scratchOff+n : s.scratchOff+n]
+	s.scratchOff += n
+	return b
 }
 
 func (s *runState) mapValue(mem []byte, perm uint8) helpers.Value {

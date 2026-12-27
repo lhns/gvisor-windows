@@ -91,8 +91,3 @@ type Result struct {
 	// verified_insns of bpf_prog_info).
 	Processed uint32
 }
-
-// Verify is implemented in milestone 2. On failure it returns Linux's errno
-// (EINVAL, EACCES, E2BIG, ENOSPC, ...) and the log so far.
-//
-// func Verify(req *Request) (*Result, []byte, error)

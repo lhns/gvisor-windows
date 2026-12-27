@@ -250,7 +250,9 @@ func (e *fakeEnv) Map(v Value) (maps.Map, bool) { m, ok := e.maps[v.Region]; ret
 func (e *fakeEnv) Ctx() ctx.Context             { return e.c }
 func (e *fakeEnv) CPU() int                     { return e.cpu }
 
-func (e *fakeEnv) MapValue(mem []byte) Value {
+func (e *fakeEnv) Scratch(n int) []byte { return make([]byte, n) }
+
+func (e *fakeEnv) MapValue(_ maps.Map, mem []byte) Value {
 	e.next++
 	e.mem[e.next] = mem
 	return Value{Kind: ctx.MapValue, Region: e.next}
