@@ -124,6 +124,14 @@ func (p *provider) Socket(t *kernel.Task, stype linux.SockType, protocol int) (*
 	wq := &waiter.Queue{}
 	if stype == linux.SOCK_RAW {
 		ep, e = eps.Stack.NewRawEndpoint(transProto, p.netProto, wq, associated)
+
+		// Raw sockets are full sockets for eBPF (cgroup skb sees what they
+		// send and receive). Only with --ebpf do they get an owner, so the
+		// default container's raw sockets stay as they were.
+		if e == nil && t.Kernel().EBPF() != nil {
+			bpf = newSockBPF(t, p.family, stype, int(transProto))
+			ep.SetOwner(bpf)
+		}
 	} else {
 		ep, e = eps.Stack.NewEndpoint(transProto, p.netProto, wq)
 

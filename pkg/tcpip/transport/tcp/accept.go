@@ -235,8 +235,12 @@ func (l *listenContext) createConnectingEndpoint(s *segment, rcvdSynOpts header.
 
 // cloneOwner returns the owner of a socket accepted from a listener owned by
 // owner: its own copy (sk_clone) for owners that carry per-socket state, else
-// owner itself.
+// owner itself. Only with --ebpf do owners carry state, so without it the
+// answer costs one atomic load, not a type assertion per SYN.
 func cloneOwner(owner tcpip.PacketOwner) tcpip.PacketOwner {
+	if !stack.BPFEnabled() {
+		return owner
+	}
 	if c, ok := owner.(interface{ Clone() tcpip.PacketOwner }); ok {
 		return c.Clone()
 	}
@@ -694,8 +698,10 @@ func (e *Endpoint) handleListenSegment(ctx *listenContext, s *segment) tcpip.Err
 
 		// Owners with per-socket state (eBPF) also reach sockets accepted
 		// through a SYN cookie; plain owners keep today's behaviour (none).
-		if _, ok := e.owner.(interface{ Clone() tcpip.PacketOwner }); ok {
-			n.owner = cloneOwner(e.owner)
+		if stack.BPFEnabled() {
+			if _, ok := e.owner.(interface{ Clone() tcpip.PacketOwner }); ok {
+				n.owner = cloneOwner(e.owner)
+			}
 		}
 
 		if !n.reserveTupleLocked() {

@@ -2664,6 +2664,9 @@ func (c *sandboxNetstackCreator) createStack(loopbackUp bool) (inet.Stack, error
 		return nil, err
 	}
 
+	// With --ebpf, cgroup programs apply in this namespace too.
+	netstack.RegisterBPFStack(s)
+
 	return s, nil
 }
 

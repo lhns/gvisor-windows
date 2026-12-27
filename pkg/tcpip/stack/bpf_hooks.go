@@ -15,6 +15,7 @@
 package stack
 
 import (
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
@@ -62,3 +63,16 @@ func (s *Stack) BPFHooks() BPFHooks {
 	}
 	return nil
 }
+
+// bpfEnabled is set once by the Sentry when it runs with --ebpf. Code that
+// would otherwise pay per packet or per connection for eBPF bookkeeping (the
+// per-socket owner clone of an accepted TCP socket) checks it first: one
+// atomic load, false in every default container. It is process-wide: a Sentry
+// is one sandbox.
+var bpfEnabled atomicbitops.Bool
+
+// SetBPFEnabled records that the sandbox runs with --ebpf.
+func SetBPFEnabled() { bpfEnabled.Store(true) }
+
+// BPFEnabled reports whether the sandbox runs with --ebpf.
+func BPFEnabled() bool { return bpfEnabled.Load() }
