@@ -43,8 +43,8 @@ func TestDebugLogs(t *testing.T) {
 			}}
 		_, log, err := Verify(req)
 		s := string(log)
-		if len(s) > 9000 {
-			s = s[len(s)-9000:]
+		if len(s) > 1500 {
+			s = s[len(s)-1500:]
 		}
 		t.Errorf("DBG %s want %s/%d err=%v\n%s\nENDDBG", c.ID, c.Expect, c.Native.Errno, err, s)
 	}
