@@ -176,10 +176,11 @@ func (f *netAttrFile) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	case "address":
 		writeMAC(buf, addr)
 	case "broadcast":
-		// As in netlink: all ones, except for a device without an address.
+		// All ones, except for loopback (no IFF_BROADCAST) and devices without
+		// an address, whose broadcast address is zero.
 		brd := bytes.Repeat([]byte{0xff}, len(addr))
-		if len(i.Addr) == 0 {
-			brd = addr
+		if len(i.Addr) == 0 || i.Flags&linux.IFF_LOOPBACK != 0 {
+			brd = make([]byte, len(addr))
 		}
 		writeMAC(buf, brd)
 	case "carrier":
