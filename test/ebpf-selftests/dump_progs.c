@@ -14,6 +14,7 @@
 #include "common.h"
 #include <limits.h>
 #include <bpf/btf.h>
+#include <elf.h>
 
 enum { PRIV = 1, UNPRIV = 2 };
 enum { JITED = 1, NO_JITED = 2 };
@@ -265,6 +266,35 @@ static int fill_map(struct cs *c, struct mapspec *ms, void *arg)
 	return 0;
 }
 
+/* Undefined symbols are externs (kfuncs of bpf_testmod, ksyms). The judge
+ * kernel has no test module, and libbpf fails the whole object on a strong
+ * extern it cannot resolve; make them weak so each program is dumped, with
+ * the extern poisoned. Cases that call them are excluded by Classify. */
+static void weaken_externs(void *buf, size_t sz)
+{
+	Elf64_Ehdr *eh = buf;
+	Elf64_Shdr *sh;
+	int i;
+
+	if (sz < sizeof(*eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) ||
+	    eh->e_ident[EI_CLASS] != ELFCLASS64 || eh->e_shoff + (size_t)eh->e_shnum * sizeof(*sh) > sz)
+		return;
+	sh = (Elf64_Shdr *)((char *)buf + eh->e_shoff);
+	for (i = 0; i < eh->e_shnum; i++) {
+		Elf64_Sym *sym;
+		size_t n, j;
+
+		if (sh[i].sh_type != SHT_SYMTAB || sh[i].sh_offset + sh[i].sh_size > sz)
+			continue;
+		sym = (Elf64_Sym *)((char *)buf + sh[i].sh_offset);
+		n = sh[i].sh_size / sizeof(*sym);
+		for (j = 1; j < n; j++)
+			if (sym[j].st_shndx == SHN_UNDEF && sym[j].st_name &&
+			    ELF64_ST_BIND(sym[j].st_info) == STB_GLOBAL)
+				sym[j].st_info = ELF64_ST_INFO(STB_WEAK, ELF64_ST_TYPE(sym[j].st_info));
+	}
+}
+
 static struct bpf_object *open_obj(const void *buf, size_t sz, const char *oname)
 {
 	LIBBPF_OPTS(bpf_object_open_opts, oo, .object_name = oname);
@@ -313,6 +343,7 @@ int main(int argc, char **argv)
 		sz += r;
 	}
 	fclose(f);
+	weaken_externs(buf, sz);
 	snprintf(oname, sizeof(oname), "%s", argv[2]);
 	if ((dot = strchr(oname, '.')))
 		*dot = 0;
