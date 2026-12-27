@@ -18,7 +18,7 @@ int main(void) {
   CHECK(r.progs_ok == 61, "loaded programs %d, want 61", r.progs_ok);
   CHECK(r.progs_fail == 1 && r.first_fail_errno == EACCES, "failed %d, first errno %d, want 1 and EACCES",
         r.progs_fail, r.first_fail_errno);
-  CHECK(strstr(r.first_fail_name, "uprobe_update_device_idle_temp_allowlist") != NULL, "failed program %s",
+  CHECK(strstr(r.first_fail_name, "uprobe/update_device_idle_temp_allowlist") != NULL, "failed program %s",
         r.first_fail_name);
   CHECK(r.progs_notype == 1, "programs without a type %d, want 1", r.progs_notype);
   CHECK(r.maps_fail == 0, "failed maps %d", r.maps_fail);

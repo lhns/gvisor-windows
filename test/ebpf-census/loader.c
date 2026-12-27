@@ -128,6 +128,7 @@ static const struct cen_sectype cen_plat_types[] = {
 struct census_result {
   int progs_set;     // selected by version and filters: ok + fail + notype
   int progs_ok, progs_fail, progs_notype, progs_reuse, progs_skip;
+  int progs_fail_ebadf;  // programs whose map was skipped by version (fd -1)
   int maps_set;      // selected: ok + fail + reuse + mismatch
   int maps_ok, maps_fail, maps_reuse, maps_skip;
   int objs_fail_critical;
@@ -734,6 +735,7 @@ static void cen_load_code(const char* rel, int platform, const char* prefix, uns
     }
     cen_log_tail(rel, c->old, err, log);
     cen.res->progs_fail++;
+    if (err == EBADF) cen.res->progs_fail_ebadf++;
     if (!cen.res->first_fail_errno) {
       cen.res->first_fail_errno = err;
       snprintf(cen.res->first_fail_name, sizeof cen.res->first_fail_name, "%s:%s", rel, c->old);
