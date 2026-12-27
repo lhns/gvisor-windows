@@ -7,3 +7,4 @@
 ./pkg/ebpf/ctx
 ./pkg/ebpf/helpers
 ./pkg/ebpf/verifier
+./pkg/ebpf/verifier/selftest
