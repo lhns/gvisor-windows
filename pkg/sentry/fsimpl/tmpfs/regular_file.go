@@ -483,6 +483,13 @@ func (fd *regularFileFD) Release(context.Context) {
 // Allocate implements vfs.FileDescriptionImpl.Allocate.
 func (fd *regularFileFD) Allocate(ctx context.Context, mode, offset, length uint64) error {
 	f := fd.inode().impl.(*regularFile)
+	if mode&linux.FALLOC_FL_PUNCH_HOLE != 0 {
+		// Linux's shmem_fallocate() only supports PUNCH_HOLE with KEEP_SIZE.
+		if mode != linux.FALLOC_FL_PUNCH_HOLE|linux.FALLOC_FL_KEEP_SIZE {
+			return linuxerr.EOPNOTSUPP
+		}
+		return f.punchHole(offset, length)
+	}
 	memCgID := pgalloc.MemoryCgroupIDFromContext(ctx)
 
 	// To be consistent with Linux, inode.mu must be locked throughout.
@@ -521,6 +528,82 @@ func (fd *regularFileFD) Allocate(ctx context.Context, mode, offset, length uint
 	}
 	f.inode.touchCMtimeLocked()
 	return nil
+}
+
+// punchHole frees the pages in [offset, offset+length) and zeroes the partial
+// pages at its ends, keeping the file size, like mm/shmem.c:shmem_fallocate()
+// with FALLOC_FL_PUNCH_HOLE.
+func (rf *regularFile) punchHole(offset, length uint64) error {
+	end := offset + length
+	if end < offset {
+		return linuxerr.EINVAL
+	}
+	rf.inode.mu.Lock()
+	defer rf.inode.mu.Unlock()
+	if rf.seals&(linux.F_SEAL_WRITE|linux.F_SEAL_FUTURE_WRITE) != 0 {
+		return linuxerr.EPERM
+	}
+	if size := rf.size.Load(); end > size {
+		end = size
+	}
+	if end <= offset {
+		return nil
+	}
+
+	// Invalidate past translations of the affected pages. Like Linux's
+	// unmap_mapping_range(even_cows=0), private copies stay.
+	pgStart := uint64(hostarch.PageRoundDown(offset))
+	pgEnd, _ := hostarch.PageRoundUp(end)
+	rf.mapsMu.Lock()
+	rf.mappings.Invalidate(memmap.MappableRange{Start: pgStart, End: pgEnd}, memmap.InvalidateOpts{})
+	rf.mapsMu.Unlock()
+
+	rf.dataMu.Lock()
+	defer rf.dataMu.Unlock()
+	wholeStart, _ := hostarch.PageRoundUp(offset)
+	wholeEnd := hostarch.PageRoundDown(end)
+	if wholeStart > wholeEnd {
+		// Within a single page.
+		rf.zeroLocked(offset, end)
+		return nil
+	}
+	rf.zeroLocked(offset, wholeStart)
+	rf.zeroLocked(wholeEnd, end)
+	if wholeStart < wholeEnd {
+		mr := memmap.MappableRange{Start: wholeStart, End: wholeEnd}
+		var pages uint64
+		for seg := rf.data.LowerBoundSegment(mr.Start); seg.Ok() && seg.Start() < mr.End; seg = seg.NextSegment() {
+			pages += seg.Range().Intersect(mr).Length() >> hostarch.PageShift
+		}
+		rf.data.Drop(mr, rf.inode.fs.mf)
+		rf.inode.fs.unaccountPages(pages)
+	}
+	rf.inode.touchCMtimeLocked()
+	return nil
+}
+
+// zeroLocked zeroes the resident bytes of [start, end), which must lie within
+// one page.
+//
+// Preconditions: rf.dataMu must be locked.
+func (rf *regularFile) zeroLocked(start, end uint64) {
+	if start >= end {
+		return
+	}
+	seg := rf.data.FindSegment(start)
+	if !seg.Ok() {
+		return
+	}
+	fr := seg.FileRange()
+	fr.Start += start - seg.Start()
+	fr.End = fr.Start + (end - start)
+	ims, err := rf.inode.fs.mf.MapInternal(fr, hostarch.Write)
+	if err != nil {
+		panic(fmt.Sprintf("Failed to map %v: %v", fr, err))
+	}
+	if _, err := safemem.ZeroSeq(ims); err != nil {
+		panic(fmt.Sprintf("Zeroing %v failed: %v", fr, err))
+	}
 }
 
 // Preconditions:

@@ -970,6 +970,17 @@ func (fd *FileDescription) Msync(ctx context.Context, mr memmap.MappableRange) e
 	return fd.Sync(ctx)
 }
 
+// PunchHole implements mm.HolePuncher.PunchHole (for madvise(MADV_REMOVE)):
+// vfs_fallocate(FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE) on the mapped range.
+func (fd *FileDescription) PunchHole(ctx context.Context, mr memmap.MappableRange) error {
+	err := fd.Allocate(ctx, linux.FALLOC_FL_PUNCH_HOLE|linux.FALLOC_FL_KEEP_SIZE, mr.Start, mr.Length())
+	if linuxerr.Equals(linuxerr.ENODEV, err) {
+		// Files without fallocate support (FileDescriptionDefaultImpl).
+		return linuxerr.EOPNOTSUPP
+	}
+	return err
+}
+
 // SupportsLocks indicates whether file locks are supported.
 func (fd *FileDescription) SupportsLocks() bool {
 	return fd.impl.SupportsLocks()

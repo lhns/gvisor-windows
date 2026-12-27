@@ -115,6 +115,10 @@ func TimerCreate(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uin
 	if err != nil {
 		return 0, nil, err
 	}
+	// As alarm_timer_create() does.
+	if isAlarmClock(clockID) && !t.HasCapabilityIn(linux.CAP_WAKE_ALARM, t.Kernel().RootUserNamespace()) {
+		return 0, nil, linuxerr.EPERM
+	}
 
 	var sev *linux.Sigevent
 	if sevp != 0 {
