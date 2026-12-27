@@ -17,8 +17,10 @@ package ebpf
 import (
 	"encoding/binary"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/ebpf/ctx"
@@ -549,6 +551,49 @@ func TestPointerArithmetic(t *testing.T) {
 	if other == first {
 		t.Errorf("stack and ctx pointers share the synthetic value %#x", other)
 	}
+}
+
+// A pointer used as data is the same value whatever the Go addresses of the
+// stack, the context and the map value are: nothing of the Sentry's address
+// space leaks into a result or a store.
+func TestSyntheticPointersIgnoreBackingAddresses(t *testing.T) {
+	var keep [][]byte // moves the next allocations to other addresses
+	var want [4]uint64
+	for round := 0; round < 8; round++ {
+		for i := 0; i < 50*(round+1); i++ {
+			keep = append(keep, make([]byte, 24+round*40+i))
+		}
+		cx := newFakeCtx(16)
+		m := newFakeMap(16, 0)
+		progs := [4]*Code{
+			prog(mov64r(0, RegFP), exit()),
+			prog(mov64r(0, 1), alu64i(OpADD, 0, 4), exit()),
+			lookupHead(m, 0, alu64i(OpADD, 0, 8), exit()),
+			prog(ctxst(SizeDW, 1, RegFP, 0, fMark), mov64i(0, 0), exit()),
+		}
+		for i, c := range progs {
+			cx.fields[fMark] = 0
+			got, err := runProg(c, cx)
+			if err != nil {
+				t.Fatalf("round %d prog %d: %v", round, i, err)
+			}
+			if i == 3 {
+				got = cx.fields[fMark]
+			}
+			if round == 0 {
+				want[i] = got
+			}
+			if got != want[i] || got < 1<<48 || got>>56 != 0 {
+				t.Errorf("round %d prog %d: %#x, want the fixed synthetic value %#x", round, i, got, want[i])
+			}
+			for _, addr := range []uintptr{uintptr(unsafe.Pointer(&cx.raw[0])), uintptr(unsafe.Pointer(&m.words[0]))} {
+				if got == uint64(addr) {
+					t.Errorf("round %d prog %d: result is a real address", round, i)
+				}
+			}
+		}
+	}
+	runtime.KeepAlive(keep)
 }
 
 func TestDefectsOfTheRunItself(t *testing.T) {
