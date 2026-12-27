@@ -6298,3 +6298,22 @@
   overview: false
   plain: Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching.
   notes: Follow-up named by the owner when accepting ADR 0079 (2026-12-26).
+
+- id: platform-fs-census-guest-miss
+  title: FS census guest cases miss sometimes
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg.
+  notes: 'Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0''s engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076''s documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise.'
