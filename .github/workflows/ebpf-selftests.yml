@@ -32,7 +32,9 @@ jobs:
         run: |
           set -eux
           CGO_ENABLED=0 go build -o "$W/gen" ./test/ebpf-selftests/gen
-          sudo "$W/gen" -out "$W/out" "$W/progs.jsonl" "$W/raw.jsonl"
+          sudo "$W/gen" -out "$W/out" "$W/progs.jsonl" "$W/raw.jsonl" || R=$?
+          sudo chown -R "$(id -u):$(id -g)" "$W"
+          exit ${R:-0}
       - name: provenance and counts
         if: always()
         run: |
