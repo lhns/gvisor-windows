@@ -664,13 +664,16 @@ func TestRingbufConcurrent(t *testing.T) {
 	r.mem.checkGuards(t)
 }
 
-// TestRingbufConcurrentConsumer runs producers against a consumer that moves
-// consumer_pos up behind them, as a guest reading the ring does (-race).
+// TestRingbufConcurrentConsumer runs producers in rounds, with Readable
+// polled all along, and the consumer moving consumer_pos up between rounds
+// (-race). It is not concurrent with the producers: the ring reads
+// consumer_pos with a plain copy (the guest owns that memory and may write it
+// at any time, which the ring tolerates), and the race detector would flag
+// this test's own writer.
 func TestRingbufConcurrentConsumer(t *testing.T) {
-	const workers, perWorker = 4, 2000
+	const workers, rounds, perWorker = 4, 20, 300
 	r := newRing(t, 1<<16, nil)
 	defer r.m.Release()
-	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -680,30 +683,32 @@ func TestRingbufConcurrentConsumer(t *testing.T) {
 			case <-stop:
 				return
 			default:
-			}
-			if r.rb.Readable() {
-				r.setConsumer(r.mem.producerPos())
+				r.rb.Readable()
 			}
 		}
 	}()
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			for i := 0; i < perWorker; i++ {
-				rec, ok := r.rb.Reserve(24)
-				if !ok {
-					continue // full until the consumer catches up
+	for round := 0; round < rounds; round++ {
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < perWorker; i++ {
+					rec, ok := r.rb.Reserve(24)
+					if !ok {
+						continue // full until the consumer catches up
+					}
+					if err := r.rb.RecordWrite(rec, 0, make([]byte, 24)); err != nil {
+						t.Errorf("RecordWrite: %v", err)
+						return
+					}
+					r.rb.Submit(rec, i%5 == 0, 0)
 				}
-				if err := r.rb.RecordWrite(rec, 0, make([]byte, 24)); err != nil {
-					t.Errorf("RecordWrite: %v", err)
-					return
-				}
-				r.rb.Submit(rec, i%5 == 0, 0)
-			}
-		}(w)
+			}()
+		}
+		wg.Wait()
+		r.setConsumer(r.mem.producerPos())
 	}
-	wg.Wait()
 	close(stop)
 	<-done
 	r.mem.checkGuards(t)

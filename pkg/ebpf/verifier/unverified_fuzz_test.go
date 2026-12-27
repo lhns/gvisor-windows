@@ -125,6 +125,7 @@ func unvOne(t testing.TB, in []byte) {
 	attach := linux.BPFAttachType(in[1])
 	flags := in[2]
 	n := int(in[3]) % (fuzzMaxMaps + 1)
+	seed := uint64(in[1]) + 1
 	in = in[fuzzHeader:]
 	if len(in) < n*fuzzMapBytes {
 		return
@@ -186,7 +187,7 @@ func unvOne(t testing.TB, in []byte) {
 		DirectPacketAccess: flags&2 != 0, PacketWrite: flags&4 != 0, UsesOptval: flags&8 != 0,
 	}
 
-	cx := newFuzzCtx(tbl, int(flags&0x1f)*2, uint64(in[0])+1)
+	cx := newFuzzCtx(tbl, int(flags&0x1f)*2, seed)
 	cx.noSock = flags&0x40 != 0
 	var cxi ctx.Context = cx
 	if flags&0x20 != 0 {
