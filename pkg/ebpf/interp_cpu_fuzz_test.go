@@ -147,7 +147,7 @@ func TestRunConcurrentSlots(t *testing.T) {
 			for i := 0; i < 500; i++ {
 				c := cpu
 				if i%7 == g%7 {
-					c = prog(ja(-1)) // a defect must give the slot back too
+					c = prog(ja(-9)) // a defect must give the slot back too
 				}
 				got, err := Run(c, nil, s)
 				if err != nil {

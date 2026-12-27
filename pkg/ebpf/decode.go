@@ -19,7 +19,39 @@ import (
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 )
 
-// Decode is a stub (tests first).
+// Decode turns raw instructions into Insns without verifying anything beyond
+// the encoding: slot i is raw instruction i, and the second slot of an
+// LD_IMM64 is kept as a Pad slot. An LD_IMM64 whose second slot is missing or
+// has an opcode is EINVAL, as in Linux's resolve_pseudo_ldimm64 (Linux
+// a79543c1). Register numbers, offsets and opcodes are the verifier's to
+// check; Aux stays zero.
 func Decode(raw []linux.EBPFInstruction) ([]Insn, error) {
-	return nil, linuxerr.ENOSYS
+	out := make([]Insn, len(raw))
+	for i := 0; i < len(raw); i++ {
+		r := &raw[i]
+		out[i] = Insn{
+			Op:  r.Code,
+			Dst: r.Registers & 0xf,
+			Src: r.Registers >> 4,
+			Off: r.Offset,
+			Imm: r.Immediate,
+		}
+		if r.Code != ClassLD|ModeIMM|SizeDW {
+			continue
+		}
+		if i == len(raw)-1 || raw[i+1].Code != 0 {
+			return nil, linuxerr.EINVAL
+		}
+		next := &raw[i+1]
+		out[i].Imm64 = uint64(uint32(r.Immediate)) | uint64(uint32(next.Immediate))<<32
+		out[i+1] = Insn{
+			Dst: next.Registers & 0xf,
+			Src: next.Registers >> 4,
+			Off: next.Offset,
+			Imm: next.Immediate,
+			Pad: true,
+		}
+		i++
+	}
+	return out, nil
 }
