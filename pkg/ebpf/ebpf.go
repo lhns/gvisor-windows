@@ -73,6 +73,14 @@ type Program struct {
 	uid      uint32                       `state:"nosave"`
 	gpl      bool                         `state:"nosave"`
 	tag      [linux.BPF_TAG_SIZE]byte     `state:"nosave"`
+
+	// Set by SetVerified for a program the verifier accepted; nil/zero for
+	// the store-only CGROUP_DEVICE programs.
+	code           *Code               `state:"nosave"`
+	verifiedInsns  uint32              `state:"nosave"`
+	mapIDs         []uint32            `state:"nosave"`
+	releaseMaps    func()              `state:"nosave"`
+	expectedAttach linux.BPFAttachType `state:"nosave"`
 }
 
 // ID returns the unique identifier for the eBPF program.
