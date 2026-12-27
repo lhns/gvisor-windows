@@ -143,8 +143,8 @@ func (r *fuzzRing) Reserve(size uint64) (maps.RingbufRecord, bool) {
 }
 
 func (r *fuzzRing) Submit(rec maps.RingbufRecord, discard bool, flags uint64) { r.reserved-- }
-func (r *fuzzRing) Readable() bool                                         { return false }
-func (r *fuzzRing) SetNotify(f func())                                     {}
+func (r *fuzzRing) Readable() bool                                            { return false }
+func (r *fuzzRing) SetNotify(f func())                                        {}
 
 func (r *fuzzRing) at(rec maps.RingbufRecord, off uint32, n int) ([]byte, error) {
 	if uint64(off)+uint64(n) > uint64(rec.Len) {
