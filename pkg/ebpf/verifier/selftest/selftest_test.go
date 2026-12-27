@@ -98,7 +98,8 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("%s: ninsns %d, have %d", c.ID, c.NInsns, len(insns))
 		}
 		Slots(insns, func(i int, in Insn) {
-			if in.IsMapLoad() && int(in.Imm) >= len(c.Maps) && c.Operator != "bad-map-fd" {
+			// An index outside Maps (the sentinel values) is a file descriptor that is not open.
+			if in.IsMapLoad() && int(in.Imm) >= len(c.Maps) && in.Imm < 0x7ffffff0 {
 				t.Errorf("%s: slot %d: map index %d of %d", c.ID, i, in.Imm, len(c.Maps))
 			}
 		})
