@@ -126,7 +126,8 @@ func TestTnumRange(t *testing.T) {
 		{0, 2, Tnum{0, 3}}, // {0, 1, 2, 3}
 		{4, 7, Tnum{4, 3}},
 		{0, ^uint64(0), TnumUnknown},
-		{1 << 63, ^uint64(0), TnumUnknown}, // bits > 63 special case
+		{0, 1 << 63, TnumUnknown}, // bits > 63 special case
+		{1 << 63, ^uint64(0), Tnum{1 << 63, 1<<63 - 1}},
 		{0, 1<<63 - 1, Tnum{0, 1<<63 - 1}},
 	}
 	for _, c := range cases {
