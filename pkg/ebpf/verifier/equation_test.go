@@ -247,3 +247,80 @@ func TestEquationFillOfNarrowSpill(t *testing.T) {
 	accepted(t, vfilter(t, p(64)))
 	vfilter(t, p(63)).reject(t, linuxerr.EINVAL, "invalid variable-offset write to stack R1")
 }
+
+// TestEquationsSubsumeSum: old keeps "r1 = s0, r2 = s1, s0 = s1 + s2" with s2 in
+// 0..5, which no other equation uses. A state subsumes it if r1 - r2 is in
+// 0..5 (check_sym_equation takes the range of the sum minus the other operand,
+// the right way round).
+func TestEquationsSubsumeSum(t *testing.T) {
+	var e env
+	e.eq = &eqEnv{}
+	e.maxCost, e.passMaxCost, e.maxMem = 1<<40, 1<<40, 1<<40
+	rng := func(lo, hi uint64) scalar {
+		var s scalar
+		scalarSetUnknown(&s)
+		s.r64 = cnum64FromURange(lo, hi)
+		scalarBoundsSync(&s)
+		return s
+	}
+	state := func(r1, r2 scalar) *verifierState {
+		f := &funcState{}
+		f.regs[1] = regState{typ: scalarValue, scalar: r1}
+		f.regs[2] = regState{typ: scalarValue, scalar: r2}
+		return &verifierState{frame: []*funcState{f}}
+	}
+	old := state(rng(0, 100), rng(0, 100))
+	var unknown scalar
+	scalarSetUnknown(&unknown)
+	old.equations = bpfEquations{
+		syms: []scalar{unknown, unknown, rng(0, 5)},
+		xregEqs: []xregEquation{
+			{xreg: makeXreg(0, 1), coef: 1, sym: 0},
+			{xreg: makeXreg(0, 2), coef: 1, sym: 1},
+		},
+		symEqs: []symEquation{{coef: [3]int64{-1, 1, 1}, sym: [3]uint32{0, 1, 2}, insnIdx: -1}},
+	}
+	for _, tc := range []struct {
+		name   string
+		r1, r2 scalar
+		want   bool
+	}{
+		{"r1 - r2 in 0..5", rng(15, 19), rng(14, 15), true},
+		// r2 - r1 is in 0..5: pruning here would be unsound.
+		{"r1 - r2 in -5..0", rng(14, 15), rng(15, 19), false},
+		{"r1 - r2 in -5..5", rng(15, 20), rng(15, 20), false},
+	} {
+		if got := e.equationsSubsume(old, state(tc.r1, tc.r2)); got != tc.want {
+			t.Errorf("%s: subsumed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestEquationCarryRejects: r2 is changed after it was cut to 32 bits, so
+// "r2 == r7" does not show that r7 has no carry.
+func TestEquationCarryRejects(t *testing.T) {
+	carry := func(change []insn, test insn) []insn {
+		return prog(ldimm64(8, 0, 0x100000000), movReg(7, 6), aluK(ebpf.OpAND, 7, 63),
+			aluX(ebpf.OpADD, 7, 8), addImm(7, -8),
+			movReg(2, 7), aluK(ebpf.OpLSH, 2, 32), aluK(ebpf.OpRSH, 2, 32), change, test,
+			aluX(ebpf.OpSUB, 7, 8), negR(7), addImm(7, 55))
+	}
+	jeq64, jeq32 := jmpX(ebpf.OpJEQ, 2, 7, toEnd), raw(ebpf.ClassJMP32|ebpf.OpJEQ|ebpf.SrcX, 2, 7, toEnd, 0)
+	for _, tc := range []struct {
+		name   string
+		change []insn
+		test   insn
+	}{
+		{"next number", prog(alu32K(ebpf.OpADD, 2, 1)), jeq64},
+		{"double", prog(raw(ebpf.ClassALU|ebpf.OpADD|ebpf.SrcX, 2, 2, 0, 0)), jeq64},
+		{"sign extended", prog(aluK(ebpf.OpLSH, 2, 32), aluK(ebpf.OpARSH, 2, 32)), jeq64},
+		{"16 bits", prog(aluK(ebpf.OpAND, 2, 0xffff)), jeq64},
+		{"31 bits", prog(aluK(ebpf.OpAND, 2, 0x7fffffff)), jeq64},
+		{"32-bit jump", prog(alu32K(ebpf.OpADD, 2, 1)), jeq32},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vfilter(t, indexTest(56, carry(tc.change, tc.test))).
+				reject(t, linuxerr.EINVAL, "invalid variable-offset write to stack R1")
+		})
+	}
+}

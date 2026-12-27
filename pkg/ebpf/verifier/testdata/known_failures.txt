@@ -1,14 +1,16 @@
 # Cases of the labelled corpus (testdata/cases.jsonl.gz) that the Go verifier does not match yet:
 # "<id>\t<cause>". The list only shrinks (TestSelftests fails on a listed case that matches).
-# Causes after stage 4c-1 (the equation bugs):
+# Causes after stage 4b:
 # needs-stage4:budget  E2BIG where the judge decides: the passes after the first error (4c: budgets, partitions,
 #                       the failing path) run out before they get to the real error or the trip count.
-# needs-stage4:failing_path  the first pass joins two paths and fails with another errno than the judge's
-#                       failing path (a run with no joins: r7 is 200 there, a constant offset, EACCES).
 # needs-btf             map_ptr field reads. jit-stack-limit: the judge has a JIT (2048 byte stack, we have 512).
+# bug:equations_stack_var_off  a variable-offset stack write the judge proves bounded by an equation (truncation,
+#                       divmod, carry): the port of equation.c misses a refinement or a sym. To debug first.
+# bug:equations_range   the same for a memory range (R1 max value outside the range).
+# bug:div_by_zero_check_on_accepted  "div by zero" (check_alu_op) on a program the judge accepts.
 # bug:r9_read_ok_after_spill  "R9 !read_ok" after a spill/fill of a narrower value (liveness or fill).
 # bug:loop_stack_read   "invalid read from stack" in a loop trip.
-progs/verifier_equations.c:op_on_one_path	needs-stage4:failing_path
+progs/verifier_equations.c:op_on_one_path	bug:equations_stack_var_off
 progs/verifier_map_ptr.c:ptr_read_ops_field_accepted	needs-btf
 progs/verifier_trip_count.c:conditional_assignment_on_second_iteration	bug:loop_stack_read
 progs/verifier_trip_count.c:sum_with_product_that_wraps_above	needs-stage4:budget
