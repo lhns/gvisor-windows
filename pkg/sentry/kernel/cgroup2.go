@@ -232,13 +232,16 @@ type Cgroup2 interface {
 	// WriteBPF returns the error returned by f.
 	WriteBPF(f func(*Cgroup2BPF, []*Cgroup2BPF) error) error
 
-	// EffectiveBPF returns the programs that run for the cgroup and attach
-	// type: its own and the ones inherited from its ancestors (ADR 0079,
-	// kernel/bpf/cgroup.c compute_effective_progs). It is one atomic load; the
-	// slice is immutable. It is empty without --ebpf. It holds every attached
-	// program, also the ones the Sentry only stores (CGROUP_DEVICE,
-	// programs without verified code): the runner skips those.
-	EffectiveBPF(at ebpf.CgroupAttachType) []*ebpf.Program
+	// AcquireEffectiveBPF returns the programs that run for the cgroup and
+	// attach type: its own and the ones inherited from its ancestors (ADR
+	// 0079, kernel/bpf/cgroup.c compute_effective_progs), or nil if there are
+	// none. The list is immutable and the caller must Release it when its run
+	// is over: until then, detaching or replacing the programs, or removing the
+	// cgroup, does not free them or their maps. Cost: one atomic load and one
+	// atomic add. It is nil without --ebpf. The list holds every attached
+	// program, also the ones the Sentry only stores (CGROUP_DEVICE, programs
+	// without verified code): the runner skips those.
+	AcquireEffectiveBPF(at ebpf.CgroupAttachType) *ebpf.ProgList
 }
 
 // Cgroup2CPUPolicy is what a cgroup asks of the platform and the scheduler

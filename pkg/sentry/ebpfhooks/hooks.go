@@ -66,13 +66,14 @@ func (h *Hooks) runSkb(at ebpf.CgroupAttachType, sock tcpip.PacketOwner, pkt *st
 	if st == nil || st.cg == nil {
 		return true
 	}
-	progs := st.cg.EffectiveBPF(at)
-	if len(progs) == 0 {
+	l := st.cg.AcquireEffectiveBPF(at)
+	if l == nil {
 		return true
 	}
 	cx := NewSkbCtx(pkt, st, ingress, h.runner.clock)
-	v := h.runner.RunProgs(progs, collectsFlags(at), cx, Verdict{})
+	v := h.runner.RunProgs(l.Progs(), collectsFlags(at), cx, Verdict{})
 	cx.Release()
+	l.Release()
 	return !v.Denied
 }
 

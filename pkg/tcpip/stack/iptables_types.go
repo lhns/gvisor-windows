@@ -388,6 +388,32 @@ type Matcher interface {
 	Match(hook Hook, packet *PacketBuffer, inputInterfaceName, outputInterfaceName string) (matches bool, hotdrop bool)
 }
 
+// A MatcherReleaser is a Matcher that holds resources outside netstack (the
+// sentry's eBPF xt_bpf match holds a program). Release is called when the rule
+// is dropped: when its table is replaced or the stack closes, or if the table
+// that was built with it is never installed. It may be called more than once,
+// and a packet that is being matched while it runs may still call Match, which
+// then must not match.
+type MatcherReleaser interface {
+	Release()
+}
+
+// ReleaseMatchers releases the matchers that need it.
+func ReleaseMatchers(matchers []Matcher) {
+	for _, m := range matchers {
+		if r, ok := m.(MatcherReleaser); ok {
+			r.Release()
+		}
+	}
+}
+
+// ReleaseMatchers releases the matchers of all the table's rules.
+func (table *Table) ReleaseMatchers() {
+	for i := range table.Rules {
+		ReleaseMatchers(table.Rules[i].Matchers)
+	}
+}
+
 // A Target is the interface for taking an action for a packet.
 type Target interface {
 	// Action takes an action on the packet and returns a verdict on how

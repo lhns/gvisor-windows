@@ -203,10 +203,13 @@ func bpfProgQuery(t *kernel.Task, attr *linux.BPFAttrProgQuery, attrAddr hostarc
 		if effective {
 			// BPF_F_QUERY_EFFECTIVE: what runs for this cgroup, inherited
 			// programs included; attach_flags and revision read as 0.
-			progs := cgroup.EffectiveBPF(attachType)
-			progCount = uint32(len(progs))
-			clamp()
-			outProgs = progs[:count]
+			if l := cgroup.AcquireEffectiveBPF(attachType); l != nil {
+				progs := l.Progs()
+				progCount = uint32(len(progs))
+				clamp()
+				outProgs = append(outProgs, progs[:count]...)
+				l.Release()
+			}
 			attr.Revision = 0
 		} else {
 			cgroup.IfBPF(func(bpf *kernel.Cgroup2BPF) {

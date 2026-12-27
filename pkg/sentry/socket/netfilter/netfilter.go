@@ -227,6 +227,15 @@ func SetEntries(mapper IDMapper, stk *stack.Stack, optVal []byte, ipv6 bool) *sy
 		return syserr.ErrInvalidArgument
 	}
 
+	// Matchers may hold resources (a bpf match holds a program): drop them if
+	// the table does not get installed.
+	installed := false
+	defer func() {
+		if !installed {
+			table.ReleaseMatchers()
+		}
+	}()
+
 	var err *syserr.Error
 	var offsets map[uint32]int
 	var targets map[int][]byte
@@ -331,6 +340,7 @@ func SetEntries(mapper IDMapper, stk *stack.Stack, optVal []byte, ipv6 bool) *sy
 		return err
 	}
 
+	installed = true
 	stk.IPTables().ReplaceTable(nameToID[replace.Name.String()], table, ipv6)
 	return nil
 }
@@ -340,6 +350,12 @@ func SetEntries(mapper IDMapper, stk *stack.Stack, optVal []byte, ipv6 bool) *sy
 func parseMatchers(mapper IDMapper, stk *stack.Stack, filter stack.IPHeaderFilter, optVal []byte) ([]stack.Matcher, error) {
 	nflog("set entries: parsing matchers of size %d", len(optVal))
 	var matchers []stack.Matcher
+	ok := false
+	defer func() {
+		if !ok {
+			stack.ReleaseMatchers(matchers)
+		}
+	}()
 	for len(optVal) > 0 {
 		nflog("set entries: optVal has len %d", len(optVal))
 
@@ -377,6 +393,7 @@ func parseMatchers(mapper IDMapper, stk *stack.Stack, filter stack.IPHeaderFilte
 		return nil, errors.New("optVal should be exhausted after parsing matchers")
 	}
 
+	ok = true
 	return matchers, nil
 }
 

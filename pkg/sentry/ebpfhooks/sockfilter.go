@@ -30,25 +30,14 @@ import (
 // Socket filters (SO_ATTACH_BPF): net/core/filter.c sk_attach_bpf,
 // sk_detach_filter, sk_get_filter and sk_filter_trim_cap at Linux a79543c1.
 
-// sandboxRunner is the sandbox's runner, set when the hooks are enabled; netlink
-// sockets and xt_bpf matches, which are not reached through netstack's hook
-// interface, run their programs with it.
-var sandboxRunner atomic.Pointer[Runner]
-
-// SetSandboxRunner records the runner of the sandbox.
-func SetSandboxRunner(r *Runner) { sandboxRunner.Store(r) }
-
-// SandboxRunner returns the runner of the sandbox, or nil before the hooks
-// are enabled.
-func SandboxRunner() *Runner { return sandboxRunner.Load() }
-
 // SocketFilter is a socket's sk_filter for an eBPF program. The zero value has
-// none. It holds one reference on the program, released on detach, replacement
-// and socket release.
+// none. It publishes a ProgList of the one program, which holds a reference on
+// it; a run holds the list, so detaching or closing the socket while a packet
+// is being filtered does not free the program.
 type SocketFilter struct {
 	mu   sync.Mutex
 	reg  *ebpf.Registry
-	prog atomic.Pointer[ebpf.Program]
+	prog ebpf.ProgListRef
 
 	// Classic is set while a classic filter (SO_ATTACH_FILTER) is attached.
 	// Netstack accepts those without running them; the flag lets detach tell
@@ -58,7 +47,7 @@ type SocketFilter struct {
 
 // Attached reports whether a program is attached: the one atomic load a
 // delivery site pays.
-func (f *SocketFilter) Attached() bool { return f.prog.Load() != nil }
+func (f *SocketFilter) Attached() bool { return !f.prog.Empty() }
 
 // Attach is SO_ATTACH_BPF (sk_attach_bpf, bpf_prog_get_type): the program of
 // fd, which must be a SOCKET_FILTER program (EBADF for no such fd, EINVAL for
@@ -74,18 +63,41 @@ func (f *SocketFilter) Attach(t *kernel.Task, fd int32) error {
 	if !ok || pfd.Program().ProgType() != linux.BPF_PROG_TYPE_SOCKET_FILTER {
 		return linuxerr.EINVAL
 	}
-	prog := pfd.Program()
+	list := ebpf.NewProgList([]*ebpf.Program{pfd.Program()})
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	prog.IncRef()
-	if old := f.prog.Swap(prog); old != nil {
-		old.DecRef()
-		return nil
-	}
-	f.reg = reg
-	reg.SocketFilterChange(1)
+	f.setLocked(reg, list)
 	return nil
+}
+
+// setLocked publishes list (taking over the caller's reference) and counts the
+// filter in reg if the socket had none.
+func (f *SocketFilter) setLocked(reg *ebpf.Registry, list *ebpf.ProgList) {
+	counted := f.Attached()
+	f.prog.Replace(list)
+	if !counted {
+		f.reg = reg
+		reg.SocketFilterChange(1)
+	}
+}
+
+// inheritFrom gives f the filter of src, with a reference of its own (a cloned
+// socket's sk_filter, sk_clone_lock). f must be fresh.
+func (f *SocketFilter) inheritFrom(src *SocketFilter) {
+	if src.prog.Empty() {
+		return
+	}
+	src.mu.Lock()
+	list, reg := src.prog.Acquire(), src.reg
+	src.mu.Unlock()
+	if list == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// Acquire's reference becomes f's.
+	f.setLocked(reg, list)
 }
 
 // Detach is SO_DETACH_FILTER/SO_DETACH_BPF (sk_detach_filter): ENOENT if
@@ -93,11 +105,10 @@ func (f *SocketFilter) Attach(t *kernel.Task, fd int32) error {
 func (f *SocketFilter) Detach() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	old := f.prog.Swap(nil)
-	if old == nil {
+	if f.prog.Empty() {
 		return linuxerr.ENOENT
 	}
-	old.DecRef()
+	f.prog.Replace(nil)
 	f.reg.SocketFilterChange(-1)
 	return nil
 }
@@ -114,11 +125,12 @@ func (f *SocketFilter) Release() {
 // when nothing is attached or the program returned more, and 0 to drop. The
 // caller trims. minLen is the least the packet may be trimmed to.
 func (f *SocketFilter) Run(r *Runner, cx ctx.Context, pktLen, minLen int) int {
-	p := f.prog.Load()
-	if p == nil {
+	l := f.prog.Acquire()
+	if l == nil {
 		return pktLen
 	}
-	n := r.RunFilter(p, cx)
+	n := r.RunFilter(l.Progs()[0], cx)
+	l.Release()
 	if n == 0 {
 		return 0
 	}

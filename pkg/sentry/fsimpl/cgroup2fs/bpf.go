@@ -18,11 +18,6 @@ import (
 	"gvisor.dev/gvisor/pkg/ebpf"
 )
 
-// effectiveBPF is the immutable set of effective programs of a cgroup, per
-// attach type. Follows cgroup->bpf.effective in kernel/bpf/cgroup.c (Linux
-// a79543c1).
-type effectiveBPF [ebpf.MAX_CGROUP_BPF_ATTACH_TYPE][]*ebpf.Program
-
 // bpfRegistry returns the sandbox's eBPF state, or nil without --ebpf.
 func (fs *filesystem) bpfRegistry() *ebpf.Registry {
 	if fs.bpfReg != nil {
@@ -34,36 +29,36 @@ func (fs *filesystem) bpfRegistry() *ebpf.Registry {
 	return nil
 }
 
-// EffectiveBPF implements kernel.Cgroup2.EffectiveBPF.
-func (c *cgroup) EffectiveBPF(at ebpf.CgroupAttachType) []*ebpf.Program {
-	if e := c.bpfEff.Load(); e != nil {
-		return e[at]
-	}
-	return nil
+// AcquireEffectiveBPF implements kernel.Cgroup2.AcquireEffectiveBPF. Follows
+// cgroup->bpf.effective in kernel/bpf/cgroup.c (Linux a79543c1), which is read
+// under RCU; the reference stands in for the read-side critical section.
+func (c *cgroup) AcquireEffectiveBPF(at ebpf.CgroupAttachType) *ebpf.ProgList {
+	return c.bpfEff[at].Acquire()
 }
 
 // inheritBPF gives a new cgroup its parent's effective programs
 // (cgroup_bpf_inherit): with nothing attached of its own, the effective set is
-// exactly the parent's. It does nothing without --ebpf.
+// exactly the parent's, shared. It does nothing without --ebpf.
 //
 // +checklocks:c.fs.treeMu
 func (c *cgroup) inheritBPF() {
 	if c.parent == nil || c.fs.bpfRegistry() == nil {
 		return
 	}
-	c.bpfEff.Store(c.parent.bpfEff.Load())
+	for at := range c.bpfEff {
+		c.bpfEff[at].Replace(c.parent.bpfEff[at].Acquire())
+	}
 }
 
 // recomputeBPFLocked recomputes the cgroup's effective programs from what is
 // attached to it and to its ancestors (compute_effective_progs for every
-// attach type), and publishes them.
+// attach type), and publishes them. The runs that hold the previous arrays
+// keep them (and their programs) until they end.
 //
 // +checklocksread:c.fs.treeMu
 func (c *cgroup) recomputeBPFLocked() {
-	var e effectiveBPF
-	any := false
 	var chain []ebpf.CgroupLevel
-	for at := range e {
+	for at := range c.bpfEff {
 		chain = chain[:0]
 		for p := c; p != nil; p = p.parent {
 			var l ebpf.CgroupLevel
@@ -76,26 +71,30 @@ func (c *cgroup) recomputeBPFLocked() {
 			}
 			chain = append(chain, l)
 		}
-		if e[at] = ebpf.EffectivePrograms(chain); len(e[at]) > 0 {
-			any = true
+		var list *ebpf.ProgList
+		if progs := ebpf.EffectivePrograms(chain); len(progs) > 0 {
+			list = ebpf.NewProgList(progs)
 		}
-	}
-	if any {
-		c.bpfEff.Store(&e)
-	} else {
-		c.bpfEff.Store(nil)
+		c.bpfEff[at].Replace(list)
 	}
 }
 
-// releaseBPF drops what a removed cgroup holds (cgroup_bpf_release): the
-// reference on each attached program and its share of the sandbox's attach
-// counts. A cgroup with children cannot be removed, so no other effective
-// array depends on it.
+// releaseBPF drops what a removed cgroup holds (cgroup_bpf_release): its
+// effective arrays, the reference on each attached program and its share of
+// the sandbox's attach counts. A cgroup with children cannot be removed, so no
+// other effective array depends on it. Runs in progress keep the arrays they
+// hold.
 //
 // +checklocks:c.fs.treeMu
 func (c *cgroup) releaseBPF() {
 	reg := c.fs.bpfRegistry()
-	if reg == nil || c.bpf == nil {
+	if reg == nil {
+		return
+	}
+	for at := range c.bpfEff {
+		c.bpfEff[at].Replace(nil)
+	}
+	if c.bpf == nil {
 		return
 	}
 	for at := range c.bpf.Slots {
@@ -107,5 +106,4 @@ func (c *cgroup) releaseBPF() {
 		slot.Progs = nil
 		slot.Flags = 0
 	}
-	c.bpfEff.Store(nil)
 }

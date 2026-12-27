@@ -16,6 +16,7 @@ package ebpfhooks
 
 import (
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -78,6 +79,33 @@ type programCtx interface {
 type Runner struct {
 	cpus  *ebpf.CPUSlots
 	clock ctx.Clock
+	reg   *ebpf.Registry
+}
+
+// sandboxRunner is the sandbox's runner, the one holder of the runtime every
+// hook site needs: netstack's socket hooks, netlink sockets and xt_bpf
+// matches, which are not reached through netstack's hook interface, find it
+// here.
+var sandboxRunner atomic.Pointer[Runner]
+
+// NewSandboxRunner makes the sandbox's runner and records it for
+// SandboxRunner. reg is the sandbox's registry, whose attach counts gate the
+// hook sites (Attached); see NewRunner for the other arguments.
+func NewSandboxRunner(reg *ebpf.Registry, cpus *ebpf.CPUSlots, clock ctx.Clock) *Runner {
+	r := NewRunner(cpus, clock)
+	r.reg = reg
+	sandboxRunner.Store(r)
+	return r
+}
+
+// SandboxRunner returns the runner of the sandbox, or nil before the hooks
+// are enabled (and without --ebpf).
+func SandboxRunner() *Runner { return sandboxRunner.Load() }
+
+// Attached reports whether programs of the attach type are attached anywhere
+// in the sandbox: one atomic load, which is all a hook site pays otherwise.
+func (r *Runner) Attached(at ebpf.CgroupAttachType) bool {
+	return r.reg != nil && r.reg.Attached(at)
 }
 
 // NewRunner returns a runner. cpus gives each run its Env.CPU slot (nil is
@@ -118,12 +146,18 @@ func (r *Runner) RunCgroup(at ebpf.CgroupAttachType, cg Cgroup, cx ctx.Context, 
 	if cg == nil {
 		return v
 	}
-	return r.RunProgs(cg.EffectiveBPF(at), collectsFlags(at), cx, v)
+	l := cg.AcquireEffectiveBPF(at)
+	if l == nil {
+		return v
+	}
+	defer l.Release()
+	return r.RunProgs(l.Progs(), collectsFlags(at), cx, v)
 }
 
 // RunProgs is the loop of bpf_prog_run_array_cg over progs, starting from v.
 // Programs without verified code (CGROUP_DEVICE programs are stored, never
-// run) are skipped.
+// run) are skipped. The caller holds the list progs came from (Acquire) for
+// the whole call: that is what keeps the programs and their maps alive.
 func (r *Runner) RunProgs(progs []*ebpf.Program, flags bool, cx ctx.Context, v Verdict) Verdict {
 	rc, hasRC := cx.(runCtx)
 	pc, hasPC := cx.(programCtx)
@@ -164,8 +198,8 @@ func (r *Runner) RunProgs(progs []*ebpf.Program, flags bool, cx ctx.Context, v V
 	return v
 }
 
-// RunFilter runs one SOCKET_FILTER program (bpf_prog_run_save_cb) and returns
-// its result, the number of bytes to keep (0 drops). A defect, a refused
+// RunFilter runs one SOCKET_FILTER program (bpf_prog_run_save_cb), which the
+// caller keeps alive by holding the list it came from, and returns its result, the number of bytes to keep (0 drops). A defect, a refused
 // context store or a program without verified code is 0 for the first two, and
 // "keep everything" for the last, which Linux cannot have.
 func (r *Runner) RunFilter(p *ebpf.Program, cx ctx.Context) uint32 {

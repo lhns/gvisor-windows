@@ -16,6 +16,7 @@ package ebpfhooks
 
 import (
 	"encoding/binary"
+	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/buffer"
@@ -65,7 +66,24 @@ func ret(v int32) *ebpf.Program {
 // fakeCgroup is a Cgroup with fixed effective arrays.
 type fakeCgroup map[ebpf.CgroupAttachType][]*ebpf.Program
 
-func (f fakeCgroup) EffectiveBPF(at ebpf.CgroupAttachType) []*ebpf.Program { return f[at] }
+// fakeLists caches the list of each array (by its first element's address),
+// so that acquiring costs no allocation, as with a real cgroup. The test
+// programs have no references to balance, so the lists are never released.
+var fakeLists sync.Map // **ebpf.Program -> *ebpf.ProgList
+
+func (f fakeCgroup) AcquireEffectiveBPF(at ebpf.CgroupAttachType) *ebpf.ProgList {
+	progs := f[at]
+	if len(progs) == 0 {
+		return nil
+	}
+	l, ok := fakeLists.Load(&progs[0])
+	if !ok {
+		l, _ = fakeLists.LoadOrStore(&progs[0], ebpf.NewProgList(progs))
+	}
+	list := l.(*ebpf.ProgList)
+	list.Retain()
+	return list
+}
 
 // owner is a task stand-in.
 type owner struct{ uid, gid uint32 }
