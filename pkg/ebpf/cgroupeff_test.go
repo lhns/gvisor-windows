@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 package ebpf
 
 import (
@@ -21,7 +20,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 )
 
-func ids(ps []*Program) []int {
+func effIDs(ps []*Program) []int {
 	var out []int
 	for _, p := range ps {
 		out = append(out, int(p.id))
@@ -29,10 +28,10 @@ func ids(ps []*Program) []int {
 	return out
 }
 
-func prog(id int) *Program { return &Program{id: BPFID(id)} }
+func effProg(id int) *Program { return &Program{id: BPFID(id)} }
 
-func sameIDs(got []*Program, want ...int) bool {
-	g := ids(got)
+func effSameIDs(got []*Program, want ...int) bool {
+	g := effIDs(got)
 	if len(g) != len(want) {
 		return false
 	}
@@ -55,16 +54,16 @@ func TestEffectivePrograms(t *testing.T) {
 		want  []int
 	}{
 		{"empty", []CgroupLevel{{}, {}}, nil},
-		{"inherited from a flag 0 parent", []CgroupLevel{{}, {0, []*Program{prog(1)}}}, []int{1}},
-		{"own program hides an override parent", []CgroupLevel{{override, []*Program{prog(2)}}, {override, []*Program{prog(1)}}}, []int{2}},
-		{"own program and a multi parent", []CgroupLevel{{multi, []*Program{prog(3), prog(4)}}, {multi, []*Program{prog(1), prog(2)}}}, []int{3, 4, 1, 2}},
-		{"own multi, parent flag 0 is skipped", []CgroupLevel{{multi, []*Program{prog(3)}}, {0, []*Program{prog(1)}}}, []int{3}},
-		{"grandparent through an empty level", []CgroupLevel{{}, {}, {multi, []*Program{prog(1)}}}, []int{1}},
-		{"empty child passes a non-multi parent's program, not the grandparent's", []CgroupLevel{{}, {override, []*Program{prog(2)}}, {override, []*Program{prog(1)}}}, []int{2}},
-		{"multi at every level", []CgroupLevel{{multi, []*Program{prog(3)}}, {multi, []*Program{prog(2)}}, {multi, []*Program{prog(1)}}}, []int{3, 2, 1}},
+		{"inherited from a flag 0 parent", []CgroupLevel{{}, {0, []*Program{effProg(1)}}}, []int{1}},
+		{"own program hides an override parent", []CgroupLevel{{override, []*Program{effProg(2)}}, {override, []*Program{effProg(1)}}}, []int{2}},
+		{"own program and a multi parent", []CgroupLevel{{multi, []*Program{effProg(3), effProg(4)}}, {multi, []*Program{effProg(1), effProg(2)}}}, []int{3, 4, 1, 2}},
+		{"own multi, parent flag 0 is skipped", []CgroupLevel{{multi, []*Program{effProg(3)}}, {0, []*Program{effProg(1)}}}, []int{3}},
+		{"grandparent through an empty level", []CgroupLevel{{}, {}, {multi, []*Program{effProg(1)}}}, []int{1}},
+		{"empty child passes a non-multi parent's program, not the grandparent's", []CgroupLevel{{}, {override, []*Program{effProg(2)}}, {override, []*Program{effProg(1)}}}, []int{2}},
+		{"multi at every level", []CgroupLevel{{multi, []*Program{effProg(3)}}, {multi, []*Program{effProg(2)}}, {multi, []*Program{effProg(1)}}}, []int{3, 2, 1}},
 	} {
-		if got := EffectivePrograms(tc.chain); !sameIDs(got, tc.want...) {
-			t.Errorf("%s: effective %v, want %v", tc.name, ids(got), tc.want)
+		if got := EffectivePrograms(tc.chain); !effSameIDs(got, tc.want...) {
+			t.Errorf("%s: effective %v, want %v", tc.name, effIDs(got), tc.want)
 		}
 	}
 }
