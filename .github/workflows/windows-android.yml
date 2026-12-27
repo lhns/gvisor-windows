@@ -1,0 +1,135 @@
+# The Android gates on the Windows engine (ADR 0077 milestone 6, ADR 0078): the
+# static test/parity cases, the binderfs selftest, AOSP binderDriverInterfaceTest
+# and test/binder/cases run under runsc.exe in the three Windows legs, each case as
+# "runsc run" of an OCI bundle shaped like `docker run --privileged ubuntu:24.04`
+# (all capabilities, /sys and cgroup mounted) whose root is an erofs image of
+# ubuntu:24.04 with the programs and fixtures in /t. Correctness was decided by the
+# native control on Linux (linux-parity, linux-binder): here a case must pass, or
+# skip. Dispatch-only:
+# `gh workflow run windows-android --ref <branch> -f only=<regexp> -f legs=native`.
+name: windows-android
+on:
+  # TEMPORARY (removed before handing over): a workflow that is not on the default branch cannot be dispatched.
+  push:
+    branches: [android-win]
+    paths: [".github/workflows/windows-android.yml", "tools/windows/ci/android-cases.ps1", "pkg/**"]
+  workflow_call:
+    inputs:
+      only: {type: string, default: ''}
+      legs: {type: string, default: ''}
+  workflow_dispatch:
+    inputs:
+      only: {description: 'regexp of the case names to run, e.g. ^b/|binderfs (default all)', default: ''}
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave (tools/windows/ci/leg.ps1; default the three)', default: ''}
+concurrency:
+  group: windows-android-${{ github.ref }}-${{ github.event_name == 'workflow_call' && 'ci' || 'solo' }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  KCOMMIT: a79543c10b2022bbe6bc557a4c2f945f3b959e9e  # as linux-binder.yml
+  AOSPCOMMIT: 4f463a6b1de9198963dc6aff74154a504ba3f8f6
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Programs, fixtures and the case list
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -eux; R=$PWD/r; T=$R/t; mkdir -p b/inc/linux/android b/tests "$T/bc" "$T/bb"
+          sudo apt-get update -qq && sudo apt-get install -y -qq libgtest-dev libcap-dev erofs-utils >/dev/null
+          # The root: ubuntu:24.04, as the Linux gates' containers.
+          docker pull -q ubuntu:24.04; docker image inspect --format '{{index .RepoDigests 0}}' ubuntu:24.04
+          docker export "$(docker create ubuntu:24.04)" | sudo tar -xf - -C "$R"
+          sudo chown "$USER" "$T" "$T/bc" "$T/bb"
+          # Parity cases as test/parity/run.sh builds them (fixtures write next to the binaries).
+          python3 - > cases.json <<'PY'
+          import glob, json, os, re
+          cases = []
+          for c in sorted(glob.glob("test/parity/*.c")):
+              n = os.path.basename(c)[:-2]; s = open(c).read()
+              if re.search(r"^// parity-skip", s, re.M): continue
+              f = re.search(r"^// parity-runsc-flags: (.*)$", s, re.M)
+              m = re.search(r"^// parity-mount: (.*)$", s, re.M)
+              cases.append({"n": "p/" + n, "args": ["/t/" + n], "flags": f.group(1).split() if f else [],
+                            "mount": m.group(1) if m else ""})
+          for c in sorted(glob.glob("test/binder/cases/*.c")):
+              n = os.path.basename(c)[:-2]
+              cases.append({"n": "b/" + n, "args": ["/t/bc/" + n], "flags": ["--binder"]})
+          # Judged by their output, as linux-binder.yml does.
+          cases.append({"n": "binderfs_test", "args": ["/t/bb/binderfs_test"], "flags": ["--binder"],
+                        "want": ["# Totals: pass:3 fail:0 xfail:0 xpass:0 skip:0 error:0"]})
+          cases.append({"n": "binder_nobinder_enodev", "args": ["/bin/sh", "-c", "mkdir -p /mnt/b && /t/bb/mountchk /mnt/b"], "flags": []})
+          cases.append({"n": "binderDriverInterfaceTest", "flags": ["--binder"], "args": ["/bin/sh", "-c",
+              "set -x; mkdir -p /dev/binderfs && mount -t binder binder /dev/binderfs && ls -la /dev/binderfs && "
+              "ln -s /dev/binderfs/binder /dev/binder && { /t/bb/ctxmgr /dev/binder & sleep 1; "
+              "/t/bb/binderDriverInterfaceTest; echo \"bdit exit $?\"; }"],
+              "want": [r"(?m)^\[  PASSED  \] 17 tests", r"(?m)^\[  SKIPPED \] 3 tests"], "deny": [r"FAILED  \]"]})
+          print(json.dumps(cases, indent=1))
+          PY
+          for c in test/parity/*.c; do
+            n=$(basename "$c" .c); grep -q '^// parity-skip' "$c" && continue
+            gcc -O1 -static -pthread -Itest/parity -o "$T/$n" "$c"
+            [ -f "test/parity/$n.fixture.sh" ] && bash "test/parity/$n.fixture.sh" "$T"
+          done
+          # parity-mount directories, at their destination in the image.
+          python3 -c 'import json; [print(c["mount"]) for c in json.load(open("cases.json")) if c.get("mount")]' | sort -u | while IFS=: read -r src dst _; do
+            sudo mkdir -p "$R$dst" && sudo cp -a "$src/." "$R$dst/"
+          done
+          # Binder programs as linux-binder.yml builds them.
+          get() { curl -sfL --retry 6 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" -o "$2" "https://api.github.com/repos/torvalds/linux/contents/$1?ref=$KCOMMIT"; }
+          for f in binder binderfs; do get include/uapi/linux/android/$f.h b/inc/linux/android/$f.h; done
+          get tools/testing/selftests/kselftest_harness.h b/kselftest_harness.h
+          get tools/testing/selftests/kselftest.h b/kselftest.h
+          get tools/testing/selftests/filesystems/binderfs/binderfs_test.c b/binderfs_test.c
+          G=https://android.googlesource.com/platform/frameworks/native/+/$AOSPCOMMIT
+          curl -sfL --retry 6 --retry-delay 5 --retry-all-errors "$G/libs/binder/tests/binderDriverInterfaceTest.cpp?format=TEXT" | base64 -d > b/tests/binderDriverInterfaceTest.cpp
+          cp test/binder/binder_module.h b/
+          P="-D__packed=__attribute__((__packed__))"
+          gcc -O1 -static -pthread "$P" -Ib/inc -Ib -o "$T/bb/binderfs_test" b/binderfs_test.c
+          g++ -O1 -static -std=gnu++17 -fpermissive -pthread "$P" -Itest/binder/shim -Ib/inc -Ib -o "$T/bb/binderDriverInterfaceTest" b/tests/binderDriverInterfaceTest.cpp -lgtest
+          gcc -O1 -static "$P" -Ib/inc -o "$T/bb/ctxmgr" test/binder/ctxmgr.c
+          gcc -O1 -static -o "$T/bb/mountchk" test/binder/mountchk.c
+          for c in test/binder/cases/*.c; do
+            gcc -O1 -static -pthread "$P" -Ib/inc -Itest/parity -Itest/binder -o "$T/bc/$(basename "$c" .c)" "$c"
+          done
+          sudo chown -R 0:0 "$T"; ls -la "$T" "$T/bb" "$T/bc"
+          mkdir -p out; sudo mkfs.erofs out/rootfs.erofs "$R"; sudo chown "$USER" out/rootfs.erofs
+          cp cases.json out/; ls -l out; jq -r '.[].n' out/cases.json | tr '\n' ' '
+      - uses: actions/upload-artifact@v4
+        with: {name: android-rootfs, path: out, retention-days: 7}
+  run:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: android-rootfs, path: 'C:\ci\work'}
+      - uses: ./.github/actions/winbin
+        with: {targets: runsc}
+      - name: Cases in each leg, as a standard user
+        shell: pwsh
+        run: |
+          Copy-Item tools/windows/ci/leg.ps1, tools/windows/ci/android-cases.ps1 C:\ci\bin\
+          $legs = if ('${{ inputs.legs }}') { '${{ inputs.legs }}' } else { 'native,rewrite,rewrite-fxsave' }
+          $a = @('-NoProfile', '-File', 'C:\ci\bin\android-cases.ps1', '-Work', 'C:\ci\work', '-Legs', $legs)
+          if ('${{ inputs.only }}') { $a += '-Only', '${{ inputs.only }}' }
+          & tools/windows/ci/run-as-standard-user.ps1 -Program (Get-Command pwsh).Source -Arguments $a `
+            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds 8400
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: if (Test-Path C:\ci\work\summary.md) { Get-Content C:\ci\work\summary.md | Add-Content $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-android-logs
+          path: |
+            C:\ci\work\summary.md
+            C:\ci\work\summary.txt
+            C:\ci\work\c
+          retention-days: 14
