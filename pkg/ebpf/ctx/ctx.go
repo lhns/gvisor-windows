@@ -22,7 +22,7 @@
 // verifier's results, the helpers and the interpreter.
 //
 // Follows net/core/filter.c (*_is_valid_access, *_convert_ctx_access) and
-// kernel/trace/bpf_trace.c (kprobe/tracepoint contexts) at Linux a79543c1.
+// kernel/trace/bpf_trace.c (kprobe/tracepoint contexts) at Linux v7.0.
 // Field offsets and sizes come from the uapi structs (census layouts.txt and
 // include/uapi/linux/bpf.h), never from memory.
 package ctx
@@ -49,6 +49,15 @@ const (
 	MapValue
 	MapPtr        // CONST_PTR_TO_MAP: only passed to helpers
 	RingbufRecord // a reservation from bpf_ringbuf_reserve
+
+	// SockCommon is PTR_TO_SOCK_COMMON (__sk_buff.sk, possibly NULL) and
+	// Socket is PTR_TO_SOCKET (bpf_sock_addr.sk, bpf_sockopt.sk). Both
+	// point at the context's one socket: a load through them goes to
+	// SockContext.LoadSock with a Sock* field id (SockAccess). There is no
+	// region; the pointer value is 0 or 1 (the verifier already rejects
+	// arithmetic on socket pointers).
+	SockCommon
+	Socket
 )
 
 // FieldID names a context field's run-time accessor (1-based; 0 is none).
@@ -68,9 +77,22 @@ type Field struct {
 	// inside it (bpf_ctx_narrow_access_ok).
 	Read, Write, NarrowRead bool
 
-	// Result is what a load yields: Scalar, or a pointer kind for data,
-	// data_end, data_meta.
+	// Result is what a load yields: Scalar, or a pointer kind (Packet,
+	// PacketEnd, PacketMeta, SockCommon, Socket). A sockopt context's
+	// optval and optval_end are Packet and PacketEnd, as in Linux: the
+	// packet region of that context is the option buffer.
 	Result Kind
+
+	// MaybeNull is set when the pointer a load yields may be NULL
+	// (__sk_buff.sk: PTR_TO_SOCK_COMMON_OR_NULL).
+	MaybeNull bool
+
+	// Wide marks a field that spans two adjacent 4-byte fields (the
+	// 8-byte accesses of bpf_sock_addr.user_ip6/msg_src_ip6 and
+	// __sk_buff.cb); the 4-byte fields are listed too. Load and Store of
+	// a wide field handle all 8 bytes (little-endian: the lower-offset
+	// word in the low half).
+	Wide bool
 }
 
 // Table is a program type's context.
@@ -83,13 +105,26 @@ type Table struct {
 	Fields []Field
 
 	// ValidAccess decides an access as the type's *_is_valid_access does,
-	// given the expected attach type (some fields depend on it). It returns
-	// the field, the narrow-load shift, and false with a reason for the
-	// log ("invalid bpf_context access off=%d size=%d") when invalid.
+	// given the expected attach type (some fields depend on it). off is
+	// signed as in Linux (a negative offset is invalid). It returns the
+	// field, the byte offset of the access inside the field (the narrow
+	// load shift; for narrow stores see below), and false with a reason
+	// for the log ("invalid bpf_context access off=%d size=%d") when
+	// invalid. The Read/Write/NarrowRead flags of Fields describe the
+	// widest case only; ValidAccess is the verdict.
+	//
 	// For the load-only raw-offset contexts (KPROBE pt_regs, TRACEPOINT
 	// records) a valid access returns a nil field: the bounds are the
 	// whole check, and those types never run (ADR 0079 "Not attached").
-	ValidAccess func(off, size uint32, write bool, attach linux.BPFAttachType) (f *Field, shift uint8, reason string, ok bool)
+	//
+	// Every other valid access returns a field that covers it. An access
+	// smaller than the field is a narrow load (the interpreter loads the
+	// field, shifts by 8*shift and masks to the access size). An access
+	// larger than the field happens only for bpf_sock.dst_port (a 4-byte
+	// load of the 2-byte field, zero-extended) and for the Wide fields.
+	// Narrow stores exist only for __sk_buff.cb (bytes and halves): the
+	// interpreter does Load, merges the bytes at shift, Store.
+	ValidAccess func(off int32, size uint32, write bool, attach linux.BPFAttachType) (f *Field, shift uint8, reason string, ok bool)
 }
 
 // Context is what a hook passes to a run: the program type's context

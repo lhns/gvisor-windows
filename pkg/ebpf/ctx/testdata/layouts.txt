@@ -1,0 +1,401 @@
+# Clang record layouts of the uapi ctx structs (census r4-full/layouts.txt, produced on the census runner from the system linux/bpf.h with clang -Xclang -fdump-record-layouts); untrusted data, parsed by layout_test.go.
+
+*** Dumping AST Record Layout
+         0 | struct bpf_lpm_trie_key_hdr
+         0 |   __u32 prefixlen
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_lpm_trie_key_u8::(anonymous at /usr/include/linux/bpf.h:96:2)
+         0 |   struct bpf_lpm_trie_key_hdr hdr
+         0 |     __u32 prefixlen
+         0 |   __u32 prefixlen
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_iter_link_info::(unnamed at /usr/include/linux/bpf.h:117:2)
+         0 |   __u32 map_fd
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1512:3)
+         0 |   __u32 target_fd
+         0 |   __u32 target_ifindex
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1552:3)
+         0 |   __u32 start_id
+         0 |   __u32 prog_id
+         0 |   __u32 map_id
+         0 |   __u32 btf_id
+         0 |   __u32 link_id
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1570:3)
+         0 |   __u32 target_fd
+         0 |   __u32 target_ifindex
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1673:5)
+         0 |   __u32 relative_fd
+         0 |   __u32 relative_id
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1689:5)
+         0 |   __u32 relative_fd
+         0 |   __u32 relative_id
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1696:5)
+         0 |   __u32 relative_fd
+         0 |   __u32 relative_id
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_attr::(anonymous at /usr/include/linux/bpf.h:1627:3)
+         0 |   __u32 prog_fd
+         0 |   __u32 map_fd
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_attr::(anonymous at /usr/include/linux/bpf.h:1399:2)
+         0 |   __u32 map_type
+         4 |   __u32 key_size
+         8 |   __u32 value_size
+        12 |   __u32 max_entries
+        16 |   __u32 map_flags
+        20 |   __u32 inner_map_fd
+        24 |   __u32 numa_node
+        28 |   char[16] map_name
+        44 |   __u32 map_ifindex
+        48 |   __u32 btf_fd
+        52 |   __u32 btf_key_type_id
+        56 |   __u32 btf_value_type_id
+        60 |   __u32 btf_vmlinux_value_type_id
+        64 |   __u64 map_extra
+           | [sizeof=72, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sock_tuple::(unnamed at /usr/include/linux/bpf.h:6308:3)
+         0 |   __be32 saddr
+         4 |   __be32 daddr
+         8 |   __be16 sport
+        10 |   __be16 dport
+           | [sizeof=12, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sock_tuple::(unnamed at /usr/include/linux/bpf.h:6314:3)
+         0 |   __be32[4] saddr
+        16 |   __be32[4] daddr
+        32 |   __be16 sport
+        34 |   __be16 dport
+           | [sizeof=36, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_tuple::(anonymous at /usr/include/linux/bpf.h:6307:2)
+         0 |   struct bpf_sock_tuple::(unnamed at /usr/include/linux/bpf.h:6308:3) ipv4
+         0 |     __be32 saddr
+         4 |     __be32 daddr
+         8 |     __be16 sport
+        10 |     __be16 dport
+         0 |   struct bpf_sock_tuple::(unnamed at /usr/include/linux/bpf.h:6314:3) ipv6
+         0 |     __be32[4] saddr
+        16 |     __be32[4] daddr
+        32 |     __be16 sport
+        34 |     __be16 dport
+           | [sizeof=36, align=4]
+
+*** Dumping AST Record Layout
+         0 | union sk_msg_md::(anonymous at /usr/include/linux/bpf.h:6404:2)
+         0 |   void * data
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union sk_reuseport_md::(anonymous at /usr/include/linux/bpf.h:6424:2)
+         0 |   void * data
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_link_info::(unnamed at /usr/include/linux/bpf.h:6558:5)
+         0 |   __u32 map_id
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_link_info::(unnamed at /usr/include/linux/bpf.h:6563:5)
+         0 |   __u64 cgroup_id
+         8 |   __u32 order
+           | [sizeof=16, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_link_info::(unnamed at /usr/include/linux/bpf.h:6609:5)
+         0 |   __u64 file_name
+         8 |   __u32 name_len
+        12 |   __u32 offset
+        16 |   __u64 cookie
+           | [sizeof=24, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_link_info::(unnamed at /usr/include/linux/bpf.h:6536:3)
+         0 |   __u64 tp_name
+         8 |   __u32 tp_name_len
+           | [sizeof=16, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_fib_lookup::(anonymous at /usr/include/linux/bpf.h:7110:3)
+         0 |   __be16 h_vlan_proto
+         2 |   __be16 h_vlan_TCI
+           | [sizeof=4, align=2]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_flow_keys::(anonymous at /usr/include/linux/bpf.h:7174:3)
+         0 |   __be32 ipv4_src
+         4 |   __be32 ipv4_dst
+           | [sizeof=8, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7244:2)
+         0 |   struct bpf_sock * sk
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sk_lookup::(anonymous at /usr/include/linux/bpf.h:7262:3)
+         0 |   struct bpf_sock * sk
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sk_lookup::(anonymous at /usr/include/linux/bpf.h:7261:2)
+         0 |   union bpf_sk_lookup::(anonymous at /usr/include/linux/bpf.h:7262:3) 
+         0 |     struct bpf_sock * sk
+    0:0-63 |     __u64 
+         0 |   __u64 cookie
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6683:2)
+         0 |   __u32[4] args
+         0 |   __u32 reply
+         0 |   __u32[4] replylong
+           | [sizeof=16, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6724:2)
+         0 |   struct bpf_sock * sk
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6739:2)
+         0 |   void * skb_data
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6740:2)
+         0 |   void * skb_data_end
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sock_ops
+         0 |   __u32 op
+         4 |   union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6683:2) 
+         4 |     __u32[4] args
+         4 |     __u32 reply
+         4 |     __u32[4] replylong
+        20 |   __u32 family
+        24 |   __u32 remote_ip4
+        28 |   __u32 local_ip4
+        32 |   __u32[4] remote_ip6
+        48 |   __u32[4] local_ip6
+        64 |   __u32 remote_port
+        68 |   __u32 local_port
+        72 |   __u32 is_fullsock
+        76 |   __u32 snd_cwnd
+        80 |   __u32 srtt_us
+        84 |   __u32 bpf_sock_ops_cb_flags
+        88 |   __u32 state
+        92 |   __u32 rtt_min
+        96 |   __u32 snd_ssthresh
+       100 |   __u32 rcv_nxt
+       104 |   __u32 snd_nxt
+       108 |   __u32 snd_una
+       112 |   __u32 mss_cache
+       116 |   __u32 ecn_flags
+       120 |   __u32 rate_delivered
+       124 |   __u32 rate_interval_us
+       128 |   __u32 packets_out
+       132 |   __u32 retrans_out
+       136 |   __u32 total_retrans
+       140 |   __u32 segs_in
+       144 |   __u32 data_segs_in
+       148 |   __u32 segs_out
+       152 |   __u32 data_segs_out
+       156 |   __u32 lost_out
+       160 |   __u32 sacked_out
+       164 |   __u32 sk_txhash
+       168 |   __u64 bytes_received
+       176 |   __u64 bytes_acked
+       184 |   union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6724:2) 
+       184 |     struct bpf_sock * sk
+  184:0-63 |     __u64 
+       192 |   union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6739:2) 
+       192 |     void * skb_data
+  192:0-63 |     __u64 
+       200 |   union bpf_sock_ops::(anonymous at /usr/include/linux/bpf.h:6740:2) 
+       200 |     void * skb_data_end
+  200:0-63 |     __u64 
+       208 |   __u32 skb_len
+       212 |   __u32 skb_tcp_flags
+       216 |   __u64 skb_hwtstamp
+           | [sizeof=224, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_cgroup_dev_ctx
+         0 |   __u32 access_type
+         4 |   __u32 major
+         8 |   __u32 minor
+           | [sizeof=12, align=4]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7245:2)
+         0 |   void * optval
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7246:2)
+         0 |   void * optval_end
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sockopt
+         0 |   union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7244:2) 
+         0 |     struct bpf_sock * sk
+    0:0-63 |     __u64 
+         8 |   union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7245:2) 
+         8 |     void * optval
+    8:0-63 |     __u64 
+        16 |   union bpf_sockopt::(anonymous at /usr/include/linux/bpf.h:7246:2) 
+        16 |     void * optval_end
+   16:0-63 |     __u64 
+        24 |   __s32 level
+        28 |   __s32 optname
+        32 |   __s32 optlen
+        36 |   __s32 retval
+           | [sizeof=40, align=8]
+
+*** Dumping AST Record Layout
+         0 | union bpf_sock_addr::(anonymous at /usr/include/linux/bpf.h:6672:2)
+         0 |   struct bpf_sock * sk
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sock_addr
+         0 |   __u32 user_family
+         4 |   __u32 user_ip4
+         8 |   __u32[4] user_ip6
+        24 |   __u32 user_port
+        28 |   __u32 family
+        32 |   __u32 type
+        36 |   __u32 protocol
+        40 |   __u32 msg_src_ip4
+        44 |   __u32[4] msg_src_ip6
+        64 |   union bpf_sock_addr::(anonymous at /usr/include/linux/bpf.h:6672:2) 
+        64 |     struct bpf_sock * sk
+   64:0-63 |     __u64 
+           | [sizeof=72, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct bpf_sock
+         0 |   __u32 bound_dev_if
+         4 |   __u32 family
+         8 |   __u32 type
+        12 |   __u32 protocol
+        16 |   __u32 mark
+        20 |   __u32 priority
+        24 |   __u32 src_ip4
+        28 |   __u32[4] src_ip6
+        44 |   __u32 src_port
+        48 |   __be16 dst_port
+   50:0-15 |   __u16 
+        52 |   __u32 dst_ip4
+        56 |   __u32[4] dst_ip6
+        72 |   __u32 state
+        76 |   __s32 rx_queue_mapping
+           | [sizeof=80, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct xdp_md
+         0 |   __u32 data
+         4 |   __u32 data_end
+         8 |   __u32 data_meta
+        12 |   __u32 ingress_ifindex
+        16 |   __u32 rx_queue_index
+        20 |   __u32 egress_ifindex
+           | [sizeof=24, align=4]
+
+*** Dumping AST Record Layout
+         0 | union __sk_buff::(anonymous at /usr/include/linux/bpf.h:6169:2)
+         0 |   struct bpf_flow_keys * flow_keys
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | union __sk_buff::(anonymous at /usr/include/linux/bpf.h:6173:2)
+         0 |   struct bpf_sock * sk
+    0:0-63 |   __u64 
+           | [sizeof=8, align=8]
+
+*** Dumping AST Record Layout
+         0 | struct __sk_buff
+         0 |   __u32 len
+         4 |   __u32 pkt_type
+         8 |   __u32 mark
+        12 |   __u32 queue_mapping
+        16 |   __u32 protocol
+        20 |   __u32 vlan_present
+        24 |   __u32 vlan_tci
+        28 |   __u32 vlan_proto
+        32 |   __u32 priority
+        36 |   __u32 ingress_ifindex
+        40 |   __u32 ifindex
+        44 |   __u32 tc_index
+        48 |   __u32[5] cb
+        68 |   __u32 hash
+        72 |   __u32 tc_classid
+        76 |   __u32 data
+        80 |   __u32 data_end
+        84 |   __u32 napi_id
+        88 |   __u32 family
+        92 |   __u32 remote_ip4
+        96 |   __u32 local_ip4
+       100 |   __u32[4] remote_ip6
+       116 |   __u32[4] local_ip6
+       132 |   __u32 remote_port
+       136 |   __u32 local_port
+       140 |   __u32 data_meta
+       144 |   union __sk_buff::(anonymous at /usr/include/linux/bpf.h:6169:2) 
+       144 |     struct bpf_flow_keys * flow_keys
+  144:0-63 |     __u64 
+       152 |   __u64 tstamp
+       160 |   __u32 wire_len
+       164 |   __u32 gso_segs
+       168 |   union __sk_buff::(anonymous at /usr/include/linux/bpf.h:6173:2) 
+       168 |     struct bpf_sock * sk
+  168:0-63 |     __u64 
+       176 |   __u32 gso_size
+       180 |   __u8 tstamp_type
+  181:0-23 |   __u32 
+       184 |   __u64 hwtstamp
+           | [sizeof=192, align=8]
