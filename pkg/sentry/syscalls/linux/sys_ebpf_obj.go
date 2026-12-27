@@ -108,6 +108,12 @@ func bpfObjects(t *kernel.Task, reg *ebpf.Registry, cmd int32, addr hostarch.Add
 		return 0, true, err
 	}
 	switch cmd {
+	case linux.BPF_PROG_LOAD:
+		// CGROUP_DEVICE and the types without support take the earlier path.
+		if !progTypeVerified(linux.BPFProgramType(le.Uint32(attr[0:]))) {
+			return 0, false, nil
+		}
+		ret, err = bpfProgLoadVerified(t, reg, attr, addr, size)
 	case linux.BPF_MAP_CREATE:
 		ret, err = bpfMapCreate(t, reg, attr)
 	case linux.BPF_MAP_LOOKUP_ELEM:
@@ -758,7 +764,24 @@ func fillProgInfo(t *kernel.Task, prog *ebpf.Program, info []byte) error {
 	copy(info[8:16], tag[:])
 	le.PutUint64(info[40:], uint64(prog.LoadTime()))
 	le.PutUint32(info[48:], prog.CreatedByUID())
-	le.PutUint32(info[52:], 0) // nr_map_ids: programs do not hold maps yet
+	le.PutUint32(info[216:], prog.VerifiedInsns())
+	// map_ids: the room is what the caller put in nr_map_ids; the count is
+	// always the number of maps.
+	mapIDs := prog.MapIDs()
+	room := le.Uint32(info[52:])
+	le.PutUint32(info[52:], uint32(len(mapIDs)))
+	if room > uint32(len(mapIDs)) {
+		room = uint32(len(mapIDs))
+	}
+	if room != 0 {
+		out := make([]byte, 4*room)
+		for i := uint32(0); i < room; i++ {
+			le.PutUint32(out[4*i:], mapIDs[i])
+		}
+		if _, err := t.CopyOutBytes(hostarch.Addr(le.Uint64(info[56:])), out); err != nil {
+			return linuxerr.EFAULT
+		}
+	}
 	name := prog.Name()
 	copy(info[64:80], name[:])
 	if prog.GPLCompatible() {
