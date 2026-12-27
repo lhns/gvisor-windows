@@ -95,6 +95,14 @@ func newFuzzMap(spec maps.Spec) *fuzzMap {
 }
 
 func (m *fuzzMap) LookupProg(key []byte, cpu int) []byte {
+	// An array has a value for each key below max_entries (the verifier
+	// elides the null check for them); all of them share the one buffer.
+	if (m.spec.Type == linux.BPF_MAP_TYPE_ARRAY || m.spec.Type == linux.BPF_MAP_TYPE_PERCPU_ARRAY) && len(key) == 4 {
+		if binary.LittleEndian.Uint32(key) >= m.spec.MaxEntries {
+			return nil
+		}
+		return unsafe.Slice((*byte)(unsafe.Pointer(&m.words[guardWords])), m.spec.ValueSize)
+	}
 	for _, b := range key {
 		if b != 0 {
 			return nil
