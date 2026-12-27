@@ -687,6 +687,11 @@ type inode struct {
 	gid        atomicbitops.Uint32          // auth.KGID, but ...
 	ino        uint64                       // immutable
 
+	// linkable is true for a file from open(O_TMPFILE) without O_EXCL that
+	// has never been linked; LinkAt may then give it its first name. It is
+	// protected by filesystem.mu.
+	linkable bool
+
 	atime atomicbitops.Int64 // nanoseconds
 	btime atomicbitops.Int64 // nanoseconds
 	ctime atomicbitops.Int64 // nanoseconds
