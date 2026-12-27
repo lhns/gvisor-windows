@@ -660,25 +660,4 @@ progs/verifier_xdp_direct_packet_access.c:pkt_end_bad_access_2_3	needs-stage4
 verifier/ctx_skb.c:access skb fields bad2#3	needs-call
 verifier/ctx_skb.c:access skb fields bad3#4	needs-call
 verifier/ctx_skb.c:access skb fields bad4#5	needs-call
-verifier/dead_code.c:dead code: mid 2#3	needs-call
-verifier/jmp32.c:jeq32: min/max deduction#7	needs-call
-verifier/jmp32.c:jge32: min/max deduction#13	needs-call
-verifier/jmp32.c:jgt32: min/max deduction#16	needs-call
-verifier/jmp32.c:jle32: min/max deduction#19	needs-call
-verifier/jmp32.c:jlt32: min/max deduction#22	needs-call
-verifier/jmp32.c:jne32: min/max deduction#10	needs-call
-verifier/jmp32.c:jset32: min/max deduction#4	needs-call
-verifier/jmp32.c:jsge32: min/max deduction#25	needs-call
-verifier/jmp32.c:jsgt32: min/max deduction#28	needs-call
-verifier/jmp32.c:jsle32: min/max deduction#31	needs-call
-verifier/jmp32.c:jslt32: min/max deduction#34	needs-call
-verifier/jset.c:jset: half-known const compare#7	needs-call
-verifier/jset.c:jset: range#8	needs-call
-verifier/jset.c:jset: unknown const compare not taken#6	needs-call
-verifier/jset.c:jset: unknown const compare taken#5	needs-call
-verifier/jump.c:jump test 3#3	needs-call
-verifier/precise.c:precise: STX insn causing spi > allocated_stack#5	needs-call
 verifier/precise.c:precise: mark_chain_precision for ARG_CONST_ALLOC_SIZE_OR_ZERO#6	needs-call
-verifier/precise.c:precise: program doesn't prematurely prune branches#7	needs-call
-verifier/precise.c:precise: test 1#1	needs-call
-verifier/precise.c:precise: test 2#2	needs-call

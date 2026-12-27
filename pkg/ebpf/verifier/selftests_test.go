@@ -54,6 +54,8 @@ func errnoOf(err error) int {
 }
 
 // runCase verifies c as the judge loaded it.
+var diagLog []byte
+
 func runCase(c selftest.Case) (verdict string, errno int, cause string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -79,6 +81,8 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 		Insns:          insns,
 		GPL:            true,
 		ProgFlags:      c.ProgFlags,
+		LogLevel: 1,
+		LogSize:  1 << 22,
 		MapByFD: func(fd int32) (maps.Map, error) {
 			if fd < 0 || int(fd) >= len(ms) {
 				return nil, linuxerr.EBADF
@@ -86,7 +90,8 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 			return ms[fd], nil
 		},
 	}
-	_, _, err = Verify(req)
+	_, lg, err := Verify(req)
+	diagLog = lg
 	switch {
 	case err == nil:
 		return selftest.Accept, 0, "", nil
@@ -154,7 +159,7 @@ func TestSelftests(t *testing.T) {
 		default:
 			byCause[listed]++
 			if listed == "needs-call" {
-				t.Errorf("KFM\t%s\twant %s/%d got %s/%d: %v", c.ID, c.Expect, c.Native.Errno, verdict, errno, verr)
+				t.Errorf("KFM\t%s\twant %s/%d got %s/%d: %v\tLOG %q", c.ID, c.Expect, c.Native.Errno, verdict, errno, verr, lastLines(diagLog))
 			}
 			// needs-loops is exact; the others (the verifier gives an
 			// errno) are explained by hand.
@@ -175,4 +180,12 @@ func TestSelftests(t *testing.T) {
 		t.Errorf("KFS\t%s\tlisted but not a kept case", id)
 	}
 	t.Logf("kept %d, matching %d, known failures %d %v", kept, matched, len(known), byCause)
+}
+
+func lastLines(b []byte) string {
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) > 4 {
+		lines = lines[len(lines)-4:]
+	}
+	return strings.Join(lines, " | ")
 }
