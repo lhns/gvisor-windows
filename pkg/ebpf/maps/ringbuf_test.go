@@ -665,7 +665,7 @@ func TestRingbufConcurrent(t *testing.T) {
 }
 
 // TestRingbufConcurrentConsumer runs producers in rounds, with Readable
-// polled all along, and the consumer moving consumer_pos up between rounds
+// polled by each, and the consumer moving consumer_pos up between rounds
 // (-race). It is not concurrent with the producers: the ring reads
 // consumer_pos with a plain copy (the guest owns that memory and may write it
 // at any time, which the ring tolerates), and the race detector would flag
@@ -674,19 +674,6 @@ func TestRingbufConcurrentConsumer(t *testing.T) {
 	const workers, rounds, perWorker = 4, 20, 300
 	r := newRing(t, 1<<16, nil)
 	defer r.m.Release()
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				r.rb.Readable()
-			}
-		}
-	}()
 	for round := 0; round < rounds; round++ {
 		var wg sync.WaitGroup
 		for w := 0; w < workers; w++ {
@@ -703,13 +690,12 @@ func TestRingbufConcurrentConsumer(t *testing.T) {
 						return
 					}
 					r.rb.Submit(rec, i%5 == 0, 0)
+					r.rb.Readable()
 				}
 			}()
 		}
 		wg.Wait()
 		r.setConsumer(r.mem.producerPos())
 	}
-	close(stop)
-	<-done
 	r.mem.checkGuards(t)
 }

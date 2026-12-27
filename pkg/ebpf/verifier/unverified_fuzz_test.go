@@ -174,6 +174,7 @@ func unvOne(t testing.TB, in []byte) {
 		x.CtxShift = a[0] >> 5
 		switch {
 		case a[1] == 0:
+		case a[1]&0x80 == 0 && len(tbl.Fields) == 0:
 		case a[1]&0x80 != 0:
 			x.CtxField = uint16(a[1] & 0x7f) // possibly not a field of the table
 		default:
