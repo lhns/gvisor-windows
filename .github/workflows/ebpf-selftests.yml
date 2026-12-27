@@ -67,6 +67,7 @@ jobs:
           pipx install virtme-ng
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
           vng --version || "$HOME/.local/bin/vng" --version
+      # JIT off: no JIT in the Sentry; bpf_prog_stack_limit() gives MAX_BPF_STACK (512)
       - name: boot the judge and run the loaders
         run: |
           set -eux
@@ -89,6 +90,7 @@ jobs:
             echo "judge config sha256: $(cat "$W/kernel/config-hash")"
             echo "judge kernel cache hit: ${{ steps.kcache.outputs.cache-hit }}"
             echo "judge kernel build seconds (cold): $(cat "$W/kernel/build-seconds" 2>/dev/null || echo cached)"
+            echo "judge net.core.bpf_jit_enable: $(cat "$W/judge-bpf-jit-enable" 2>/dev/null || echo n/a)"
             echo "judge boot and run seconds: $(cat "$W/judge-seconds" 2>/dev/null || echo n/a)"
             echo "kernel bzImage bytes: $(stat -c %s "$W/kernel/bzImage")"
             echo "clang: $(head -1 "$W/clang-version")"
@@ -113,7 +115,7 @@ jobs:
         run: |
           cd "$W"
           mkdir -p logs
-          cp -f build-failures.txt dump-ctx-debug.txt dump-errors.txt raw-stdout.txt kernel-commit clang-version judge-uname progs.jsonl raw.jsonl logs/ 2>/dev/null || true
+          cp -f judge-bpf-jit-enable build-failures.txt dump-ctx-debug.txt dump-errors.txt raw-stdout.txt kernel-commit clang-version judge-uname progs.jsonl raw.jsonl logs/ 2>/dev/null || true
           cp -f out/report.txt out/mismatches.txt out/replay.txt out/census-* logs/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
