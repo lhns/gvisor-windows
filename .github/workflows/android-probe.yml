@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
           uname -r | tee out/uname.txt; docker pull -q "$IMG"
-          sudo dmesg -C; t0=$(date +%s); end=""
+          sudo sysctl -qw kernel.printk_devkmsg=on; sudo dmesg -C; t0=$(date +%s); end=""
           docker run -d --name rd --privileged "$IMG" $RDARGS
           for i in $(seq 1 60); do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }

@@ -83,6 +83,10 @@ func (fd *FD) EventUnregister(e *waiter.Entry) {
 	fd.proc.poll.EventUnregister(e)
 }
 
+// Epollable implements vfs.FileDescriptionImpl.Epollable: binder_poll is a
+// file operation, and libbinder's Looper users (servicemanager) epoll the fd.
+func (fd *FD) Epollable() bool { return true }
+
 // Readiness implements waiter.Waitable.Readiness.
 func (fd *FD) Readiness(mask waiter.EventMask) waiter.EventMask {
 	return fd.proc.readiness() & mask
