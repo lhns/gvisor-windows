@@ -103,6 +103,10 @@ func (ms *maps) load(c *selftest.Case, insns []selftest.Insn) selftest.Native {
 	binary.LittleEndian.PutUint32(a[44:], c.ProgFlags)
 	binary.LittleEndian.PutUint32(a[68:], c.ExpectedAttach)
 	fd, err := bpf(bpfProgLoad, a)
+	// EAGAIN is transient (seen once on a tc ld_abs table case).
+	for try := 0; try < 5 && err == syscall.EAGAIN; try++ {
+		fd, err = bpf(bpfProgLoad, a)
+	}
 	if err == nil {
 		syscall.Close(fd)
 		return selftest.Native{Verdict: selftest.Accept}
