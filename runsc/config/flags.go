@@ -82,6 +82,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.String("coverage-report", "", "file path where Go coverage reports are written. Reports will only be generated if runsc is built with --collect_code_coverage and --instrumentation_filter Bazel flags.")
 	flagSet.Bool("log-packets", false, "enable network packet logging.")
 	flagSet.String("pcap-log", "", "location of PCAP log file.")
+	flagSet.String("kernel-release", "", "kernel release (MAJOR.MINOR.PATCH) the sandbox reports in uname(2) and /proc; empty keeps the default.")
 	flagSet.String("debug-log-format", "text", "log format: text (default), json, or json-k8s.")
 	flagSet.Bool(flagDebugToUserLog, false, "also emit Sentry logs to user-visible logs")
 	// Only register -alsologtostderr flag if it is not already defined on this flagSet.
@@ -211,6 +212,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.Bool("rdmaproxy", false, "WIP: enable RDMA support for containers with /dev/infiniband/uverbs* devices.")
 	flagSet.Bool("ebpf", false, "enable eBPF in the Sentry: maps, bpffs, verified programs and the cgroup and socket hooks.")
 	flagSet.Bool("tpuproxy", false, "LEGACY: enable support for TPU devices. TPU support gets automatically enabled if TPU devices are present in the OCI spec.")
+	flagSet.Bool("binder", false, "enable the binder filesystem (binderfs) and the Android binder driver in the Sentry.")
 
 	// Test flags, not to be used outside tests, ever.
 	flagSet.Bool("TESTONLY-unsafe-nonroot", false, "TEST ONLY; do not ever use! This skips many security measures that isolate the host from the sandbox.")

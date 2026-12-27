@@ -138,6 +138,11 @@ type filesystem struct {
 
 	// ovlWhiteout is the shared overlay whiteout device. It is protected by mu.
 	ovlWhiteout *deviceFile
+
+	// userns is the user namespace of the mounter (Linux: sb->s_user_ns);
+	// security.* xattrs are written with CAP_SYS_ADMIN in it. nil means the
+	// root one. It is immutable.
+	userns *auth.UserNamespace
 }
 
 // Name implements vfs.FilesystemType.Name.
@@ -433,6 +438,9 @@ func (fstype FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 		maxSizeInPages:   maxSizeInPages,
 		maxInodes:        maxInodes,
 		allowXattrPrefix: allowXattrPrefix,
+	}
+	if creds != nil {
+		fs.userns = creds.UserNamespace
 	}
 	fs.tarNanosecondTimestamps = tmpfsOpts.TarNanosecondTimestamps
 	fs.vfsfs.Init(vfsObj, newFSType, &fs)
@@ -1189,7 +1197,7 @@ func (i *inode) setXattr(creds *auth.Credentials, opts *vfs.SetXattrOptions) err
 	if err := vfs.GenericCheckPermissions(creds, vfs.MayWrite, mode, acl, kuid, kgid); err != nil {
 		return err
 	}
-	return i.xattrs.SetXattr(creds, mode, kuid, kgid, opts)
+	return i.xattrs.SetXattr(creds, i.fs.userns, mode, kuid, kgid, opts)
 }
 
 func (i *inode) removeXattr(creds *auth.Credentials, name string) error {
@@ -1216,7 +1224,7 @@ func (i *inode) removeXattr(creds *auth.Credentials, name string) error {
 		return err
 	}
 
-	return i.xattrs.RemoveXattr(creds, mode, kuid, name)
+	return i.xattrs.RemoveXattr(creds, i.fs.userns, mode, kuid, name)
 }
 
 func (i *inode) setPosixACL(creds *auth.Credentials, t vfs.ACLType, acl *vfs.PosixACL, clearSGID bool) (*vfs.PosixACL, linux.FileMode, error) {
