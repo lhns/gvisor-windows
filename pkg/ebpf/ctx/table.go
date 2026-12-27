@@ -16,6 +16,7 @@ package ctx
 
 import (
 	"fmt"
+	"runtime"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 )
@@ -23,7 +24,31 @@ import (
 // Lookup returns the context table of program type t, or nil for a type the
 // verifier does not handle. KPROBE gets the pt_regs of the guest architecture
 // (the host's, as the Sentry runs the guest natively).
-func Lookup(t linux.BPFProgramType) *Table { return nil }
+func Lookup(t linux.BPFProgramType) *Table {
+	switch t {
+	case linux.BPF_PROG_TYPE_SOCKET_FILTER:
+		return &socketFilterTable
+	case linux.BPF_PROG_TYPE_SCHED_CLS:
+		return &schedClsTable
+	case linux.BPF_PROG_TYPE_SCHED_ACT:
+		return &schedActTable
+	case linux.BPF_PROG_TYPE_CGROUP_SKB:
+		return &cgroupSkbTable
+	case linux.BPF_PROG_TYPE_XDP:
+		return &xdpTable
+	case linux.BPF_PROG_TYPE_CGROUP_SOCK:
+		return &cgroupSockTable
+	case linux.BPF_PROG_TYPE_CGROUP_SOCK_ADDR:
+		return &cgroupSockAddrTable
+	case linux.BPF_PROG_TYPE_CGROUP_SOCKOPT:
+		return &cgroupSockoptTable
+	case linux.BPF_PROG_TYPE_KPROBE:
+		return KprobeTable(runtime.GOARCH)
+	case linux.BPF_PROG_TYPE_TRACEPOINT:
+		return &tracepointTable
+	}
+	return nil
+}
 
 // invalid is the log line of __check_ctx_access.
 func invalid(off int32, size uint32) string {

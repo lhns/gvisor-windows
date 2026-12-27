@@ -212,4 +212,36 @@ func tracing(id int32) *Proto {
 // program of type t with expected attach type a, or nil, which the verifier
 // reports as "unknown func" (EINVAL). Only the 23 census helpers exist, plus
 // the test-only ones after RegisterTestProtos.
-func Lookup(id int32, t linux.BPFProgramType, a linux.BPFAttachType) *Proto { return nil }
+func Lookup(id int32, t linux.BPFProgramType, a linux.BPFAttachType) *Proto {
+	var p *Proto
+	switch t {
+	case linux.BPF_PROG_TYPE_SOCKET_FILTER, linux.BPF_PROG_TYPE_CGROUP_SKB:
+		p = skFilter(id)
+	case linux.BPF_PROG_TYPE_SCHED_CLS, linux.BPF_PROG_TYPE_SCHED_ACT:
+		p = tcClsAct(id)
+	case linux.BPF_PROG_TYPE_XDP:
+		p = xdpProto(id)
+	case linux.BPF_PROG_TYPE_CGROUP_SOCK:
+		if id == FuncGetSocketCookie {
+			p = getSocketCookieSock
+		} else {
+			p = base(id)
+		}
+	case linux.BPF_PROG_TYPE_CGROUP_SOCK_ADDR:
+		if id == FuncGetSocketCookie {
+			p = getSocketCookieSockAddr
+		} else {
+			p = base(id)
+		}
+	case linux.BPF_PROG_TYPE_CGROUP_SOCKOPT:
+		p = base(id)
+	case linux.BPF_PROG_TYPE_KPROBE, linux.BPF_PROG_TYPE_TRACEPOINT:
+		p = tracing(id)
+	default:
+		return nil
+	}
+	if p == nil {
+		p = testProto(id, t, a)
+	}
+	return p
+}
