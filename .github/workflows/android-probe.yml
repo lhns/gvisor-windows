@@ -1,0 +1,141 @@
+# Android probe (ADR 0077 milestones 3 and 4): boot redroid 15, unmodified, under
+# runsc from this tree on the Linux engine (systrap), at the default kernel
+# release (4.19.0) and at the Android engine's provisional one (6.6.0); boot the
+# same image natively on the same runner type as the control. Prints how far init
+# got (actions processed, services up, first fatal sign), the milestone gates
+# (service list, lshal, active APEXes) and the native comparison.
+# Runs on dispatch, or on a push to android-* whose head commit says [android-probe].
+name: android-probe
+on:
+  push:
+    branches: ['android-*', 'probe-*']
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: minutes to wait for sys.boot_completed under runsc
+        default: '8'
+concurrency:
+  group: android-probe-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  IMG: redroid/redroid:15.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+  APATH: /product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
+  P: test/android-probe
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[android-probe]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: runsc from this tree
+        run: |
+          set -eux; W=$(mktemp -d)
+          wget -q -O "$W/g.tar.bz2" "https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)/gvisor.tar.bz2"
+          sudo mkdir -p /opt/gv && sudo tar -xjf "$W/g.tar.bz2" -C /opt/gv
+          CGO_ENABLED=0 go build -o "$W/runsc" ./runsc
+          CGO_ENABLED=0 go build -o "$W/gvisor_sentry" ./runsc/cmd/sentry
+          sudo cp "$W/runsc" /opt/gv/runsc && sudo cp "$W/gvisor_sentry" /opt/gv/gvisor-bin/gvisor_sentry
+          sudo chmod -R a+rx /opt/gv; /opt/gv/runsc --version
+          tar -czf gv.tgz -C /opt gv
+      - uses: actions/upload-artifact@v4
+        with: {name: probe-runsc, path: gv.tgz, retention-days: 7}
+
+  # Control: the same image natively, binder from the runner's kernel.
+  native:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[android-probe]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test}
+      - name: Boot natively
+        run: |
+          mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r | tee out/uname.txt; docker pull -q "$IMG"
+          # init logs to /dev/kmsg: no rate limit, and follow it (the ring buffer wraps during a boot)
+          sudo sysctl -qw kernel.printk_devkmsg=on; sudo dmesg -C; sudo sh -c 'dmesg -w > /tmp/dmesg.txt' & t0=$(date +%s); end=""
+          docker run -d --name rd --privileged "$IMG" $RDARGS
+          for i in $(seq 1 60); do
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { end=BOOTED; break; }
+            sleep 5
+          done
+          echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
+          sleep 10
+          bash $P/inside.sh rd out/inside
+          sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
+          python3 $P/summary.py native out/dmesg.txt > out/summary.txt 2>&1 || true
+          head -5 out/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: probe-native, path: out}
+
+  probe:
+    needs: [build, native]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        kver: ['4.19.0', '6.6.0']
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test}
+      - uses: actions/download-artifact@v4
+        with: {name: probe-runsc}
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: {name: probe-native, path: native}
+      - name: Install runsc (--binder, kernel ${{ matrix.kver }})
+        run: |
+          mkdir -p out; sudo tar -xzf gv.tgz -C /opt; /opt/gv/runsc --version | tee out/runsc-version.txt
+          sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
+          KR=""; [ "${{ matrix.kver }}" = 4.19.0 ] || KR="\"--kernel-release=${{ matrix.kver }}\","
+          SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt
+          echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--binder\",$KR\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker pull -q "$IMG"
+      - name: Boot under runsc
+        run: |
+          t0=$(date +%s); end=""; M=${{ github.event.inputs.minutes || '8' }}
+          docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee out/run.txt
+          # A shell inside keeps printing the gates (init may reboot, a reboot_on_failure
+          # service, before the end): the last answers are what got up.
+          bash $P/stream.sh rd out/stream.txt & ST=$!
+          while [ $(( $(date +%s) - t0 )) -lt $((M * 60)) ]; do
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
+            if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
+            grep -q '^\[sys.boot_completed\]: \[1\]' out/stream.txt 2>/dev/null && { end=BOOTED; break; }
+            sleep 2
+          done
+          python3 $P/split.py out/stream.txt out/inside || true
+          echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
+          bash $P/inside.sh rd out/inside
+          docker logs rd > out/docker-logs.txt 2>&1 || true
+          docker rm -f rd >/dev/null || true; kill $ST 2>/dev/null || true
+      - name: Summary
+        if: always()
+        run: |
+          sudo chown -R "$USER" /tmp/runsc || true
+          B=$(ls -S /tmp/runsc/*boot* 2>/dev/null | head -1)
+          python3 $P/summary.py runsc "$B" > out/summary.txt 2>&1 || true
+          python3 $P/compare.py native out > out/compare.txt 2>&1 || true
+          {
+            echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
+            head -3 out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
+            echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          head -c 20000 out/summary.txt; cat out/compare.txt
+          mkdir -p /tmp/rl; for f in /tmp/runsc/*; do head -c 80000000 "$f" > "/tmp/rl/$(basename "$f")"; done
+          tar -czf out/runsc-logs.tgz -C /tmp rl || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'probe-${{ matrix.kver }}', path: out}
