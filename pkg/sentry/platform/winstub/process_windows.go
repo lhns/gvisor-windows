@@ -495,14 +495,17 @@ func (as *addressSpace) start() error {
 
 // ---- the debugger goroutine ---------------------------------------------------
 
-// debugPollMs bounds each wait for a debug event. Every timeout costs more than
-// the wait: the goroutine is locked to its thread, so the Go scheduler hands a P
-// to that thread and back, and it queues for a P with every task. At 100 ms, the
-// 1,400 stubs of cleanstorm's round 700 (idle ones included) kept 1,400 such
-// wakeups runnable and the engine stopped answering (node
-// platform-commit-edge-stuck-engine). Exits do not wait for it: the exit event
-// ends the loop; only a stub whose exit event never comes is noticed this late.
-const debugPollMs = 5000
+// debugWaitMs: the debugger loop waits for its next event without a timeout,
+// so an idle stub costs the Sentry nothing. A timed wait costs more than the
+// wait: the goroutine is locked to its thread, so each timeout makes the Go
+// scheduler hand a P to that thread and back, queued with every task. Polls
+// every 100 ms from the 1,400 stubs of cleanstorm's round 700 held the run
+// queue and the engine stopped answering; at 5 s, 800 idle stubs still cut a
+// busy process's syscall rate 100-fold while guest threads spun (idlefork, node
+// platform-commit-edge-stuck-engine). Every release terminates the process
+// (kill), whose exit event ends the loop; a stub whose exit event never comes
+// is abandoned by kill after 10 s, with this goroutine.
+const debugWaitMs = 0xFFFFFFFF // INFINITE
 
 func (as *addressSpace) debugLoop() {
 	runtime.LockOSThread() // never unlocked: the OS thread ends with the goroutine
@@ -517,12 +520,8 @@ func (as *addressSpace) debugLoop() {
 	seenBP := false
 	fails := 0 // consecutive ContinueDebugEvent failures
 	for {
-		// A bounded wait: a Release that terminated the process must not depend on
-		// the exit event ever arriving (a dump of a hung fork+exec loop showed an
-		// exiting task stuck in Release waiting for this goroutine, which sat in an
-		// unbounded WaitForDebugEvent).
-		if r, _, e := pWaitDebugEvent.Call(ev.base(), debugPollMs); r == 0 {
-			if en, ok := e.(syscall.Errno); ok && (en == 121 || en == 0 || en == 258 || en == 1460) { // a timeout (ERROR_SEM_TIMEOUT)
+		if r, _, e := pWaitDebugEvent.Call(ev.base(), debugWaitMs); r == 0 {
+			if en, ok := e.(syscall.Errno); ok && (en == 121 || en == 0 || en == 258 || en == 1460) { // a timeout (ERROR_SEM_TIMEOUT), not expected without one
 				if as.released.Load() {
 					as.markDead()
 					return
