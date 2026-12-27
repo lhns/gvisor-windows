@@ -168,3 +168,14 @@ func TestSelftests(t *testing.T) {
 	}
 	t.Logf("kept %d, matching %d, known failures %d %v", kept, matched, len(known), byCause)
 }
+
+// TEMPORARY diagnostics.
+var diagIDs = map[string]bool{
+	"progs/verifier_spill_fill.c:spill_8bit_of_8bit_ok":                      true,
+	"progs/verifier_spill_fill.c:fill_32bit_after_spill_64bit_preserve_id":   true,
+	"progs/verifier_trip_count.c:conditional_assignment_on_second_iteration": true,
+	"progs/verifier_trip_count.c:sum_with_product_that_wraps_above":          true,
+	"progs/verifier_linked_scalars.c:scalars_neg_alu32_add":                  true,
+	"progs/verifier_equations.c:int_goes_to_zero":                            true,
+	"progs/verifier_equations.c:copies_in_control_deps_bad":                  true,
+}
