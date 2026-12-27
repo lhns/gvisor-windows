@@ -15,6 +15,7 @@
 package cgroup2fs
 
 import (
+	"sync"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -232,4 +233,56 @@ func TestBPFDetachRules(t *testing.T) {
 			t.Errorf("slot flags %d after the last detach, want 0", b.Slots[at].Flags)
 		}
 	})
+}
+
+// TestBPFAttachDetachVsReaders attaches and detaches programs on a parent
+// while readers (the hooks) fetch the effective arrays of its subtree (-race):
+// a reader sees a whole array, never a torn one.
+func TestBPFAttachDetachVsReaders(t *testing.T) {
+	tr := newBPFTree()
+	root := tr.root()
+	parent := tr.child(root)
+	kid := tr.child(parent)
+	const at = ebpf.CGROUP_INET_EGRESS
+	progs := []*ebpf.Program{new(ebpf.Program), new(ebpf.Program), new(ebpf.Program)}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for _, c := range []*cgroup{parent, kid} {
+					got := eff(c, at)
+					if len(got) > len(progs) {
+						t.Errorf("effective array of %d programs", len(got))
+					}
+					for _, p := range got {
+						if p == nil {
+							t.Errorf("nil program in an effective array")
+						}
+					}
+				}
+			}
+		}()
+	}
+	for i := 0; i < 300; i++ {
+		tr.attach(parent, at, progs[i%len(progs)], linux.BPF_F_ALLOW_MULTI)
+		if err := parent.WriteBPF(func(b *kernel.Cgroup2BPF, _ []*kernel.Cgroup2BPF) error {
+			s := &b.Slots[at]
+			s.Progs = s.Progs[:len(s.Progs)-1]
+			s.Revision++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
 }

@@ -54,3 +54,21 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzInterp$' -fuzztime=60s ./pkg/ebpf
       - name: Fuzz (verifier against interpreter, ADR 0079)
         run: go test -run='^$' -fuzz='^FuzzVerifyInterp$' -fuzztime=60s ./pkg/ebpf/verifier
+      - name: Fuzz (unverified programs, ADR 0079)
+        run: go test -run='^$' -fuzz='^FuzzUnverified$' -fuzztime=60s ./pkg/ebpf/verifier
+      - name: Fuzz (skb context and RunProgs, ADR 0079)
+        run: go test -run='^$' -fuzz='^FuzzSkbRunProgs$' -fuzztime=30s ./pkg/sentry/ebpfhooks
+  # The race detector needs cgo, so it gets its own job (go-test is CGO off).
+  go-race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: {CGO_ENABLED: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Race detector (eBPF packages, ADR 0079)
+        run: |
+          go test -race -count=1 -timeout 40m ./pkg/ebpf/maps ./pkg/ebpf ./pkg/ebpf/helpers \
+            ./pkg/sentry/ebpfhooks ./pkg/sentry/fsimpl/cgroup2fs
+          go test -race -count=1 -timeout 40m -run 'Interp|Unverified' ./pkg/ebpf/verifier

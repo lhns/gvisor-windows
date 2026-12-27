@@ -1,0 +1,78 @@
+name: ebpf-fuzz
+
+# Long fuzz runs of the eBPF targets (ADR 0079), by hand only. One job per
+# target, in parallel, each fuzzing for `duration` (a Go duration, e.g. 5h; a
+# job may run 6 h at most, so keep it under 5h50m). The fuzz cache and any
+# crasher (testdata/fuzz/<target>) are uploaded as artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "-fuzztime of each target (Go duration, at most 5h50m)"
+        default: "5h"
+      targets:
+        description: "comma-separated targets, or all"
+        default: "all"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          all='[{"name":"FuzzInterp","pkg":"./pkg/ebpf"},{"name":"FuzzVerifyInterp","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzUnverified","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzSkbRunProgs","pkg":"./pkg/sentry/ebpfhooks"}]'
+          if [ "$TARGETS" = all ] || [ -z "$TARGETS" ]; then
+            m=$all
+          else
+            m=$(echo "$all" | jq -c --arg t ",$TARGETS," '[.[] | select($t | contains("," + .name + ","))]')
+          fi
+          [ "$m" != "[]" ] || { echo "no such target: $TARGETS"; exit 1; }
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env: {CGO_ENABLED: "0"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Fuzz ${{ matrix.target.name }}
+        env:
+          DURATION: ${{ inputs.duration }}
+        run: |
+          set -o pipefail
+          go test -run='^$' -fuzz='^${{ matrix.target.name }}$' -fuzztime="$DURATION" \
+            -parallel=4 ${{ matrix.target.pkg }} 2>&1 | tee fuzz.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.target.name }}"
+            echo '```'
+            grep -E 'fuzz: elapsed' fuzz.log | tail -n 2
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the corpus and crashers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target.name }}
+          path: |
+            fuzz.log
+            ${{ matrix.target.pkg }}/testdata/fuzz
+            /home/runner/.cache/go-build/fuzz
+          if-no-files-found: ignore
