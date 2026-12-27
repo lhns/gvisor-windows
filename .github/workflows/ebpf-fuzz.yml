@@ -5,7 +5,12 @@ name: ebpf-fuzz
 # job may run 6 h at most, so keep it under 5h50m). The fuzz cache and any
 # crasher (testdata/fuzz/<target>) are uploaded as artifacts.
 
+# A workflow_dispatch needs the file on the default branch; until it is merged
+# there, a push that touches .github/ebpf-fuzz-run on a branch runs it with the
+# defaults.
 on:
+  push:
+    paths: [".github/ebpf-fuzz-run"]
   workflow_dispatch:
     inputs:
       duration:
@@ -26,7 +31,7 @@ jobs:
     steps:
       - id: m
         env:
-          TARGETS: ${{ inputs.targets }}
+          TARGETS: ${{ inputs.targets || 'all' }}
         run: |
           all='[{"name":"FuzzInterp","pkg":"./pkg/ebpf"},{"name":"FuzzVerifyInterp","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzUnverified","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzSkbRunProgs","pkg":"./pkg/sentry/ebpfhooks"}]'
           if [ "$TARGETS" = all ] || [ -z "$TARGETS" ]; then
@@ -52,7 +57,7 @@ jobs:
         with: {go-version-file: go.mod}
       - name: Fuzz ${{ matrix.target.name }}
         env:
-          DURATION: ${{ inputs.duration }}
+          DURATION: ${{ inputs.duration || '5h' }}
         run: |
           set -o pipefail
           go test -run='^$' -fuzz='^${{ matrix.target.name }}$' -fuzztime="$DURATION" \
