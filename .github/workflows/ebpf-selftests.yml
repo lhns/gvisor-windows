@@ -1,0 +1,129 @@
+# Verifier test corpus of ADR 0079/0080 milestone 2. The judge is Linux at the
+# pinned commit (a79543c1), built with the BPF selftests config, cached by
+# commit, and booted under KVM with virtme-ng. Inside the VM the dumpers load
+# the listed selftests (selftests.txt) and the generator relabels the mutants;
+# every expected verdict and errno is the VM kernel's. The artifact "corpus"
+# holds cases.jsonl.gz and PROVENANCE.txt for pkg/ebpf/verifier/testdata/.
+name: ebpf-selftests
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref: {description: 'commit of torvalds/linux (the judge and the selftests)', default: 'a79543c10b2022bbe6bc557a4c2f945f3b959e9e'}
+  push:
+    branches: ['android-*']
+    paths: ['test/ebpf-selftests/**', '.github/workflows/ebpf-selftests.yml',
+            'pkg/ebpf/verifier/selftest/**', 'pkg/ebpf/verifier/testdata/selftests.txt']
+jobs:
+  judge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      KREF: ${{ inputs.kernel_ref || 'a79543c10b2022bbe6bc557a4c2f945f3b959e9e' }}
+      W: ${{ github.workspace }}/ebpf-work
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: tools and the selftests tree
+        run: bash test/ebpf-selftests/build.sh "$W" tree
+      - name: judge kernel cache
+        id: kcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/ebpf-work/kernel
+          key: ebpf-judge-kernel-v1-${{ inputs.kernel_ref || 'a79543c10b2022bbe6bc557a4c2f945f3b959e9e' }}-${{ hashFiles('test/ebpf-selftests/kernel.sh', 'test/ebpf-selftests/kernel.fragment') }}
+      - name: build the judge kernel
+        if: steps.kcache.outputs.cache-hit != 'true'
+        run: |
+          set -eux
+          start=$(date +%s)
+          bash test/ebpf-selftests/kernel.sh "$W"
+          echo $(( $(date +%s) - start )) >"$W/kernel/build-seconds"
+      - name: save the judge kernel
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/ebpf-work/kernel
+          key: ${{ steps.kcache.outputs.cache-primary-key }}
+      - name: progs and dumpers
+        run: bash test/ebpf-selftests/build.sh "$W" progs
+      - name: generator (static)
+        run: CGO_ENABLED=0 go build -o "$W/gen" ./test/ebpf-selftests/gen
+      - name: census loader (static) and its run on the runner's 7.0
+        run: |
+          set -eux
+          gcc -O1 -static -o "$W/census" test/ebpf-census/loader.c
+          mkdir -p "$W/out"
+          sudo "$W/census" -d test/ebpf-census/elf 4.19.0 >"$W/out/census-host-4.19.0.txt" 2>/dev/null || true
+          sudo "$W/census" -d test/ebpf-census/elf 6.6.0 >"$W/out/census-host-6.6.0.txt" 2>/dev/null || true
+          sudo "$W/census" -d test/ebpf-census/elf native >"$W/out/census-host-native.txt" 2>/dev/null || true
+          sudo chown -R "$(id -u):$(id -g)" "$W/out"
+      - name: virtme-ng and KVM
+        run: |
+          set -eux
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -y -q qemu-system-x86 pipx busybox-static virtiofsd || sudo apt-get install -y -q qemu-system-x86 pipx busybox-static
+          pipx install virtme-ng
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          vng --version || "$HOME/.local/bin/vng" --version
+      - name: boot the judge and run the loaders
+        run: |
+          set -eux
+          start=$(date +%s)
+          vng --run "$W/kernel/bzImage" --user root --cpus 4 --memory 8G --rwdir "$W" \
+            --exec "bash $PWD/test/ebpf-selftests/judge.sh $W" 2>&1 | tail -n 200
+          echo $(( $(date +%s) - start )) >"$W/judge-seconds"
+          cat "$W/judge-uname" "$W/judge-exit"
+          test "$(cat "$W/judge-exit")" = 0
+      - name: provenance and counts
+        if: always()
+        run: |
+          set -eux
+          mkdir -p "$W/out"
+          {
+            echo "workflow run: ${{ github.run_id }} (attempt ${{ github.run_attempt }}) of ${{ github.repository }}"
+            echo "repo commit: ${{ github.sha }}"
+            echo "judge kernel commit: $(cat "$W/kernel-commit")"
+            echo "judge kernel: $(head -1 "$W/judge-uname")"
+            echo "judge config sha256: $(cat "$W/kernel/config-hash")"
+            echo "judge kernel cache hit: ${{ steps.kcache.outputs.cache-hit }}"
+            echo "judge kernel build seconds (cold): $(cat "$W/kernel/build-seconds" 2>/dev/null || echo cached)"
+            echo "judge boot and run seconds: $(cat "$W/judge-seconds" 2>/dev/null || echo n/a)"
+            echo "kernel bzImage bytes: $(stat -c %s "$W/kernel/bzImage")"
+            echo "clang: $(head -1 "$W/clang-version")"
+            echo "pahole: $(cat "$W/kernel/pahole-version")"
+            echo "gcc: $(cat "$W/kernel/gcc-version")"
+            echo "libbpf: tools/lib/bpf of the same commit"
+          } >"$W/out/PROVENANCE.txt"
+          cat "$W/out/PROVENANCE.txt"
+          du -sh "$W/kernel"
+          { echo '```'; cat "$W/out/report.txt" || true; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: go test on the generated corpus
+        run: |
+          set -eux
+          for v in 4.19.0 6.6.0 native; do
+            diff "$W/out/census-host-$v.txt" "$W/out/census-judge-$v.txt" >"$W/out/census-diff-$v.txt" || true
+            echo "census $v: $(grep -c '^[<>]' "$W/out/census-diff-$v.txt") differing lines (host 7.0 vs judge)"
+          done
+          cp "$W/out/cases.jsonl.gz" pkg/ebpf/verifier/testdata/
+          go test -count=1 -v ./pkg/ebpf/verifier/selftest
+      - name: logs
+        if: always()
+        run: |
+          cd "$W"
+          mkdir -p logs
+          cp -f build-failures.txt dump-ctx-debug.txt dump-errors.txt raw-stdout.txt kernel-commit clang-version judge-uname progs.jsonl raw.jsonl logs/ 2>/dev/null || true
+          cp -f out/report.txt out/mismatches.txt out/replay.txt out/census-* logs/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corpus
+          path: |
+            ${{ github.workspace }}/ebpf-work/out/cases.jsonl.gz
+            ${{ github.workspace }}/ebpf-work/out/PROVENANCE.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: ${{ github.workspace }}/ebpf-work/logs
