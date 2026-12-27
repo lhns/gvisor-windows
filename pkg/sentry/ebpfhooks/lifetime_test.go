@@ -120,7 +120,9 @@ func TestRunsHoldTheirPrograms(t *testing.T) {
 			}
 		}()
 	}
-	for i := 0; i < 2000; i++ {
+	// Keep changing the list until the runners have overlapped with it: on a
+	// loaded machine the goroutines may not start before 2000 replacements.
+	for i := 0; i < 2000 || runs.Load() < 1000; i++ {
 		if i%4 == 3 {
 			cg.ref.Replace(nil) // detach
 		}
@@ -156,6 +158,7 @@ func TestSocketFilterRunsHoldTheirProgram(t *testing.T) {
 
 	var stop atomic.Bool
 	var wg sync.WaitGroup
+	var runs atomic.Int64
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
@@ -163,10 +166,11 @@ func TestSocketFilterRunsHoldTheirProgram(t *testing.T) {
 			cx := &probeCtx{SockCtx: &SockCtx{Family: linux.AF_INET}, reg: wr, t: t}
 			for !stop.Load() {
 				f.Run(r, cx, 100, 0)
+				runs.Add(1)
 			}
 		}()
 	}
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < 2000 || runs.Load() < 1000; i++ {
 		switch i % 3 {
 		case 0:
 			f.Release()
