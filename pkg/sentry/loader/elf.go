@@ -349,6 +349,9 @@ func mapSegment(ctx context.Context, m *mm.MemoryManager, fd *vfs.FileDescriptio
 			Private:  true,
 			Perms:    prot,
 			MaxPerms: hostarch.AnyAccess,
+			// The zero-fill tail (.bss) is anonymous memory, which bionic
+			// names with PR_SET_VMA_ANON_NAME.
+			NameMut: memmap.NameMutAnon,
 		}); err != nil {
 			ctx.Infof("Error mapping PT_LOAD segment %v anonymous memory: %v", phdr, err)
 			return err

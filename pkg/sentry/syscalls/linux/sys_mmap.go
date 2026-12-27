@@ -232,9 +232,7 @@ func Madvise(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr
 		// Do nothing, we totally ignore the suggestions above.
 		return 0, nil, nil
 	case linux.MADV_REMOVE:
-		// These "suggestions" have application-visible side effects, so we
-		// have to indicate that we don't support them.
-		return 0, nil, linuxerr.ENOSYS
+		return 0, nil, t.MemoryManager().RemoveRange(t, addr, length)
 	case linux.MADV_HWPOISON:
 		// Only privileged processes are allowed to poison pages.
 		return 0, nil, linuxerr.EPERM
