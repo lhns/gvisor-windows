@@ -48,7 +48,7 @@ func (c *cgroup) SetXattr(ctx context.Context, opts vfs.SetXattrOptions) error {
 		return linuxerr.EOPNOTSUPP
 	}
 	creds := auth.CredentialsFromContext(ctx)
-	return c.xattrs.SetXattr(creds, c.Mode(), c.UID(), c.GID(), &opts)
+	return c.xattrs.SetXattr(creds, nil, c.Mode(), c.UID(), c.GID(), &opts)
 }
 
 // ListXattr implements kernfs.InodeWithXattrs.ListXattr.
@@ -63,5 +63,5 @@ func (c *cgroup) RemoveXattr(ctx context.Context, name string) error {
 		return linuxerr.EOPNOTSUPP
 	}
 	creds := auth.CredentialsFromContext(ctx)
-	return c.xattrs.RemoveXattr(creds, c.Mode(), c.UID(), name)
+	return c.xattrs.RemoveXattr(creds, nil, c.Mode(), c.UID(), name)
 }

@@ -42,9 +42,10 @@ flowchart TB
     sentry_abs_sleep_wakes_early>"✔ Absolute sleep<br/>looked early (test)"]
     sentry_android_parity["✔ Linux parity fixes<br/>Android's init needs"]
     sentry_loop_ext4["▶ Loop devices and<br/>read-only ext4"]
-    sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
-    sentry_ebpf["○ Real eBPF in the<br/>Sentry"]
+    sentry_ebpf["▶ Real eBPF in the<br/>Sentry"]
     sentry_binder["▶ Android binder in<br/>the Sentry"]
+    sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
+    sentry_ebpf_tc_attach["⛔ Real eBPF traffic-<br/>control attach"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -77,20 +78,22 @@ flowchart TB
     sentry_shared_pages_hostile_audit ~~~ sentry_abs_sleep_wakes_early
     sentry_meminfo_windows ~~~ sentry_android_parity
     sentry_keyring_release ~~~ sentry_loop_ext4
-    sentry_abs_sleep_wakes_early ~~~ sentry_event_loop_iocp
+    sentry_abs_sleep_wakes_early ~~~ sentry_ebpf
     sentry_android_parity ~~~ sentry_ebpf
     sentry_loop_ext4 ~~~ sentry_ebpf
-    sentry_event_loop_iocp ~~~ sentry_binder
     sentry_ebpf ~~~ sentry_binder
+    sentry_ebpf ~~~ sentry_event_loop_iocp
+    sentry_ebpf ~~~ sentry_ebpf_tc_attach
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
     sentry_windows_build --> sentry_host_stdio_and_tty
     sentry_windows_build --> sentry_timers_and_clocks
-    sentry_windows_build --> sentry_event_loop_iocp
     sentry_android_parity --> sentry_binder
     sentry_loop_ext4 --> sentry_binder
     sentry_ebpf --> sentry_binder
+    sentry_windows_build --> sentry_event_loop_iocp
+    sentry_ebpf --> sentry_ebpf_tc_attach
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -109,8 +112,9 @@ flowchart TB
     class sentry_windows_build,sentry_memory_file_sections,sentry_container_resource_limits,sentry_cpu_limit_job_objects,sentry_file_cache_bound,sentry_unenforced_limit_warning,sentry_keyring_release unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
-    class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_ebpf next
-    class sentry_loop_ext4,sentry_binder inprog
+    class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit next
+    class sentry_loop_ext4,sentry_ebpf,sentry_binder inprog
+    class sentry_ebpf_tc_attach blocked
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -154,7 +158,8 @@ flowchart TB
 | `sentry-abs-sleep-wakes-early` | Absolute sleep looked early (test) | defect | windows-ci | done | unrated | 2026-12-18 | 2026-12-18 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/50201360167; https://github.com/lhns/gvisor-windows/actions/runs/50259095919; https://github.com/lhns/gvisor-windows/actions/runs/50263260989 |
 | `sentry-android-parity` | Linux parity fixes Android's init needs | feature | windows-ci | done | successful | 2026-12-26 | 2026-12-26 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/51982989206; https://github.com/lhns/gvisor-windows/actions/runs/51982994201; https://github.com/lhns/gvisor-windows/actions/runs/51982919831 |
 | `sentry-loop-ext4` | Loop devices and read-only ext4 | feature | windows-ci | in-progress | unrated | 2026-12-26 |  |  |  |  |  |  |
-| `sentry-ebpf` | Real eBPF in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-ebpf` | Real eBPF in the Sentry | feature | windows-ci | in-progress | unrated | 2026-12-26 |  |  |  |  |  |  |
+| `sentry-ebpf-tc-attach` | Real eBPF traffic-control attach | feature | windows-ci | blocked | unrated |  |  | sentry-ebpf |  |  |  |  |
 
 ### Details per node
 
@@ -194,8 +199,9 @@ flowchart TB
 | `sentry-binder` | Android binder in the Sentry |  |  | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor dropped its only binder code, a BINDER_VERSION stub, in 2019. | Owner idea 2026-12-15: not needed now, but building binder and running redroid would be nice. Scope: binderfs mounts and devices, transactions with object and handle (fd) transfer, reference counting and death notifications, the binder memory map; ashmem or memfd for Android's shared memory. Applies to the Linux engine too (same Sentry). Consumer: pp:engine-android-redroid. Alternatives considered: a full VM (ApkStart, Android Emulator with WHPX/AEHD) needs admin rights for usable speed; Android Translation Layer needs no binder but covers only part of the Android APIs. 2026-12-26: Started 2026-12-26 (owner, in parallel with v0.11.0): census and design, ADR 0077 Proposed on branch adr-binder; implementation waits for acceptance. Census (workflow binder-census, branch binder-census): redroid 15.0.0_64only boots natively on the runner (kernel 7.0.0-1020-azure, C binder_linux) in 18 s and starts Settings (51879571043). Binder used: WRITE_READ plus 9 small ioctls; 16 BC and 10 BR commands; all five object kinds incl. fds and scatter-gather (HIDL); no security contexts or freeze notifications; about 64,000 transactions. Mainline (7.4, a79543c1) has only the Rust driver; the port source is Rust, the native control C 7.0. Under stock and tree runsc init dies before any binder call: fsetxattr(security.selinux) on tmpfs EOPNOTSUPP, init's fatal path, reboot ENOSYS loop. Non-binder prerequisites outweigh binder: APEX loop-mounts (33 APEXes as ext4), eBPF (63 programs, maps, bpffs), memfd MFD_NOEXEC_SEAL and F_SEAL_FUTURE_WRITE, /dev/kmsg, reboot in a pid namespace; later dma-heap, SOCK_DIAG, PSI, userfaultfd (ART has a fallback). Android 16 needs ashmem ioctls on memfd (Android kernels only): no native control, 15 is the development target. Tests: binderfs_test 3/3 and a libbinder-free binderDriverInterfaceTest 20/20 natively; under stock runsc binderfs_test 2/3 (2 skipped), driver test none run (51881024519). 2026-12-26: Probe (binder-census job probe, rounds 1-9, 51883619574..51934957149; tree runsc with CI-only stubs, never merged): without binder init gets to post-fs and blocks on vdc waiting for servicemanager. Fatal gaps before that, in order: security.* xattrs; kptr_restrict and mmap_rnd_bits sysctls; in-sandbox cgroup v1 (runsc --in-sandbox-cgroup=v2); sysfs remount over /sys must be EBUSY; APEX activation (owner 2026-12-26: loop devices + read-only ext4, ADR 0078, restores upstream's removed ext driver 24487496a3; as shipped no dynamic binary runs, unpacked every service runs until binder); PR_SET_SECUREBITS lock bits; uevent netlink multicast; PSI for lmkd; /dev/hw_random. After binder: eBPF is fatal (netbpfload reboot_on_failure; 63 programs of 11 types, 63 maps of 6 types, bpffs pins), owner decision pending. Owner 2026-12-26: Android 15 first; security.* xattrs generally. 2026-12-26: Owner 2026-12-26: ADR 0077 and ADR 0078 accepted; real eBPF (ADR 0079 to draft). Milestones 1-2 (binderfs, binder core) start; milestones 3+ wait on sentry-android-parity, sentry-loop-ext4 and sentry-ebpf. |  |  |  |  |
 | `sentry-abs-sleep-wakes-early` | Absolute sleep looked early (test) |  |  | A guest's clock_nanosleep with an absolute CLOCK_MONOTONIC deadline returned about 3.7 ms before the deadline on Windows; POSIX forbids an early return. | Guest test/guests/clocks.c (sentry-guests / run, ci 50201360167, job 154824523432, leg rewrite-fxsave, digest-memo 958f4adea5): 'clock_nanosleep abs MONOTONIC +30ms: 26.28 ms outside [29, 130]' (the deadline is taken before t0, so the sleep ended ~3.7 ms early by CLOCK_MONOTONIC). The other three legs passed in that run, and a read-only scan of the sentry-guests logs of the last 40 ci runs found no other early clock failure, so it is rare. The test already allows the absolute timerfd 4 ms early (clocks.c:291), which suggests a known lead of absolute timers on Windows. Not investigated: how the Sentry arms an absolute MONOTONIC timer on Windows (host timer resolution, the calibrated clock's offset between the Sentry and the guest's vDSO). 2026-12-18: The test's 4 ms early tolerance for an absolute timerfd (test/guests/clocks.c:291, 'within(..., 30 - 4, ...)') hides the same defect: the fix should remove it, so both absolute sleeps and timers are held to their deadline. 2026-12-18: A test defect, not the Sentry's: clocks.c took the absolute deadline before t0, so time between the two clock reads (a debug event, a preemption) counted as an early wake-up. Guest earlywake (150 absolute waits each by clock_nanosleep and timerfd, MONOTONIC and REALTIME, checked by the vDSO clock and by the Sentry's): 0 early on Windows native, rewrite, rewrite-fxsave, native-lockdown and the Linux native and runsc controls (50259095919), 0 in 15 iterations per Windows leg with clocks (50263260989). clocks.c now times from before the deadline is taken, and the 4 ms early allowance on the absolute timerfd is gone. |  |  |  |  |
 | `sentry-android-parity` | Linux parity fixes Android's init needs | PASS (merge gate, 0 FAIL) |  | Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc. | ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0. 2026-12-26: Merged into windows (8947801ec9). Each fix had a failing-first linux-parity run (native pass, runsc GAP) then green: netlink 51980835578, kern 51980983493, vfs 51982172908, proc 51982002939. Probe with no stubs (51982919831): redroid 15 init reaches post-fs (flat APEXes) without a fatal path, 158 services; it waits for servicemanager. Known gaps: sysctl values per procfs mount, PSI full/cpu/io zero, 6.14 securebits rejected, netlink SO_SNDBUF not doubled. Rating proposed, not confirmed. |  |  |  |  |
-| `sentry-loop-ext4` | Loop devices and read-only ext4 |  |  | Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified. | ADR 0078 (accepted 2026-12-26): restores upstream's removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc. |  |  |  |  |
-| `sentry-ebpf` | Real eBPF in the Sentry |  |  | An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work. | Owner 2026-12-26: real eBPF, not a no-op; its own ADR (0079) is drafted and accepted before it is built. Census: 63 programs of 11 types, 63 maps, 123 pins, 15 cgroup attaches, 5 tracepoint perf events; netbpfload reboots on any failure. |  |  |  |  |
+| `sentry-loop-ext4` | Loop devices and read-only ext4 |  |  | Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified. | ADR 0078 (accepted 2026-12-26): restores upstream's removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc. 2026-12-27: Merged into windows: loop devices (loop-control, 7:N, loop0-7 at boot as Linux, uevents, sysfs, unprivileged and user-namespace rules from native cases), ext2/3/4 read-only restored from upstream 24487496a3^ with fuzz targets, checkpoint refused while bound/mounted. ci 52022430202, merge gate 52022435074 (0 FAIL). Probe 52022468784: apexd pre-allocates loop devices as natively and activates the 3 bootstrap APEXes from the unmodified image; full activation of all 33 happens in post-fs-data, which needs binder, so the ADR 0078 gate is checked with milestone 3. |  |  |  |  |
+| `sentry-ebpf` | Real eBPF in the Sentry |  |  | An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work. | Owner 2026-12-26: real eBPF, not a no-op; ADR 0079 (Proposed, branch adr-ebpf) must be accepted before it is built. Census (binder-census job ebpf, runs 51980214607, 51981417654, 51981988845, 51983941223): Android makes 62 loads (61 pinned, 1 rejected natively too) of 10 types, 63 maps of 6 types, 123 pins, 14 cgroup attaches (netd), 5 tracepoint perf events (tolerated when ENODEV), 23 helpers, netd's xt_bpf iptables rules; the 63/15 counted runc's CGROUP_DEVICE loads. 2026-12-26: Owner 2026-12-26: ADR 0079 accepted (tc/XDP/tracepoints load-only; android option reports a provisional 6.6.0; unprivileged loads EPERM; CGROUP_DEVICE store-only; --ebpf refused for multi-container sandboxes without separate cgroup subtrees; 64 MiB cap). Build started on the Linux engine. 2026-12-27: Reported kernel version (ADR 0079 owner decision): runsc --kernel-release merged (android-kver). Research: 42 pins at 4.19.0 are a subset of 63 at 6.6.0; at >=5.13 netbpfload's unprivileged_bpf_disabled write is fatal, so the sysctl ships with --ebpf; netd aborts unless PROG_QUERY reports its sockopt/sock_release attaches; Android 16 fails below 5.4.0 and parses BTF from 5.10. 6.6.0 recommended (no sublevel floor). eBPF milestone 1 (maps, bpffs, bpf(2) objects) green on android-ebpf (52027160276). 2026-12-27: Owner 2026-12-27: ADR 0080 accepted: the verifier ports the a79543c1 rewrite (circular ranges, congruences, CFG fixpoint with widening), about 18k-26k Go lines, staged; judged by an a79543c1 kernel built and booted under QEMU/KVM in CI; the runner's 7.0 stays a second reference for the Android census loads. |  |  |  |  |
+| `sentry-ebpf-tc-attach` | Real eBPF traffic-control attach |  |  | Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching. | Follow-up named by the owner when accepting ADR 0079 (2026-12-26). |  |  |  |  |
 
 ### Folded items per node
 

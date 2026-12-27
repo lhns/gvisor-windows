@@ -66,11 +66,12 @@ func (x *SimpleExtendedAttributes) GetXattr(creds *auth.Credentials, mode linux.
 	return value, nil
 }
 
-// SetXattr sets 'value' at 'name'.
+// SetXattr sets 'value' at 'name'. fsNS is the user namespace owning the
+// filesystem (nil: the root one).
 //
 // +checklocksexclude:x.mu
-func (x *SimpleExtendedAttributes) SetXattr(creds *auth.Credentials, mode linux.FileMode, kuid auth.KUID, kgid auth.KGID, opts *vfs.SetXattrOptions) error {
-	if err := vfs.CheckXattrPermissions(creds, vfs.MayWrite, mode, kuid, opts.Name); err != nil {
+func (x *SimpleExtendedAttributes) SetXattr(creds *auth.Credentials, fsNS *auth.UserNamespace, mode linux.FileMode, kuid auth.KUID, kgid auth.KGID, opts *vfs.SetXattrOptions) error {
+	if err := vfs.CheckXattrPermissionsIn(creds, vfs.MayWrite, mode, kuid, opts.Name, fsNS); err != nil {
 		return err
 	}
 
@@ -143,8 +144,8 @@ func (x *SimpleExtendedAttributes) KillPriv() {
 // RemoveXattr removes the xattr at 'name'.
 //
 // +checklocksexclude:x.mu
-func (x *SimpleExtendedAttributes) RemoveXattr(creds *auth.Credentials, mode linux.FileMode, kuid auth.KUID, name string) error {
-	if err := vfs.CheckXattrPermissions(creds, vfs.MayWrite, mode, kuid, name); err != nil {
+func (x *SimpleExtendedAttributes) RemoveXattr(creds *auth.Credentials, fsNS *auth.UserNamespace, mode linux.FileMode, kuid auth.KUID, name string) error {
+	if err := vfs.CheckXattrPermissionsIn(creds, vfs.MayWrite, mode, kuid, name, fsNS); err != nil {
 		return err
 	}
 

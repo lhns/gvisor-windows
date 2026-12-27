@@ -3,4 +3,9 @@
 ./pkg/abi/linux
 ./pkg/sentry/fsimpl/binderfs
 ./pkg/sentry/devices/binder
+./pkg/sentry/fsimpl/ext
+./pkg/sentry/fsimpl/ext/disklayout
 ./pkg/sentry/psi
+./pkg/sentry/kernel/version
+./runsc/config
+./pkg/sentry/devices/loop

@@ -6256,13 +6256,13 @@
   folded: []
   overview: false
   plain: Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified.
-  notes: 'ADR 0078 (accepted 2026-12-26): restores upstream''s removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc.'
+  notes: 'ADR 0078 (accepted 2026-12-26): restores upstream''s removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc. 2026-12-27: Merged into windows: loop devices (loop-control, 7:N, loop0-7 at boot as Linux, uevents, sysfs, unprivileged and user-namespace rules from native cases), ext2/3/4 read-only restored from upstream 24487496a3^ with fuzz targets, checkpoint refused while bound/mounted. ci 52022430202, merge gate 52022435074 (0 FAIL). Probe 52022468784: apexd pre-allocates loop devices as natively and activates the 3 bootstrap APEXes from the unmodified image; full activation of all 33 happens in post-fs-data, which needs binder, so the ADR 0078 gate is checked with milestone 3.'
 
 - id: sentry-ebpf
   title: Real eBPF in the Sentry
   track: sentry
   kind: feature
-  state: next
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6270,9 +6270,29 @@
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
+  start: 2026-12-26
   end: ''
   folded: []
   overview: false
   plain: An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work.
-  notes: 'Owner 2026-12-26: real eBPF, not a no-op; its own ADR (0079) is drafted and accepted before it is built. Census: 63 programs of 11 types, 63 maps, 123 pins, 15 cgroup attaches, 5 tracepoint perf events; netbpfload reboots on any failure.'
+  notes: 'Owner 2026-12-26: real eBPF, not a no-op; ADR 0079 (Proposed, branch adr-ebpf) must be accepted before it is built. Census (binder-census job ebpf, runs 51980214607, 51981417654, 51981988845, 51983941223): Android makes 62 loads (61 pinned, 1 rejected natively too) of 10 types, 63 maps of 6 types, 123 pins, 14 cgroup attaches (netd), 5 tracepoint perf events (tolerated when ENODEV), 23 helpers, netd''s xt_bpf iptables rules; the 63/15 counted runc''s CGROUP_DEVICE loads. 2026-12-26: Owner 2026-12-26: ADR 0079 accepted (tc/XDP/tracepoints load-only; android option reports a provisional 6.6.0; unprivileged loads EPERM; CGROUP_DEVICE store-only; --ebpf refused for multi-container sandboxes without separate cgroup subtrees; 64 MiB cap). Build started on the Linux engine. 2026-12-27: Reported kernel version (ADR 0079 owner decision): runsc --kernel-release merged (android-kver). Research: 42 pins at 4.19.0 are a subset of 63 at 6.6.0; at >=5.13 netbpfload''s unprivileged_bpf_disabled write is fatal, so the sysctl ships with --ebpf; netd aborts unless PROG_QUERY reports its sockopt/sock_release attaches; Android 16 fails below 5.4.0 and parses BTF from 5.10. 6.6.0 recommended (no sublevel floor). eBPF milestone 1 (maps, bpffs, bpf(2) objects) green on android-ebpf (52027160276). 2026-12-27: Owner 2026-12-27: ADR 0080 accepted: the verifier ports the a79543c1 rewrite (circular ranges, congruences, CFG fixpoint with widening), about 18k-26k Go lines, staged; judged by an a79543c1 kernel built and booted under QEMU/KVM in CI; the runner''s 7.0 stays a second reference for the Android census loads.'
+
+- id: sentry-ebpf-tc-attach
+  title: Real eBPF traffic-control attach
+  track: sentry
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - sentry-ebpf
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching.
+  notes: Follow-up named by the owner when accepting ADR 0079 (2026-12-26).

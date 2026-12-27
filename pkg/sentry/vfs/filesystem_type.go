@@ -47,6 +47,10 @@ type GetFilesystemOptions struct {
 	// == false.
 	InternalMount bool
 
+	// ReadOnly is set for a mount(2) with MS_RDONLY. Filesystems that are
+	// always read-only use it to refuse read-write mounts of read-only devices.
+	ReadOnly bool
+
 	// Data is the string passed as the 5th argument to mount(2), which is
 	// usually a comma-separated list of filesystem-specific mount options.
 	Data string
