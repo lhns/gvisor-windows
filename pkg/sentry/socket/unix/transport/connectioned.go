@@ -387,10 +387,12 @@ func (e *connectionedEndpoint) BidirectionalConnect(ctx context.Context, ce Conn
 			writeQueue: writeQueue,
 		}
 		readQueue.IncRef()
+		// Linux swaps for every connection-oriented type (unix_stream_connect
+		// serves SOCK_STREAM and SOCK_SEQPACKET).
+		if err := e.swapPeerCredsLocked(ctx, ce, ne); err != nil {
+			return err
+		}
 		if e.stype == linux.SOCK_STREAM {
-			if err := e.swapPeerCredsLocked(ctx, ce, ne); err != nil {
-				return err
-			}
 			returnConnect(&streamQueueReceiver{queueReceiver: queueReceiver{readQueue: readQueue}}, peer)
 		} else {
 			returnConnect(&queueReceiver{readQueue: readQueue}, peer)

@@ -29,7 +29,7 @@ type ProgramFD struct {
 	vfsfd vfs.FileDescription
 	vfs.FileDescriptionDefaultImpl
 	vfs.DentryMetadataFileDescriptionImpl
-	vfs.NoLockFD
+	vfs.LockFD
 
 	// program is the eBPF program referred to by this file descriptor.
 	//
@@ -47,6 +47,7 @@ func New(ctx context.Context, vfsObj *vfs.VirtualFilesystem, fileFlags uint32, p
 	vd := vfsObj.NewAnonVirtualDentry("[bpf-prog]")
 	defer vd.DecRef(ctx)
 
+	fd.LockFD.Init(vfsObj.AnonFileLocks())
 	program.IncRef()
 	err := fd.vfsfd.Init(fd, fileFlags, creds, vd.Mount(), vd.Dentry(), &vfs.FileDescriptionOptions{
 		UseDentryMetadata: true,

@@ -143,6 +143,36 @@ func (mm *MemoryManager) SetEnvvEnd(a hostarch.Addr) {
 	mm.envv.End = a
 }
 
+// ImageLayout is the part of the address-space layout that Linux keeps in
+// mm_struct (start_code, end_code, start_data, end_data, start_brk,
+// start_stack) and shows in /proc/[pid]/stat.
+type ImageLayout struct {
+	StartCode  hostarch.Addr
+	EndCode    hostarch.Addr
+	StartData  hostarch.Addr
+	EndData    hostarch.Addr
+	StartBrk   hostarch.Addr
+	StartStack hostarch.Addr
+}
+
+// ImageLayout returns the layout set at exec.
+//
+// +checklocksexclude:mm.metadataMu
+func (mm *MemoryManager) ImageLayout() ImageLayout {
+	mm.metadataMu.Lock()
+	defer mm.metadataMu.Unlock()
+	return mm.imageLayout
+}
+
+// SetImageLayout sets the layout; the loader calls it at exec.
+//
+// +checklocksexclude:mm.metadataMu
+func (mm *MemoryManager) SetImageLayout(l ImageLayout) {
+	mm.metadataMu.Lock()
+	defer mm.metadataMu.Unlock()
+	mm.imageLayout = l
+}
+
 // Auxv returns the current map of auxiliary vectors.
 //
 // +checklocksexclude:mm.metadataMu

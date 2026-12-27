@@ -318,20 +318,20 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 				return linuxerr.EPERM
 			}
 
-			if len(slot.Progs) >= linux.BPF_CGROUP_MAX_PROGS {
+			single := flags&linux.BPF_F_ALLOW_MULTI == 0
+			if !single && len(slot.Progs) >= linux.BPF_CGROUP_MAX_PROGS {
 				// Slot is already full
 				return linuxerr.E2BIG
 			}
 
-			if flags&linux.BPF_F_ALLOW_MULTI == 0 && len(slot.Progs) != 0 {
-				// If allow-multi wasn't requested, the attachment slot must be empty to attach
-				return linuxerr.EINVAL
-			}
-
-			// Disallow attaching the same program twice at the same attachment slot
-			for _, existingProg := range slot.Progs {
-				if prog == existingProg.Prog {
-					return linuxerr.EINVAL
+			// Disallow attaching the same program twice at the same
+			// attachment slot with BPF_F_ALLOW_MULTI. Without it the attach
+			// replaces the attached program (find_attach_entry), even by itself.
+			if !single {
+				for _, existingProg := range slot.Progs {
+					if prog == existingProg.Prog {
+						return linuxerr.EINVAL
+					}
 				}
 			}
 
@@ -340,11 +340,21 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 				Prog:  prog,
 				Flags: flags,
 			}
-			slot.Progs = append(slot.Progs, newProg)
+			old := slot.Progs
+			if single {
+				slot.Progs = []*kernel.Cgroup2BPFProgram{newProg}
+			} else {
+				slot.Progs = append(slot.Progs, newProg)
+			}
 			if t.Kernel().EBPF() != nil {
 				// The cgroup holds the program until it is detached, which
-				// bpf(2) cannot do yet.
+				// bpf(2) cannot do yet. A replaced program is released.
 				prog.IncRef()
+				if single {
+					for _, o := range old {
+						o.Prog.DecRef()
+					}
+				}
 			}
 			slot.Flags = slotFlags
 			slot.Revision++

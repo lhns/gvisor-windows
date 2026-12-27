@@ -71,7 +71,7 @@ jobs:
           sleep 10
           bash $P/inside.sh rd out/inside
           sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
-          python3 $P/summary.py native out/dmesg.txt > out/summary.txt 2>&1 || true
+          python3 $P/summary.py native out/dmesg.txt out/inside > out/summary.txt 2>&1 || true
           head -5 out/summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -99,13 +99,13 @@ jobs:
           mkdir -p out; sudo tar -xzf gv.tgz -C /opt; /opt/gv/runsc --version | tee out/runsc-version.txt
           sudo mkdir -p /tmp/runsc && sudo chmod 777 /tmp/runsc
           KR=""; [ "${{ matrix.kver }}" = 4.19.0 ] || KR="\"--kernel-release=${{ matrix.kver }}\","
-          SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt
+          SC=execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt,sendmsg,sendto,recvmsg
           echo "{\"runtimes\":{\"runsc\":{\"path\":\"/opt/gv/runsc\",\"runtimeArgs\":[\"--platform=systrap\",\"--binder\",\"--ebpf\",$KR\"--in-sandbox-cgroup=v2\",\"--net-raw\",\"--allow-suid\",\"--debug\",\"--debug-log=/tmp/runsc/\",\"--strace\",\"--strace-log-size=512\",\"--strace-syscalls=$SC\"]}}}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
           docker pull -q "$IMG"
       - name: Boot under runsc
         run: |
-          t0=$(date +%s); end=""; M=${{ github.event.inputs.minutes || '8' }}
+          t0=$(date +%s); end=""; M=${{ github.event.inputs.minutes || '8' }}; mid=""
           docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee out/run.txt
           # A shell inside keeps printing the gates (init may reboot, a reboot_on_failure
           # service, before the end): the last answers are what got up.
@@ -114,6 +114,8 @@ jobs:
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
             if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
             grep -q '^\[sys.boot_completed\]: \[1\]' out/stream.txt 2>/dev/null && { end=BOOTED; break; }
+            # tombstones once mid-run, in case the container is gone by the end
+            [ -z "$mid" ] && [ $(( $(date +%s) - t0 )) -ge 120 ] && { mid=1; bash $P/inside.sh rd out/inside-mid tombs & }
             sleep 2
           done
           python3 $P/split.py out/stream.txt out/inside || true
@@ -126,16 +128,21 @@ jobs:
         run: |
           sudo chown -R "$USER" /tmp/runsc || true
           B=$(ls -S /tmp/runsc/*boot* 2>/dev/null | head -1)
-          python3 $P/summary.py runsc "$B" > out/summary.txt 2>&1 || true
+          python3 $P/summary.py runsc "$B" out/inside > out/summary.txt 2>&1 || true
+          python3 $P/percomm.py "$B" out/percomm || true
           python3 $P/compare.py native out > out/compare.txt 2>&1 || true
           {
             echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
-            head -3 out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
+            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
             echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 20000 out/summary.txt; cat out/compare.txt
-          mkdir -p /tmp/rl; for f in /tmp/runsc/*; do head -c 80000000 "$f" > "/tmp/rl/$(basename "$f")"; done
-          tar -czf out/runsc-logs.tgz -C /tmp rl || true
+          # whole logs, compressed (the boot strace log is the big one)
+          mkdir -p out/runsc-logs; for f in /tmp/runsc/*; do
+            if command -v zstd >/dev/null; then zstd -q -T0 -12 -c "$f" > "out/runsc-logs/$(basename "$f").zst"
+            else gzip -6 -c "$f" > "out/runsc-logs/$(basename "$f").gz"; fi
+          done || true
+          ls -la out/runsc-logs
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'probe-${{ matrix.kver }}', path: out}

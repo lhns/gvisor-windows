@@ -4,14 +4,24 @@
 # A file is replaced only by an answer from a running container, so an early
 # snapshot survives a container that has since rebooted. checks.txt holds the
 # milestone 3 gates: servicemanager answers, HALs on hwbinder, APEXes active.
+# Why an answer was dropped (rc, head of its output) goes to errors.txt.
+# With $3 = tombs, only copy /data/tombstones and /data/anr to $d/tombstones.
 # Never fails.
 c=$1 d=$2 mode=${3:-full}; mkdir -p "$d"
 APATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
 x() {  # x FILE CMD [TIMEOUT]
-  local o; o=$(timeout "${3:-60}" docker exec -e PATH=$APATH "$c" /system/bin/sh -c "$2" 2>&1)
+  local o rc; o=$(timeout "${3:-60}" docker exec -e PATH=$APATH "$c" /system/bin/sh -c "$2" 2>&1); rc=$?
+  [ $rc != 0 ] || [ -z "$o" ] && printf '%s %s: rc=%s bytes=%s head: %s\n' "$(date +%T)" "$1" "$rc" "${#o}" "$(printf %s "$o" | head -c 300 | tr '\n' ' ')" >> "$d/errors.txt"
   case $o in ''|'Error response from daemon'*|*'OCI runtime exec failed'*) return 1 ;; esac
   printf '%s\n' "$o" > "$d/$1"
 }
+tombs() {  # copy the tombstones and ANR traces out, one exec per file
+  local f t="$d/tombstones"; mkdir -p "$t"
+  for f in $(timeout 30 docker exec -e PATH=$APATH "$c" /system/bin/sh -c 'ls -d /data/tombstones/* /data/anr/* 2>/dev/null' 2>>"$d/errors.txt"); do
+    timeout 60 docker exec -e PATH=$APATH "$c" /system/bin/cat "$f" > "$t/$(echo "${f#/data/}" | tr / _)" 2>>"$d/errors.txt"
+  done
+}
+[ "$mode" = tombs ] && { tombs; exit 0; }
 x getprop.txt getprop 20
 x service-list.txt 'service list' 20
 x lshal.txt 'lshal --neat -i 2>&1' 20
@@ -21,6 +31,8 @@ if [ "$mode" = full ]; then
   x apex-ls.txt 'ls /apex'
   x mount.txt mount
   x logcat.txt 'logcat -d -b all' 120
+  x logcat-crash.txt 'logcat -d -b crash' 30
+  tombs
 fi
 {
   echo "service list: $(grep -cE '^[0-9]+\s' "$d/service-list.txt" 2>/dev/null) services; first line: $(head -1 "$d/service-list.txt" 2>/dev/null)"
