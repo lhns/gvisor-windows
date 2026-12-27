@@ -63,7 +63,14 @@ func (tr *bpfTree) attach(c *cgroup, at ebpf.CgroupAttachType, p *ebpf.Program, 
 	tr.reg.AttachChange(at, 1)
 }
 
-func eff(c *cgroup, at ebpf.CgroupAttachType) []*ebpf.Program { return c.EffectiveBPF(at) }
+func eff(c *cgroup, at ebpf.CgroupAttachType) []*ebpf.Program {
+	l := c.AcquireEffectiveBPF(at)
+	if l == nil {
+		return nil
+	}
+	defer l.Release()
+	return append([]*ebpf.Program(nil), l.Progs()...)
+}
 
 func same(got []*ebpf.Program, want ...*ebpf.Program) bool {
 	if len(got) != len(want) {

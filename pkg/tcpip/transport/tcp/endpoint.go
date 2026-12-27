@@ -1297,8 +1297,21 @@ func (e *Endpoint) cleanupLocked() {
 	if e.closed {
 		e.purgeReadQueue()
 	}
+	e.releaseOwner()
 	e.stack.CompleteTransportEndpointCleanup(e)
 	tcpip.DeleteDanglingEndpoint(e)
+}
+
+// releaseOwner lets an owner that carries per-socket state (eBPF) drop what a
+// connection that nobody accepted still holds. Only with --ebpf do owners have
+// such state, so otherwise this costs one atomic load per endpoint cleanup.
+func (e *Endpoint) releaseOwner() {
+	if !stack.BPFEnabled() {
+		return
+	}
+	if r, ok := e.owner.(interface{ Release() }); ok {
+		r.Release()
+	}
 }
 
 // wndFromSpace returns the window that we can advertise based on the available

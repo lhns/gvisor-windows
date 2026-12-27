@@ -31,9 +31,12 @@ import (
 // over each packet from its network header on; a non-zero result matches.
 //
 // Deviations: mode XT_BPF_MODE_BYTECODE and revision 0 (classic BPF) are
-// refused with EINVAL; the program reference is held while the matcher is
-// reachable from the table, and is not dropped when the rule is replaced (no
-// destructor hook in netstack's tables).
+// refused with EINVAL.
+//
+// The matcher holds its program through a ProgList that a packet being matched
+// acquires for the run. The reference is dropped by Release (stack.MatcherReleaser)
+// when the rule is replaced or the stack closes, as bpf_mt_destroy does when
+// the rule is destroyed; a packet racing with that sees no match.
 
 const (
 	matcherNameBPF = "bpf"
@@ -127,15 +130,21 @@ func (bpfMarshaler) unmarshal(mapper IDMapper, _ *stack.Stack, buf []byte, _ sta
 	if err != nil {
 		return nil, errnoError{syserr.FromError(err)}
 	}
-	m.prog = prog
+	m.prog.Replace(ebpf.NewProgList([]*ebpf.Program{prog}))
+	prog.DecRef() // the list holds its own reference
 	return m, nil
 }
 
 // bpfMatcher is the bpf match.
 type bpfMatcher struct {
-	prog *ebpf.Program
+	prog ebpf.ProgListRef
 	info [xtBPFInfoV1Size]byte
 }
+
+var _ stack.MatcherReleaser = (*bpfMatcher)(nil)
+
+// Release implements stack.MatcherReleaser (bpf_mt_destroy: bpf_prog_put).
+func (m *bpfMatcher) Release() { m.prog.Replace(nil) }
 
 func (*bpfMatcher) name() string { return matcherNameBPF }
 
@@ -154,8 +163,13 @@ func (m *bpfMatcher) Match(hook stack.Hook, pkt *stack.PacketBuffer, _, _ string
 	if !ingress {
 		sock = ebpfhooks.OwnerState(pkt.Owner)
 	}
+	l := m.prog.Acquire()
+	if l == nil {
+		return false, false
+	}
 	cx := ebpfhooks.NewSkbCtx(pkt, sock, ingress, r.Clock())
-	ret := r.RunFilter(m.prog, cx)
+	ret := r.RunFilter(l.Progs()[0], cx)
 	cx.Release()
+	l.Release()
 	return ret != 0, false
 }

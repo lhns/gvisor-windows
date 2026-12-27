@@ -2264,6 +2264,9 @@ func (s *Stack) Close() {
 	for _, e := range s.RegisteredEndpoints() {
 		e.Abort()
 	}
+	if s.tables != nil {
+		s.tables.releaseMatchers()
+	}
 	for _, p := range s.transportProtocols {
 		p.proto.Close()
 	}
