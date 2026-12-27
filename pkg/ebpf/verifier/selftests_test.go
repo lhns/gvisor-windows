@@ -150,6 +150,9 @@ func TestSelftests(t *testing.T) {
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
 			byCause[listed]++
+			if diagIDs[c.ID] {
+				t.Errorf("KFD\t%s\t%v", c.ID, verr)
+			}
 			t.Logf("KFK\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, listed, c.Expect, c.Native.Errno, verdict, errno, verr)
 			if cause != causeOther {
 				t.Errorf("KFC\t%s\tlisted as %q, now %q: %v", c.ID, listed, cause, verr)

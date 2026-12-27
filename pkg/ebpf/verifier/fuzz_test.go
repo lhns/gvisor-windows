@@ -403,9 +403,9 @@ func fuzzOne(t testing.TB, in []byte) int {
 	// A loop that makes more trips than the budget of the interpreter allows
 	// (a trip count of up to 2^32 is fine for the verifier), or a loop
 	// without a trip count that gets may_goto in the kernel (Result.Guarded),
-	// ends the run by that budget.
+	// ends the run by that budget. The bound of the verifier says when.
 	var d *ebpf.Defect
-	if (len(res.Guarded) > 0 || hasBackwardJump(res.Code.Insns)) &&
+	if res.RunBound > ebpf.MaxRunInsns &&
 		errors.As(err, &d) && d.Reason == "instruction budget exhausted" {
 		err = nil
 	}
@@ -572,16 +572,4 @@ func TestVerifyInterpRandomInputs(t *testing.T) {
 		}
 		fuzzOne(t, in)
 	}
-}
-
-// hasBackwardJump reports whether the program has a loop.
-func hasBackwardJump(insns []ebpf.Insn) bool {
-	for i := range insns {
-		c, op := insns[i].Op&7, insns[i].Op&0xf0
-		if (c == ebpf.ClassJMP || c == ebpf.ClassJMP32) && op != ebpf.OpCALL && op != ebpf.OpEXIT &&
-			insns[i].Off < 0 {
-			return true
-		}
-	}
-	return false
 }
