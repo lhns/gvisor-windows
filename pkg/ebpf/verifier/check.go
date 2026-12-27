@@ -22,12 +22,10 @@ package verifier
 // check_return_code, reg_bounds_sanity_check, do_check_common's start state)
 // over scalars only.
 //
-// Hooks for the next chunks of ADR 0080 stage 2: every place that returns
-// ErrPointersNotImplemented is where register typing plugs in (memory
-// access: LDX/ST/STX/atomics and LD_ABS/IND; pointer arithmetic in
-// adjustRegMinMaxVals; pointer operands in checkCondJmpOp, with the NULL and
-// packet-pointer refinements after the refinement of the scalars; map
-// loads in checkLdImm; CALL; the reference leak check in processBPFExit).
+// Register typing (memory access, pointer arithmetic, pointer operands of
+// jumps, map loads) is in memaccess.go, stack.go, ptralu.go and branch.go.
+// CALL (check_helper_call) and the reference leak check in processBPFExit
+// are chunk 3's.
 //
 // Stubs (stage 4): the source continues past an error that may not be real
 // (error_is_recoverable, skip_unproven_insn), collects the unproven insns
@@ -203,12 +201,14 @@ func (e *env) adjustRegMinMaxVals(in *linux.EBPFInstruction) error {
 				markRegUnknown(dst)
 				return nil
 			}
-			// scalar += pointer: adjust_ptr_min_max_vals (chunk 2).
-			return ErrPointersNotImplemented
+			// scalar += pointer: legal, but src and dst swap roles. The
+			// scalar is a copy: dst gets the pointer.
+			scalarOff := *dst
+			return e.adjustPtrMinMaxVals(in, srcNo, src, &scalarOff)
 		}
 		if dst.typ != scalarValue {
-			// pointer += scalar: adjust_ptr_min_max_vals (chunk 2).
-			return ErrPointersNotImplemented
+			// pointer += scalar
+			return e.adjustPtrMinMaxVals(in, dstNo, dst, src)
 		}
 		srcVal = &src.scalar
 	} else {
@@ -216,8 +216,8 @@ func (e *env) adjustRegMinMaxVals(in *linux.EBPFInstruction) error {
 		off.typ = scalarValue
 		markRegKnown(&off, uint64(int64(in.Immediate)))
 		if dst.typ != scalarValue {
-			// pointer += K: adjust_ptr_min_max_vals (chunk 2).
-			return ErrPointersNotImplemented
+			// pointer += K
+			return e.adjustPtrMinMaxVals(in, dstNo, dst, &off)
 		}
 		srcVal = &off.scalar
 	}
@@ -375,19 +375,14 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 		fake.typ = scalarValue
 		markRegKnown(&fake, uint64(int64(in.Immediate)))
 	}
-	if dst.typ != scalarValue || src.typ != scalarValue {
-		// Pointer comparisons, NULL checks and packet pointers (chunk 2):
-		// is_branch_taken's pointer cases, mark_ptr_or_null_regs,
-		// try_match_pkt_pointers. They refine after the scalar part below.
-		return ErrPointersNotImplemented
-	}
+	// Comparing pointers is allowed (allow_ptr_leaks).
 
 	isJmp32 := in.Code&7 == ebpf.ClassJMP32
 	// env->false_reg1 and the others: the operands for each branch.
 	false1, false2, true1, true2 := *dst, *src, *dst, *src
 	b := branchRegs{false1.scalar, false2.scalar, true1.scalar, true2.scalar}
-	pred := scalarBranchTakenInto(&dst.scalar, &src.scalar, opcode, isJmp32,
-		isX && dstNo == srcNo, &b)
+	same := isX && dstNo == srcNo
+	pred := e.isBranchTaken(dst, src, opcode, isJmp32, same, &b)
 	false1.scalar, false2.scalar, true1.scalar, true2.scalar = b.f1, b.f2, b.t1, b.t2
 	switch pred {
 	case 1:
@@ -422,6 +417,44 @@ func (e *env) checkCondJmpOp(in *linux.EBPFInstruction) error {
 	if isX {
 		otherRegs[srcNo] = true2
 	}
+
+	// If one pointer register is compared to another pointer register,
+	// check if PTR_MAYBE_NULL could be lifted: A maybe null and B not null
+	// for JNE A, B: A is not null in the false branch; for JEQ A, B: A is
+	// not null in the true branch.
+	if !isJmp32 && isX && dst.typ != scalarValue && src.typ != scalarValue &&
+		baseType(src.typ) != ptrToBTFID && baseType(dst.typ) != ptrToBTFID {
+		var eq *[ebpf.NumRegs]regState
+		switch opcode {
+		case ebpf.OpJEQ:
+			eq = otherRegs
+		case ebpf.OpJNE:
+			eq = regs
+		}
+		if eq != nil {
+			// src == dst && dst != NULL => src != NULL
+			if regNotNull(dst) && typeMayBeNull(src.typ) {
+				eq[srcNo].typ &^= ptrMaybeNull
+			}
+			// src == dst && src != NULL => dst != NULL
+			if regNotNull(src) && typeMayBeNull(dst.typ) {
+				eq[dstNo].typ &^= ptrMaybeNull
+			}
+		}
+	}
+
+	// Detect if R == 0 where R is returned from bpf_map_lookup_elem(). Also
+	// does the same detection for a register whose value is known to be 0.
+	// Pointer comparisons are never JMP32.
+	if !isJmp32 && (opcode == ebpf.OpJEQ || opcode == ebpf.OpJNE) && typeMayBeNull(dst.typ) &&
+		((!isX && in.Immediate == 0) || (isX && registerIsNull(src))) {
+		// Mark all identical registers in each branch as either safe or
+		// unknown depending on R == 0 or R != 0.
+		markPtrOrNullRegs(st, dstNo, opcode == ebpf.OpJNE)
+		markPtrOrNullRegs(other, dstNo, opcode == ebpf.OpJEQ)
+	} else {
+		tryMatchPktPointers(in.Code, isX, dstNo, srcNo, dst, &regs[srcNo], st, other)
+	}
 	return nil
 }
 
@@ -442,9 +475,25 @@ func (e *env) checkLdImm(in *linux.EBPFInstruction) error {
 		markRegKnown(dst, imm)
 		return nil
 	}
-	// BPF_PSEUDO_MAP_FD and the other pseudo loads give typed pointers
-	// (CONST_PTR_TO_MAP, PTR_TO_MAP_VALUE): chunk 2.
-	return ErrPointersNotImplemented
+	// All special src_reg cases are listed below: succeed with a typed
+	// pointer after zeroing the offset, or fail.
+	markRegKnownZero(dst)
+	m := e.maps[e.mapIdx[e.insnIdx]-1]
+	switch srcNo {
+	case ebpf.PseudoMapValue:
+		// The offset in the value is in the second slot (aux->map_off).
+		markRegKnown(dst, uint64(uint32(e.raw[e.insnIdx+1].Immediate)))
+		dst.typ = ptrToMapValue
+		dst.mapPtr = m
+		// We want reg->id to be the same (0) as map_value is not distinct.
+	case ebpf.PseudoMapFD:
+		dst.typ = constPtrToMap
+		dst.mapPtr = m
+	default:
+		e.log.printf("unexpected src reg value for ldimm64\n")
+		return linuxerr.EFAULT
+	}
+	return nil
 }
 
 // retvalRange is struct bpf_retval_range.
@@ -536,10 +585,15 @@ func (e *env) doCheckInsn() (int, error) {
 	switch class := in.Code & 7; class {
 	case ebpf.ClassALU, ebpf.ClassALU64:
 		return retNext, e.checkAluOp(in)
-	case ebpf.ClassLDX, ebpf.ClassSTX, ebpf.ClassST:
-		// check_load_mem, check_store_reg, check_atomic, check_mem_access:
-		// chunk 2.
-		return retNext, ErrPointersNotImplemented
+	case ebpf.ClassLDX:
+		return retNext, e.checkLoadMem(in, false)
+	case ebpf.ClassSTX:
+		if in.Code&0xe0 == ebpf.ModeATOMIC {
+			return retNext, e.checkAtomic(in)
+		}
+		return retNext, e.checkStoreReg(in, false)
+	case ebpf.ClassST:
+		return retNext, e.checkStoreImm(in)
 	case ebpf.ClassJMP, ebpf.ClassJMP32:
 		switch in.Code & 0xf0 {
 		case ebpf.OpCALL:
@@ -555,8 +609,7 @@ func (e *env) doCheckInsn() (int, error) {
 	case ebpf.ClassLD:
 		switch in.Code & 0xe0 {
 		case ebpf.ModeABS, ebpf.ModeIND:
-			// check_ld_abs: chunk 2.
-			return retNext, ErrPointersNotImplemented
+			return retNext, e.checkLdAbs(in)
 		case ebpf.ModeIMM:
 			if err := e.checkLdImm(in); err != nil {
 				return retNext, err

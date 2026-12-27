@@ -180,6 +180,13 @@ func (e *env) insnSuccessors(t int) []int {
 	if isLdimm64(in) {
 		return []int{t + 2}
 	}
+	if class == ebpf.ClassLD && (in.Code&0xe0 == ebpf.ModeABS || in.Code&0xe0 == ebpf.ModeIND) {
+		// A failed load returns from the program: a hidden edge to its exit.
+		if e.exitIdx >= 0 {
+			return []int{t + 1, e.exitIdx}
+		}
+		return []int{t + 1}
+	}
 	if class != ebpf.ClassJMP && class != ebpf.ClassJMP32 {
 		return []int{t + 1}
 	}

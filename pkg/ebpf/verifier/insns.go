@@ -279,6 +279,9 @@ func (e *env) checkSubprogs() error {
 				}
 			}
 		}
+		if in.Code == ebpf.ClassJMP|ebpf.OpEXIT {
+			e.exitIdx = i
+		}
 		if i == n-1 && in.Code != ebpf.ClassJMP|ebpf.OpEXIT &&
 			in.Code != ebpf.ClassJMP32|ebpf.OpJA && in.Code != ebpf.ClassJMP|ebpf.OpJA {
 			e.log.printf("last insn is not an exit or jmp\n")

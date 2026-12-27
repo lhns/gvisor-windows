@@ -373,6 +373,8 @@ func (e *env) flowNext() (prevInsnIdx int, err error) {
 	prevInsnIdx = s.prevInsnIdx
 	f.unlink(s)
 	e.curState = s.st
+	// All ids have names (renumberIDs at delivery).
+	e.idGen = 0
 	f.liveStates--
 	return prevInsnIdx, nil
 }

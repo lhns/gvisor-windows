@@ -23,9 +23,6 @@ package verifier
 //     than the source's cleaned state, so fewer states are subsumed or
 //     joined cleanly; it cannot accept a program the source rejects.
 //   - bpf_equations_subsume: true (the state has no equations).
-//   - packet pointers (pkt_range_safe, check_pkt_ids) and plain memory
-//     (bpf_plain_mem_size): chunk 2. Until then a packet pointer is never
-//     subsumed and plain memory is not joined.
 
 import "gvisor.dev/gvisor/pkg/ebpf"
 
@@ -62,8 +59,50 @@ func regHasRange(r *regState) bool {
 	return false
 }
 
-// plainMemSubsumes is plain_mem_subsumes. Chunk 2 (bpf_plain_mem_size).
-func (e *env) plainMemSubsumes(old, cur *regState) bool { return false }
+// plainMemSubsumes is plain_mem_subsumes.
+func (e *env) plainMemSubsumes(old, cur *regState) bool {
+	size := e.plainMemSize(old)
+	return size != 0 && size <= e.plainMemSize(cur) && old.id == cur.id &&
+		old.typ == ptrToMem|typeFlag(cur.typ)
+}
+
+// checkPktIDs is check_pkt_ids: packet pointers that share an id in the old
+// state share one in the new state, as far apart.
+func (e *env) checkPktIDs(rold, rcur *regState) bool {
+	pair := pktPair{old: rold.id, cur: rcur.id, delta: rcur.r64.base - rold.r64.base}
+	if rold.id == 0 {
+		return rcur.id == 0
+	}
+	e.addCost(uint64(len(e.pktPairs)), costScan)
+	for _, p := range e.pktPairs {
+		if p.old == pair.old {
+			return p.cur == pair.cur && p.delta == pair.delta
+		}
+	}
+	e.pktPairs = append(e.pktPairs, pair)
+	return true
+}
+
+// pktRangeSafe is pkt_range_safe: the bytes that are checked for rold are
+// checked for rcur. This matters even if the range is below the offset: the
+// program can move the pointer back.
+func pktRangeSafe(rold, rcur *regState) bool {
+	if pktMinLen(rold) > pktMinLen(rcur) {
+		return false
+	}
+	// The range tells no more than pkt_min_len().
+	if rold.rng == 0 || rold.rng == pktMinLen(rold) {
+		return true
+	}
+	// AT_PKT_END or BEYOND_PKT_END.
+	if rold.rng < 0 || rcur.rng < 0 {
+		return rold.rng == rcur.rng
+	}
+	if pktHasBytesLeft(rold) && pktHasBytesLeft(rcur) {
+		return pktBytesLeft(rold) <= pktBytesLeft(rcur)
+	}
+	return rold.rng <= rcur.rng && rold.r64.base == rcur.r64.base && rold.r64.size == rcur.r64.size
+}
 
 // regsafe is regsafe: rold safe implies rcur safe.
 func (e *env) regsafe(rold, rcur *regState) bool {
@@ -79,8 +118,7 @@ func (e *env) regsafe(rold, rcur *regState) bool {
 	if baseType(rold.typ) == ptrToArena {
 		return true
 	}
-	// Chunk 2: pkt_range_safe and check_pkt_ids.
-	if typeIsPktPointer(rold.typ) {
+	if typeIsPktPointer(rold.typ) && (!pktRangeSafe(rold, rcur) || !e.checkPktIDs(rold, rcur)) {
 		return false
 	}
 	// New val must satisfy old val knowledge.
@@ -239,6 +277,7 @@ func (e *env) funcStatesEqual(old, cur *funcState, liveRegs uint16) bool {
 // stateSubsumes is bpf_state_subsumes: old describes all that cur describes.
 // They have the same join_key.
 func (e *env) stateSubsumes(old, cur *verifierState) bool {
+	e.pktPairs = e.pktPairs[:0]
 	// Verification state from speculative execution simulation must never
 	// stand for a non-speculative execution one.
 	if old.speculative && !cur.speculative {
@@ -292,11 +331,6 @@ func sameJoinKey(a, b *verifierState) bool {
 	}
 	return true
 }
-
-// renumberIDs is bpf_renumber_ids. Chunk 1 has no ids (a scalar has none and
-// no pointer is typed yet), so there is nothing to rename; chunk 2 ports it
-// with the registers that carry ids.
-func (e *env) renumberIDs(st *verifierState) error { return nil }
 
 // cleanVerifierState is bpf_clean_verifier_state. With every register and
 // stack byte live (see frameLiveRegs) only the renaming of ids is left.
