@@ -160,7 +160,7 @@ static void check_dev(const char *root, const char *name) {
   snprintf(p, sizeof p, "%s/carrier", dir);
   n = slurp(p, b, sizeof b);
   if (flags & IFF_UP)
-    CHECK(n > 0 && !strcmp(b, (flags & 0x10000) ? "1\n" : "0\n"), "carrier %d %s (flags %#x)", n, b, flags);
+    CHECK(n > 0 && !strcmp(b, (flags & IFF_RUNNING) ? "1\n" : "0\n"), "carrier %d %s (flags %#x)", n, b, flags);
   else
     CHECK(n == -EINVAL, "carrier of a down device: %d", n);
   snprintf(p, sizeof p, "%s/tx_queue_len", dir);
@@ -266,6 +266,7 @@ int main(void) {
   pid_t pid = fork();
   if (pid == 0) {
     fresh_netns();
+    fflush(stdout);
     _exit(parity_failed);
   }
   int st = 0;
