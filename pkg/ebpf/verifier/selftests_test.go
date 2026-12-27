@@ -56,6 +56,9 @@ func errnoOf(err error) int {
 }
 
 // runCase verifies c as the judge loaded it.
+var diagLog string
+var diagNames = []string{"cond_of_low_half", "cond_of_low_half_bad", "cond_then_zero_bad", "flag_for_no", "flag_moves", "flag_next_block", "flag_twice", "one_of_two", "ret_and_range", "two_numbers", "spill_join_with_multi_off", "pkt_len_and_kind", "pkt_of_ctx_in_struct", "phis_not_linked_on_one_of_three_edges", "ptr_at_one_of_two_offsets", "pkt_data_bad_access_2_2", "pkt_end_bad_access_2_1", "ARG_CONST_ALLOC_SIZE_OR_ZERO#6"}
+
 func runCase(c selftest.Case) (verdict string, errno int, cause string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -88,7 +91,18 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 			return ms[fd], nil
 		},
 	}
-	_, _, err = Verify(req)
+	diag := false
+	for _, n := range diagNames {
+		diag = diag || strings.Contains(c.ID, n)
+	}
+	if diag {
+		req.LogLevel, req.LogSize = 2, 1<<22
+	}
+	_, lg, err := Verify(req)
+	diagLog = ""
+	if diag {
+		diagLog = string(lg)
+	}
 	switch {
 	case err == nil:
 		return selftest.Accept, 0, "", nil
@@ -147,6 +161,7 @@ func TestSelftests(t *testing.T) {
 		seen[c.ID] = true
 		switch {
 		case match && isKnown:
+			t.Errorf("DIAG-matches\t%s", c.ID)
 			t.Errorf("KFL\t%s\tnow matches, remove it from known_failures.txt", c.ID)
 		case match:
 			matched++
@@ -154,6 +169,9 @@ func TestSelftests(t *testing.T) {
 			// One line per case: "KFL <id> <cause>" is the line to add.
 			t.Errorf("KFL\t%s\t%s\twant %s/%d got %s/%d: %v", c.ID, cause, c.Expect, c.Native.Errno, verdict, errno, verr)
 		default:
+			if diagLog != "" {
+				t.Errorf("DIAG\t%s\t%s\twant %s/%d msg %q got %s/%d: %v\n%s", c.ID, listed, c.Expect, c.Native.Errno, c.Native.Msg, verdict, errno, verr, diagLog)
+			}
 			byCause[listed]++
 			// needs-loops is exact; the others (the verifier gives an
 			// errno) are explained by hand.
