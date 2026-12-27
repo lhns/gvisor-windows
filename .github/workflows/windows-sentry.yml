@@ -70,7 +70,7 @@ jobs:
       - name: Tests of the idle heap release (runsc/boot)
         if: always()
         shell: bash
-        run: go test -count=1 -v -run 'TestIdleHeapLoop|TestHostFolderOptionsHostAtime' ./runsc/boot/
+        run: go test -count=1 -v -run 'TestIdleHeapLoop|TestHostFolderOptionsHostAtime|TestGuestRootExiting' ./runsc/boot/
       - name: Tests of netlink dumps (datagram size, link dump by master)
         if: always()
         shell: bash
