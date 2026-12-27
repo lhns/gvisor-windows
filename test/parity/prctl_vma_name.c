@@ -102,7 +102,11 @@ int main(void) {
   // Argument checks.
   CHECK_ERRNO(setname(p + 1, PG, "x"), EINVAL);
   CHECK_ERRNO(prctl(PR_SET_VMA, 1, (unsigned long)p, PG, (unsigned long)"x"), EINVAL);
-  CHECK_ERRNO(setname(p + 8 * PG, 4 * PG, "x"), ENOMEM);
+  char *g = mmap(0, 3 * PG, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(g != MAP_FAILED, "mmap g");
+  CHECK_OK(munmap(g + PG, PG));
+  CHECK_ERRNO(setname(g, 3 * PG, "x"), ENOMEM);
   CHECK_OK(setname(p, 0, "x"));
 
   // The anonymous tail of this binary's .bss (what bionic names).
@@ -123,21 +127,26 @@ int main(void) {
   CHECK_OK(ftruncate(fd, 2 * PG));
   char *m = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   CHECK(m != MAP_FAILED, "mmap memfd");
-  CHECK_ERRNO(setname(m, 2 * PG, "x"), EBADF);
+  // memfd/tmpfs mappings are named like anonymous shared memory.
+  CHECK_OK(setname(m, 2 * PG, "x"));
   char *mp = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
   CHECK(mp != MAP_FAILED, "mmap memfd private");
-  CHECK_ERRNO(setname(mp, 2 * PG, "x"), EBADF);
+  CHECK_OK(setname(mp, 2 * PG, "x"));
   char *e = mmap(0, PG, PROT_READ, MAP_PRIVATE, open("/proc/self/exe", O_RDONLY), 0);
   CHECK(e != MAP_FAILED, "mmap exe");
   CHECK_ERRNO(setname(e, PG, "x"), EBADF);
-  // /dev/zero private is anonymous memory on Linux.
+  // /dev/zero private keeps its vm_file: not nameable.
   int z = open("/dev/zero", O_RDWR);
   char *zp = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, z, 0);
   CHECK(zp != MAP_FAILED, "mmap /dev/zero");
-  CHECK_OK(setname(zp, PG, "zero"));
+  CHECK_ERRNO(setname(zp, PG, "zero"), EBADF);
 
   // A mapping that is mremap'ed keeps being nameable.
-  char *r = mremap(p, 8 * PG, 16 * PG, MREMAP_MAYMOVE);
+  char *r0 = mmap(0, 8 * PG, PROT_READ | PROT_WRITE,
+                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(r0 != MAP_FAILED, "mmap r0");
+  CHECK_OK(setname(r0, 8 * PG, "before"));
+  char *r = mremap(r0, 8 * PG, 16 * PG, MREMAP_MAYMOVE);
   CHECK(r != MAP_FAILED, "mremap");
   CHECK_OK(setname(r, 16 * PG, "grown"));
 

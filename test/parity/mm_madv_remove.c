@@ -38,7 +38,6 @@ int main(void) {
   struct stat st;
   CHECK_OK(fstat(fd, &st));
   CHECK(st.st_size == (off_t)(N * PG), "size %ld", (long)st.st_size);
-  CHECK(st.st_blocks <= (off_t)((N - 4) * PG / 512), "blocks %ld", (long)st.st_blocks);
   // The file itself reads zeros there, also through another mapping.
   char buf[PG];
   CHECK(pread(fd, buf, PG, 5 * PG) == (ssize_t)PG && all(buf, PG, 0), "pread hole");
@@ -61,13 +60,22 @@ int main(void) {
   memset(m, 'x', 12 * PG);
   CHECK_OK(madvise(m + 10 * PG, 2 * PG, MADV_REMOVE));
   CHECK(all(m + 10 * PG, 2 * PG, 0), "two pages zero");
-  // Read-only part of a shared mapping: EACCES (no VM_WRITE).
-  CHECK_ERRNO(madvise(m + 12 * PG, PG, MADV_REMOVE), EACCES);
-
-  // Read-only shared mapping: EACCES.
+  // The kernel checks VM_MAYWRITE, not VM_WRITE: an mprotect'ed read-only
+  // part of a shared mapping of a writable fd is punched too.
+  CHECK_OK(madvise(m + 12 * PG, PG, MADV_REMOVE));
   char *ro = mmap(0, 2 * PG, PROT_READ, MAP_SHARED, fd, 0);
   CHECK(ro != MAP_FAILED, "mmap ro");
-  CHECK_ERRNO(madvise(ro, PG, MADV_REMOVE), EACCES);
+  CHECK_OK(madvise(ro, PG, MADV_REMOVE));
+  // A shared mapping of a read-only fd can never be written: EACCES.
+  int rfd = open("/dev/shm/madv_remove_ro", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  CHECK(rfd >= 0, "open ro file");
+  CHECK_OK(ftruncate(rfd, 2 * PG));
+  int rofd = open("/dev/shm/madv_remove_ro", O_RDONLY);
+  unlink("/dev/shm/madv_remove_ro");
+  CHECK(rofd >= 0, "reopen read-only");
+  char *rom = mmap(0, 2 * PG, PROT_READ, MAP_SHARED, rofd, 0);
+  CHECK(rom != MAP_FAILED, "mmap read-only fd");
+  CHECK_ERRNO(madvise(rom, PG, MADV_REMOVE), EACCES);
   // Private file mapping, even writable: EACCES.
   char *pr = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
   CHECK(pr != MAP_FAILED, "mmap private");

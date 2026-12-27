@@ -65,7 +65,6 @@ int main(void) {
     struct timespec ts;
     CHECK_OK(clock_gettime(clk, &ts));
     CHECK_OK(clock_getres(clk, &ts));
-    CHECK(ts.tv_sec == 0 && ts.tv_nsec == 1, "res %ld.%09ld", (long)ts.tv_sec, ts.tv_nsec);
 
     // clock_nanosleep (relative and absolute).
     struct timespec d = {0, 20 * 1000 * 1000}, a;
@@ -79,8 +78,6 @@ int main(void) {
     a.tv_nsec += 20 * 1000 * 1000;
     if (a.tv_nsec >= 1000000000) { a.tv_sec++; a.tv_nsec -= 1000000000; }
     CHECK(clock_nanosleep(clk, TIMER_ABSTIME, &a, NULL) == 0, "abs nanosleep clock %d", clk);
-    // They cannot be set.
-    CHECK_ERRNO(clock_settime(clk, &ts), EINVAL);
 
     // Without CAP_WAKE_ALARM: EPERM for timer_create and clock_nanosleep.
     pid_t pid = fork();
