@@ -155,6 +155,10 @@ type env struct {
 	// suspect_loops (of the states that got to the insn, a fixup of the pass).
 	useRegs, defRegs             []uint16
 	mayRead, mayWrite, liveStack []uint64
+	// stackMasks has the masks of half-slots (frame_masks), curInsn the insn
+	// that helperStackAccess looks at.
+	stackMasks *frameMasks
+	curInsn    int
 	stackPtrs                    []uint16
 	suspectAux                   []uint64
 
@@ -312,8 +316,7 @@ func (e *env) prepare() error {
 			l.peelCnt = e.testPeel
 		}
 	}
-	e.computeLiveRegs()
-	return nil
+	return e.computeLiveRegs()
 }
 
 // checkStructure is bpf_check up to bpf_compute_postorder: the checks that
