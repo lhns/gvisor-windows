@@ -45,6 +45,8 @@ package verifier
 import (
 	"container/heap"
 	"errors"
+	"math"
+	"math/bits"
 	"sort"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -432,6 +434,7 @@ func (e *env) flowCheckTripCounts(t, s *flowState) {
 				if e.log.level&logLevel2 != 0 && !en.loop.thisPass.needsGuard {
 					e.log.printf("loop at %d has trip count %d\n", en.loop.header, maxTrip+1)
 				}
+				en.loop.thisPass.tripBound = max(en.loop.thisPass.tripBound, maxTrip+1)
 				continue
 			}
 			e.flowNeedsGuard(en.loop)
@@ -903,6 +906,27 @@ func (e *env) addCostAndCheck(cnt, weight uint64) error {
 }
 
 // guardedLoops are the headers of the loops that need may_goto, ascending.
+// runBound is an upper bound of the insns that a run of the accepted program
+// executes, from the insns the verifier processed and the trip counts of its
+// loops; math.MaxUint64 if a loop has no trip count (it gets may_goto).
+func (e *env) runBound() uint64 {
+	bound := uint64(e.insnProcessed)
+	for _, l := range e.loops {
+		switch {
+		case l == nil:
+		case l.guarded:
+			return math.MaxUint64
+		case l.thisPass.tripBound > 1:
+			hi, lo := bits.Mul64(bound, l.thisPass.tripBound)
+			if hi != 0 {
+				return math.MaxUint64
+			}
+			bound = lo
+		}
+	}
+	return bound
+}
+
 func (e *env) guardedLoops() []int {
 	var hs []int
 	for h, l := range e.loops {

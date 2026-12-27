@@ -56,6 +56,7 @@ type backedge struct {
 // loopPerPass is struct bpf_loop_per_pass, as far as pass 0 uses it.
 type loopPerPass struct {
 	needsGuard   bool   // see flowNeedsGuard
+	tripBound    uint64 // the most trips that a state of a pruned cycle made, see flowCheckTripCounts
 	hasLeftover  bool   // the peeled trips were not enough
 	peelPruned   bool   // see flowPrunePeeled
 	lastPeeled   uint32 // last_peeled_trip, see flowKeepPeeled
