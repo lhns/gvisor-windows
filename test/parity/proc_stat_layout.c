@@ -33,7 +33,9 @@ static int read_stat(const char *pid, u64 *f) {
   if (!p) return -1;
   p++;
   memset(f, 0, 53 * sizeof *f);
-  for (int i = 3; i <= 52; i++) {
+  while (*p == ' ') p++;
+  p++;  // field 3, the state letter
+  for (int i = 4; i <= 52; i++) {
     while (*p == ' ') p++;
     if (!*p || *p == '\n') return -1;
     f[i] = strtoull(p, &p, 10);
