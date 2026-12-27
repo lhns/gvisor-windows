@@ -3,9 +3,13 @@ name: ebpf-fuzz
 # Long fuzz runs of the eBPF targets (ADR 0079), by hand only. One job per
 # target, in parallel, each fuzzing for `duration` (a Go duration, e.g. 5h; a
 # job may run 6 h at most, so keep it under 5h50m). The fuzz cache and any
-# crasher (testdata/fuzz/<target>) are uploaded as artifacts.
+# crasher (testdata/fuzz/<target>) are uploaded as artifacts. Until this file is
+# on the default branch, dispatch cannot find it: push the commit to test to a
+# branch ebpf-fuzz-<anything> instead, which runs all targets for 5h.
 
 on:
+  push:
+    branches: ['ebpf-fuzz-*']
   workflow_dispatch:
     inputs:
       duration:
@@ -26,7 +30,7 @@ jobs:
     steps:
       - id: m
         env:
-          TARGETS: ${{ inputs.targets }}
+          TARGETS: ${{ inputs.targets || 'all' }}
         run: |
           all='[{"name":"FuzzInterp","pkg":"./pkg/ebpf"},{"name":"FuzzVerifyInterp","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzUnverified","pkg":"./pkg/ebpf/verifier"},{"name":"FuzzSkbRunProgs","pkg":"./pkg/sentry/ebpfhooks"}]'
           if [ "$TARGETS" = all ] || [ -z "$TARGETS" ]; then
@@ -52,7 +56,7 @@ jobs:
         with: {go-version-file: go.mod}
       - name: Fuzz ${{ matrix.target.name }}
         env:
-          DURATION: ${{ inputs.duration }}
+          DURATION: ${{ inputs.duration || '5h' }}
         run: |
           set -o pipefail
           go test -run='^$' -fuzz='^${{ matrix.target.name }}$' -fuzztime="$DURATION" \
