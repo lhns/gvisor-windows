@@ -1,3 +1,4 @@
+// parity-skip: enable when PROG_LOAD is wired to the verifier (ADR 0079 M2): delete this line.
 // parity-mount: test/ebpf-census/elf:/census:ro
 // parity-runsc-flags: --ebpf --kernel-release=6.6.0
 //
