@@ -77,6 +77,8 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 		ExpectedAttach: linux.BPFAttachType(c.ExpectedAttach),
 		Insns:          insns,
 		GPL:            true,
+		LogLevel:       2,
+		LogSize:        1 << 22,
 		ProgFlags:      c.ProgFlags,
 		MapByFD: func(fd int32) (maps.Map, error) {
 			if fd < 0 || int(fd) >= len(ms) {
@@ -85,10 +87,13 @@ func runCase(c selftest.Case) (verdict string, errno int, cause string, err erro
 			return ms[fd], nil
 		},
 	}
-	_, _, err = Verify(req)
+	_, buf, err := Verify(req)
 	switch {
 	case err == nil:
 		return selftest.Accept, 0, "", nil
+	}
+	if diagIDs[c.ID] {
+		err = fmt.Errorf("%w | %s", err, strings.ReplaceAll(string(buf), "\n", " / "))
 	}
 	return selftest.Reject, errnoOf(err), causeOther, err
 }

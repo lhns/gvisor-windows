@@ -152,7 +152,9 @@ func TestJoinRuleTable(t *testing.T) {
 	} {
 		e.prec.data[0], e.prec.control[0] = tc.data, tc.control
 		if got := e.mustKeepApart(tc.old, tc.new, joinPointPlain, nil); got != tc.want {
-			t.Errorf("%s: mustKeepApart = %v, want %v", tc.name, got, tc.want)
+			var c stateCmp
+			e.compareStates(tc.old, tc.new, nil, nil, &c)
+			t.Errorf("%s: mustKeepApart = %v, want %v (cmp %+v, have %v, r6 %+v)", tc.name, got, tc.want, c, e.prec.have, tc.old.frame[0].regs[6].scalar)
 		}
 	}
 }
