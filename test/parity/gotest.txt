@@ -2,3 +2,5 @@
 ./pkg/sentry/psi
 ./pkg/ebpf/maps
 ./pkg/ebpf
+./pkg/ebpf/ctx
+./pkg/ebpf/helpers
