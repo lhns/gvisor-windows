@@ -21,6 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
@@ -257,6 +258,9 @@ type filesystem struct {
 	// k is the kernel the filesystem belongs to; the OOM killer needs it.
 	k *kernel.Kernel `state:"nosave"`
 
+	// bpfReg replaces k.EBPF() when set (tests).
+	bpfReg *ebpf.Registry `state:"nosave"`
+
 	// memMu protects memByID, the memory controllers by id, which the memory
 	// file's charger looks up on every allocation of a cgroup's memory.
 	memMu sync.RWMutex `state:"nosave"`
@@ -393,7 +397,8 @@ func (fs *filesystem) newCgroupLocked(ctx context.Context, creds *auth.Credentia
 
 	c.IncLinks(c.OrderedChildren.Populate(fs.cgroupInodes(ctx, creds.FilesystemKUID, creds.FilesystemKGID, c)))
 
-	c.init(ctx) // +checklocksforce: c.fs.treeMu is locked
+	c.init(ctx)    // +checklocksforce: c.fs.treeMu is locked
+	c.inheritBPF() // +checklocksforce: c.fs.treeMu is locked
 	c.maxDescendants.Store(limitMax)
 	c.maxDepth.Store(limitMax)
 	parent.children[c] = struct{}{} // +checklocksforce: c.fs.treeMu is locked

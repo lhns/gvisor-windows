@@ -1852,6 +1852,13 @@ func (l *Loader) startSubcontainer(spec *specs.Spec, conf *config.Config, cid st
 		return err
 	}
 
+	// With --ebpf each container needs a cgroup2 subtree of its own.
+	if !l.noRootContainer.enabled {
+		if err := l.root.conf.CheckEBPFSubcontainer(specHasCgroupMount(l.root.spec), specHasCgroupMount(spec)); err != nil {
+			return err
+		}
+	}
+
 	// Create credentials. We reuse the root user namespace because the
 	// sentry currently supports only 1 mount namespace, which is tied to a
 	// single user namespace. Thus we must run in the same user namespace

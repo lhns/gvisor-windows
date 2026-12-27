@@ -45,6 +45,21 @@ type Registry struct {
 	// charged is the map memory charged to the cap.
 	charged uint64
 	limit   uint64
+
+	// OnSkbAttachChange is called with true when the first CGROUP_SKB program
+	// (ingress or egress) is attached in the sandbox and with false when the
+	// last one goes, so the Sentry installs its netstack hooks only while they
+	// can have an effect. Set it before the first task runs; calls are
+	// serialized.
+	OnSkbAttachChange func(attached bool)
+
+	// attached counts the programs attached at each cgroup attach type in the
+	// sandbox (static_branch_inc of cgroup_bpf_enabled_key): hook sites read
+	// it with one atomic load. Changes go through AttachChange.
+	attached [MAX_CGROUP_BPF_ATTACH_TYPE]atomicbitops.Int32
+	// attachMu serializes AttachChange so the callback sees the transitions
+	// in order.
+	attachMu sync.Mutex
 }
 
 // NewRegistry returns the state of a new sandbox: the sysctl at 2 (as kernels
@@ -171,4 +186,29 @@ func (s *idSpace) alloc() (uint32, error) {
 
 func (s *idSpace) free(id uint32) {
 	delete(s.used, id)
+}
+
+// Attached reports whether any program is attached at the attach type, in any
+// cgroup of the sandbox. One atomic load.
+func (r *Registry) Attached(at CgroupAttachType) bool {
+	return r.attached[at].Load() > 0
+}
+
+// AttachChange adds delta (+1 per attach, -1 per detach or release) to the
+// number of programs attached at the attach type, and calls OnSkbAttachChange
+// when the total for the skb types goes between zero and non-zero.
+func (r *Registry) AttachChange(at CgroupAttachType, delta int32) {
+	r.attachMu.Lock()
+	defer r.attachMu.Unlock()
+	skb := func() int32 {
+		return r.attached[CGROUP_INET_INGRESS].Load() + r.attached[CGROUP_INET_EGRESS].Load()
+	}
+	before := skb()
+	if r.attached[at].Add(delta) < 0 {
+		panic("ebpf: attach count below zero")
+	}
+	after := skb()
+	if r.OnSkbAttachChange != nil && (before == 0) != (after == 0) {
+		r.OnSkbAttachChange(after != 0)
+	}
 }

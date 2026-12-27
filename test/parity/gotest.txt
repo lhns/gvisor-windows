@@ -16,3 +16,4 @@
 ./pkg/ebpf/verifier
 ./pkg/ebpf/verifier/selftest
 ./pkg/sentry/ebpfhooks
+./pkg/sentry/fsimpl/cgroup2fs
