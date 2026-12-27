@@ -23,13 +23,17 @@ git -C "$KSRC" fetch -q --depth 1 origin "$KREF"
 git -C "$KSRC" checkout -q FETCH_HEAD
 echo "::endgroup::"
 cd "$KSRC"
+# x86_64 forces CONFIG_BPF_JIT_ALWAYS_ON (ARCH_WANT_BPF_JIT_ALWAYS_ON hides the prompt);
+# the judge must run with the JIT off (kernel.fragment, bpf_jit_enable=0), so make it a plain option.
+sed -i 's/ if !ARCH_WANT_BPF_JIT_ALWAYS_ON$//; s/^\tdefault ARCH_WANT_BPF_JIT_ALWAYS_ON$/\tdefault n/' kernel/bpf/Kconfig
+git diff --stat kernel/bpf/Kconfig
 SELC=tools/testing/selftests/bpf
 make defconfig
 make kvm_guest.config
 # later fragments win; the BPF configs are the kernel's own CI set
 ./scripts/kconfig/merge_config.sh -m .config "$SELC/config" "$SELC/config.vm" "$SELC/config.x86_64" "$HERE/kernel.fragment"
 make olddefconfig
-grep -E '^CONFIG_(DEBUG_INFO_BTF|BPF_SYSCALL|BPF_JIT|VIRTIO_PCI|9P_FS|VIRTIO_FS|OVERLAY_FS|SERIAL_8250_CONSOLE)=' .config
+grep -E '^(# )?CONFIG_(BPF_JIT_ALWAYS_ON|DEBUG_INFO_BTF|BPF_SYSCALL|BPF_JIT|VIRTIO_PCI|9P_FS|VIRTIO_FS|OVERLAY_FS|SERIAL_8250_CONSOLE)=' .config
 pahole --version | tee "$OUT/pahole-version"
 gcc --version | head -1 | tee "$OUT/gcc-version"
 echo "::group::build"
