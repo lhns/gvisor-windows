@@ -2,8 +2,8 @@
 // The per-interface /proc/sys/net knobs Android's netd writes when it provisions an Ethernet
 // interface (InterfaceController::setProcSysNet, setIPv6AddrGenMode): ipv6/conf/<if>/accept_ra_defrtr,
 // accept_ra_min_lft, stable_secret, and ipv{4,6}/neigh/<if>/*. Values are stored and read back as
-// written; the defaults are Linux's. Uses lo of the container's netns; the "default" directories are
-// only read, since on Linux they are shared with the host.
+// written; the defaults are Linux's. Uses lo of the container's netns. A netns other than the host's
+// has no neigh/default directory, and the table-wide gc_* files exist only there.
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -85,7 +85,8 @@ static void stable_secret(const char *dir) {
   expect(m, "2\n");
 }
 
-static void neigh_files(const char *proto, const char *dir, int is_default) {
+static void neigh_files(const char *proto, int v6) {
+  const char *dir = "lo";
   char d[128], p[160];
   snprintf(d, sizeof d, "/proc/sys/net/%s/neigh/%s", proto, dir);
   DIR *o = opendir(d);
@@ -102,27 +103,28 @@ static void neigh_files(const char *proto, const char *dir, int is_default) {
     snprintf(p, sizeof p, "%s/%s", d, names[i]);
     CHECK(exists(p), "%s missing", p);
   }
-  // gc_* belong to the table, so only the default directory has them.
   static const char *const gc[] = {"gc_interval", "gc_thresh1", "gc_thresh2", "gc_thresh3"};
   for (unsigned i = 0; i < sizeof gc / sizeof *gc; i++) {
     snprintf(p, sizeof p, "%s/%s", d, gc[i]);
-    CHECK(exists(p) == is_default, "%s: exists %d, want %d", p, exists(p), is_default);
+    CHECK(!exists(p), "%s exists", p);
   }
 
   // Defaults are Linux's.
   static const struct {
     const char *n, *v;
   } defs[] = {{"mcast_solicit", "3\n"},        {"ucast_solicit", "3\n"},        {"app_solicit", "0\n"},
-              {"mcast_resolicit", "0\n"},      {"retrans_time_ms", "1000\n"},   {"retrans_time", "100\n"},
+              {"mcast_resolicit", "0\n"},      {"retrans_time_ms", "1000\n"},
               {"base_reachable_time_ms", "30000\n"}, {"delay_first_probe_time", "5\n"}, {"gc_stale_time", "60\n"},
               {"proxy_qlen", "64\n"}};
   for (unsigned i = 0; i < sizeof defs / sizeof *defs; i++) {
     snprintf(p, sizeof p, "%s/%s", d, defs[i].n);
     expect(p, defs[i].v);
   }
-  if (is_default) return;
+  // retrans_time is in USER_HZ (1/100 s) for ARP and in ms for NDISC.
+  snprintf(p, sizeof p, "%s/retrans_time", d);
+  expect(p, v6 ? "1000\n" : "100\n");
 
-  // Values read back as written; the _ms and USER_HZ spellings of a time share one value.
+  // Values read back as written; the _ms and the other spelling of a time share one value.
   snprintf(p, sizeof p, "%s/ucast_solicit", d);
   set_and_expect(p, "7", "7\n");
   snprintf(p, sizeof p, "%s/mcast_resolicit", d);
@@ -130,20 +132,20 @@ static void neigh_files(const char *proto, const char *dir, int is_default) {
   snprintf(p, sizeof p, "%s/retrans_time_ms", d);
   set_and_expect(p, "2500", "2500\n");
   snprintf(p, sizeof p, "%s/retrans_time", d);
-  expect(p, "250\n");
+  expect(p, v6 ? "2500\n" : "250\n");
   set_and_expect(p, "300", "300\n");
   snprintf(p, sizeof p, "%s/retrans_time_ms", d);
-  expect(p, "3000\n");
+  expect(p, v6 ? "300\n" : "3000\n");
 }
 
 int main(void) {
   ra_conf();
   stable_secret("/proc/sys/net/ipv6/conf/lo");
   CHECK(slurp("/proc/sys/net/ipv6/conf/all/stable_secret", (char[64]){0}, 64) == -EIO, "all/stable_secret unset");
-  neigh_files("ipv4", "default", 1);
-  neigh_files("ipv4", "lo", 0);
-  neigh_files("ipv6", "default", 1);
-  neigh_files("ipv6", "lo", 0);
+  neigh_files("ipv4", 0);
+  neigh_files("ipv6", 1);
+  CHECK(!exists("/proc/sys/net/ipv4/neigh/default"), "ipv4 neigh/default");
+  CHECK(!exists("/proc/sys/net/ipv6/neigh/default"), "ipv6 neigh/default");
   CHECK(!exists("/proc/sys/net/ipv4/neigh/nosuch0"), "ipv4 neigh/nosuch0");
   CHECK(!exists("/proc/sys/net/ipv6/neigh/nosuch0"), "ipv6 neigh/nosuch0");
   CHECK(!exists("/proc/sys/net/ipv6/neigh/all"), "ipv6 neigh/all");
