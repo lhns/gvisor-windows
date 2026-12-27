@@ -1,0 +1,36 @@
+# Census loader (ADR 0079 milestone 2 gate, ADR 0080): loads the Android 15
+# image's BPF objects with test/ebpf-census/loader.c on the runner's kernel
+# (7.x) for reported 4.19.0, 6.6.0 and native, and checks the counts against
+# the ADR (42 programs; 63 with 61 loaded and the uprobe rejected with EACCES).
+# The same loader is the parity cases test/parity/ebpf_census_*.c (parity-skip
+# until PROG_LOAD is wired to the verifier).
+name: ebpf-census-loader
+on:
+  push:
+    branches: ['android-*']
+    paths: ["test/ebpf-census/**", "test/parity/ebpf_census_*.c", "test/parity/parity.h", ".github/workflows/ebpf-census-loader.yml"]
+  workflow_dispatch:
+jobs:
+  loader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the loader, and the parity cases (not run here)
+        run: |
+          set -eux
+          gcc -O1 -static -Wall -Wextra -Wno-missing-field-initializers -o census test/ebpf-census/loader.c
+          for c in test/parity/ebpf_census_*.c; do gcc -O1 -static -pthread -Wall -Itest/parity -o "/tmp/$(basename "$c" .c)" "$c"; done
+      - name: Run at 4.19.0, 6.6.0 and the native version
+        run: |
+          set -eux
+          mkdir out; uname -r | tee out/uname.txt
+          for v in 4.19.0 6.6.0 native; do
+            sudo ./census -d test/ebpf-census/elf "$v" > "out/$v.txt" 2> "out/$v.err"
+          done
+          tail -n 3 out/*.txt
+      - name: Compare with ADR 0079
+        run: bash test/ebpf-census/check.sh out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ebpf-census-loader, path: out, retention-days: 30}
