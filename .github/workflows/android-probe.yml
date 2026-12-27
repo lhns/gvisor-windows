@@ -107,19 +107,20 @@ jobs:
         run: |
           t0=$(date +%s); end=""; M=${{ github.event.inputs.minutes || '8' }}
           docker run -d --name rd --privileged --runtime=runsc "$IMG" $RDARGS 2>&1 | tee out/run.txt
-          # Snapshot the gates every few seconds: init may reboot (a reboot_on_failure
-          # service) before the end, and the last answers are what got up.
+          # A shell inside keeps printing the gates (init may reboot, a reboot_on_failure
+          # service, before the end): the last answers are what got up.
+          bash $P/stream.sh rd out/stream.txt & ST=$!
           while [ $(( $(date +%s) - t0 )) -lt $((M * 60)) ]; do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
             if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
-            bash $P/inside.sh rd out/inside quick
-            grep -q '^sys.boot_completed=1$' out/inside/checks.txt && { end=BOOTED; break; }
-            sleep 1
+            grep -q '^\[sys.boot_completed\]: \[1\]' out/stream.txt 2>/dev/null && { end=BOOTED; break; }
+            sleep 2
           done
+          python3 $P/split.py out/stream.txt out/inside || true
           echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           bash $P/inside.sh rd out/inside
           docker logs rd > out/docker-logs.txt 2>&1 || true
-          docker rm -f rd >/dev/null || true
+          docker rm -f rd >/dev/null || true; kill $ST 2>/dev/null || true
       - name: Summary
         if: always()
         run: |
