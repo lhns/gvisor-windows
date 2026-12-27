@@ -370,14 +370,8 @@ func (e *env) link(s *flowState) {
 func (e *env) sameJoinKeyStates(t, s *flowState) bool {
 	e.addCost(uint64(xregCount(t.st)+len(t.st.refs)), costCopy)
 	return t.kind == s.kind && t.st.insnIdx == s.st.insnIdx && sameJoinKey(t.st, s.st) &&
-		!e.liveTypesApart(t.st, s.st)
+		!e.liveTypesApart(t.st, s.st) && e.apartXregsEqual(t.st, s.st, s.kind == flowPeeled)
 }
-
-// mustKeepApart is bpf_must_keep_apart. It is false until an error gives the
-// pass data_deps (precision.data_deps is nil in pass 0, so bpf_compare_states
-// has nothing to compare; later passes are stage 4). What keeps states apart in
-// pass 0 is the hash of flow_find: bpf_hash_live_types, see sameJoinKeyStates.
-func (e *env) mustKeepApart(old, new *verifierState) bool { return false }
 
 // flowLoopEntry is flow_loop_entry: the entry of l in the top frame of st.
 func flowLoopEntry(st *verifierState, l *loop) *loopStackEntry {
@@ -493,7 +487,11 @@ again:
 		if leftoverLoop != nil {
 			en = flowLoopEntry(s.st, leftoverLoop)
 		}
-		if e.mustKeepApart(t.st, s.st) {
+		kind := joinPointPlain
+		if en != nil && flowSameEntry(leftoverLoop, t, s) {
+			kind = joinPointHeader
+		}
+		if e.mustKeepApart(t.st, s.st, kind, en) {
 			continue
 		}
 		if en != nil && en.peeled {
@@ -627,13 +625,24 @@ func (e *env) flowTripIsNew(en *loopStackEntry) bool {
 }
 
 // flowEdgeUnproven is bpf_flow_edge_unproven: st cannot take the edge to idx.
-// Returns 1 if only its path ends. An error in a speculative state is no
-// error. Without the unproven insns of stage 4 the first error is final.
-func (e *env) flowEdgeUnproven(st *verifierState, err error) error {
+// Returns errPathEnds (the 1) if only its path ends. An error in a speculative
+// state is no error. The edge is an unproven insn of st, and the pass goes on
+// unless the error is not recoverable or the same insns are unproven again.
+func (e *env) flowEdgeUnproven(st *verifierState, idx int, err error) error {
 	if st.speculative {
 		return errPathEnds
 	}
-	return err
+	cur, curIdx := e.curState, e.insnIdx
+	e.insnIdx = idx
+	last := !errorIsRecoverable(err) || e.sameInsnsUnproven()
+	e.curState = st
+	e.noteError(err)
+	e.curState = cur
+	if last {
+		return err
+	}
+	e.insnIdx = curIdx
+	return errPathEnds
 }
 
 // errPathEnds is the 1 of bpf_flow_edge_unproven: the path ends, no error.
@@ -657,7 +666,7 @@ func (e *env) flowAdd(s *flowState, startsLeftover bool) error {
 	}
 	e.curState, e.insnIdx, e.curFlow = cur, curIdx, curFlow
 	if err != nil {
-		err = e.flowEdgeUnproven(s.st, err)
+		err = e.flowEdgeUnproven(s.st, s.st.insnIdx, err)
 	}
 	if err == nil && ends {
 		err = errPathEnds

@@ -137,6 +137,8 @@ func (e *env) computeLiveRegs() {
 	for _, i := range e.postorder {
 		use[i], def[i] = e.computeInsnLiveRegs(i)
 	}
+	// insn_aux_data[].use_regs and def_regs, for precision.go.
+	e.useRegs, e.defRegs = use, def
 	e.liveRegsBefore = make([]uint16, n)
 	for changed := true; changed; {
 		changed = false
@@ -157,6 +159,7 @@ func (e *env) computeLiveRegs() {
 	if e.exitIdx >= 0 {
 		e.liveRegsBefore[e.exitIdx] |= 1
 	}
+	e.computeStackMasks()
 }
 
 // frameInsnIdx is bpf_frame_insn_idx.
