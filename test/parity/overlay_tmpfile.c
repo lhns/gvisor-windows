@@ -102,7 +102,7 @@ static void check_dir(const char* dir) {
   }
 
   // Argument errors, as natively.
-  CHECK_ERRNO(open(dir, O_TMPFILE | O_RDONLY), EINVAL);
+  CHECK_ERRNO(open(dir, O_TMPFILE | O_RDONLY, 0600), EINVAL);
   CHECK_ERRNO(open(dir, O_TMPFILE | O_RDWR | O_CREAT, 0600), EINVAL);
   snprintf(path, sizeof path, "%s/no-such-dir", dir);
   CHECK_ERRNO(open(path, O_TMPFILE | O_RDWR, 0600), ENOENT);
