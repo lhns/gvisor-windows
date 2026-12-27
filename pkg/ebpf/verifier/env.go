@@ -28,6 +28,15 @@ import (
 // yet. It is not a Linux errno.
 var ErrNotImplemented = errors.New("verifier: the main pass is not implemented yet")
 
+// ErrLoopsNotImplemented is what Verify returns for a program with a live
+// back-edge: loops are ADR 0080 stage 3. It is not a Linux errno.
+var ErrLoopsNotImplemented = errors.New("verifier: loops are not implemented yet (stage 3)")
+
+// ErrPointersNotImplemented is what Verify returns for an instruction that
+// needs register typing (memory access, pointer arithmetic, calls, map
+// loads): ADR 0080 stage 2, chunk 2. It is not a Linux errno.
+var ErrPointersNotImplemented = errors.New("verifier: pointer typing is not implemented yet (stage 2, chunk 2)")
+
 // env is struct bpf_verifier_env, for a program of one function.
 type env struct {
 	req *Request
