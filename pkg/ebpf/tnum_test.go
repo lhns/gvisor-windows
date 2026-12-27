@@ -215,7 +215,7 @@ func TestTnumAligned(t *testing.T) {
 
 func TestTnumBswap(t *testing.T) {
 	a := Tnum{0x0102, 0x0300 &^ 0x0102}
-	if got := TnumBswap16(a); got.Value != 0x0201 || got.Mask != bits.ReverseBytes16(uint16(a.Mask)) {
+	if got := TnumBswap16(a); got.Value != 0x0201 || got.Mask != uint64(bits.ReverseBytes16(uint16(a.Mask))) {
 		t.Errorf("bswap16 = %v", got)
 	}
 	if got := TnumBswap32(TnumConst(0x11223344)); got != TnumConst(0x44332211) {
