@@ -2205,6 +2205,9 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 			!t.HasCapabilityIn(linux.CAP_NET_ADMIN, t.NetworkNamespace().UserNamespace()) {
 			return syserr.ErrNotPermitted
 		}
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			ns.bpf.Filter().Classic.Store(true)
+		}
 		incrementBadSetSocketOptionMetric(t, &socketLevelSocketFieldValue, name)
 		return nil
 
@@ -2224,6 +2227,9 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 		// (sk_detach_filter).
 		if ns, ok := s.(*sock); ok && ns.bpf != nil && ns.bpf.Filter().Attached() {
 			return syserr.FromError(ns.bpf.Filter().Detach())
+		}
+		if ns, ok := s.(*sock); ok && ns.bpf != nil && !ns.bpf.Filter().Classic.Swap(false) {
+			return syserr.ErrNoFileOrDir
 		}
 		// optval is ignored.
 		var v tcpip.SocketDetachFilterOption

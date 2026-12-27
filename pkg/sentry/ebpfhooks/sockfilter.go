@@ -49,6 +49,11 @@ type SocketFilter struct {
 	mu   sync.Mutex
 	reg  *ebpf.Registry
 	prog atomic.Pointer[ebpf.Program]
+
+	// Classic is set while a classic filter (SO_ATTACH_FILTER) is attached.
+	// Netstack accepts those without running them; the flag lets detach tell
+	// "nothing attached" (ENOENT) from that.
+	Classic atomic.Bool
 }
 
 // Attached reports whether a program is attached: the one atomic load a
