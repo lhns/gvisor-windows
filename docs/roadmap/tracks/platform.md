@@ -122,6 +122,7 @@ flowchart TB
     platform_exec_never_returns_rare>"⚠ Rare exec that never<br/>returns"]
     platform_fs_census_guest_miss>"⚠ FS census guest<br/>cases miss sometimes"]
     platform_busy_guest_engine_share>"⚠ Busy guests slow the<br/>engine"]
+    platform_gate_pgbench_rewrite_variance>"⚠ Merge gate pgbench<br/>read-only check in<br/>rewrite mode varies"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -246,8 +247,8 @@ flowchart TB
     platform_binary_translation_fallback ~~~ platform_exec_never_returns_rare
     platform_upx_stub_block_headers ~~~ platform_fs_census_guest_miss
     platform_large_relocation_cost ~~~ platform_busy_guest_engine_share
-    platform_exec_never_returns_rare ~~~ platform_busy_guest_engine_share
-    platform_fs_census_guest_miss ~~~ platform_busy_guest_engine_share
+    platform_exec_never_returns_rare ~~~ platform_gate_pgbench_rewrite_variance
+    platform_fs_census_guest_miss ~~~ platform_gate_pgbench_rewrite_variance
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -332,7 +333,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_busy_guest_engine_share finding
+    class platform_guest_reads_patched_code,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_busy_guest_engine_share,platform_gate_pgbench_rewrite_variance finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -454,6 +455,7 @@ flowchart TB
 | `platform-vdso-raw-alias-test` | vDSO check misreads aliased raw clock | defect | windows-ci | done | unrated | 2026-12-24 | 2026-12-24 | platform-vdso-reader-bound |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/51516752138 |
 | `platform-fs-census-guest-miss` | FS census guest cases miss sometimes | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-busy-guest-engine-share` | Busy guests slow the engine | defect | windows-ci | next | unrated |  |  | platform-commit-edge-stuck-engine |  |  |  |  |
+| `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -572,6 +574,7 @@ flowchart TB
 | `platform-vdso-raw-alias-test` | vDSO check misreads aliased raw clock |  |  | The vDSO check (vdso/test/vdsotest.c, job vdso) expected a held parameter write to fall back to the host's monotonic clock for CLOCK_MONOTONIC_RAW when the page aliases it, but the fallback asks for the raw clock; on a host whose raw and monotonic clocks drift more than a second apart the check fails though the vDSO is right. | Found 2026-12-24 (ci 51505172067 on fs-poison, job sentry-guests / vdso: 'FAIL odd clock_gettime(monotonic_raw) alias=1: 134727727799 is not the host's clock (135797131139)'). Not a vDSO bug: ClockMonotonicRaw's bounded fallback (ADR 0072) and its not-ready fallback call clock_gettime(CLOCK_MONOTONIC_RAW); the Sentry aliases the raw clock (monotonicRawAlias=1) exactly when it has no distinct raw clock, and then kernel.MonotonicRawClock serves that call from the monotonic clock, so the guest gets the same clock either way. The test compared with the host's CLOCK_MONOTONIC instead of what the system call returns on the host (CLOCK_MONOTONIC_RAW); it passed while the runner's two clocks were within 1 s. Fix: the fallback is compared with the host clock of the id asked for (branch vdso-raw-alias-test). 2026-12-24: Fixed in the test: the fallback is compared with the host clock of the id asked for. vdso job green on the branch (windows-sentry-guests 51516752138); no change to the vDSO or its committed binary. |  |  |  |  |
 | `platform-fs-census-guest-miss` | FS census guest cases miss sometimes |  |  | The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg. | Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0's engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076's documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise. |  |  |  |  |
 | `platform-busy-guest-engine-share` | Busy guests slow the engine |  |  | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. | Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first. |  |  |  |  |
+| `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies |  |  | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. | Runs: merge gate 52223021699 FAIL (rewrite 14170 vs 12340 tps, Xeon 8573C), 52209044612 PASS 1.085x, rerun 52230253727 PASS 1.006x, all android-batch-hooks-m5 (diff between them: eBPF hook install without network args, returns early without --ebpf). Not yet checked whether it predates v0.11.0's engine (370605f79f): look through older merge-gate runs. |  |  |  |  |
 
 ### Folded items per node
 
