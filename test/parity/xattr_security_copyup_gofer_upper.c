@@ -53,6 +53,10 @@ int main(void) {
   fd = open(f, O_CREAT | O_WRONLY, 0644);
   CHECK_OK(fd);
   if (fd >= 0) close(fd);
+  // containers/storage's overlay probe (podman-portable on Fedora): unlink in
+  // a lower directory copies the directory up first.
+  snprintf(f, sizeof f, "%s/d/y", p);
+  CHECK_OK(unlink(f));
   snprintf(f, sizeof f, "%s/f", u);
   struct stat st;
   CHECK_OK(stat(f, &st));  // copied up
