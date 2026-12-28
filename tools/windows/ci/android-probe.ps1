@@ -39,6 +39,29 @@ function Rs([string[]]$a, [int]$secs = 60) {
   [pscustomobject]@{ Rc = $rc; Out = [string](Get-Content -Raw "$tmp\o.txt"); Err = [string](Get-Content -Raw "$tmp\e.txt") }
 }
 function Get-Status { $r = Rs @('state', $id) 20; if ($r.Out -match '"status":\s*"(\w+)"') { $Matches[1] } else { 'gone' } }
+# init's reboot(2), seen in the debug log (trace=strace only: with trace=none there is no log, so a fatal init
+# path shows as a timeout). Reads from a byte offset, keeps the last 40 lines; on a match returns them.
+$script:logOff = 0L; $script:logTail = [Collections.Generic.Queue[string]]::new(); $script:logPart = ''
+function Find-Reboot {
+  $f = "$dbg\debug.log"
+  if ($Trace -ne 'strace' -or -not (Test-Path $f)) { return $null }
+  try {
+    $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite,Delete')
+    try {
+      if ($fs.Length -le $script:logOff) { return $null }
+      [void]$fs.Seek($script:logOff, 'Begin')
+      $buf = New-Object byte[] ([int][Math]::Min(64MB, $fs.Length - $script:logOff))
+      $n = $fs.Read($buf, 0, $buf.Length); $script:logOff += $n
+    } finally { $fs.Dispose() }
+  } catch { return $null }
+  $lines = ($script:logPart + [Text.Encoding]::UTF8.GetString($buf, 0, $n)) -split "`n"
+  $script:logPart = $lines[-1]
+  for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+    $l = $lines[$i]; $script:logTail.Enqueue($l); if ($script:logTail.Count -gt 41) { [void]$script:logTail.Dequeue() }
+    if ($l -match ' [EX] reboot\(|\bW\d{4}\b.*reboot') { return @($script:logTail) }
+  }
+  return $null
+}
 function Start-Bash([string[]]$a, [string]$name) {
   Start-Process -FilePath $bash -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput "$out\$name.out" -RedirectStandardError "$out\$name.err" -RedirectStandardInput "$Work\empty"
 }
@@ -99,6 +122,8 @@ if (-not $end) {
     $now = $sw.Elapsed.TotalSeconds
     if ($now -ge $deadline) { $end = "timeout $Minutes min"; break }
     if ((Get-Status) -notin 'running', 'created') { $end = 'container exited'; break }
+    $rb = Find-Reboot
+    if ($rb) { $end = 'init reboot'; $rb | Set-Content "$out\reboot.txt"; break }
     $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/getprop', 'sys.boot_completed') 30
     if ($r.Out.Trim() -eq '1') { $end = 'BOOTED'; break }
     if (-not $mid -and $now - $t0 -ge 120) {
