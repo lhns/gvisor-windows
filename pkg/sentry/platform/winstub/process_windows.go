@@ -727,6 +727,17 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.setClass("av: %%fs in rwx memory or outside the FDEs run by the debugger")
 			return dbgContinue
 		}
+		if addr < 0x10000 { // experiment: low faults that go to the Sentry
+			as.mu.Lock()
+			as.fsHits[rip|1<<63]++
+			h := as.fsHits[rip|1<<63]
+			class := as.fsCodeClass(rip)
+			as.mu.Unlock()
+			if h == 1 || h == 50 || h == 1000 {
+				around, _ := as.readStub(rip-32, 64)
+				log.Printf("winstub: low fault to the Sentry at %#x addr %#x hits %d class %s fsRewrite %v, around % x", rip, addr, h, class, as.p.fsRewrite, around)
+			}
+		}
 		if profkeys.On {
 			as.mu.Lock()
 			v := as.findView(addr)

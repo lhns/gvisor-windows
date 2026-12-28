@@ -563,6 +563,21 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 	if n == 0 {
 		return false
 	}
+	{ // experiment: hot sites of this path, with their view and the bytes around them
+		as.mu.Lock()
+		as.fsHits[rip]++
+		h := as.fsHits[rip]
+		class := as.fsCodeClass(rip)
+		vlo, vhi := uint64(0), uint64(0)
+		if v := as.findView(rip); v != nil {
+			vlo, vhi = v.lo, v.hi
+		}
+		as.mu.Unlock()
+		if h == 1 || h == 50 || h == 1000 {
+			around, _ := as.readStub(rip-32, 64)
+			log.Printf("winstub: fsFault site %#x hits %d (rwx %v left %v anon %v) class %s, view %#x-%#x off %#x, insn % x, around % x", rip, h, rwx, left, anon, class, vlo, vhi, rip-vlo, b[:n], around)
+		}
+	}
 	if as.p.fsPoison {
 		as.fsCensus(ctx, rip, b[:n])
 	}
