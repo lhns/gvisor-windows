@@ -45,3 +45,13 @@ Open for the owner: expose /dev/dma_heap/system always (as Linux does when the d
 - Android's media stack and scrcpy work; podman-portable's android engine can offer scrcpy display.
 - One more device in the Sentry; the dma-buf file type is reusable for later gralloc work.
 - Checkpoint: dma-buf fds are memory-file backed and can be saved like memfd; refused until tested, as --binder is.
+
+## Implementation notes (2026-12-28)
+- pkg/sentry/devices/dmaheap: registered with --binder on a shared dynamic char major; a privileged spec's host node
+  /dev/dma_heap/system is switched to it. dma-buf files are memfd-backed (lazy: ENOMEM is a size check against total
+  memory, not an up-front allocation). Linux 6.6 rules kept where native confirmed them: unknown heap ioctl nr is
+  EINVAL, a MAP_PRIVATE mapping of more than one page is EINVAL (remap_pfn_range COW rule).
+- Not done: fences (DMA_BUF_IOCTL_EXPORT/IMPORT_SYNC_FILE are ENOTTY), system-uncached, the "/dmabuf:<name>" path
+  in /proc/pid/maps (memfd-style name instead).
+- Gate (probe 52214667841): scrcpy records 59 KB / 11 frames at 4.19.0 and 6.6.0 (native 64 KB / 17 frames);
+  MediaCodec NO_MEMORY and the AVC encoder's err 14 are gone; the remaining DMABUFHEAPS lines match native.

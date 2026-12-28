@@ -228,6 +228,8 @@ const (
 	CheckpointDeviceMajorKey SharedDynamicCharDevMajorKey = iota
 	// FSCheckpointDeviceMajorKey is used for /proc/gvisor/fscheckpoint.
 	FSCheckpointDeviceMajorKey
+	// DMAHeapDeviceMajorKey is used for /dev/dma_heap/system.
+	DMAHeapDeviceMajorKey
 )
 
 // GetSharedDynamicCharDevMajor returns the major device number associated with

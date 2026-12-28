@@ -254,6 +254,19 @@ const (
 	SEGV_ACCERR = 2
 )
 
+// BUS_* codes are only meaningful for SIGBUS.
+const (
+	// BUS_ADRALN indicates invalid address alignment.
+	BUS_ADRALN = 1
+
+	// BUS_ADRERR indicates a nonexistent physical address: a page that cannot
+	// be provided (a file mapping past EOF, a userfaultfd range).
+	BUS_ADRERR = 2
+
+	// BUS_OBJERR indicates an object-specific hardware error.
+	BUS_OBJERR = 3
+)
+
 // CLD_* codes are only meaningful for SIGCHLD.
 const (
 	// CLD_EXITED indicates that a task exited.
