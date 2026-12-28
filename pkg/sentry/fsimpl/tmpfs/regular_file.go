@@ -550,22 +550,34 @@ func (rf *regularFile) punchHole(offset, length uint64) error {
 		return nil
 	}
 
-	// Invalidate past translations of the affected pages. Like Linux's
-	// unmap_mapping_range(even_cows=0), private copies stay.
+	// Like Linux (shmem_undo_range, then unmap_mapping_range again), drop the
+	// pages first and invalidate translations afterwards, all under mapsMu: a
+	// fault in between would otherwise re-translate a page about to be
+	// dropped and leave the mapping on an orphaned page. Faults after the drop
+	// see the hole. Private copies stay (even_cows=0).
+	rf.mapsMu.Lock()
+	defer rf.mapsMu.Unlock()
+	rf.dataMu.Lock()
+	rf.punchDataLocked(offset, end)
+	rf.dataMu.Unlock()
 	pgStart := uint64(hostarch.PageRoundDown(offset))
 	pgEnd, _ := hostarch.PageRoundUp(end)
-	rf.mapsMu.Lock()
 	rf.mappings.Invalidate(memmap.MappableRange{Start: pgStart, End: pgEnd}, memmap.InvalidateOpts{})
-	rf.mapsMu.Unlock()
+	rf.inode.touchCMtimeLocked()
+	return nil
+}
 
-	rf.dataMu.Lock()
-	defer rf.dataMu.Unlock()
+// punchDataLocked zeroes the partial pages at the ends of [offset, end) and
+// frees the whole pages in between.
+//
+// Preconditions: rf.inode.mu, rf.mapsMu and rf.dataMu must be locked.
+func (rf *regularFile) punchDataLocked(offset, end uint64) {
 	wholeStart, _ := hostarch.PageRoundUp(offset)
 	wholeEnd := hostarch.PageRoundDown(end)
 	if wholeStart > wholeEnd {
 		// Within a single page.
 		rf.zeroLocked(offset, end)
-		return nil
+		return
 	}
 	rf.zeroLocked(offset, wholeStart)
 	rf.zeroLocked(wholeEnd, end)
@@ -578,8 +590,6 @@ func (rf *regularFile) punchHole(offset, length uint64) error {
 		rf.data.Drop(mr, rf.inode.fs.mf)
 		rf.inode.fs.unaccountPages(pages)
 	}
-	rf.inode.touchCMtimeLocked()
-	return nil
 }
 
 // zeroLocked zeroes the resident bytes of [start, end), which must lie within
