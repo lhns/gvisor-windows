@@ -95,6 +95,25 @@ type Stack struct {
 	// +checklocks:routeMu
 	routeTable tcpip.RouteList `state:"nosave"`
 
+	// routeTables holds the non-main routing tables by id, each in lookup
+	// order (longest prefix, then metric). Empty tables are deleted.
+	// +checklocks:routeMu
+	routeTables map[uint32]*tcpip.RouteList `state:"nosave"`
+
+	// ruleSets are the installed FIB rules of IPv4 (0) and IPv6 (1); nil means
+	// Linux's default set. They are saved with the stack; policy and
+	// policyData are rebuilt on restore.
+	// +checklocks:routeMu
+	ruleSets [2][]RouteRule
+
+	// policy is nil while the rules are the defaults and only table main holds
+	// unicast routes, so FindRoute keeps its original path (see
+	// policy_route.go). Otherwise it points to policyData.
+	// +checklocks:routeMu
+	policy *routePolicy `state:"nosave"`
+	// +checklocks:routeMu
+	policyData routePolicy `state:"nosave"`
+
 	mu stackRWMutex `state:"nosave"`
 	// +checklocks:mu
 	nics map[tcpip.NICID]*nic `state:"nosave"`
@@ -935,6 +954,7 @@ func (s *Stack) SetRouteTable(table []tcpip.Route) {
 	for _, r := range table {
 		s.addRouteLocked(&r)
 	}
+	s.recomputePolicyLocked()
 }
 
 // GetRouteTable returns the route table which is currently in use.
@@ -948,25 +968,30 @@ func (s *Stack) GetRouteTable() []tcpip.Route {
 	return table
 }
 
-// AddRoute appends a route to the route table.
+// AddRoute adds a route to the table named by route.Table (0 is main).
 func (s *Stack) AddRoute(route tcpip.Route) {
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	s.addRouteLocked(&route)
+	s.recomputePolicyLocked()
 }
 
+// addRouteLocked inserts the route before the first one with a shorter prefix,
+// or the same prefix and a larger metric. It does not recompute s.policy.
+//
 // +checklocks:s.routeMu
 func (s *Stack) addRouteLocked(route *tcpip.Route) {
 	route.Destination = route.Destination.Masked()
 	routePrefix := route.Destination.Bits()
-	n := s.routeTable.Front()
+	list := s.routeListLocked(route.Table, true /* create */)
+	n := list.Front()
 	for ; n != nil; n = n.Next() {
-		if n.Destination.Bits() < routePrefix {
-			s.routeTable.InsertBefore(n, route)
+		if nb := n.Destination.Bits(); nb < routePrefix || (nb == routePrefix && n.Metric > route.Metric) {
+			list.InsertBefore(n, route)
 			return
 		}
 	}
-	s.routeTable.PushBack(route)
+	list.PushBack(route)
 }
 
 // RemoveRoutes removes matching routes from the route table, it
@@ -978,17 +1003,27 @@ func (s *Stack) RemoveRoutes(match func(tcpip.Route) bool) int {
 	return s.removeRoutesLocked(match)
 }
 
+// removeRoutesLocked visits every table, main first, then the others by
+// ascending id, and recomputes s.policy.
+//
 // +checklocks:s.routeMu
 func (s *Stack) removeRoutesLocked(match func(tcpip.Route) bool) int {
 	count := 0
-	for route := s.routeTable.Front(); route != nil; {
-		next := route.Next()
-		if match(*route) {
-			s.routeTable.Remove(route)
-			count++
+	for _, id := range s.tableIDsLocked() {
+		list := s.routeListLocked(id, false)
+		for route := list.Front(); route != nil; {
+			next := route.Next()
+			if match(*route) {
+				list.Remove(route)
+				count++
+			}
+			route = next
 		}
-		route = next
+		if id != 0 && list.Empty() {
+			delete(s.routeTables, id)
+		}
 	}
+	s.recomputePolicyLocked()
 	return count
 }
 
@@ -1004,6 +1039,7 @@ func (s *Stack) ReplaceRoute(route tcpip.Route) {
 		return rt.Equal(route)
 	})
 	s.addRouteLocked(&route)
+	s.recomputePolicyLocked()
 }
 
 // NewEndpoint creates a new transport layer endpoint of the given protocol.
@@ -1159,6 +1195,7 @@ func (s *Stack) CreateNICWithOptions(id tcpip.NICID, ep LinkEndpoint, opts NICOp
 	if n.IsLoopback() {
 		s.loopbackNIC = n
 	}
+	s.nicsChangedLocked()
 	ep.SetOnCloseAction(func() {
 		s.RemoveNIC(id)
 	})
@@ -1275,15 +1312,25 @@ func (s *Stack) removeNICLocked(id tcpip.NICID, closeLinkEndpoint bool) (func(),
 		}
 	}
 
-	// Remove routes in-place. n tracks the number of routes written.
+	// Remove the NIC's routes from every table and unbind rule names.
 	s.routeMu.Lock()
-	for r := s.routeTable.Front(); r != nil; {
-		next := r.Next()
-		if r.NIC == id {
-			s.routeTable.Remove(r)
+	for _, tid := range s.tableIDsLocked() {
+		list := s.routeListLocked(tid, false)
+		for r := list.Front(); r != nil; {
+			next := r.Next()
+			if r.NIC == id {
+				list.Remove(r)
+			}
+			r = next
 		}
-		r = next
+		if tid != 0 && list.Empty() {
+			delete(s.routeTables, tid)
+		}
 	}
+	if s.ruleSets[0] != nil || s.ruleSets[1] != nil {
+		s.bindRulesLocked()
+	}
+	s.recomputePolicyLocked()
 	s.routeMu.Unlock()
 
 	if s.loopbackNIC == nic {
@@ -1358,6 +1405,7 @@ func (s *Stack) SetNICName(id tcpip.NICID, name string) tcpip.Error {
 		return &tcpip.ErrUnknownNICID{}
 	}
 	nic.setName(name)
+	s.nicsChangedLocked()
 	return nil
 }
 
@@ -1809,6 +1857,13 @@ func (s *Stack) findRouteWithLocalAddrFromAnyInterfaceRLocked(outgoingNIC *nic, 
 // remote address is provided, the stack will use a remote address equal to the
 // local address.
 func (s *Stack) FindRoute(id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (*Route, tcpip.Error) {
+	return s.FindRouteWithKey(RouteKey{}, id, localAddr, remoteAddr, netProto, multicastLoop)
+}
+
+// FindRouteWithKey is FindRoute with the extra input of policy routing: the
+// socket's mark and uid and the input NIC of forwarded packets. The key is
+// read only when policy rules or non-main tables exist.
+func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (*Route, tcpip.Error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -2429,6 +2484,14 @@ func (s *Stack) Restore() {
 	for _, r := range preservedRoutes {
 		s.AddRoute(r)
 	}
+	// The saved rule lists need their interface names bound to the restored
+	// NICs and s.policy recomputed; neither is saved.
+	s.mu.RLock()
+	s.routeMu.Lock()
+	s.bindRulesLocked()
+	s.recomputePolicyLocked()
+	s.routeMu.Unlock()
+	s.mu.RUnlock()
 	for _, e := range eps {
 		e.Restore(s)
 	}

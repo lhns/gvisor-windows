@@ -701,6 +701,27 @@ func (e *ErrNotPermitted) afterLoad(context.Context) {}
 func (e *ErrNotPermitted) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 }
 
+func (e *ErrPermissionDenied) StateTypeName() string {
+	return "pkg/tcpip.ErrPermissionDenied"
+}
+
+func (e *ErrPermissionDenied) StateFields() []string {
+	return []string{}
+}
+
+func (e *ErrPermissionDenied) beforeSave() {}
+
+// +checklocksignore
+func (e *ErrPermissionDenied) StateSave(stateSinkObject state.Sink) {
+	e.beforeSave()
+}
+
+func (e *ErrPermissionDenied) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (e *ErrPermissionDenied) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+}
+
 func (e *ErrNotSupported) StateTypeName() string {
 	return "pkg/tcpip.ErrNotSupported"
 }
@@ -1100,6 +1121,7 @@ func (so *SocketOptions) StateFields() []string {
 		"rcvlowat",
 		"experimentOptionValue",
 		"mark",
+		"uid",
 		"linger",
 	}
 }
@@ -1138,7 +1160,8 @@ func (so *SocketOptions) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(26, &so.rcvlowat)
 	stateSinkObject.Save(27, &so.experimentOptionValue)
 	stateSinkObject.Save(28, &so.mark)
-	stateSinkObject.Save(29, &so.linger)
+	stateSinkObject.Save(29, &so.uid)
+	stateSinkObject.Save(30, &so.linger)
 }
 
 func (so *SocketOptions) afterLoad(context.Context) {}
@@ -1174,7 +1197,8 @@ func (so *SocketOptions) StateLoad(ctx context.Context, stateSourceObject state.
 	stateSourceObject.Load(26, &so.rcvlowat)
 	stateSourceObject.Load(27, &so.experimentOptionValue)
 	stateSourceObject.Load(28, &so.mark)
-	stateSourceObject.Load(29, &so.linger)
+	stateSourceObject.Load(29, &so.uid)
+	stateSourceObject.Load(30, &so.linger)
 }
 
 func (l *LocalSockError) StateTypeName() string {
@@ -1800,6 +1824,11 @@ func (r *Route) StateFields() []string {
 		"NIC",
 		"SourceHint",
 		"MTU",
+		"Table",
+		"Type",
+		"Metric",
+		"Protocol",
+		"Scope",
 	}
 }
 
@@ -1814,6 +1843,11 @@ func (r *Route) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveInt32(3, (*int32)(&r.NIC))
 	stateSinkObject.Save(4, &r.SourceHint)
 	stateSinkObject.SaveUint32(5, &r.MTU)
+	stateSinkObject.SaveUint32(6, &r.Table)
+	stateSinkObject.SaveUint8(7, (*uint8)(&r.Type))
+	stateSinkObject.SaveUint32(8, &r.Metric)
+	stateSinkObject.SaveUint8(9, &r.Protocol)
+	stateSinkObject.SaveUint8(10, &r.Scope)
 }
 
 func (r *Route) afterLoad(context.Context) {}
@@ -1826,6 +1860,11 @@ func (r *Route) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.LoadInt32(3, (*int32)(&r.NIC))
 	stateSourceObject.Load(4, &r.SourceHint)
 	stateSourceObject.LoadUint32(5, &r.MTU)
+	stateSourceObject.LoadUint32(6, &r.Table)
+	stateSourceObject.LoadUint8(7, (*uint8)(&r.Type))
+	stateSourceObject.LoadUint32(8, &r.Metric)
+	stateSourceObject.LoadUint8(9, &r.Protocol)
+	stateSourceObject.LoadUint8(10, &r.Scope)
 }
 
 func (s *StatCounter) StateTypeName() string {
@@ -3192,6 +3231,7 @@ func init() {
 	state.RegisterNoHooks((*ErrNoSuchFile)(nil))
 	state.RegisterNoHooks((*ErrNotConnected)(nil))
 	state.RegisterNoHooks((*ErrNotPermitted)(nil))
+	state.RegisterNoHooks((*ErrPermissionDenied)(nil))
 	state.RegisterNoHooks((*ErrNotSupported)(nil))
 	state.RegisterNoHooks((*ErrPortInUse)(nil))
 	state.RegisterNoHooks((*ErrQueueSizeNotSupported)(nil))
