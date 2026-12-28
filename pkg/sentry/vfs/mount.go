@@ -88,6 +88,12 @@ type Mount struct {
 	// ID is the immutable mount ID.
 	ID uint64
 
+	// devName is the source string given to mount(2), shown in /proc/mounts
+	// and mountinfo; empty is shown as "none". Linux: struct mount.mnt_devname.
+	// It is set once before the mount is connected and copied by cloneMount.
+	// Sandbox-made (internal) mounts leave it empty.
+	devName string
+
 	// Flags contains settings as specified for mount(2), e.g. MS_NOEXEC, except
 	// for MS_RDONLY which is tracked in "writers". flags is protected by
 	// VirtualFilesystem.mountMu.
@@ -715,6 +721,7 @@ func (vfs *VirtualFilesystem) cloneMount(mnt *Mount, root *Dentry, mopts *MountO
 		opts = &o
 	}
 	clone := vfs.NewDisconnectedMount(mnt.fs, root, opts)
+	clone.devName = mnt.devName
 	if cloneType&(makeFollowerClone|makePrivateClone|sharedToFollowerClone) != 0 {
 		clone.groupID = 0
 	} else {
@@ -1064,6 +1071,11 @@ func (vfs *VirtualFilesystem) MountAt(ctx context.Context, creds *auth.Credentia
 		return nil, linuxerr.EPERM
 	}
 	mnt := newMount(vfs, fs, root, nil /* mntns */, &checked)
+	if !opts.GetFilesystemOptions.InternalMount {
+		// Only mount(2) from the guest records its source; sandbox-made
+		// mounts (runsc RPCs) keep printing "none".
+		mnt.devName = source
+	}
 	defer mnt.DecRef(ctx)
 	if err := vfs.connectMountAt(ctx, creds, mnt, target, true /* newMount */, vfs.sharedSuperblock(fsTypeName)); err != nil {
 		return nil, err
@@ -2103,7 +2115,7 @@ func (vfs *VirtualFilesystem) GenerateProcMounts(ctx context.Context, taskRootDi
 		//
 		// The "needs dump" and "fsck order" flags are always 0, which
 		// is allowed.
-		fmt.Fprintf(buf, "%s %s %s %s %d %d\n", "none", path, mnt.fs.FilesystemType().Name(), opts, 0, 0)
+		fmt.Fprintf(buf, "%s %s %s %s %d %d\n", mnt.devNameForProc(), path, mnt.fs.FilesystemType().Name(), opts, 0, 0)
 	}
 	return nil
 }
@@ -2249,12 +2261,21 @@ func (vfs *VirtualFilesystem) GenerateProcMountInfo(ctx context.Context, taskRoo
 		fmt.Fprintf(buf, "%s ", mnt.fs.FilesystemType().Name())
 
 		// (10) Mount source: filesystem-specific information or "none".
-		fmt.Fprintf(buf, "none ")
+		fmt.Fprintf(buf, "%s ", mnt.devNameForProc())
 
 		// (11) Superblock options, and final newline.
 		fmt.Fprintf(buf, "%s\n", superBlockOpts(pathFromRoot, mnt))
 	}
 	return nil
+}
+
+// devNameForProc returns the mount source as /proc/mounts and mountinfo print
+// it (Linux fs/proc_namespace.c: mangle(r->mnt_devname ? r->mnt_devname : "none")).
+func (mnt *Mount) devNameForProc() string {
+	if mnt.devName == "" {
+		return "none"
+	}
+	return manglePath(mnt.devName)
 }
 
 // manglePath replaces ' ', '\t', '\n', and '\\' with their octal equivalents.
