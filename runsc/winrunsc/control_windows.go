@@ -403,9 +403,6 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 var _ = config.NetworkNone
 
-// serveRunControl serves the control pipe for a container started with `run`,
-// so `runsc kill <id> TERM` can reach its init process (a graceful stop of an
-// engine started by a script). Only state, kill and memdump are answered.
 // listenerCloseWait bounds closeWithin at process exit.
 const listenerCloseWait = 500 * time.Millisecond
 
@@ -452,6 +449,9 @@ func serveControl(name string, l net.Listener, serve func(net.Conn)) {
 	}
 }
 
+// serveRunControl serves the control pipe for a container started with `run`,
+// so `runsc kill <id> TERM` can reach its init process (a graceful stop of an
+// engine started by a script). Only state, kill and memdump are answered.
 func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	sd, err := securityDescriptor()
 	if err != nil {
