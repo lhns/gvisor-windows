@@ -507,6 +507,15 @@ func (as *addressSpace) start() error {
 // is abandoned by kill after 10 s, with this goroutine.
 var debugLoopPrio = envInt("WINSTUB_DEBUGPRIO", 0)
 
+// Experiment: WINSTUB_PRIOSPLIT=1 runs runsc at NORMAL and every stub at BELOW_NORMAL.
+var prioSplit = func() bool {
+	on := envOn("WINSTUB_PRIOSPLIT", false)
+	if on {
+		k32.NewProc("SetPriorityClass").Call(^uintptr(0), 0x20) // GetCurrentProcess() is -1; NORMAL_PRIORITY_CLASS
+	}
+	return on
+}()
+
 var debugWaitMs = uintptr(envInt("WINSTUB_DEBUGWAIT_MS", -1)) // experiment: -1 is INFINITE (A/B for the oom cpu-shares-all regression)
 
 func (as *addressSpace) debugLoop() {
@@ -519,6 +528,9 @@ func (as *addressSpace) debugLoop() {
 		as.dead.Store(true)
 		as.started <- err
 		return
+	}
+	if prioSplit { // experiment: the stub one class below runsc
+		k32.NewProc("SetPriorityClass").Call(uintptr(as.h), 0x4000) // BELOW_NORMAL_PRIORITY_CLASS
 	}
 	as.started <- nil
 	ev, ctx := newDebugEvent(), newCtxBuf()
