@@ -44,11 +44,14 @@ flowchart TB
     sentry_loop_ext4["✔ Loop devices and<br/>read-only ext4"]
     sentry_ebpf["▶ Real eBPF in the<br/>Sentry"]
     sentry_binder["▶ Android binder in<br/>the Sentry"]
+    sentry_android_windows_engine["▶ Android on the<br/>Windows engine"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_ebpf_tc_attach["⛔ Real eBPF traffic-<br/>control attach"]
     sentry_userfaultfd["○ userfaultfd and<br/>MREMAP_DONTUNMAP in<br/>the Sentry"]
     sentry_policy_routing["○ Policy routing in<br/>netstack"]
     sentry_dma_heap["○ dma-buf heaps in the<br/>Sentry"]
+    sentry_checkpoint_android_state>"⚠ Checkpoint of new<br/>Sentry state untested"]
+    sentry_android_boot_gap>"⚠ Android boots about<br/>2x slower"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -85,11 +88,15 @@ flowchart TB
     sentry_android_parity ~~~ sentry_ebpf
     sentry_loop_ext4 ~~~ sentry_ebpf
     sentry_ebpf ~~~ sentry_binder
-    sentry_ebpf ~~~ sentry_event_loop_iocp
-    sentry_ebpf ~~~ sentry_ebpf_tc_attach
-    sentry_binder ~~~ sentry_userfaultfd
+    sentry_binder ~~~ sentry_android_windows_engine
+    sentry_binder ~~~ sentry_event_loop_iocp
+    sentry_binder ~~~ sentry_ebpf_tc_attach
+    sentry_android_windows_engine ~~~ sentry_userfaultfd
     sentry_event_loop_iocp ~~~ sentry_policy_routing
     sentry_ebpf_tc_attach ~~~ sentry_dma_heap
+    sentry_userfaultfd ~~~ sentry_checkpoint_android_state
+    sentry_policy_routing ~~~ sentry_android_boot_gap
+    sentry_dma_heap ~~~ sentry_android_boot_gap
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -98,8 +105,10 @@ flowchart TB
     sentry_android_parity --> sentry_binder
     sentry_loop_ext4 --> sentry_binder
     sentry_ebpf --> sentry_binder
+    sentry_binder --> sentry_android_windows_engine
     sentry_windows_build --> sentry_event_loop_iocp
     sentry_ebpf --> sentry_ebpf_tc_attach
+    sentry_userfaultfd --> sentry_android_boot_gap
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -119,8 +128,9 @@ flowchart TB
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
-    class sentry_ebpf,sentry_binder inprog
+    class sentry_ebpf,sentry_binder,sentry_android_windows_engine inprog
     class sentry_ebpf_tc_attach blocked
+    class sentry_checkpoint_android_state,sentry_android_boot_gap finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -169,6 +179,9 @@ flowchart TB
 | `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-policy-routing` | Policy routing in netstack | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-dma-heap` | dma-buf heaps in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-checkpoint-android-state` | Checkpoint of new Sentry state untested | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-android-boot-gap` | Android boots about 2x slower | defect | linux-ci | next | unrated |  |  | sentry-userfaultfd |  |  |  |  |
+| `sentry-android-windows-engine` | Android on the Windows engine | feature | windows-ci | in-progress | unrated | 2026-12-28 |  | sentry-binder |  |  |  |  |
 
 ### Details per node
 
@@ -214,6 +227,9 @@ flowchart TB
 | `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry |  |  | userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless. | ADR 0081 accepted by the owner 2026-12-28, option (a): both kernel legs regardless of --kernel-release. Measured natively (52180466347): CMC boot 8.85 s vs CC 15.18 s, am start ~300 vs ~450 ms. |  |  |  |  |
 | `sentry-policy-routing` | Policy routing in netstack |  |  | Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network. | ADR 0082 accepted by the owner 2026-12-28; a connected Android network is part of the goal. Hot path: FindRoute must keep today's cost when only the default rules exist (prove it with the merge speed gate). |  |  |  |  |
 | `sentry-dma-heap` | dma-buf heaps in the Sentry |  |  | /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work. | ADR 0083 accepted by the owner 2026-12-28: exposed only with --binder. Cause measured: C2SoftAvcEnc fetch linear block err 14 after DMABUFHEAPS errors (52192108200); scrcpy 0 bytes on runsc (52188077084). |  |  |  |  |
+| `sentry-checkpoint-android-state` | Checkpoint of new Sentry state untested |  |  | Checkpoint and restore of the state added for Android (policy routing rules and tables in every netstack, the userfaultfd refusal, netlink socket fields, mm fields) has never run in CI, and several *_state_autogen.go files were edited by hand or are stale instead of generated by go_stateify. | Known: netlink boolOpts/Socket.timestamp and mm.imageLayout missing from autogen (handoff of 2026-12-27); stack autogen for ADR 0082 regenerated in android-net (2b703ec3e). Checkpoint is refused with --binder/--ebpf and with uffd fds, but the routing state is in every container's stack. Needed: a CI checkpoint/restore case (runsc checkpoint + restore of a container with non-default rules and tables, and one holding a uffd fd: refused), and autogen regenerated with upstream go_stateify, diff-checked in CI. |  |  |  |  |
+| `sentry-android-boot-gap` | Android boots about 2x slower |  |  | redroid 15 under runsc reaches boot_completed in about 25 s from init vs 10.7 s natively, and app start takes 670-940 ms vs 263 ms, even with ART's CMC collector and boot image; the biggest single part is first-boot dexopt, where dex2oat runs about 3x slower. | Probe 52223013724 (no strace, after ADR 0081; artifacts in the media lead's notes): init->boot_completed 25.0/22.4 s vs 10.7 s. Contributors (overlapping): UpdatePackagesIfNeeded +6.2/+5.7 s, dex2oat 11-13 runs wall 10.1/10.9 s vs 3.4 s, cpu ~3x, ~0.3-0.4 s fixed per process (inferred from the smallest run); zygote->system_server +3.3/+2.9 s; other system_server phases +0.6 to +1.4 s each; init->zygote +1.1/+0.85 s; sandbox create->init 2.65 s. Costs are defects: profile dex2oat under runsc next. |  |  |  |  |
+| `sentry-android-windows-engine` | Android on the Windows engine |  |  | redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there. | Part 1 done: all parity/binder/loop cases pass in the three Windows legs (windows-android, in ci since 5b4027100; eBPF hook cases since 977d95303). Part 2 (redroid boot) started 2026-12-28 as measurement: workflow windows-android-probe; winstub fixes wait for the v0.11.1 kill change (hotfix-killasync). |  |  |  |  |
 
 ### Folded items per node
 

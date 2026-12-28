@@ -84,6 +84,11 @@ type MemoryManager struct {
 	// +checkatomic
 	users atomicbitops.Int32
 
+	// uffds is the number of live userfaultfd contexts created on this mm (ADR
+	// 0081). While it is not zero, MMap does not populate small anonymous
+	// mappings, so that missing pages stay missing as on Linux.
+	uffds atomicbitops.Int32 `state:"nosave"`
+
 	// mappingMu is analogous to Linux's struct mm_struct::mmap_sem.
 	mappingMu mappingRWMutex `state:"nosave"`
 
@@ -388,6 +393,17 @@ type vma struct {
 	// gvisor-windows (ADR 0049): translatorText is set for a mapping of the
 	// translator's file in a translated address space.
 	translatorText bool `state:"nosave"`
+
+	// uffd is the userfaultfd this vma is registered with (MODE_MISSING, ADR
+	// 0081), or nil. Read by getPMAsInternalLocked where a private anonymous
+	// vma gets a pma; written under mappingMu for writing. Checkpointing is
+	// refused while any userfaultfd exists.
+	uffd *Uffd `state:"nosave"`
+
+	// noHugepage is MADV_NOHUGEPAGE (MADV_HUGEPAGE clears it): a fault in a
+	// private anonymous vma allocates exactly the pages it needs instead of
+	// the whole 2 MiB around them (ADR 0081).
+	noHugepage bool `state:"nosave"`
 }
 
 func (v *vma) copy() vma {
@@ -413,6 +429,8 @@ func (v *vma) copy() vma {
 		lastFault:      atomic.LoadUintptr(&v.lastFault),
 		textData:       v.textData,
 		translatorText: v.translatorText,
+		uffd:           v.uffd,
+		noHugepage:     v.noHugepage,
 	}
 }
 

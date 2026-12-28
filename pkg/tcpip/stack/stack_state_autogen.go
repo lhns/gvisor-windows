@@ -1934,6 +1934,79 @@ func (f *packetsPendingLinkResolution) StateAfterLoad(ctx context.Context) {
 	f.afterLoad(ctx)
 }
 
+func (r *RouteRule) StateTypeName() string {
+	return "pkg/tcpip/stack.RouteRule"
+}
+
+func (r *RouteRule) StateFields() []string {
+	return []string{
+		"Priority",
+		"Action",
+		"Table",
+		"Goto",
+		"Mark",
+		"MarkMask",
+		"IIFName",
+		"OIFName",
+		"UIDStart",
+		"UIDEnd",
+		"Src",
+		"Dst",
+		"TOS",
+		"Invert",
+		"SuppressPrefixlen",
+		"Protocol",
+		"Flags",
+	}
+}
+
+func (r *RouteRule) beforeSave() {}
+
+// +checklocksignore
+func (r *RouteRule) StateSave(stateSinkObject state.Sink) {
+	r.beforeSave()
+	stateSinkObject.SaveUint32(0, &r.Priority)
+	stateSinkObject.SaveUint8(1, (*uint8)(&r.Action))
+	stateSinkObject.SaveUint32(2, &r.Table)
+	stateSinkObject.SaveUint32(3, &r.Goto)
+	stateSinkObject.SaveUint32(4, &r.Mark)
+	stateSinkObject.SaveUint32(5, &r.MarkMask)
+	stateSinkObject.SaveString(6, &r.IIFName)
+	stateSinkObject.SaveString(7, &r.OIFName)
+	stateSinkObject.SaveUint32(8, &r.UIDStart)
+	stateSinkObject.SaveUint32(9, &r.UIDEnd)
+	stateSinkObject.Save(10, &r.Src)
+	stateSinkObject.Save(11, &r.Dst)
+	stateSinkObject.SaveUint8(12, &r.TOS)
+	stateSinkObject.SaveBool(13, &r.Invert)
+	stateSinkObject.SaveInt32(14, &r.SuppressPrefixlen)
+	stateSinkObject.SaveUint8(15, &r.Protocol)
+	stateSinkObject.SaveUint32(16, &r.Flags)
+}
+
+func (r *RouteRule) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (r *RouteRule) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.LoadUint32(0, &r.Priority)
+	stateSourceObject.LoadUint8(1, (*uint8)(&r.Action))
+	stateSourceObject.LoadUint32(2, &r.Table)
+	stateSourceObject.LoadUint32(3, &r.Goto)
+	stateSourceObject.LoadUint32(4, &r.Mark)
+	stateSourceObject.LoadUint32(5, &r.MarkMask)
+	stateSourceObject.LoadString(6, &r.IIFName)
+	stateSourceObject.LoadString(7, &r.OIFName)
+	stateSourceObject.LoadUint32(8, &r.UIDStart)
+	stateSourceObject.LoadUint32(9, &r.UIDEnd)
+	stateSourceObject.Load(10, &r.Src)
+	stateSourceObject.Load(11, &r.Dst)
+	stateSourceObject.LoadUint8(12, &r.TOS)
+	stateSourceObject.LoadBool(13, &r.Invert)
+	stateSourceObject.LoadInt32(14, &r.SuppressPrefixlen)
+	stateSourceObject.LoadUint8(15, &r.Protocol)
+	stateSourceObject.LoadUint32(16, &r.Flags)
+}
+
 func (t *TransportEndpointID) StateTypeName() string {
 	return "pkg/tcpip/stack.TransportEndpointID"
 }
@@ -2279,6 +2352,7 @@ func (s *Stack) StateFields() []string {
 		"packetEndpointWriteSupported",
 		"demux",
 		"stats",
+		"ruleSets",
 		"defaultForwardingEnabled",
 		"defaultDisabledNetworkProtocols",
 		"globalDisabledNetworkProtocols",
@@ -2314,29 +2388,30 @@ func (s *Stack) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveBool(3, &s.packetEndpointWriteSupported)
 	stateSinkObject.Save(4, &s.demux)
 	stateSinkObject.Save(5, &s.stats)
-	stateSinkObject.Save(6, &s.defaultForwardingEnabled)
-	stateSinkObject.Save(7, &s.defaultDisabledNetworkProtocols)
-	stateSinkObject.Save(8, &s.globalDisabledNetworkProtocols)
-	stateSinkObject.Save(9, &s.preservedNICs)
-	stateSinkObject.Save(10, &s.preservedRoutes)
-	stateSinkObject.Save(11, &s.cleanupEndpoints)
-	stateSinkObject.Save(12, &s.PortManager)
-	stateSinkObject.Save(13, &s.clock)
-	stateSinkObject.Save(14, &s.clockResolution)
-	stateSinkObject.SaveBool(15, &s.handleLocal)
-	stateSinkObject.Save(16, &s.nftablesConfigured)
-	stateSinkObject.Save(17, &s.restoredEndpoints)
-	stateSinkObject.Save(18, &s.resumableEndpoints)
-	stateSinkObject.Save(19, &s.icmpRateLimiter)
-	stateSinkObject.SaveUint32(20, &s.seed)
-	stateSinkObject.Save(21, &s.nudConfigs)
-	stateSinkObject.Save(22, &s.nudDisp)
-	stateSinkObject.Save(23, &s.sendBufferSize)
-	stateSinkObject.Save(24, &s.receiveBufferSize)
-	stateSinkObject.Save(25, &s.tcpInvalidRateLimit)
-	stateSinkObject.SaveUint32(26, &s.tsOffsetSecret)
-	stateSinkObject.SaveBool(27, &s.externalNetworkingDisabled)
-	stateSinkObject.SaveBool(28, &s.allowConnectedOnSave)
+	stateSinkObject.Save(6, &s.ruleSets)
+	stateSinkObject.Save(7, &s.defaultForwardingEnabled)
+	stateSinkObject.Save(8, &s.defaultDisabledNetworkProtocols)
+	stateSinkObject.Save(9, &s.globalDisabledNetworkProtocols)
+	stateSinkObject.Save(10, &s.preservedNICs)
+	stateSinkObject.Save(11, &s.preservedRoutes)
+	stateSinkObject.Save(12, &s.cleanupEndpoints)
+	stateSinkObject.Save(13, &s.PortManager)
+	stateSinkObject.Save(14, &s.clock)
+	stateSinkObject.Save(15, &s.clockResolution)
+	stateSinkObject.SaveBool(16, &s.handleLocal)
+	stateSinkObject.Save(17, &s.nftablesConfigured)
+	stateSinkObject.Save(18, &s.restoredEndpoints)
+	stateSinkObject.Save(19, &s.resumableEndpoints)
+	stateSinkObject.Save(20, &s.icmpRateLimiter)
+	stateSinkObject.SaveUint32(21, &s.seed)
+	stateSinkObject.Save(22, &s.nudConfigs)
+	stateSinkObject.Save(23, &s.nudDisp)
+	stateSinkObject.Save(24, &s.sendBufferSize)
+	stateSinkObject.Save(25, &s.receiveBufferSize)
+	stateSinkObject.Save(26, &s.tcpInvalidRateLimit)
+	stateSinkObject.SaveUint32(27, &s.tsOffsetSecret)
+	stateSinkObject.SaveBool(28, &s.externalNetworkingDisabled)
+	stateSinkObject.SaveBool(29, &s.allowConnectedOnSave)
 }
 
 // +checklocksignore
@@ -2347,29 +2422,30 @@ func (s *Stack) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.LoadBool(3, &s.packetEndpointWriteSupported)
 	stateSourceObject.Load(4, &s.demux)
 	stateSourceObject.Load(5, &s.stats)
-	stateSourceObject.Load(6, &s.defaultForwardingEnabled)
-	stateSourceObject.Load(7, &s.defaultDisabledNetworkProtocols)
-	stateSourceObject.Load(8, &s.globalDisabledNetworkProtocols)
-	stateSourceObject.Load(9, &s.preservedNICs)
-	stateSourceObject.Load(10, &s.preservedRoutes)
-	stateSourceObject.Load(11, &s.cleanupEndpoints)
-	stateSourceObject.Load(12, &s.PortManager)
-	stateSourceObject.Load(13, &s.clock)
-	stateSourceObject.Load(14, &s.clockResolution)
-	stateSourceObject.LoadBool(15, &s.handleLocal)
-	stateSourceObject.Load(16, &s.nftablesConfigured)
-	stateSourceObject.Load(17, &s.restoredEndpoints)
-	stateSourceObject.Load(18, &s.resumableEndpoints)
-	stateSourceObject.Load(19, &s.icmpRateLimiter)
-	stateSourceObject.LoadUint32(20, &s.seed)
-	stateSourceObject.Load(21, &s.nudConfigs)
-	stateSourceObject.Load(22, &s.nudDisp)
-	stateSourceObject.Load(23, &s.sendBufferSize)
-	stateSourceObject.Load(24, &s.receiveBufferSize)
-	stateSourceObject.Load(25, &s.tcpInvalidRateLimit)
-	stateSourceObject.LoadUint32(26, &s.tsOffsetSecret)
-	stateSourceObject.LoadBool(27, &s.externalNetworkingDisabled)
-	stateSourceObject.LoadBool(28, &s.allowConnectedOnSave)
+	stateSourceObject.Load(6, &s.ruleSets)
+	stateSourceObject.Load(7, &s.defaultForwardingEnabled)
+	stateSourceObject.Load(8, &s.defaultDisabledNetworkProtocols)
+	stateSourceObject.Load(9, &s.globalDisabledNetworkProtocols)
+	stateSourceObject.Load(10, &s.preservedNICs)
+	stateSourceObject.Load(11, &s.preservedRoutes)
+	stateSourceObject.Load(12, &s.cleanupEndpoints)
+	stateSourceObject.Load(13, &s.PortManager)
+	stateSourceObject.Load(14, &s.clock)
+	stateSourceObject.Load(15, &s.clockResolution)
+	stateSourceObject.LoadBool(16, &s.handleLocal)
+	stateSourceObject.Load(17, &s.nftablesConfigured)
+	stateSourceObject.Load(18, &s.restoredEndpoints)
+	stateSourceObject.Load(19, &s.resumableEndpoints)
+	stateSourceObject.Load(20, &s.icmpRateLimiter)
+	stateSourceObject.LoadUint32(21, &s.seed)
+	stateSourceObject.Load(22, &s.nudConfigs)
+	stateSourceObject.Load(23, &s.nudDisp)
+	stateSourceObject.Load(24, &s.sendBufferSize)
+	stateSourceObject.Load(25, &s.receiveBufferSize)
+	stateSourceObject.Load(26, &s.tcpInvalidRateLimit)
+	stateSourceObject.LoadUint32(27, &s.tsOffsetSecret)
+	stateSourceObject.LoadBool(28, &s.externalNetworkingDisabled)
+	stateSourceObject.LoadBool(29, &s.allowConnectedOnSave)
 	stateSourceObject.AfterLoadTo(s)
 }
 
@@ -2683,6 +2759,7 @@ func init() {
 	state.RegisterStruct((*packetBufferRefs)(nil))
 	state.RegisterNoHooks((*pendingPacket)(nil))
 	state.RegisterStruct((*packetsPendingLinkResolution)(nil))
+	state.RegisterNoHooks((*RouteRule)(nil))
 	state.RegisterNoHooks((*TransportEndpointID)(nil))
 	state.RegisterNoHooks((*NetworkPacketInfo)(nil))
 	state.RegisterNoHooks((*PacketMMapOpts)(nil))

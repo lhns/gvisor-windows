@@ -539,6 +539,7 @@ func (vmaSetFunctions) ClearValue(vma *vma) {
 	vma.mappable = nil
 	vma.id = nil
 	vma.name = ""
+	vma.uffd = nil
 	atomic.StoreUintptr(&vma.lastFault, 0)
 }
 
@@ -561,7 +562,9 @@ func (vmaSetFunctions) Merge(ar1 hostarch.AddrRange, vma1 vma, ar2 hostarch.Addr
 		vma1.name != vma2.name ||
 		vma1.nameMut != vma2.nameMut ||
 		vma1.textData != vma2.textData ||
-		vma1.translatorText != vma2.translatorText {
+		vma1.translatorText != vma2.translatorText ||
+		vma1.uffd != vma2.uffd ||
+		vma1.noHugepage != vma2.noHugepage {
 		return vma{}, false
 	}
 

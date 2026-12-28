@@ -135,7 +135,9 @@ func TestProgListConcurrentReplace(t *testing.T) {
 			}
 		}()
 	}
-	for i := 0; i < rounds; i++ {
+	// Keep replacing until the readers have overlapped with it: on a loaded
+	// machine they may not start before the last round (as in lifetime_test.go).
+	for i := 0; i < rounds || (runs.Load() < 1000 && !t.Failed()); i++ {
 		if i%5 == 4 {
 			r.Replace(nil) // detach
 		}

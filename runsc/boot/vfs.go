@@ -38,6 +38,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
+	"gvisor.dev/gvisor/pkg/sentry/devices/dmaheap"
 	"gvisor.dev/gvisor/pkg/sentry/devices/loop"
 	"gvisor.dev/gvisor/pkg/sentry/devices/memdev"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy"
@@ -64,6 +65,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sys"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/tmpfs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/user"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/userfaultfd"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -166,6 +168,12 @@ func registerFilesystems(k *kernel.Kernel, info *containerInfo, rdmaSnapshot *rd
 		})
 	}
 
+	if info.conf.Binder {
+		if err := dmaheap.Register(vfsObj); err != nil {
+			return fmt.Errorf("registering dmaheap: %w", err)
+		}
+	}
+
 	if info.conf.EBPF {
 		vfsObj.MustRegisterFilesystemType(bpffs.Name, &bpffs.FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{
 			AllowUserMount: true,
@@ -179,6 +187,9 @@ func registerFilesystems(k *kernel.Kernel, info *containerInfo, rdmaSnapshot *rd
 	}
 	if err := loop.Register(vfsObj); err != nil {
 		return fmt.Errorf("registering loop devices: %w", err)
+	}
+	if err := userfaultfd.Register(vfsObj); err != nil {
+		return fmt.Errorf("registering /dev/userfaultfd: %w", err)
 	}
 	ext.Register(vfsObj)
 	if err := ttydev.Register(vfsObj); err != nil {
@@ -2148,7 +2159,10 @@ func createDeviceFile(ctx context.Context, creds *auth.Credentials, info *contai
 		return fmt.Errorf("specified device at %q has invalid type %q", devSpec.Path, devSpec.Type)
 	}
 	// Convert host-assigned device major numbers to sentry-assigned ones.
-	if strings.HasPrefix(devSpec.Path, "/dev/vfio") || strings.HasPrefix(devSpec.Path, "/dev/accel") {
+	if devSpec.Path == "/dev/userfaultfd" && devSpec.Type != "p" {
+		// A misc device with a dynamic minor on the host (ADR 0081).
+		major, minor = linux.MISC_MAJOR, userfaultfd.DevMinor
+	} else if strings.HasPrefix(devSpec.Path, "/dev/vfio") || strings.HasPrefix(devSpec.Path, "/dev/accel") {
 		if devSpec.Path == "/dev/vfio/vfio" {
 			if err := vfio.Register(vfsObj, true /* useDevGofer */); err != nil {
 				return fmt.Errorf("registering vfio driver: %w", err)
@@ -2183,6 +2197,15 @@ func createDeviceFile(ctx context.Context, creds *auth.Credentials, info *contai
 			major = nvMajor
 			log.Infof("Switching %s device major number from %d to %d", devSpec.Path, devSpec.Major, major)
 		}
+	}
+	if info.conf.Binder && devSpec.Path == "/dev/dma_heap/system" && devSpec.Type == "c" {
+		// The host's heap node becomes the Sentry's (ADR 0083).
+		dmaMajor, err := vfsObj.GetSharedDynamicCharDevMajor(vfs.DMAHeapDeviceMajorKey)
+		if err != nil {
+			return err
+		}
+		major, minor = dmaMajor, dmaheap.Minor
+		log.Infof("Switching %s device number from %d:%d to %d:%d", devSpec.Path, devSpec.Major, devSpec.Minor, major, minor)
 	}
 	return dev.CreateDeviceFile(ctx, vfsObj, creds, root, devSpec.Path, major, minor, mode, devSpec.UID, devSpec.GID)
 }
