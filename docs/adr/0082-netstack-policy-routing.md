@@ -18,9 +18,14 @@
   Sockets get their fwmark from netd's FwmarkServer (setsockopt SO_MARK on the app's fd before connect) and are
   matched by uid (sk_uid: the creating uid, changed by fchown on the socket).
 - The Sentry's netstack has one routing table (stack.routeTable, longest prefix first) and its route netlink answers
-  only LINK/ADDR/ROUTE; RTM_GETRULE gets EOPNOTSUPP, so netd's RouteController never initializes, netd's
-  networkCreate/networkAddInterface/networkAddRoute fail, and Android has no default network
-  ("Active default network: none"; native: Ethernet CONNECTED, validated). SO_MARK is stored per socket already.
+  only LINK/ADDR/ROUTE; RTM_GETRULE gets EOPNOTSUPP, so netd's RouteController never initializes (all later
+  RouteController operations would fail), and Android has no default network ("Active default network: none";
+  native: Ethernet CONNECTED, validated). SO_MARK is stored per socket already. Not yet measured: netd's
+  networkCreate/networkAddInterface/networkAddRoute under runsc; IpClient provisioning stops earlier (address
+  events, being fixed separately), so those calls are not reached yet.
+- Natively, after provisioning, table main has no default route (only the kernel's 172.17.0.0/16): the default lives
+  in table eth0. Under runsc the docker-provided default stays in table main, so the container keeps connectivity
+  only because Android's rules are not applied; policy routing must keep that working through Android's tables.
 - M5's gate (am start of Settings) passes without any of this.
 
 ## Options
