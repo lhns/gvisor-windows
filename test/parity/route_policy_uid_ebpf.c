@@ -24,7 +24,7 @@ int main(void) {
   f.tcp = 1;
   EXPECT_CONNECT("uidrange rule, tcp fchown'd to 1000", f, 0);
   // Android's own rule: "iif lo oif eth0 uidrange 0-0" matches root only when bound to eth0.
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
   r = rule_tbl(AF_INET, 100, TBL);
   rule_iif(&r, "lo");
   rule_oif(&r, "eth0");

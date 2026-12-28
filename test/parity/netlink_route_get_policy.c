@@ -43,7 +43,7 @@ int main(void) {
   CHECK(e == 0 && t == TBL && o == (uint32_t)eth0_ifx, "marked: %s table %u oif %u", nl_errname(e), t, o);
   e = get_table(rt, 0, -1, 0, &t, NULL);
   CHECK(e == -ENETUNREACH, "unmarked: %s", nl_errname(e));
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
 
   r = rule_tbl(AF_INET, 100, TBL);
   rule_uid(&r, 1000, 1000);
@@ -52,7 +52,7 @@ int main(void) {
   CHECK(e == 0 && t == TBL, "uid 1000: %s table %u", nl_errname(e), t);
   e = get_table(rt, 0, 1001, 0, &t, NULL);
   CHECK(e == -ENETUNREACH, "uid 1001: %s", nl_errname(e));
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
 
   r = rule_tbl(AF_INET, 100, TBL);
   rule_oif(&r, "eth0");
@@ -61,6 +61,6 @@ int main(void) {
   CHECK(e == 0 && t == TBL, "oif eth0: %s table %u", nl_errname(e), t);
   e = get_table(rt, 0, -1, 0, &t, NULL);
   CHECK(e == -ENETUNREACH, "no oif: %s", nl_errname(e));
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
   PARITY_DONE();
 }

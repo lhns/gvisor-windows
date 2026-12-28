@@ -118,7 +118,7 @@ int main(void) {
   CHECK(RULE_ADD(fd, &want[0][4]) == -EEXIST, "duplicate with EXCL (iif/oif)");
   CHECK(rule_op(fd, RTM_NEWRULE, NLM_F_CREATE, &want[0][0]) == 0, "duplicate without EXCL");
   CHECK(rule_dump(fd, AF_INET, v, 64) == nw[0] + 2, "duplicate was added");
-  rule_del_prio(AF_INET, 10000);
+  rule_del_prio(fd, AF_INET, 10000);
   CHECK(rule_dump(fd, AF_INET, v, 64) == nw[0] + 1, "one duplicate deleted");
   CHECK(RULE_ADD(fd, &want[1][0]) == -EEXIST, "ipv6 duplicate with EXCL");
 
@@ -206,7 +206,7 @@ int main(void) {
   rule_iif(&bad, "nosuch0");
   e = RULE_ADD(fd, &bad);
   CHECK(e == 0, "iif of a missing device is accepted: %s", nl_errname(e));
-  rule_del_prio(AF_INET, 5000);
+  rule_del_prio(fd, AF_INET, 5000);
   bad = rule_tbl(AF_INET, 5000, 100);
   bad.tos = 0xff;
   e = RULE_ADD(fd, &bad);

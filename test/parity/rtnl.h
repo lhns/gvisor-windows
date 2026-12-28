@@ -217,6 +217,13 @@ static void rule_print(const rrule *r) {
          r->iif, r->oif, r->proto, (unsigned long long)r->seen);
 }
 
+static void rule_del_prio(int fd, int family, uint32_t prio) {
+  rrule d = rule_new(family, 0);
+  rule_prio(&d, prio);
+  int e = RULE_DEL(fd, &d);
+  CHECK(e == 0, "DELRULE prio %u: %s", prio, nl_errname(e));
+}
+
 // rule_dump: RTM_GETRULE dump of family (AF_UNSPEC: all families). Returns the count, or -errno.
 static int rule_dump(int fd, int family, rrule *out, int max) {
   struct fib_rule_hdr f;

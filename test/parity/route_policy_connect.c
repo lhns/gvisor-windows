@@ -43,7 +43,7 @@ int main(void) {
   copts tu = co();
   tu.tcp = 1;
   EXPECT_CONNECT("mark rule, tcp unmarked", tu, ENETUNREACH);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
   EXPECT_CONNECT("rule deleted again", m, ENETUNREACH);
 
   // iif
@@ -51,17 +51,17 @@ int main(void) {
   rule_iif(&r, "lo");
   rule_add_or_die(&r);
   EXPECT_CONNECT("iif lo rule matches local traffic", co(), 0);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
   r = rule_tbl(AF_INET, 100, TBL);
   rule_iif(&r, "eth0");
   rule_add_or_die(&r);
   EXPECT_CONNECT("iif eth0 rule does not match local traffic", co(), ENETUNREACH);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
   r = rule_tbl(AF_INET, 100, TBL);
   rule_iif(&r, "nosuch0");
   rule_add_or_die(&r);
   EXPECT_CONNECT("iif of a missing device never matches", co(), ENETUNREACH);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
 
   // oif
   r = rule_tbl(AF_INET, 100, TBL);
@@ -71,7 +71,7 @@ int main(void) {
   copts b = co();
   b.bind_dev = 1;
   EXPECT_CONNECT("oif rule, SO_BINDTODEVICE eth0", b, 0);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
 
   // uid
   r = rule_tbl(AF_INET, 100, TBL);
@@ -88,7 +88,7 @@ int main(void) {
   EXPECT_CONNECT("uidrange rule, root socket fchown'd to 1000", f, 0);
   f.fchown_uid = 1001;
   EXPECT_CONNECT("uidrange rule, root socket fchown'd to 1001", f, ENETUNREACH);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 100);
 
   // rule actions, with no selector: they catch everything
   const struct { int act, want; const char *n; } acts[] = {
@@ -99,7 +99,7 @@ int main(void) {
     rule_prio(&a, 100);
     rule_add_or_die(&a);
     EXPECT_CONNECT(acts[i].n, m, acts[i].want);
-    rule_del_prio(AF_INET, 100);
+    rule_del_prio(rt, AF_INET, 100);
   }
 
   // route types in a table the rule points to
@@ -112,8 +112,8 @@ int main(void) {
     rule_mark_tbl(AF_INET, 100, 1003);
     rule_mark_tbl(AF_INET, 200, TBL);
     EXPECT_CONNECT(types[i].n, m, types[i].want);
-    rule_del_prio(AF_INET, 100);
-    rule_del_prio(AF_INET, 200);
+    rule_del_prio(rt, AF_INET, 100);
+    rule_del_prio(rt, AF_INET, 200);
     CHECK(route_del(rt, &tr) == 0, "del %s", types[i].n);
   }
   // throw: the lookup goes on with the next rule
@@ -123,16 +123,16 @@ int main(void) {
   EXPECT_CONNECT("throw route alone", m, ENETUNREACH);
   rule_mark_tbl(AF_INET, 200, TBL);
   EXPECT_CONNECT("throw route, next rule has the route", m, 0);
-  rule_del_prio(AF_INET, 100);
-  rule_del_prio(AF_INET, 200);
+  rule_del_prio(rt, AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 200);
   CHECK(route_del(rt, &th) == 0, "del throw");
 
   // a rule pointing at a table that holds nothing falls through
   rule_mark_tbl(AF_INET, 100, 1099);
   rule_mark_tbl(AF_INET, 200, TBL);
   EXPECT_CONNECT("rule to an empty table falls through", m, 0);
-  rule_del_prio(AF_INET, 100);
-  rule_del_prio(AF_INET, 200);
+  rule_del_prio(rt, AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 200);
 
   // priority: the first matching rule wins
   rrule un = rule_new(AF_INET, FR_ACT_UNREACHABLE);
@@ -141,14 +141,14 @@ int main(void) {
   rule_add_or_die(&un);
   rule_mark_tbl(AF_INET, 100, TBL);
   EXPECT_CONNECT("unreachable at 50 beats lookup at 100", m, ENETUNREACH);
-  rule_del_prio(AF_INET, 50);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 50);
+  rule_del_prio(rt, AF_INET, 100);
   rule_mark_tbl(AF_INET, 50, TBL);
   rule_prio(rule_mark(&un, 0x64, 0xffff), 100);
   rule_add_or_die(&un);
   EXPECT_CONNECT("lookup at 50 beats unreachable at 100", m, 0);
-  rule_del_prio(AF_INET, 50);
-  rule_del_prio(AF_INET, 100);
+  rule_del_prio(rt, AF_INET, 50);
+  rule_del_prio(rt, AF_INET, 100);
 
   // IPv6: a prohibit route selected by mark
   rroute p6 = type_route(AF_INET6, RTN_PROHIBIT, TBL);
@@ -160,7 +160,7 @@ int main(void) {
   EXPECT_CONNECT("v6 unmarked", v6, ENETUNREACH);
   v6.mark = 0x64;
   EXPECT_CONNECT("v6 marked, prohibit route", v6, EACCES);
-  rule_del_prio(AF_INET6, 100);
+  rule_del_prio(rt, AF_INET6, 100);
   EXPECT_CONNECT("v6 marked, rule gone", v6, ENETUNREACH);
 
   PARITY_DONE();

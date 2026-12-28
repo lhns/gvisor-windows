@@ -4,6 +4,8 @@
 #ifndef ROUTE_POLICY_H
 #define ROUTE_POLICY_H
 
+#define _GNU_SOURCE
+
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -125,11 +127,4 @@ static void rule_add_or_die(const rrule *r) {
   int e = RULE_ADD(rt, r);
   CHECK(e == 0, "NEWRULE prio %u table %u: %s", r->prio, r->table, nl_errname(e));
 }
-static void rule_del_prio(int family, uint32_t prio) {
-  rrule d = rule_new(family, 0);
-  rule_prio(&d, prio);
-  int e = RULE_DEL(rt, &d);
-  CHECK(e == 0, "DELRULE prio %u: %s", prio, nl_errname(e));
-}
-
 #endif
