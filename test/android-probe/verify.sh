@@ -89,23 +89,23 @@ for u in $U1 $U2; do B[$u]=$(stats before $u); done
 for u in $U1 $U2; do get $u acct >/dev/null; put $u acct; done
 sleep 2
 for u in $U1 $U2; do A[$u]=$(stats after $u); done
+run netstats-maps 'dumpsys netstats | sed -n "/BPF map content/,\$p"' 60 > "$d/netstats-maps.txt"
 run poll 'dumpsys netstats --poll' 60 >/dev/null
 run netstats-uid 'dumpsys netstats --uid' 60 > "$d/netstats-uid.txt"
-run netstats-maps 'dumpsys netstats | sed -n "/BPF map content/,\$p"' 60 > "$d/netstats-maps.txt"
 r=PASS m=""
 for u in $U1 $U2; do
   read -r br bt <<< "${B[$u]:-0 0}"; read -r ar at <<< "${A[$u]:-0 0}"
-  dr=$((ar - br)) dt=$((at - bt)); m="$m uid $u rx +$dr tx +$dt;"
+  dr=$((ar - br)) dt=$((at - bt)); m="$m uid $u rx +$dr tx +$dt (stats_map: $(awk -v u=$u 'NF == 9 && $4 == u {r += $6; t += $8} END {print r + 0, t + 0}' "$d/netstats-maps.txt"));"
   [ $dr -ge $N ] && [ $dr -le $((N * 3 / 2)) ] && [ $dt -ge $N ] && [ $dt -le $((N * 3 / 2)) ] || r=FAIL
   grep -q "uid=$u " "$d/netstats-uid.txt" || { r=FAIL; m="$m uid $u not in netstats --uid;"; }
 done
-res accounting $r "N=$N;$m stats_map lines: $(grep -c -E '^ *[0-9]+ [A-Za-z0-9_]+ 0x' "$d/netstats-maps.txt")"
+res accounting $r "N=$N;$m stats_map A/B lines: $(awk 'NF == 9 && $3 ~ /^0x/' "$d/netstats-maps.txt" | wc -l)"
 
 # 2. a uid whose permission entry lacks INTERNET gets EPERM from socket(2)
 NU=$(printf '%s\n' "$T0" | sed -n '/sUidPermissionMap/,/sIngressDiscardMap/p' | awk '$1 ~ /^[0-9]+$/ && $1 >= 10000 && $0 !~ /INTERNET/ {print $1; exit}')
 if [ -n "$NU" ]; then
   o=$(run noperm-$NU "su $NU,$NU,3003 toybox nc -w 3 $GW 8701 </dev/null" 20 | tr -d '\r' | head -2 | tr '\n' ' ')
-  case $o in *ermission*|*EPERM*) r=PASS ;; *) r=FAIL ;; esac
+  case $o in *'not permitted'*|*EPERM*) r=PASS ;; *) r=FAIL ;; esac
   res internet-permission $r "uid $NU: '$o'; uid $U1 fetch ok: $(s $U1 perm)"
 else res internet-permission FAIL "no uid >= 10000 without INTERNET in sUidPermissionMap"; fi
 
@@ -130,25 +130,38 @@ if [ -n "$BU" ]; then
 else res background-chain FAIL "no app uid with INTERNET and no owner entry"; fi
 
 # 5. data saver on a costly eth0: restrict-background rejects a uid off the allowlist (system uids
-# pass), the allowlist lets it through, the penalty box rejects even with data saver off
+# pass), the allowlist lets it through, the penalty box rejects even with data saver off. Natively
+# system_server restarts when data saver is toggled and netd's bw_ chains are rebuilt, so wait
+# for a stable system_server and a working network, then (re)make eth0 costly before each test.
 IPT='iptables -w 10'
 bw() { run "bw-$1" "for t in filter raw mangle; do $IPT -t \$t -S | grep -q -- '-N bw_' && $IPT -t \$t -nvxL | sed -n '/^Chain bw_/,/^\$/p'; done" 30 >/dev/null; }
-run costly-on "$IPT -I bw_INPUT 1 -i eth0 -j bw_costly_shared && $IPT -I bw_OUTPUT 1 -o eth0 -j bw_costly_shared" >/dev/null
-bw before
-a0=$(s $U1 ds0)
+costly() { run "costly-$1" "for x in 'bw_INPUT -i eth0' 'bw_OUTPUT -o eth0'; do $IPT -D \$x -j bw_costly_shared 2>/dev/null; $IPT -I \$x -j bw_costly_shared || echo FAILED; done; $IPT -S bw_OUTPUT" >/dev/null; }
+SS=$(dx 'pidof system_server' 10); RS=""
+settle() {  # settle LABEL: same system_server pid 5 s apart, netpolicy answers, root can fetch (2 min at most)
+  local i p q
+  for i in $(seq 1 15); do
+    p=$(dx 'pidof system_server' 10); sleep 5; q=$(dx 'pidof system_server' 10)
+    [ -n "$p" ] && [ "$p" = "$q" ] && dx 'cmd netpolicy get restrict-background' 20 | grep -q 'Restrict background' && [ "$(get 0 "settle-$1-$i")" = $N ] && break
+  done
+  [ "$q" = "$SS" ] || { RS="$RS $1"; SS=$q; }
+}
+costly 0; a0=$(s $U1 ds0)
 run ds-on 'cmd netpolicy set restrict-background true; cmd netpolicy get restrict-background' >/dev/null
-t1=$(waitfor ds-on 0 'map:sDataSaverEnabledMap: true'); a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
+settle on; t1=$(waitfor ds-on 0 'map:sDataSaverEnabledMap: true'); costly 1; a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
 run ds-allow "cmd netpolicy add restrict-background-whitelist $U1; cmd netpolicy list restrict-background-whitelist" >/dev/null
 h1=$(waitfor ds-allow $U1 HAPPY_BOX); a2=$(s $U1 ds2); b2=$(s $U2 ds2)
-run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; cmd netpolicy set restrict-background false; cmd netpolicy add restrict-background-blacklist $U2" >/dev/null
-t3=$(waitfor ds-off 0 'map:sDataSaverEnabledMap: false'); p3=$(waitfor ds-deny $U2 PENALTY_BOX); a3=$(s $U1 ds3); b3=$(s $U2 ds3)
+bw on
+run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; cmd netpolicy set restrict-background false" >/dev/null
+settle off; t3=$(waitfor ds-off 0 'map:sDataSaverEnabledMap: false'); costly 2
+run ds-deny "cmd netpolicy add restrict-background-blacklist $U2; cmd netpolicy list restrict-background-blacklist" >/dev/null
+p3=$(waitfor ds-deny $U2 PENALTY_BOX); a3=$(s $U1 ds3); b3=$(s $U2 ds3)
+bw deny
 run ds-undo "cmd netpolicy remove restrict-background-blacklist $U2" >/dev/null
 for i in 1 2 3 4 5; do b4=$(s $U2 ds4-$i); [ $b4 = y ] && break; sleep 4; done
-bw after
 run costly-off "$IPT -D bw_INPUT -i eth0 -j bw_costly_shared; $IPT -D bw_OUTPUT -o eth0 -j bw_costly_shared" >/dev/null
 got="$a0 $a1 $sh1 $a2 $b2 $a3 $b3 $b4"; want="y n y y n y n y"
 r=PASS; [ "$got" = "$want" ] && [ -n "$t1" ] && [ -n "$h1" ] && [ -n "$p3" ] || r=FAIL
-res data-saver $r "fetch ok [off, on, on uid 2000, $U1 allowlisted, $U2 then, off, $U2 denylisted, undone] = $got (want $want); '$t1'; '$t3'; '$h1'; '$p3'"
+res data-saver $r "fetch ok [off, on, on uid 2000, $U1 allowlisted, $U2 then, off, $U2 denylisted, undone] = $got (want $want); '$t1'; '$t3'; '$h1'; '$p3'; system_server restarted at:${RS:- none}"
 
 dx 'logcat -d -b all' 120 > "$d/verify-logcat.txt"
 exit 0
