@@ -160,13 +160,18 @@ func makeInetRoute(rt tcpip.Route) (inet.Route, bool) {
 	}
 
 	dstAddr := rt.Destination.Addr()
+	scope := rt.Scope
+	if family == linux.AF_INET6 {
+		// rt6_fill_node always reports RT_SCOPE_UNIVERSE.
+		scope = linux.RT_SCOPE_UNIVERSE
+	}
 	r := inet.Route{
 		Family: family,
 		DstLen: uint8(rt.Destination.Bits()), // The CIDR prefix for the destination.
 
 		Table:    tableFromStack(rt.Table),
 		Protocol: rt.Protocol,
-		Scope:    rt.Scope,
+		Scope:    scope,
 		Type:     routeTypeFromStack(rt.Type),
 		Metric:   rt.Metric,
 
