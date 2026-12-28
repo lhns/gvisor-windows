@@ -3,7 +3,7 @@
 // addrconf_dev_config -> addrconf_addr_gen). This is what Android's netd and IpClient do to eth0: disable_ipv6=1,
 // stable_secret, disable_ipv6=0. Disabling removes the interface's IPv6 addresses and routes; enabling an up
 // interface generates the link-local address per addr_gen_mode: 0 EUI-64, 1 none, 2 stable privacy (RFC 7217:
-// SHA-1 over secret, fe80::/64, hardware address, DAD counter; ipv6_generate_stable_address).
+// SHA-1 over secret, fe80::/64, permanent hardware address, DAD counter; ipv6_generate_stable_address).
 #include "rtnl.h"
 
 #include <fcntl.h>
@@ -131,7 +131,7 @@ int main(void) {
   unsigned char blk[64] = {0}, sec[16] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
   memcpy(blk, sec, 16);
   blk[16] = 0xfe, blk[17] = 0x80;  // prefix[2] = fe80:0000 0000:0000; dad_count 0 at offset 56
-  memcpy(blk + 24, mac, 6);
+  // The hardware address is dev->perm_addr, which a veth with a random MAC (the container's eth0) leaves zero.
   uint32_t h[5];
   sha1_block(blk, h);
   unsigned char st[16] = {0xfe, 0x80};
