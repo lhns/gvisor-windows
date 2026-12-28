@@ -1684,6 +1684,10 @@ func (l *Loader) run() error {
 				return err
 			}
 			l.startupTimer.Reached("network configured")
+		} else if eps, ok := l.k.RootNetworkNamespace().Stack().(*netstack.Stack); ok {
+			// No network args (network=none, the Windows engine): ConfigureNetwork
+			// does not run, but --ebpf still needs its hooks on the root stack.
+			netstack.EnableBPFHooks(l.k, eps)
 		}
 
 		if err := l.pinRing.Finalize(); err != nil {
