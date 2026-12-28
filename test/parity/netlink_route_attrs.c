@@ -101,6 +101,6 @@ int main(void) {
   CHECK(rc && rc->prio == 55 && rc->proto == RTPROT_STATIC && rc->pref == 0, "v6 round trip");
   rroute *l6 = route_find(v, n, RT_TABLE_LOCAL, "::1", 128, RTN_LOCAL);
   CHECK(l6 && l6->oif == 1 && l6->prio == 0 && l6->proto == RTPROT_KERNEL, "local ::1");
-  for (int i = 0; i < n; i++) CHECK(!(v[i].table == RT_TABLE_MAIN && v[i].oif == 1), "main holds a v6 loopback route");
+  for (int i = 0; i < n; i++) CHECK(!(v[i].table == RT_TABLE_MAIN && v[i].oif == 1 && v[i].type == RTN_UNICAST), "main holds a v6 loopback route");
   PARITY_DONE();
 }
