@@ -75,6 +75,7 @@ type Uffd struct {
 // NewUffd returns a context for mm, which must be the creating task's.
 func NewUffd(mm *MemoryManager) *Uffd {
 	uffdLive.Add(1)
+	mm.uffds.Add(1)
 	return &Uffd{mm: mm}
 }
 
@@ -217,6 +218,7 @@ func (u *Uffd) Release(ctx context.Context) {
 	}
 	uffdLive.Add(-1)
 	mm := u.mm
+	mm.uffds.Add(-1)
 	if !mm.IncUsers() {
 		return
 	}

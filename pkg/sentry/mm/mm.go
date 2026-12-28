@@ -84,6 +84,11 @@ type MemoryManager struct {
 	// +checkatomic
 	users atomicbitops.Int32
 
+	// uffds is the number of live userfaultfd contexts created on this mm (ADR
+	// 0081). While it is not zero, MMap does not populate small anonymous
+	// mappings, so that missing pages stay missing as on Linux.
+	uffds atomicbitops.Int32 `state:"nosave"`
+
 	// mappingMu is analogous to Linux's struct mm_struct::mmap_sem.
 	mappingMu mappingRWMutex `state:"nosave"`
 

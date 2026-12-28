@@ -178,13 +178,17 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		// Get pmas and map as requested.
 		mm.populateVMAAndUnlock(ctx, vseg, ar, opts.PlatformEffect)
 
-	case opts.Mappable == nil && length <= hostarch.Addr(hostarch.HugePageSize):
+	case opts.Mappable == nil && length <= hostarch.Addr(hostarch.HugePageSize) && mm.uffds.Load() == 0:
 		// NOTE(b/63077076, b/63360184): Get pmas and map eagerly in the hope
 		// that doing so will save on future page faults. We only do this for
 		// anonymous mappings, since otherwise the cost of
 		// memmap.Mappable.Translate is unknown; and only for small mappings,
 		// to avoid needing to allocate large amounts of memory that we may
 		// subsequently need to checkpoint.
+		//
+		// Not while the process holds a userfaultfd (ADR 0081): it must see
+		// missing pages as on Linux, where mmap populates nothing. The cost
+		// for everyone else is this one atomic load per anonymous mmap.
 		mm.populateVMAAndUnlock(ctx, vseg, ar, memmap.PlatformEffectDefault)
 
 	default:
