@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force $out, "$out\inside", "$out\inside-mid", $dbg
 Set-Content -LiteralPath "$Work\empty" -Value '' -NoNewline
 $bash = 'C:\Program Files\Git\bin\bash.exe'
 $APATH = '/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin'
-$SC = 'execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt,sendmsg,sendto,recvmsg'
+$SC = 'execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt,sendmsg,sendto,recvmsg,mmap,mremap,munmap,mprotect,madvise,brk'
 $id = 'rd'
 $sw = [Diagnostics.Stopwatch]::StartNew()
 function Say([string]$m) { Write-Host ('[{0,7:F1}s] {1}' -f $sw.Elapsed.TotalSeconds, $m) }
