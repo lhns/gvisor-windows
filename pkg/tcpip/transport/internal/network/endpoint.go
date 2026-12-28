@@ -719,6 +719,11 @@ func (e *Endpoint) ConnectAndThen(addr tcpip.FullAddress, f func(netProto tcpip.
 	default:
 		return &tcpip.ErrInvalidEndpointState{}
 	}
+	// Like Linux (flowi oif = sk_bound_dev_if), SO_BINDTODEVICE picks the
+	// output device of the route.
+	if nicID == 0 {
+		nicID = tcpip.NICID(e.ops.GetBindToDevice())
+	}
 
 	addr, netProto, err := e.checkV4Mapped(addr, false /* bind */)
 	if err != nil {

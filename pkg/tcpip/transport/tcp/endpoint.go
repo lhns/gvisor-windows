@@ -2614,6 +2614,12 @@ func (e *Endpoint) connect(addr tcpip.FullAddress, handshake bool) tcpip.Error {
 		return &tcpip.ErrInvalidEndpointState{}
 	}
 
+	// Like Linux (flowi oif = sk_bound_dev_if), SO_BINDTODEVICE picks the
+	// output device of the route.
+	if nicID == 0 {
+		nicID = tcpip.NICID(e.ops.GetBindToDevice())
+	}
+
 	// Find a route to the desired destination.
 	r, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: &e.ops}, nicID, e.TransportEndpointInfo.ID.Local.Addr(), addr.Addr, netProto, false /* multicastLoop */)
 	if err != nil {
