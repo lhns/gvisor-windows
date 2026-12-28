@@ -151,6 +151,10 @@ func (p *provider) Socket(t *kernel.Task, stype linux.SockType, protocol int) (*
 		return nil, syserr.TranslateNetstackError(e)
 	}
 
+	// sk_uid is the creator's fsuid (sock_init_data), for every socket: policy
+	// routing rules select by it.
+	ep.SocketOptions().SetUID(uint32(t.Credentials().FilesystemKUID))
+
 	// CGROUP_SOCK create programs (inet_create): a deny is EPERM.
 	if t.Kernel().EBPF() != nil {
 		if serr := bpfSockCreate(t, ep, bpf, p.family, stype, int(transProto)); serr != nil {

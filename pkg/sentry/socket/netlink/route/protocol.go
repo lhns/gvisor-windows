@@ -562,6 +562,94 @@ func (p *Protocol) deleteRoute(ctx context.Context, s *netlink.Socket, msg *nlms
 	return stack.RemoveRoute(withOrigin(ctx, s, msg), msg)
 }
 
+// routeQuery parses an RTM_GETROUTE get request: the flow whose route is asked
+// for (inet_rtm_getroute, rtm_valid_getroute_req).
+func routeQuery(msg *nlmsg.Message) (inet.RouteQuery, *syserr.Error) {
+	var rtMsg linux.RouteMessage
+	attrs, ok := msg.GetData(&rtMsg)
+	if !ok {
+		return inet.RouteQuery{}, syserr.ErrInvalidArgument
+	}
+	var addrSize int
+	switch rtMsg.Family {
+	case linux.AF_INET:
+		addrSize = header.IPv4AddressSize
+	case linux.AF_INET6:
+		addrSize = header.IPv6AddressSize
+	default:
+		return inet.RouteQuery{}, syserr.ErrNotSupported
+	}
+	q := inet.RouteQuery{Family: rtMsg.Family, LookupTable: rtMsg.Flags&linux.RTM_F_LOOKUP_TABLE != 0}
+	for !attrs.Empty() {
+		hdr, value, rest, ok := attrs.ParseFirst()
+		if !ok {
+			return inet.RouteQuery{}, syserr.ErrInvalidArgument
+		}
+		attrs = rest
+		v := nlmsg.BytesView(value)
+		switch hdr.Type {
+		case linux.RTA_DST, linux.RTA_SRC:
+			if len(value) < addrSize {
+				return inet.RouteQuery{}, syserr.ErrInvalidArgument
+			}
+			if hdr.Type == linux.RTA_DST {
+				q.Dst = value[:addrSize]
+			} else {
+				q.Src = value[:addrSize]
+			}
+		case linux.RTA_MARK, linux.RTA_UID:
+			n, ok := v.Uint32()
+			if !ok {
+				return inet.RouteQuery{}, syserr.ErrInvalidArgument
+			}
+			if hdr.Type == linux.RTA_MARK {
+				q.Mark = n
+			} else {
+				q.UID = n
+			}
+		case linux.RTA_OIF, linux.RTA_IIF:
+			n, ok := v.Int32()
+			if !ok {
+				return inet.RouteQuery{}, syserr.ErrInvalidArgument
+			}
+			if hdr.Type == linux.RTA_OIF {
+				q.OIF = n
+			} else {
+				q.IIF = n
+			}
+		}
+	}
+	if q.Dst == nil {
+		return inet.RouteQuery{}, syserr.ErrInvalidArgument
+	}
+	return q, nil
+}
+
+// dumpFilterTable is the table an RTM_GETROUTE dump asks for: rtm_table or
+// RTA_TABLE (ip_valid_fib_dump_req), 0 for all tables.
+func dumpFilterTable(msg *nlmsg.Message) uint32 {
+	var rtMsg linux.RouteMessage
+	attrs, ok := msg.GetData(&rtMsg)
+	if !ok {
+		return 0
+	}
+	table := uint32(rtMsg.Table)
+	for !attrs.Empty() {
+		hdr, value, rest, ok := attrs.ParseFirst()
+		if !ok {
+			break
+		}
+		attrs = rest
+		if hdr.Type == linux.RTA_TABLE {
+			v := nlmsg.BytesView(value)
+			if t, ok := v.Uint32(); ok {
+				table = t
+			}
+		}
+	}
+	return table
+}
+
 // dumpRoutes handles RTM_GETROUTE requests.
 func (p *Protocol) dumpRoutes(ctx context.Context, s *netlink.Socket, msg *nlmsg.Message, ms *nlmsg.MessageSet) *syserr.Error {
 	// RTM_GETROUTE dump requests need not contain anything more than the
@@ -575,54 +663,75 @@ func (p *Protocol) dumpRoutes(ctx context.Context, s *netlink.Socket, msg *nlmsg
 	}
 
 	hdr := msg.Header()
-	routeTables := stack.RouteTable()
+	policy, hasPolicy := stack.(inet.PolicyRouter)
 
 	if hdr.Flags&(linux.NLM_F_DUMP|linux.NLM_F_ROOT) != 0 {
 		// We always send back an NLMSG_DONE.
 		ms.Multi = true
-		if family := dumpFamily(msg); family != linux.AF_UNSPEC {
-			var familyRoutes []inet.Route
-			for _, rt := range routeTables {
-				if rt.Family == family {
-					familyRoutes = append(familyRoutes, rt)
-				}
+		var routeTables []inet.Route
+		if hasPolicy {
+			routeTables = policy.AllRoutes()
+		} else {
+			routeTables = stack.RouteTable()
+		}
+		family := dumpFamily(msg)
+		// A dump asks for one table with rtm_table or RTA_TABLE, when the
+		// socket sets NETLINK_GET_STRICT_CHK (Linux ignores them otherwise;
+		// clients filter again, so honouring them always is harmless).
+		table := dumpFilterTable(msg)
+		for _, rt := range routeTables {
+			if family != linux.AF_UNSPEC && rt.Family != family {
+				continue
 			}
-			routeTables = familyRoutes
+			if table != 0 && rt.Table != table {
+				continue
+			}
+			p.AddRouteMessage(ms, linux.RTM_NEWROUTE, 0, rt, nil)
 		}
-	} else if hdr.Flags&linux.NLM_F_REQUEST != 0 {
-		family, dst, err := parseForDestination(msg)
-		if err != nil {
-			return err
-		}
-		route, err := fillRoute(routeTables, family, dst)
-		if err != nil {
-			return err
-		}
-		routeTables = append([]inet.Route{}, route)
-	} else {
+		return nil
+	}
+	if hdr.Flags&linux.NLM_F_REQUEST == 0 {
 		// TODO(b/68878065): Only above cases are supported.
 		return syserr.ErrNotSupported
 	}
 
-	for _, rt := range routeTables {
-		var prefSrc []byte
-		if rt.OutputInterface != 0 && (!ms.Multi || (rt.Flags&linux.RTM_F_CLONED) != 0) {
-			for _, a := range stack.InterfaceAddrs()[rt.OutputInterface] {
-				if a.Family == rt.Family {
-					prefSrc = a.Addr
-					break
-				}
+	if hasPolicy {
+		q, err := routeQuery(msg)
+		if err != nil {
+			return err
+		}
+		rt, err := policy.LookupRoute(q)
+		if err != nil {
+			return err
+		}
+		p.AddRouteMessage(ms, linux.RTM_NEWROUTE, 0, rt, nil)
+		return nil
+	}
+	family, dst, err := parseForDestination(msg)
+	if err != nil {
+		return err
+	}
+	route, err := fillRoute(stack.RouteTable(), family, dst)
+	if err != nil {
+		return err
+	}
+	var prefSrc []byte
+	if route.OutputInterface != 0 {
+		for _, a := range stack.InterfaceAddrs()[route.OutputInterface] {
+			if a.Family == route.Family {
+				prefSrc = a.Addr
+				break
 			}
 		}
-		p.AddRouteMessage(ms, linux.RTM_NEWROUTE, 0, rt, prefSrc)
 	}
-
+	p.AddRouteMessage(ms, linux.RTM_NEWROUTE, 0, route, prefSrc)
 	return nil
 }
 
 // AddRouteMessage appends an RTM_NEWROUTE or RTM_DELROUTE (typ) message for rt
 // into the message set. It produces the same layout as the
-// RTM_GETROUTE dump. RTA_PREFSRC is added if prefSrc is non-empty.
+// RTM_GETROUTE dump (fib_dump_info, rt6_fill_node). RTA_PREFSRC is prefSrc if
+// that is non-empty, else rt.PrefSrc.
 // AddRouteMessage implements netlink.RouteProtocol.AddRouteMessage.
 func (p *Protocol) AddRouteMessage(ms *nlmsg.MessageSet, typ uint16, nlFlags uint16, rt inet.Route, prefSrc []byte) {
 	m := ms.AddMessage(linux.NetlinkMessageHeader{
@@ -630,15 +739,21 @@ func (p *Protocol) AddRouteMessage(ms *nlmsg.MessageSet, typ uint16, nlFlags uin
 		Flags: nlFlags,
 	})
 
+	table := rt.Table
+	if table == 0 {
+		table = linux.RT_TABLE_MAIN
+	}
+	hdrTable := uint8(linux.RT_TABLE_COMPAT)
+	if table < 256 {
+		hdrTable = uint8(table)
+	}
 	m.Put(&linux.RouteMessage{
 		Family: rt.Family,
 		DstLen: rt.DstLen,
 		SrcLen: rt.SrcLen,
 		TOS:    rt.TOS,
 
-		// Always return the main table since we don't have multiple
-		// routing tables.
-		Table:    linux.RT_TABLE_MAIN,
+		Table:    hdrTable,
 		Protocol: rt.Protocol,
 		Scope:    rt.Scope,
 		Type:     rt.Type,
@@ -646,20 +761,32 @@ func (p *Protocol) AddRouteMessage(ms *nlmsg.MessageSet, typ uint16, nlFlags uin
 		Flags: rt.Flags,
 	})
 
+	m.PutAttr(linux.RTA_TABLE, primitive.AllocateUint32(table))
 	if rt.DstLen > 0 {
 		m.PutAttr(linux.RTA_DST, primitive.AsByteSlice(rt.DstAddr))
 	}
 	if rt.SrcLen > 0 {
 		m.PutAttr(linux.RTA_SRC, primitive.AsByteSlice(rt.SrcAddr))
 	}
+	// IPv6 always reports the metric, IPv4 only a non-zero one.
+	if rt.Metric != 0 || rt.Family == linux.AF_INET6 {
+		m.PutAttr(linux.RTA_PRIORITY, primitive.AllocateUint32(rt.Metric))
+	}
+	if len(prefSrc) == 0 {
+		prefSrc = rt.PrefSrc
+	}
+	if len(prefSrc) > 0 {
+		m.PutAttr(linux.RTA_PREFSRC, primitive.AsByteSlice(prefSrc))
+	}
 	if rt.OutputInterface != 0 {
 		m.PutAttr(linux.RTA_OIF, primitive.AllocateInt32(rt.OutputInterface))
-		if len(prefSrc) > 0 {
-			m.PutAttr(linux.RTA_PREFSRC, primitive.AsByteSlice(prefSrc))
-		}
 	}
 	if len(rt.GatewayAddr) > 0 {
 		m.PutAttr(linux.RTA_GATEWAY, primitive.AsByteSlice(rt.GatewayAddr))
+	}
+	if rt.Family == linux.AF_INET6 {
+		// Router preference: medium.
+		m.PutAttr(linux.RTA_PREF, primitive.AllocateUint8(0))
 	}
 
 	// TODO(gvisor.dev/issue/578): There are many more attributes.
@@ -848,6 +975,8 @@ func (p *Protocol) ProcessMessage(ctx context.Context, s *netlink.Socket, msg *n
 			return p.dumpAddrs(ctx, s, msg, ms)
 		case linux.RTM_GETROUTE:
 			return p.dumpRoutes(ctx, s, msg, ms)
+		case linux.RTM_GETRULE:
+			return p.dumpRules(ctx, s, msg, ms)
 		default:
 			return syserr.ErrNotSupported
 		}
@@ -874,6 +1003,10 @@ func (p *Protocol) ProcessMessage(ctx context.Context, s *netlink.Socket, msg *n
 			return p.newAddr(ctx, s, msg, ms)
 		case linux.RTM_DELADDR:
 			return p.delAddr(ctx, s, msg, ms)
+		case linux.RTM_NEWRULE:
+			return p.newRule(ctx, s, msg, ms)
+		case linux.RTM_DELRULE:
+			return p.delRule(ctx, s, msg, ms)
 		default:
 			return syserr.ErrNotSupported
 		}

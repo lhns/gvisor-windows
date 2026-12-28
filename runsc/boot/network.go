@@ -22,6 +22,7 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -62,12 +63,28 @@ func toTcpipRoute(r *sentryapi.Route, id tcpip.NICID) (tcpip.Route, error) {
 	if subnet != subnet.Masked() {
 		return tcpip.Route{}, fmt.Errorf("route destination %s has host bits set", r.Destination)
 	}
-	return tcpip.Route{
+	rt := tcpip.Route{
 		Destination: subnet,
 		Gateway:     ipToAddress(r.Gateway),
 		NIC:         id,
 		MTU:         r.MTU,
-	}, nil
+	}
+	// What netlink dumps report, as for the routes the kernel and docker add
+	// on a native container: a connected route is proto kernel, scope link
+	// (IPv6: metric 256); a route via a gateway is proto boot, scope universe
+	// (IPv6: metric 1024).
+	if rt.Gateway.IsValid() && !rt.Gateway.IsUnspecified() {
+		rt.Protocol, rt.Scope = linux.RTPROT_BOOT, linux.RT_SCOPE_UNIVERSE
+		if address.Is6() {
+			rt.Metric = 1024
+		}
+	} else {
+		rt.Protocol, rt.Scope = linux.RTPROT_KERNEL, linux.RT_SCOPE_LINK
+		if address.Is6() {
+			rt.Metric = 256
+		}
+	}
+	return rt, nil
 }
 
 // InitPluginStack initializes plugin network stack.

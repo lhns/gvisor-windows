@@ -506,7 +506,18 @@ func New(t *kernel.Task, family int, skType linux.SockType, protocol int, queue 
 		return nil, syserr.FromError(err)
 	}
 	namespace.IncRef()
+	sockfs.SetOwner(d, vfsfd)
 	return vfsfd, nil
+}
+
+// SetSocketUID implements sockfs.OwnerSetter: the socket's owner (sk_uid), which
+// policy routing rules match and, with --ebpf, bpf_get_socket_uid reads. Both
+// copies are written here, the only place that changes them after creation.
+func (s *sock) SetSocketUID(uid uint32) {
+	s.Endpoint.SocketOptions().SetUID(uid)
+	if s.bpf != nil {
+		s.bpf.SetUID(uid)
+	}
 }
 
 // Release implements vfs.FileDescriptionImpl.Release.
@@ -653,13 +664,13 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 	defer ns.DecRef(t)
 	if s.bpf != nil {
 		if st := acceptedSockBPF(ep); st != nil {
-			// sk_set_socket (sock_graft) sets sk_uid from the new socket's
-			// inode: the accepting task's fsuid, not the listener's.
-			st.SetUID(uint32(t.Credentials().FilesystemKUID))
 			st.Accepted()
 			attachSockBPF(ns, st)
 		}
 	}
+	// sk_set_socket (sock_graft) sets sk_uid from the new socket's inode: the
+	// accepting task's fsuid, not the listener's.
+	ns.Impl().(*sock).SetSocketUID(uint32(t.Credentials().FilesystemKUID))
 
 	if err := ns.SetStatusFlags(t, t.Credentials(), uint32(flags&linux.SOCK_NONBLOCK)); err != nil {
 		return 0, nil, 0, syserr.FromError(err)

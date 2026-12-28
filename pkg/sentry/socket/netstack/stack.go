@@ -15,8 +15,6 @@
 package netstack
 
 import (
-	"bytes"
-	"cmp"
 	"fmt"
 	"maps"
 	"math/bits"
@@ -57,6 +55,11 @@ type Stack struct {
 	// linkMu serializes link creation, modification and deletion.
 	// It is a rough parallel to the per-netns rtnl_mutex in Linux.
 	linkMu netstackLinkMutex `state:"nosave"`
+
+	// routeOpMu serializes route requests and the route changes address
+	// changes make, so that their check-then-modify steps are atomic (see
+	// routes.go).
+	routeOpMu sync.Mutex `state:"nosave"`
 
 	// vethPeer maps the ID of a veth NIC of this stack to the ID of its peer
 	// (in the peer's stack), for IFLA_LINK.
@@ -147,7 +150,7 @@ func (s *Stack) sendRouteEvent(ctx context.Context, rt tcpip.Route, added bool, 
 	if s.eventSubscriber == nil {
 		return
 	}
-	if r, ok := makeInetRoute(rt); ok {
+	if r, ok := s.inetRoute(rt); ok {
 		s.eventSubscriber.OnRouteEvent(ctx, r, added, nlFlags)
 	}
 }
@@ -1035,8 +1038,17 @@ func (s *Stack) addConnectedRoute(ctx context.Context, nicID tcpip.NICID, addr n
 		Destination: addr.Masked(),
 		Gateway:     netip.Addr{}, // No gateway for local network.
 		NIC:         nicID,
+		// fib_magic and addrconf_prefix_route: proto kernel, scope link; IPv6
+		// prefix routes have metric IP6_RT_PRIO_ADDRCONF.
+		Protocol: linux.RTPROT_KERNEL,
+		Scope:    linux.RT_SCOPE_LINK,
+	}
+	if addr.Addr().Is6() {
+		localRoute.Metric = ip6RtPrioAddrconf
 	}
 
+	s.routeOpMu.Lock()
+	defer s.routeOpMu.Unlock()
 	sameDst := false
 	for _, rt := range s.Stack.GetRouteTable() {
 		if rt.Equal(localRoute) {
@@ -1073,7 +1085,10 @@ func (s *Stack) RemoveInterfaceAddr(ctx context.Context, idx int32, addr inet.In
 }
 
 // removeInterfaceAddr removes protocolAddress from nicID and removes the
-// connected route for its subnet.
+// connected route for its subnet. For IPv4 it also flushes the routes Linux
+// does (fib_del_ifaddr, fib_disable_ip): those whose preferred source is the
+// address and, if it was the NIC's last IPv4 address, every IPv4 route
+// through the NIC in every table.
 func (s *Stack) removeInterfaceAddr(ctx context.Context, nicID tcpip.NICID, protocolAddress tcpip.ProtocolAddress) *syserr.Error {
 	// Remove addresses matching the address and prefix.
 	if err := s.Stack.RemoveAddress(nicID, protocolAddress.AddressWithPrefix.Addr()); err != nil {
@@ -1081,26 +1096,56 @@ func (s *Stack) removeInterfaceAddr(ctx context.Context, nicID tcpip.NICID, prot
 	}
 	s.sendAddressEvent(ctx, nicID, makeInterfaceAddr(protocolAddress), false /* added */)
 
-	// Remove the corresponding local network route if it exists.
-	localRoute := tcpip.Route{
-		Destination: protocolAddress.AddressWithPrefix.Masked(),
-		Gateway:     netip.Addr{}, // No gateway for local network.
-		NIC:         nicID,
+	s.routeOpMu.Lock()
+	defer s.routeOpMu.Unlock()
+	// Remove the corresponding local network route (the kernel's own, not one
+	// a user added to the same prefix) unless another address of the NIC is
+	// in the same subnet.
+	prefix := protocolAddress.AddressWithPrefix
+	v4 := prefix.Addr().Is4()
+	keepPrefixRoute := false
+	remainingV4 := false
+	if info, ok := s.Stack.SingleNICInfo(nicID); ok {
+		for _, pa := range info.ProtocolAddresses {
+			p := pa.AddressWithPrefix
+			remainingV4 = remainingV4 || p.Addr().Is4()
+			if p.Bits() == prefix.Bits() && p.Masked() == prefix.Masked() && p.Addr().Is4() == v4 {
+				keepPrefixRoute = true
+			}
+		}
 	}
 	var removed []tcpip.Route
-	s.Stack.RemoveRoutes(func(rt tcpip.Route) bool {
-		if !rt.Equal(localRoute) {
-			return false
+	if !keepPrefixRoute {
+		localRoute := tcpip.Route{
+			Destination: prefix.Masked(),
+			Gateway:     netip.Addr{}, // No gateway for local network.
+			NIC:         nicID,
 		}
-		removed = append(removed, rt)
-		return true
-	})
+		s.Stack.RemoveRoutes(func(rt tcpip.Route) bool {
+			if !rt.Equal(localRoute) || rt.Protocol != linux.RTPROT_KERNEL {
+				return false
+			}
+			removed = append(removed, rt)
+			return true
+		})
+	}
 	// As when it was added, the route's removal is not attributed to the
 	// request.
 	for _, rt := range removed {
 		s.sendRouteEvent(inet.WithNetlinkOrigin(ctx, inet.NetlinkOrigin{}), rt, false /* added */, 0)
 	}
 
+	if v4 {
+		// fib_sync_down_addr and fib_sync_down_dev followed by fib_flush drop
+		// routes silently (no RTM_DELROUTE). Routes without a nexthop stay.
+		addr := prefix.Addr()
+		s.Stack.RemoveRoutes(func(rt tcpip.Route) bool {
+			if !rt.Destination.Addr().Is4() {
+				return false
+			}
+			return rt.SourceHint == addr || (!remainingV4 && rt.NIC == nicID)
+		})
+	}
 	return nil
 }
 
@@ -1400,339 +1445,6 @@ func (s *Stack) Statistics(stat any, arg string) error {
 // Stats implements inet.Stack.Stats.
 func (s *Stack) Stats() tcpip.Stats {
 	return s.Stack.Stats()
-}
-
-// RouteTable implements inet.Stack.RouteTable.
-func (s *Stack) RouteTable() []inet.Route {
-	var routeTable []inet.Route
-
-	for _, rt := range s.Stack.GetRouteTable() {
-		if r, ok := makeInetRoute(rt); ok {
-			routeTable = append(routeTable, r)
-		}
-	}
-
-	// netstack keeps routes in longest-prefix-first lookup order, but
-	// userspace (e.g. `ip route | awk`) relies on the order in which Linux
-	// dumps its FIB. The sort is stable to preserve the relative order of
-	// routes to the same destination.
-	slices.SortStableFunc(routeTable, compareRouteDumpOrder)
-	return routeTable
-}
-
-// makeInetRoute converts a netstack route to the form reported by RTM_GETROUTE.
-func makeInetRoute(rt tcpip.Route) (inet.Route, bool) {
-	var family uint8
-	switch rt.Destination.Addr().BitLen() {
-	case header.IPv4AddressSizeBits:
-		family = linux.AF_INET
-	case header.IPv6AddressSizeBits:
-		family = linux.AF_INET6
-	default:
-		log.Warningf("Unknown network protocol in route %+v", rt)
-		return inet.Route{}, false
-	}
-
-	dstAddr := rt.Destination.Addr()
-	return inet.Route{
-		Family: family,
-		DstLen: uint8(rt.Destination.Bits()), // The CIDR prefix for the destination.
-
-		// Always return unspecified protocol since we have no notion of
-		// protocol for routes.
-		Protocol: linux.RTPROT_UNSPEC,
-		// Set statically to LINK scope for now.
-		//
-		// TODO(gvisor.dev/issue/595): Set scope for routes.
-		Scope: linux.RT_SCOPE_LINK,
-		Type:  linux.RTN_UNICAST,
-
-		DstAddr:         dstAddr.AsSlice(),
-		OutputInterface: int32(rt.NIC),
-		GatewayAddr:     rt.Gateway.AsSlice(),
-	}, true
-}
-
-// compareRouteDumpOrder orders routes as Linux dumps them:
-//   - IPv4 before IPv6 (net/core/rtnetlink.c:rtnl_dump_all).
-//   - IPv4 routes by ascending destination, longer prefixes first for equal
-//     destinations (net/ipv4/fib_trie.c:fib_table_dump).
-//   - IPv6 routes in fib6 tree post-order, so a route precedes any route
-//     whose prefix contains it (net/ipv6/ip6_fib.c:fib6_walk_continue).
-func compareRouteDumpOrder(a, b inet.Route) int {
-	if a.Family != b.Family {
-		return cmp.Compare(a.Family, b.Family)
-	}
-	bits := header.IPv4AddressSizeBits
-	if a.Family == linux.AF_INET6 {
-		bits = int(min(a.DstLen, b.DstLen))
-	}
-	if c := comparePrefix(a.DstAddr, b.DstAddr, bits); c != 0 {
-		return c
-	}
-	return cmp.Compare(b.DstLen, a.DstLen)
-}
-
-// comparePrefix compares the leading bits of a and b.
-func comparePrefix(a, b []byte, bits int) int {
-	n := bits / 8
-	if c := bytes.Compare(a[:n], b[:n]); c != 0 {
-		return c
-	}
-	if rem := bits % 8; rem != 0 {
-		mask := byte(0xff) << (8 - rem)
-		return cmp.Compare(a[n]&mask, b[n]&mask)
-	}
-	return 0
-}
-
-// localRoute constructs a local route from the netlink message.
-func (s *Stack) localRoute(msg *nlmsg.Message) (tcpip.Route, *syserr.Error) {
-	var rtMsg linux.RouteMessage
-	attrs, ok := msg.GetData(&rtMsg)
-	if !ok {
-		return tcpip.Route{}, syserr.ErrInvalidArgument
-	}
-
-	route := inet.Route{
-		Family:   rtMsg.Family,
-		DstLen:   rtMsg.DstLen,
-		SrcLen:   rtMsg.SrcLen,
-		TOS:      rtMsg.TOS,
-		Table:    rtMsg.Table,
-		Protocol: rtMsg.Protocol,
-		Scope:    rtMsg.Scope,
-		Type:     rtMsg.Type,
-		Flags:    rtMsg.Flags,
-	}
-
-	for !attrs.Empty() {
-		ahdr, value, rest, ok := attrs.ParseFirst()
-		if !ok {
-			return tcpip.Route{}, syserr.ErrInvalidArgument
-		}
-		attrs = rest
-
-		switch ahdr.Type {
-		case linux.RTA_DST:
-			if len(value) < 1 {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-			route.DstAddr = value
-		case linux.RTA_SRC:
-			if len(value) < 1 {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-			route.SrcAddr = value
-		case linux.RTA_OIF:
-			oif := nlmsg.BytesView(value)
-			outputInterface, ok := oif.Int32()
-			if !ok {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-			if _, exist := s.Interfaces()[outputInterface]; !exist {
-				return tcpip.Route{}, syserr.ErrNoDevice
-			}
-			route.OutputInterface = outputInterface
-		case linux.RTA_GATEWAY:
-			if len(value) < 1 {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-			route.GatewayAddr = value
-		case linux.RTA_PRIORITY:
-		default:
-			log.Warningf("Unknown attribute: %v", ahdr.Type)
-			return tcpip.Route{}, syserr.ErrNotSupported
-		}
-	}
-	// When no destination address is provided, the new route might be the default route.
-	var dest netip.Prefix
-	switch route.Family {
-	case linux.AF_INET:
-		dest = header.IPv4EmptySubnet
-	case linux.AF_INET6:
-		dest = header.IPv6EmptySubnet
-	default:
-		return tcpip.Route{}, syserr.ErrNotSupported
-	}
-	if msg.Header().Type == linux.RTM_NEWROUTE {
-		switch route.Type {
-		case linux.RTN_UNICAST:
-		case linux.RTN_UNSPEC:
-			if route.Family == linux.AF_INET {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-		case linux.RTN_BLACKHOLE, linux.RTN_UNREACHABLE, linux.RTN_PROHIBIT, linux.RTN_THROW, linux.RTN_NAT, linux.RTN_XRESOLVE:
-			if route.Family == linux.AF_INET && (route.GatewayAddr != nil || route.OutputInterface != 0) {
-				return tcpip.Route{}, syserr.ErrInvalidArgument
-			}
-			return tcpip.Route{}, syserr.ErrNotSupported
-		case linux.RTN_LOCAL, linux.RTN_BROADCAST, linux.RTN_ANYCAST, linux.RTN_MULTICAST:
-			return tcpip.Route{}, syserr.ErrNotSupported
-		default:
-			return tcpip.Route{}, syserr.ErrInvalidArgument
-		}
-	}
-	addressSize := dest.Addr().BitLen() / 8
-	if route.GatewayAddr != nil {
-		if len(route.GatewayAddr) < addressSize {
-			return tcpip.Route{}, syserr.ErrRange
-		}
-		route.GatewayAddr = route.GatewayAddr[:addressSize]
-	} else if route.DstAddr == nil && route.OutputInterface == 0 && msg.Header().Type == linux.RTM_NEWROUTE {
-		return tcpip.Route{}, syserr.ErrNoDevice
-	}
-	if route.DstAddr != nil {
-		dst := make([]byte, addressSize)
-		if copy(dst, route.DstAddr)*8 < int(route.DstLen) {
-			return tcpip.Route{}, syserr.ErrInvalidArgument
-		}
-		addr, ok := netip.AddrFromSlice(dst)
-		if !ok {
-			return tcpip.Route{}, syserr.ErrInvalidArgument
-		}
-		dest = netip.PrefixFrom(addr, int(route.DstLen)).Masked()
-	}
-
-	localRoute := tcpip.Route{
-		Destination: dest,
-		NIC:         tcpip.NICID(route.OutputInterface),
-	}
-	if addr, ok := netip.AddrFromSlice(route.GatewayAddr); ok {
-		localRoute.Gateway = addr
-	}
-
-	if addr, ok := netip.AddrFromSlice(route.SrcAddr); ok {
-		localRoute.SourceHint = addr
-	}
-
-	return localRoute, nil
-}
-
-// RemoveRoute implements inte.Stack.RemoveRoute.
-func (s *Stack) RemoveRoute(ctx context.Context, msg *nlmsg.Message) *syserr.Error {
-	localRoute, err := s.localRoute(msg)
-	if err != nil {
-		return err
-	}
-	found := false
-	var removedRoute tcpip.Route
-	if removed := s.Stack.RemoveRoutes(func(rt tcpip.Route) bool {
-		// Like Linux, remove only the first matching route.
-		if found {
-			return false
-		}
-		// Both gateway and NIC are compared with existing routes
-		// only when they are present in the netlink message.
-		if localRoute.Gateway.IsValid() && localRoute.Gateway != rt.Gateway {
-			return false
-		}
-		if localRoute.NIC > 0 && localRoute.NIC != rt.NIC {
-			return false
-		}
-		found = rt.Destination == localRoute.Destination
-		if found {
-			removedRoute = rt
-		}
-		return found
-	}); removed == 0 {
-		return syserr.ErrNoProcess
-	}
-	s.sendRouteEvent(ctx, removedRoute, false /* added */, 0)
-	return nil
-}
-
-// NewRoute implements inet.Stack.NewRoute.
-func (s *Stack) NewRoute(ctx context.Context, msg *nlmsg.Message) *syserr.Error {
-	localRoute, err := s.localRoute(msg)
-	if err != nil {
-		return err
-	}
-	if err := s.checkGateway(msg, &localRoute); err != nil {
-		return err
-	}
-	found := false
-	sameDst := false
-	for _, rt := range s.Stack.GetRouteTable() {
-		if rt.Destination == localRoute.Destination {
-			sameDst = true
-		}
-		if localRoute.Equal(rt) {
-			found = true
-			break
-		}
-	}
-	flags := msg.Header().Flags
-	switch {
-	case !found && flags&linux.NLM_F_CREATE == linux.NLM_F_CREATE:
-		s.Stack.AddRoute(localRoute)
-	case found && flags&linux.NLM_F_REPLACE != linux.NLM_F_REPLACE:
-		return syserr.ErrExists
-	}
-	replace := flags&linux.NLM_F_REPLACE == linux.NLM_F_REPLACE
-	if replace {
-		s.Stack.ReplaceRoute(localRoute)
-	}
-	switch {
-	case found && replace:
-		s.sendRouteEvent(ctx, localRoute, true /* added */, linux.NLM_F_REPLACE)
-	case !found && (replace || flags&linux.NLM_F_CREATE == linux.NLM_F_CREATE):
-		s.sendRouteEvent(ctx, localRoute, true /* added */, newRouteFlags(localRoute, sameDst, flags))
-	}
-	return nil
-}
-
-// newRouteFlags returns the nlmsg_flags of the RTM_NEWROUTE notification for
-// rt, which was just added. reqFlags are the flags of the request that added
-// it. sameDst is whether another route to the same destination already
-// existed.
-//
-// As in fib_table_insert() and fib6_add_rt2node(), NLM_F_EXCL is reported
-// only if no other route to the destination existed. NLM_F_APPEND is reported
-// if it was requested and, for IPv4, another route to the destination existed.
-func newRouteFlags(rt tcpip.Route, sameDst bool, reqFlags uint16) uint16 {
-	flags := uint16(linux.NLM_F_CREATE)
-	if !sameDst {
-		flags |= linux.NLM_F_EXCL
-	}
-	v4 := rt.Destination.Addr().Is4()
-	if reqFlags&linux.NLM_F_APPEND != 0 && (sameDst || !v4) {
-		flags |= linux.NLM_F_APPEND
-	}
-	return flags
-}
-
-func (s *Stack) checkGateway(msg *nlmsg.Message, route *tcpip.Route) *syserr.Error {
-	var rtMsg linux.RouteMessage
-	if _, ok := msg.GetData(&rtMsg); !ok {
-		return syserr.ErrInvalidArgument
-	}
-	gw := route.Gateway
-	if !gw.IsValid() || gw.IsUnspecified() || header.IsV6LinkLocalUnicastAddress(gw) || rtMsg.Flags&linux.RTNH_F_ONLINK != 0 {
-		return nil
-	}
-	for _, rt := range s.Stack.GetRouteTable() {
-		if (!rt.Gateway.IsValid() || rt.Gateway.IsUnspecified()) && (route.NIC == 0 || rt.NIC == route.NIC) && rt.Destination.Contains(gw) {
-			route.NIC = rt.NIC
-			return nil
-		}
-	}
-	nics := s.Stack.NICInfo()
-	for _, id := range slices.Sorted(maps.Keys(nics)) {
-		if route.NIC != 0 && id != route.NIC {
-			continue
-		}
-		for _, a := range nics[id].ProtocolAddresses {
-			if subnet := a.AddressWithPrefix.Masked(); subnet.Contains(gw) {
-				route.NIC = id
-				return nil
-			}
-		}
-	}
-	if rtMsg.Family == linux.AF_INET6 {
-		return syserr.ErrHostUnreachable
-	}
-	return syserr.ErrNetworkUnreachable
 }
 
 // IPTables returns the stack's iptables.
