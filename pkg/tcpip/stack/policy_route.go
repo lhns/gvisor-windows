@@ -466,7 +466,9 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 			if list == nil {
 				continue
 			}
-			hadChosen := !chosen.Equal(tcpip.Route{})
+			// chosen.NIC is nonzero once a candidate was recorded; Route.Equal would
+			// allocate (netip.Prefix.Masked on an invalid prefix builds an error).
+			hadChosen := chosen.NIC != 0
 			r, err := s.lookupTableRLocked(list, id, localAddr, remoteAddr, netProto, multicastLoop, onlyGlobalAddresses, rule.SuppressPrefixlen, &chosen)
 			if r != nil || err != nil {
 				if err != nil {
@@ -476,7 +478,7 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 				}
 				return r, chosen, err
 			}
-			if !hadChosen && !chosen.Equal(tcpip.Route{}) {
+			if !hadChosen && chosen.NIC != 0 {
 				chosenTable = rule.Table
 			}
 		default:

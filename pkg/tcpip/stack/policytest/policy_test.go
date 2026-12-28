@@ -798,6 +798,7 @@ func TestOnLinkWithoutRules(t *testing.T) {
 // value is rejected and the walk goes on.
 func TestSuppressPrefixlen(t *testing.T) {
 	st := newStack(t)
+	st.AddRoute(tcpip.Route{Destination: netip.MustParsePrefix("10.0.0.0/24"), NIC: nicEth0})
 	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
 	sup := toTable(50, 0)
 	sup.SuppressPrefixlen = 0
@@ -828,7 +829,7 @@ func TestMainNonUnicastCount(t *testing.T) {
 	if !st.PolicyRoutingActive() {
 		t.Error("inactive with a blackhole route left")
 	}
-	st.ReplaceRoute(tcpip.Route{Destination: b.Destination, Gateway: gwMain, NIC: nicEth0})
+	st.ReplaceRoute(tcpip.Route{Destination: b.Destination})
 	if st.PolicyRoutingActive() {
 		t.Error("active after the last non-unicast route was replaced")
 	}
