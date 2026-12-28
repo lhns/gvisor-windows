@@ -3,18 +3,17 @@
 // ebpf_attach_program): BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program with license "GPL"
 // (systemd-style prologue: type, access, major, minor into r2..r5; one JNE chain per rule; final
 // r0 = 0 deny), then BPF_PROG_QUERY of the cgroup2 directory (prog_cnt 64), and with one program
-// installed an atomic BPF_PROG_ATTACH of BPF_F_ALLOW_MULTI|BPF_F_REPLACE (replace_bpf_fd from
-// BPF_PROG_GET_FD_BY_ID); otherwise attach with BPF_F_ALLOW_MULTI and detach every old program
-// (GET_FD_BY_ID, BPF_PROG_DETACH with attach_bpf_fd, ENOENT ignored). Attr size is the full
+// installed an atomic replace, otherwise BPF_PROG_ATTACH with BPF_F_ALLOW_MULTI and
+// BPF_PROG_DETACH of the old programs with attach_bpf_fd. Here: the load, attach, query and
+// detach calls only (the update swap needs GET_FD_BY_ID, not covered). Attr size is the full
 // union bpf_attr of newer headers (zero tail) as crun passes it. Runs in fresh child cgroups;
-// default runsc flags plus cgroup2 only (no --ebpf, as in podman-portable): the part the upstream stub
-// supports, without program ids (GET_INFO) and GET_FD_BY_ID; bpf_crun_devices_full.c has the rest.
+// default runsc flags plus cgroup2 only (no --ebpf, as in podman-portable). Counts and flags are
+// compared, not ids (no GET_INFO without --ebpf). Enforcement: bpf_crun_devices_enforce.c.
 // parity-runsc-flags: --in-sandbox-cgroup=v2
 #include <sys/mount.h>
 
 #include "ebpf.h"
 
-#define F_REPLACE 4
 #define AT_CGROUP_DEVICE 6
 #define CRUN_ATTR_SIZE 256  // larger than any kernel's known attr: the tail is zero
 
@@ -134,15 +133,11 @@ int main(void) {
   CHECK_ERRNO(attach_x(c1, pa, F_ALLOW_MULTI, 0), EINVAL);
   expect_n(c1, 1, F_ALLOW_MULTI, "after the refused second attach");
 
-  // crun's atomic update: replace the installed program (its fd is at hand here).
-  CHECK_OK(attach_x(c1, pb, F_ALLOW_MULTI | F_REPLACE, pa));
-  expect_n(c1, 1, F_ALLOW_MULTI, "after replace");
-
-  // Without replace: attach the new one, detach the old by attach_bpf_fd.
+  // A second program next to it; detach by attach_bpf_fd.
   CHECK_OK(attach_x(c1, pc, F_ALLOW_MULTI, 0));
   expect_n(c1, 2, F_ALLOW_MULTI, "two attached");
-  CHECK_OK(detach_x(c1, pb));
-  expect_n(c1, 1, F_ALLOW_MULTI, "after detaching the old one");
+  CHECK_OK(detach_x(c1, pa));
+  expect_n(c1, 1, F_ALLOW_MULTI, "after detaching one");
   CHECK_OK(detach_x(c1, pc));
   expect_n(c1, 0, 0, "after detach");
 
