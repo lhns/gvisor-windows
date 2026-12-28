@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: {path: head}
-      - uses: actions/checkout@v4
-        with: {ref: "${{ inputs.base || '82913f985' }}", path: base, fetch-depth: 0}
+        with: {path: head, fetch-depth: 0}
+      - name: Check out base (a worktree, so short SHAs work)
+        run: git -C head worktree add "$GITHUB_WORKSPACE/base" "${{ inputs.base || '82913f985' }}"
       - uses: actions/setup-go@v5
         with: {go-version-file: head/go.mod, cache: false}
       - name: Build both benchmark binaries
