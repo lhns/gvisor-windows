@@ -1,6 +1,6 @@
 # 0081. userfaultfd and MREMAP_DONTUNMAP in the Sentry, for ART's CMC garbage collector
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-28: option (a), both kernel legs get userfaultfd and MREMAP_DONTUNMAP regardless of --kernel-release)
 - Date: 2026-12-28
 - Relates to: ADR 0077 (milestone 5: an app starts; boot and app-start cost)
 

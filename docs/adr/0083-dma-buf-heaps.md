@@ -1,6 +1,6 @@
 # 0083. dma-buf heaps in the Sentry (/dev/dma_heap/system), for Android's media codecs and scrcpy
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-28: /dev/dma_heap/system exposed only with --binder)
 - Date: 2026-12-28
 - Relates to: ADR 0077 (milestone 5: display over scrcpy/VNC)
 

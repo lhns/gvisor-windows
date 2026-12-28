@@ -1,6 +1,6 @@
 # 0082. Policy routing in netstack: routing tables, FIB rules, fwmark and uid selectors
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-28: a connected Android network is part of the goal; follows Linux 6.6 fib_rules; zero cost with only the default rules)
 - Date: 2026-12-28
 - Relates to: ADR 0077 (milestone 5); the network scope question for M5 (is a connected Android network in M5?)
 
