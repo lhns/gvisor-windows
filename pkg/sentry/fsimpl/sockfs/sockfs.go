@@ -103,9 +103,11 @@ type inode struct {
 	kernfs.InodeWatches
 	kernfs.InodeFSOwned
 
-	// onChown, if set, is told the new uid of a chown, as sockfs_setattr
-	// updates sk_uid (ADR 0079: the socket's BPF uid). Not checkpointed.
-	onChown atomic.Pointer[func(uid uint32)] `state:"nosave"`
+	// owner, if set, is the socket whose sk_uid a chown updates, as
+	// sockfs_setattr does (ADR 0079, ADR 0082). It is the socket's file, whose
+	// implementation is an OwnerSetter; storing it costs no allocation. Not
+	// checkpointed.
+	owner atomic.Pointer[vfs.FileDescription] `state:"nosave"`
 }
 
 // SetStat implements kernfs.Inode.SetStat.
@@ -114,18 +116,27 @@ func (i *inode) SetStat(ctx context.Context, fs *vfs.Filesystem, creds *auth.Cre
 		return err
 	}
 	if opts.Stat.Mask&linux.STATX_UID != 0 {
-		if f := i.onChown.Load(); f != nil {
-			(*f)(opts.Stat.UID)
+		if fd := i.owner.Load(); fd != nil {
+			if o, ok := fd.Impl().(OwnerSetter); ok {
+				o.SetSocketUID(opts.Stat.UID)
+			}
 		}
 	}
 	return nil
 }
 
-// SetChownHook makes f be called with the new uid whenever the sockfs dentry d
-// is chowned (fchown(2) on a socket).
-func SetChownHook(d *vfs.Dentry, f func(uid uint32)) {
+// OwnerSetter is implemented by the file description implementations of
+// sockets that keep an owner uid (sk_uid).
+type OwnerSetter interface {
+	// SetSocketUID sets the uid fchown(2) gave the socket.
+	SetSocketUID(uid uint32)
+}
+
+// SetOwner makes fchown(2) on the sockfs dentry d call fd's SetSocketUID. The
+// implementation of fd must be an OwnerSetter.
+func SetOwner(d *vfs.Dentry, fd *vfs.FileDescription) {
 	i := d.Impl().(*kernfs.Dentry).Inode().(*inode)
-	i.onChown.Store(&f)
+	i.owner.Store(fd)
 }
 
 // Open implements kernfs.Inode.Open.
