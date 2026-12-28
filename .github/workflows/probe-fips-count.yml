@@ -1,0 +1,150 @@
+name: probe-fips-count
+# Measurement only: %fs sites inside BoringCrypto's FIPS module in redroid 15.
+on:
+  push:
+    branches: [probe-m6-fips]
+  workflow_dispatch:
+jobs:
+  count:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Extract redroid root and APEXes
+        run: |
+          set -x
+          sudo apt-get install -y -qq e2fsprogs xz-utils binutils unzip >/dev/null
+          docker pull redroid/redroid:15.0.0_64only-250627
+          id=$(docker create redroid/redroid:15.0.0_64only-250627)
+          mkdir -p "$RUNNER_TEMP/root" "$RUNNER_TEMP/apex"
+          docker export "$id" | sudo tar -x -C "$RUNNER_TEMP/root" --exclude='./dev/*' 2>&1 | tail -5 || true
+          sudo chown -R "$USER" "$RUNNER_TEMP/root" || true
+          df -h "$RUNNER_TEMP" | tail -1
+          cd "$RUNNER_TEMP"
+          ls -la root/system/apex | head -80 || true
+          for a in root/system/apex/*.apex root/system/apex/*.capex; do
+            [ -f "$a" ] || continue
+            n=$(basename "$a"); n=${n%.*}
+            w=$(mktemp -d)
+            unzip -q -o "$a" -d "$w" || continue
+            if [ -f "$w/original_apex" ]; then mkdir "$w/o"; unzip -q -o "$w/original_apex" -d "$w/o"; w="$w/o"; fi
+            [ -f "$w/apex_payload.img" ] || { echo "no payload in $a"; continue; }
+            mkdir -p "apex/$n"
+            # rdump needs an existing destination directory
+            debugfs -R "rdump / apex/$n" "$w/apex_payload.img" 2>&1 | tail -2 || true
+            rm -rf "$w"
+          done
+          du -sh root apex
+      - name: Count
+        run: |
+          mkdir -p out
+          cat > "$RUNNER_TEMP/count.py" <<'PY'
+          import os, re, subprocess, sys, tempfile, json
+          roots = [(os.environ["RUNNER_TEMP"] + "/root", "root"), (os.environ["RUNNER_TEMP"] + "/apex", "apex")]
+          def run(*a):
+              return subprocess.run(a, capture_output=True, text=True, errors="replace").stdout
+          def syms(path):
+              return run("readelf", "-sW", path)
+          def debugdata(path):
+              d = tempfile.mkdtemp()
+              if "gnu_debugdata" not in run("readelf", "-SW", path):
+                  return ""
+              subprocess.run(["objcopy", "-O", "binary", "--only-section=.gnu_debugdata", path, d + "/d.xz"], capture_output=True)
+              try:
+                  open(d + "/d.elf", "wb").write(subprocess.run(["xz", "-dc", d + "/d.xz"], capture_output=True).stdout)
+              except Exception:
+                  return ""
+              return syms(d + "/d.elf")
+          def symval(txt, name):
+              for l in txt.splitlines():
+                  p = l.split()
+                  if len(p) >= 8 and p[-1] == name:
+                      return int(p[1], 16)
+          LEA = re.compile(r"lea\s+0x[0-9a-f]+\(%rip\),%\w+\s+#\s+([0-9a-f]+)")
+          def fs_counts(lines):
+              c = {"mov_0x28": 0, "check_0x28": 0, "other": 0}
+              funcs = set(); cur = None; have_hdr = False
+              for l in lines:
+                  m = re.match(r"^[0-9a-f]+ <(.*)>:$", l)
+                  if m: cur = m.group(1); have_hdr = True; continue
+                  if "%fs:" not in l: continue
+                  if re.search(r"\bmov\w*\s+%fs:0x28,", l): c["mov_0x28"] += 1
+                  elif re.search(r"\b(sub|xor|cmp)\w*\s+%fs:0x28,", l) or re.search(r",%fs:0x28\b", l) and re.search(r"\b(sub|xor|cmp)", l): c["check_0x28"] += 1
+                  else: c["other"] += 1
+                  funcs.add(cur)
+              return c, (len(funcs) if have_hdr else None)
+          def dis(path, lo=None, hi=None):
+              a = ["objdump", "-d", "--no-show-raw-insn", "-j", ".text", "-w"]
+              if lo is not None: a += ["--start-address=%#x" % lo, "--stop-address=%#x" % hi]
+              return run(*a, path).splitlines()
+          rows = []; notes = []; cands = []
+          for base, tag in roots:
+              for dp, dn, fn in os.walk(base):
+                  for f in fn:
+                      p = os.path.join(dp, f)
+                      if os.path.islink(p) or not os.path.isfile(p): continue
+                      try:
+                          with open(p, "rb") as fh:
+                              head = fh.read(4)
+                              if head != b"\x7fELF": continue
+                              data = fh.read()
+                      except Exception: continue
+                      hint = (b"BORINGSSL_bcm_text" in data or b"BORINGSSL_integrity_test" in data or b"BoringSSL FIPS" in data)
+                      dd = ""
+                      if not hint and b".gnu_debugdata" in data:
+                          dd = debugdata(p)
+                          hint = "BORINGSSL_bcm_text" in dd or "BORINGSSL_integrity_test" in dd
+                      if not hint: continue
+                      s = syms(p) + "\n" + (dd or debugdata(p))
+                      lo = symval(s, "BORINGSSL_bcm_text_start"); hi = symval(s, "BORINGSSL_bcm_text_end")
+                      how = "symbols BORINGSSL_bcm_text_start/end"
+                      if lo is None or hi is None:
+                          # fallback: the two RIP-relative leas in BORINGSSL_integrity_test
+                          fa = None
+                          for l in s.splitlines():
+                              q = l.split()
+                              if len(q) >= 8 and q[-1] == "BORINGSSL_integrity_test" and q[3] == "FUNC":
+                                  fa = (int(q[1], 16), int(q[2]))
+                          if fa and fa[1]:
+                              leas = [int(x, 16) for x in LEA.findall("\n".join(run("objdump", "-d", "--no-show-raw-insn", "--start-address=%#x" % fa[0], "--stop-address=%#x" % (fa[0] + fa[1]), p).splitlines()))]
+                              notes.append("%s: integrity_test leas %s" % (p, [hex(x) for x in leas]))
+                              if len(leas) >= 2: lo, hi = sorted(leas[:2]); how = "leas in BORINGSSL_integrity_test"
+                      rel = os.path.relpath(p, os.environ["RUNNER_TEMP"])
+                      allc, allf = fs_counts(dis(p))
+                      row = {"file": rel, "size": os.path.getsize(p), "hint": [k for k in ("bcm_sym" if "BORINGSSL_bcm_text" in s else "", "integrity_sym" if "BORINGSSL_integrity_test" in s else "", "str_FIPS" if b"BoringSSL FIPS" in data else "") if k], "how": how if lo is not None else "UNDETERMINED (no symbols/leas found; stripped?)", "all": allc, "allf": allf}
+                      if lo is not None and hi is not None:
+                          bc, bf = fs_counts(dis(p, lo, hi))
+                          row.update(lo=hex(lo), hi=hex(hi), bytes=hi - lo, bcm=bc, bcmf=bf)
+                      rows.append(row); cands.append(p)
+          json.dump(rows, open("out/fips-count.json", "w"), indent=1)
+          open("out/notes.txt", "w").write("\n".join(notes))
+          open("out/candidates.txt", "w").write("\n".join(cands))
+          t = ["| file | hints | range found by | bcm bytes | mov %fs:0x28 | canary chk | other %fs | funcs w/ sites | whole-text %fs (mov/chk/other) | whole funcs |", "|---|---|---|---|---|---|---|---|---|---|"]
+          for r in rows:
+              b = r.get("bcm", {}); a = r["all"]
+              t.append("| %s | %s | %s | %s | %s | %s | %s | %s | %d/%d/%d | %s |" % (r["file"], ",".join(r["hint"]), r["how"], r.get("bytes", "n/a"), b.get("mov_0x28", "n/a"), b.get("check_0x28", "n/a"), b.get("other", "n/a"), r.get("bcmf", "n/a"), a["mov_0x28"], a["check_0x28"], a["other"], r["allf"]))
+          open("out/table.md", "w").write("\n".join(t) + "\n")
+          PY
+          python3 -I "$RUNNER_TEMP/count.py"
+          cat out/table.md; cat out/notes.txt
+          { echo "## fips-count"; cat out/table.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: fsscan
+        continue-on-error: true
+        run: |
+          GOOS=linux CGO_ENABLED=0 go build -o "$RUNNER_TEMP/fsscan" ./tools/windows/fsscan
+          cd "$RUNNER_TEMP"
+          cd "$GITHUB_WORKSPACE"
+          mapfile -t files < out/candidates.txt
+          "$RUNNER_TEMP/fsscan" "${files[@]}" > out/fsscan.txt 2>&1 || true
+          "$RUNNER_TEMP/fsscan" -none 5 "${files[@]}" > out/fsscan-none5.txt 2>&1 || true
+          "$RUNNER_TEMP/fsscan" -none 7 "${files[@]}" > out/fsscan-none7.txt 2>&1 || true
+          head -c 20000 out/fsscan.txt
+          { echo "## fsscan (whole file; site classes)"; echo '```'; head -c 6000 out/fsscan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          wc -c out/*
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fips-count
+          path: out/
