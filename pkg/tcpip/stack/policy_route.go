@@ -284,6 +284,10 @@ func (s *Stack) recomputePolicyLocked() {
 	s.policy = &s.policyData
 }
 
+// defaultBoundRules are Linux's default rules, bound (they name no
+// interfaces, so no NIC is needed).
+var defaultBoundRules = [2][]boundRule{(*Stack)(nil).bindDefaultRules(0), (*Stack)(nil).bindDefaultRules(1)}
+
 func (s *Stack) bindDefaultRules(fam int) []boundRule {
 	rules := DefaultRouteRules(ruleFamilyProtos[fam])
 	bound := make([]boundRule, len(rules))
@@ -398,6 +402,25 @@ func (s *Stack) onLinkRouteRLocked(id tcpip.NICID, localAddr, remoteAddr netip.A
 	return constructAndValidateRoute(netProto, addressEndpoint, nic, nic, netip.Addr{}, localAddr, remoteAddr, s.handleLocal, multicastLoop, 0)
 }
 
+// policyRoute is FindRoute's entry into the policy lookup, called after
+// FindRoute's table closure saw s.policy set. It takes routeMu itself and
+// passes results through pointers, so FindRoute's closure and frame stay as
+// they were for the default path (doing the lookup inside the closure grew
+// both and cost the default path ~2% in route-bench). If the policy went
+// away in between, the rule walk still runs on the default rules, which give
+// the same answer as table main.
+//
+// +checklocksread:s.mu
+//
+//go:noinline
+func (s *Stack) policyRoute(key *RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool, chosen *tcpip.Route, err *tcpip.Error) *Route {
+	s.routeMu.RLock()
+	defer s.routeMu.RUnlock()
+	var r *Route
+	r, *chosen, *err = s.policyLookupRLocked(*key, id, localAddr, remoteAddr, netProto, multicastLoop)
+	return r
+}
+
 // policyLookupRLocked is FindRoute's lookup when s.policy is set: the rule
 // walk. It walks the family's rules in priority order (fib_rules_lookup); a
 // to_tbl rule looks the destination up in its table and a miss or throw route
@@ -438,7 +461,12 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 	onlyGlobalAddresses := !header.IsV6LinkLocalUnicastAddress(localAddr)
 
 	var chosenTable uint32
-	rules := s.policy.bound[fam]
+	// s.policy can have gone nil since FindRoute looked (policyRoute retakes
+	// routeMu); the default rules then give table main's answer.
+	rules := defaultBoundRules[fam]
+	if s.policy != nil {
+		rules = s.policy.bound[fam]
+	}
 	for i := 0; i < len(rules); i++ {
 		rule := &rules[i]
 		if !rule.match(iif, id, mark, uid, src, dst) {

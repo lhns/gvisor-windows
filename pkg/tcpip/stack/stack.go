@@ -1929,15 +1929,16 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 
 	// Find a route to the remote with the route table.
 	var chosenRoute tcpip.Route
-	var policyErr tcpip.Error
+	usePolicy := false
 	if r := func() *Route {
 		s.routeMu.RLock()
 		defer s.routeMu.RUnlock()
 
+		// Policy routing (ADR 0082) runs outside this closure, so the closure
+		// stays as it was for the default path.
 		if s.policy != nil && needRoute {
-			var r *Route
-			r, chosenRoute, policyErr = s.policyLookupRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
-			return r
+			usePolicy = true
+			return nil
 		}
 
 		for route := s.routeTable.Front(); route != nil; route = route.Next() {
@@ -1992,6 +1993,12 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 		return nil
 	}(); r != nil {
 		return r, nil
+	}
+	var policyErr tcpip.Error
+	if usePolicy {
+		if r := s.policyRoute(&key, id, localAddr, remoteAddr, netProto, multicastLoop, &chosenRoute, &policyErr); r != nil {
+			return r, nil
+		}
 	}
 
 	if !chosenRoute.Equal(tcpip.Route{}) {
