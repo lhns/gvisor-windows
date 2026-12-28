@@ -27,6 +27,15 @@ import (
 // goroutines are runnable means Ps held by threads in system calls; the
 // scheduling latency of the last second shows how long runnable work waited.
 func init() {
+	// Experiment: WINSTUB_TICKMS=N wakes one goroutine every N ms (a periodic
+	// timer, as the debugger loops' 100 ms polls were in sum).
+	if n := envInt("WINSTUB_TICKMS", 0); n > 0 {
+		go func() {
+			for {
+				time.Sleep(time.Duration(n) * time.Millisecond)
+			}
+		}()
+	}
 	if !envOn("WINSTUB_SCHEDSAMPLE", false) {
 		return
 	}
