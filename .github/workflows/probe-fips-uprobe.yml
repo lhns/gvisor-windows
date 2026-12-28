@@ -1,0 +1,75 @@
+name: probe-fips-uprobe
+# A: dynamic execution counts of %fs sites in libcrypto copies during a native redroid boot (uprobes).
+# B: static feasibility of fixing up BoringCrypto's integrity hash. Measurement only.
+on:
+  push:
+    branches: [probe-m6-fips]
+  workflow_dispatch:
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract redroid root and APEXes
+        run: |
+          set -x
+          sudo apt-get install -y -qq e2fsprogs xz-utils binutils unzip >/dev/null
+          docker pull redroid/redroid:15.0.0_64only-250627
+          id=$(docker create redroid/redroid:15.0.0_64only-250627)
+          mkdir -p "$RUNNER_TEMP/root" "$RUNNER_TEMP/apex"
+          docker export "$id" | sudo tar -x -C "$RUNNER_TEMP/root" --exclude='./dev/*' 2>&1 | tail -5 || true
+          sudo chown -R "$USER" "$RUNNER_TEMP/root" || true
+          df -h "$RUNNER_TEMP" | tail -1
+          cd "$RUNNER_TEMP"
+          ls -la root/system/apex | head -80 || true
+          for a in root/system/apex/*.apex root/system/apex/*.capex; do
+            [ -f "$a" ] || continue
+            n=$(basename "$a"); n=${n%.*}
+            w=$(mktemp -d)
+            unzip -q -o "$a" -d "$w" || continue
+            if [ -f "$w/original_apex" ]; then mkdir "$w/o"; unzip -q -o "$w/original_apex" -d "$w/o"; w="$w/o"; fi
+            [ -f "$w/apex_payload.img" ] || { echo "no payload in $a"; continue; }
+            mkdir -p "apex/$n"
+            # rdump needs an existing destination directory
+            debugfs -R "rdump / apex/$n" "$w/apex_payload.img" 2>&1 | tail -2 || true
+            rm -rf "$w"
+          done
+          du -sh root apex
+      - name: Site lists (A input) and static report (B)
+        run: |
+          mkdir -p out/static
+          python3 .github/probe-fips/sites.py "$RUNNER_TEMP" out/sites.json | tee out/sites.txt
+          python3 .github/probe-fips/static.py "$RUNNER_TEMP" out/static /system/lib64/libcrypto.so /apex/com.android.conscrypt/lib64/libcrypto.so | tee out/static.txt
+          { echo "## B: static"; echo '```'; head -c 60000 out/static.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fips-static
+          path: out/
+
+  dyn:
+    needs: static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fips-static
+          path: static
+      - name: Native boot with uprobes
+        env:
+          IMG: redroid/redroid:15.0.0_64only-250627
+        run: |
+          mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r; docker pull -q "$IMG"
+          sudo mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null || true
+          ls /sys/kernel/tracing/uprobe_events /sys/kernel/debug/tracing/uprobe_events 2>&1 || true
+          sudo python3 .github/probe-fips/run_dyn.py static/sites.json out 2>&1 | tail -n 400
+          { cat out/result.md; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fips-uprobe
+          path: out/

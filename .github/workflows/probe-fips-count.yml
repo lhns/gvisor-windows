@@ -1,8 +1,6 @@
 name: probe-fips-count
 # Measurement only: %fs sites inside BoringCrypto's FIPS module in redroid 15.
 on:
-  push:
-    branches: [probe-m6-fips]
   workflow_dispatch:
 jobs:
   count:
