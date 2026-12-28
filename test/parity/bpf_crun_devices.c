@@ -7,14 +7,13 @@
 // BPF_PROG_GET_FD_BY_ID); otherwise attach with BPF_F_ALLOW_MULTI and detach every old program
 // (GET_FD_BY_ID, BPF_PROG_DETACH with attach_bpf_fd, ENOENT ignored). Attr size is the full
 // union bpf_attr of newer headers (zero tail) as crun passes it. Runs in fresh child cgroups;
-// a process in the cgroup then sees EPERM on opening a denied char device (default runsc flags
-// plus cgroup2 only: no --ebpf, as in podman-portable).
+// default runsc flags plus cgroup2 only (no --ebpf, as in podman-portable): the part the upstream stub
+// supports, without program ids (GET_INFO) and GET_FD_BY_ID; bpf_crun_devices_full.c has the rest.
 // parity-runsc-flags: --in-sandbox-cgroup=v2
 #include <sys/mount.h>
 
 #include "ebpf.h"
 
-enum { B_GET_FD_BY_ID = 13 };
 #define F_REPLACE 4
 #define AT_CGROUP_DEVICE 6
 #define CRUN_ATTR_SIZE 256  // larger than any kernel's known attr: the tail is zero
@@ -103,70 +102,11 @@ static long query_x(int cg, uint32_t* ids, uint32_t* cnt, uint32_t* flags) {
   return r;
 }
 
-static int fd_by_id(uint32_t id) {
-  struct attr a;
-  memset(&a, 0, sizeof(a));
-  p32(&a, 0, id);
-  return (int)bpf_big(B_GET_FD_BY_ID, &a);
-}
-
-static void expect(int cg, const uint32_t* want, uint32_t n, uint32_t want_flags, const char* what) {
+static void expect_n(int cg, uint32_t n, uint32_t want_flags, const char* what) {
   uint32_t ids[64] = {0}, cnt = 0, flags = 99;
-  long r = query_x(cg, ids, &cnt, &flags);
-  CHECK(r == 0, "%s: query", what);
+  CHECK(query_x(cg, ids, &cnt, &flags) == 0, "%s: query", what);
   CHECK(cnt == n, "%s: count %u, want %u", what, cnt, n);
   CHECK(n == 0 || flags == want_flags, "%s: attach_flags %u, want %u", what, flags, want_flags);
-  for (uint32_t i = 0; i < n && i < 64; i++) CHECK(ids[i] == want[i], "%s: id[%u] %u, want %u", what, i, ids[i], want[i]);
-  CHECK(ids[n] == 0, "%s: more ids than the count", what);
-}
-
-// crun's ebpf_attach_program, one attempt: the programs installed so far are replaced by prog.
-static void crun_install(int cg, int prog, const char* what) {
-  uint32_t ids[64] = {0}, cnt = 0, flags = 0;
-  CHECK(query_x(cg, ids, &cnt, &flags) == 0, "%s: query", what);
-  if (cnt == 1) {
-    int rfd = fd_by_id(ids[0]);
-    CHECK(rfd >= 0, "%s: GET_FD_BY_ID", what);
-    if (rfd >= 0) {
-      CHECK_OK(attach_x(cg, prog, F_ALLOW_MULTI | F_REPLACE, rfd));
-      close(rfd);
-    }
-    return;
-  }
-  CHECK_OK(attach_x(cg, prog, F_ALLOW_MULTI, 0));
-  for (uint32_t i = 0; i < cnt; i++) {
-    int fd = fd_by_id(ids[i]);
-    if (fd < 0) continue;
-    CHECK_OK(detach_x(cg, fd));
-    close(fd);
-  }
-}
-
-// open(path) in a forked process that first joined the cgroup dir; returns 0 or the errno.
-static int open_in(const char* cgdir, const char* path) {
-  int p[2];
-  CHECK_OK(pipe(p));
-  pid_t pid = fork();
-  if (pid == 0) {
-    char f[128];
-    snprintf(f, sizeof(f), "%s/cgroup.procs", cgdir);
-    int fd = open(f, O_WRONLY);
-    char s[16];
-    int n = snprintf(s, sizeof(s), "%d", getpid());
-    int e = (fd < 0 || write(fd, s, n) != n) ? 1000 + errno : 0;
-    if (!e) {
-      int o = open(path, O_RDWR);
-      e = o < 0 ? errno : 0;
-    }
-    if (write(p[1], &e, sizeof(e)) < 0) _exit(1);
-    _exit(0);
-  }
-  int e = -1;
-  close(p[1]);
-  if (read(p[0], &e, sizeof(e)) != sizeof(e)) e = -2;
-  close(p[0]);
-  waitpid(pid, NULL, 0);
-  return e;
 }
 
 static int cg_open(const char* path) { return open(path, O_RDONLY | O_DIRECTORY); }
@@ -176,97 +116,49 @@ int main(void) {
   CHECK_OK(mount("cgroup2", "/tmp/cg", "cgroup2", 0, NULL));
   CHECK_OK(mkdir("/tmp/cg/dv1", 0755));
   CHECK_OK(mkdir("/tmp/cg/dv2", 0755));
-  CHECK_OK(mkdir("/tmp/cg/dv3", 0755));
-  int c1 = cg_open("/tmp/cg/dv1"), c2 = cg_open("/tmp/cg/dv2"), c3 = cg_open("/tmp/cg/dv3");
-  CHECK(c1 >= 0 && c2 >= 0 && c3 >= 0, "cgroup fds");
-  if (c1 < 0 || c2 < 0 || c3 < 0) PARITY_DONE();
+  int c1 = cg_open("/tmp/cg/dv1"), c2 = cg_open("/tmp/cg/dv2");
+  CHECK(c1 >= 0 && c2 >= 0, "cgroup fds");
+  if (c1 < 0 || c2 < 0) PARITY_DONE();
 
-  // 1-3: load, attach with ALLOW_MULTI, query.
-  int pa = LOAD(allow_all);
-  CHECK(pa >= 0, "PROG_LOAD allow_all");
-  if (pa < 0) PARITY_DONE();
+  int pa = LOAD(allow_all), pb = LOAD(deny_null), pc = LOAD(only_null);
+  CHECK(pa >= 0 && pb >= 0 && pc >= 0, "PROG_LOAD");
+  if (pa < 0 || pb < 0 || pc < 0) PARITY_DONE();
   int pl = crun_load_log(deny_null, NINSN(deny_null));
   CHECK(pl >= 0, "PROG_LOAD with log_level 1");
   if (pl >= 0) close(pl);
-  uint32_t ida = prog_id(pa);
-  CHECK(ida != 0, "program id");
-  expect(c1, NULL, 0, 0, "empty");
+
+  // ALLOW_MULTI attach, query count and flags (ids are not compared: no GET_INFO without --ebpf).
+  expect_n(c1, 0, 0, "empty");
   CHECK_OK(attach_x(c1, pa, F_ALLOW_MULTI, 0));
-  uint32_t w1[] = {ida};
-  expect(c1, w1, 1, F_ALLOW_MULTI, "after attach");
-  // The same program twice is refused.
+  expect_n(c1, 1, F_ALLOW_MULTI, "after attach");
   CHECK_ERRNO(attach_x(c1, pa, F_ALLOW_MULTI, 0), EINVAL);
+  expect_n(c1, 1, F_ALLOW_MULTI, "after the refused second attach");
 
-  // 4: crun's update with one program installed: atomic replace.
-  int pb = LOAD(deny_null);
-  CHECK(pb >= 0, "PROG_LOAD deny_null");
-  uint32_t idb = prog_id(pb);
-  crun_install(c1, pb, "replace");
-  uint32_t w2[] = {idb};
-  expect(c1, w2, 1, F_ALLOW_MULTI, "after replace");
-  // The old program is gone: its fd id still resolves (we hold pa) but it is not attached.
-  // A replace fd that is not attached is ENOENT (crun retries on it).
-  int px = LOAD(allow_all);
-  CHECK_ERRNO(attach_x(c1, px, F_ALLOW_MULTI | F_REPLACE, pa), ENOENT);
-  expect(c1, w2, 1, F_ALLOW_MULTI, "after the refused replace");
+  // crun's atomic update: replace the installed program (its fd is at hand here).
+  CHECK_OK(attach_x(c1, pb, F_ALLOW_MULTI | F_REPLACE, pa));
+  expect_n(c1, 1, F_ALLOW_MULTI, "after replace");
 
-  // 4b: with two programs installed crun attaches the new one and detaches the old ones.
-  int pc = LOAD(only_null);
-  uint32_t idc = prog_id(pc);
+  // Without replace: attach the new one, detach the old by attach_bpf_fd.
   CHECK_OK(attach_x(c1, pc, F_ALLOW_MULTI, 0));
-  uint32_t w3[] = {idb, idc};
-  expect(c1, w3, 2, F_ALLOW_MULTI, "two attached");
-  int pd = LOAD(allow_all);
-  uint32_t idd = prog_id(pd);
-  crun_install(c1, pd, "multi swap");
-  uint32_t w4[] = {idd};
-  expect(c1, w4, 1, F_ALLOW_MULTI, "after multi swap");
-  // Detaching a program that is no longer attached is ENOENT (crun ignores it).
-  CHECK_ERRNO(detach_x(c1, pb), ENOENT);
-  // GET_FD_BY_ID of an unknown id is ENOENT.
-  errno = 0;
-  CHECK(fd_by_id(0x7ffffff0) < 0 && errno == ENOENT, "GET_FD_BY_ID of an unknown id");
+  expect_n(c1, 2, F_ALLOW_MULTI, "two attached");
+  CHECK_OK(detach_x(c1, pb));
+  expect_n(c1, 1, F_ALLOW_MULTI, "after detaching the old one");
+  CHECK_OK(detach_x(c1, pc));
+  expect_n(c1, 0, 0, "after detach");
 
-  // 5: detach the remaining one, count 0.
-  CHECK_OK(detach_x(c1, pd));
-  expect(c1, NULL, 0, 0, "after detach");
-
-  // 6: flags 0 (crun's older path): a second attach replaces the first.
+  // flags 0: a second attach replaces the first; another flag mode is refused.
   CHECK_OK(attach_x(c2, pa, 0, 0));
-  uint32_t w5[] = {ida};
-  expect(c2, w5, 1, 0, "flags 0");
+  expect_n(c2, 1, 0, "flags 0");
   CHECK_OK(attach_x(c2, pb, 0, 0));
-  uint32_t w6[] = {idb};
-  expect(c2, w6, 1, 0, "flags 0 replaced");
-  // Another flag mode on a cgroup that has a flags 0 program is refused.
+  expect_n(c2, 1, 0, "flags 0 twice");
   CHECK_ERRNO(attach_x(c2, pc, F_ALLOW_MULTI, 0), EPERM);
   CHECK_OK(detach_x(c2, pb));
-  expect(c2, NULL, 0, 0, "flags 0 detached");
-
-  // 7: the device rules reach a process in the cgroup.
-  CHECK(open_in("/tmp/cg/dv3", "/dev/null") == 0, "no program: /dev/null opens");
-  CHECK_OK(attach_x(c3, pb, F_ALLOW_MULTI, 0));  // deny char 1:3
-  int e = open_in("/tmp/cg/dv3", "/dev/null");
-  CHECK(e == EPERM, "deny 1:3: /dev/null is EPERM, got %d", e);
-  CHECK(open_in("/tmp/cg/dv3", "/dev/zero") == 0, "deny 1:3: /dev/zero opens");
-  int fd0 = open("/dev/null", O_RDWR);
-  CHECK(fd0 >= 0, "a process outside the cgroup opens /dev/null");
-  if (fd0 >= 0) close(fd0);
-  // crun-style update to a deny-by-default program that allows only 1:3.
-  crun_install(c3, pc, "container program");
-  CHECK(open_in("/tmp/cg/dv3", "/dev/null") == 0, "allow only 1:3: /dev/null opens");
-  e = open_in("/tmp/cg/dv3", "/dev/zero");
-  CHECK(e == EPERM, "allow only 1:3: /dev/zero is EPERM, got %d", e);
-  // Detached: everything opens again.
-  CHECK_OK(detach_x(c3, pc));
-  CHECK(open_in("/tmp/cg/dv3", "/dev/zero") == 0, "detached: /dev/zero opens");
+  expect_n(c2, 0, 0, "flags 0 detached");
 
   close(c1);
   close(c2);
-  close(c3);
   rmdir("/tmp/cg/dv1");
   rmdir("/tmp/cg/dv2");
-  rmdir("/tmp/cg/dv3");
   umount("/tmp/cg");
   PARITY_DONE();
 }

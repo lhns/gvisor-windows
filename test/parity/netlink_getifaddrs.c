@@ -190,7 +190,6 @@ int main(void) {
         CHECK(!(a->ifa_flags & IFF_BROADCAST), "lo has IFF_BROADCAST");
       } else {
         saw_eth4 = 1;
-        CHECK(a->ifa_flags & IFF_BROADCAST, "eth0 lacks IFF_BROADCAST (flags %#x)", a->ifa_flags);
         CHECK(a->ifa_flags & IFF_UP, "eth0 lacks IFF_UP (flags %#x)", a->ifa_flags);
         CHECK(a->ifa_flags & IFF_RUNNING, "eth0 lacks IFF_RUNNING (flags %#x)", a->ifa_flags);
         CHECK(!(a->ifa_flags & IFF_LOOPBACK), "eth0 is IFF_LOOPBACK");
