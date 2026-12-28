@@ -3,7 +3,6 @@
 name: route-bench
 
 on:
-  push: {branches: [android-net-bench]}  # TEMP: registers the workflow for the A/A run; removed after
   workflow_dispatch:
     inputs:
       base: {description: "base commit to compare against", default: "82913f985"}
