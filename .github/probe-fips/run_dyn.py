@@ -3,10 +3,11 @@ Uprobes via tracefs uprobe_events + per-event hist triggers (keys common_pid.exe
 usage (root): run_dyn.py sites.json OUTDIR"""
 import collections, glob, json, os, re, subprocess, sys, time
 
-IMG = "redroid/redroid:15.0.0_64only-250627"
+IMG = os.environ.get("IMG", "redroid/redroid:15.0.0_64only-250627")
 RDARGS = "androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true".split()
 APATH = "/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin"
-ALL = {"/system/lib64/libcrypto.so", "/vendor/lib64/libcrypto.so"}  # these get every %fs: site, the rest only bcm
+ALL = set()  # whole-text probing is off in this round (an int3 outside bcm is fine, but the patched hash covers bcm only)
+PROBE = ["/system/lib64/libcrypto.so", "/vendor/lib64/libcrypto.so"]  # modified copies; APEX copies stay unprobed
 sites = json.load(open(sys.argv[1]))
 OUT = sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
@@ -92,7 +93,7 @@ gd = json.loads(sh("docker", "inspect", "rd"))[0]["GraphDriver"]
 log("graphdriver", gd.get("Name"), list(gd.get("Data", {}).keys()))
 d = gd.get("Data", {})
 layers = [x for x in [d.get("UpperDir")] + d.get("LowerDir", "").split(":") if x]
-for key in sorted(ALL):
+for key in PROBE:
     for l in layers:
         if os.path.isfile(l + key):
             attach(l + key, key, "layer " + l[-40:])
@@ -105,6 +106,7 @@ log("container init pid", pid)
 
 
 def poll_attach():
+    return  # APEX copies are not probed (their hash cannot be fixed without breaking the APEX signature)
     for pat in ("/apex/*/lib64/libcrypto.so", "/bootstrap-apex/*/lib64/libcrypto.so"):
         for p in glob.glob("/proc/%s/root%s" % (pid, pat)):
             comp = p.split("/")

@@ -58,16 +58,28 @@ jobs:
         with:
           name: fips-static
           path: static
-      - name: Native boot with uprobes
+      - name: Formula check and patched copies
         env:
           IMG: redroid/redroid:15.0.0_64only-250627
         run: |
-          mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
-          uname -r; docker pull -q "$IMG"
+          mkdir -p out work; docker pull -q "$IMG"
+          id=$(docker create "$IMG")
+          docker cp "$id:/system/lib64/libcrypto.so" work/system.orig
+          docker cp "$id:/vendor/lib64/libcrypto.so" work/vendor.orig
+          docker rm "$id" >/dev/null
+          python3 .github/probe-fips/fixhash.py static/sites.json work || { cp work/hmac.txt out/; cat work/hmac.txt >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          cp work/hmac.txt out/; { echo '## part 1: HMAC formula'; echo '```'; cat work/hmac.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          printf 'FROM %s\nCOPY --chown=0:0 --chmod=0644 system.new /system/lib64/libcrypto.so\nCOPY --chown=0:0 --chmod=0644 vendor.new /vendor/lib64/libcrypto.so\n' "$IMG" > work/Dockerfile
+          docker build -q -t rd-fips work
+      - name: Native boot with uprobes on the patched copies
+        env:
+          IMG: rd-fips
+        run: |
+          sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r
           sudo mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null || true
-          ls /sys/kernel/tracing/uprobe_events /sys/kernel/debug/tracing/uprobe_events 2>&1 || true
-          sudo python3 .github/probe-fips/run_dyn.py static/sites.json out 2>&1 | tail -n 400
-          { cat out/result.md; } >> "$GITHUB_STEP_SUMMARY" || true
+          sudo -E python3 .github/probe-fips/run_dyn.py static/sites.json out 2>&1 | tail -n 400
+          { cat out/result.md; echo; echo "APEX copies are not probed (rebuilding an APEX breaks its signature); whole-text counts not run this round."; } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
