@@ -8,11 +8,14 @@ static void want_rule(const rrule *r, int family, uint32_t prio, uint32_t table)
   rule_print(r);
   CHECK(r->family == family, "family %d want %d", r->family, family);
   CHECK(r->action == FR_ACT_TO_TBL, "action %d", r->action);
-  CHECK((r->seen & B(FRA_PRIORITY)) && r->prio == prio, "prio %u want %u", r->prio, prio);
+  // Priority 0 is not sent (fib_nl_fill_rule: rule->pref && ...).
+  CHECK(r->prio == prio && ((r->seen & B(FRA_PRIORITY)) != 0) == (prio != 0), "prio %u want %u (seen %#llx)", r->prio, prio,
+        (unsigned long long)r->seen);
+  CHECK(r->proto == RTPROT_KERNEL && r->suppress == 0xffffffffu, "proto %d suppress_prefixlen %#x", r->proto, r->suppress);
   CHECK((r->seen & B(FRA_TABLE)) && r->table == table, "table %u want %u", r->table, table);
   CHECK(r->flags == 0 && r->dst_len == 0 && r->src_len == 0 && r->tos == 0, "hdr flags %#x dst %d src %d tos %d",
         r->flags, r->dst_len, r->src_len, r->tos);
-  uint64_t other = r->seen & ~(B(FRA_PRIORITY) | B(FRA_TABLE));
+  uint64_t other = r->seen & ~(B(FRA_PRIORITY) | B(FRA_TABLE) | B(FRA_PROTOCOL) | B(FRA_SUPPRESS_PREFIXLEN));
   CHECK(other == 0, "unexpected attributes %#llx", (unsigned long long)other);
 }
 
@@ -34,7 +37,8 @@ int main(void) {
     want_rule(&v[0], AF_INET6, 0, RT_TABLE_LOCAL);
     want_rule(&v[1], AF_INET6, 32766, RT_TABLE_MAIN);
   }
-  // AF_UNSPEC: every family's rules (a kernel with multicast routing also lists families 128/129).
+  // AF_UNSPEC: every family's rules; natively IPv4, then ipmr (128) and ip6mr (129) rules, then IPv6
+  // (the kernel's multicast routing tables are ignored here).
   n = rule_dump(fd, AF_UNSPEC, v, 64);
   printf("AF_UNSPEC: %d rules\n", n);
   int v4 = 0, v6 = 0, seen6 = 0, order = 1;
@@ -45,9 +49,9 @@ int main(void) {
   }
   CHECK(v4 == 3 && v6 == 2, "AF_UNSPEC dump has %d IPv4 and %d IPv6 rules", v4, v6);
   CHECK(order, "IPv4 rules come before IPv6 rules");
-  // An unknown family has no rule ops.
+  // An unknown family dumps nothing, without an error.
   n = rule_dump(fd, 99, v, 64);
   printf("family 99: %d\n", n);
-  CHECK(n == -EAFNOSUPPORT, "family 99 dump: %d", n);
+  CHECK(n == 0, "family 99 dump: %d", n);
   PARITY_DONE();
 }
