@@ -34,7 +34,9 @@ int main(void) {
   b.bind_dev = 1;
   EXPECT_CONNECT("uidrange 0-0 oif eth0: root bound", b, 0);
   EXPECT_CONNECT("uidrange 0-0 oif eth0: root unbound", co(), ENETUNREACH);
-  b.fchown_uid = 1000;
-  EXPECT_CONNECT("uidrange 0-0 oif eth0: fchown'd to 1000, bound", b, ENETUNREACH);
+  // A bound socket connects on-link when no rule matches, so it cannot show the uid; unbound can.
+  copts f2 = co();
+  f2.fchown_uid = 1000;
+  EXPECT_CONNECT("uidrange 0-0 oif eth0: fchown'd to 1000, unbound", f2, ENETUNREACH);
   PARITY_DONE();
 }

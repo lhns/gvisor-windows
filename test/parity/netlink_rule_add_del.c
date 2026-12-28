@@ -81,6 +81,7 @@ static void unprivileged(void) {
     rrule d = rule_new(AF_INET, 0);
     rule_prio(&d, 32766);
     CHECK(rule_op(s, RTM_DELRULE, 0, &d) == -EPERM, "unprivileged DELRULE");
+    fflush(stdout);
     _exit(parity_failed);
   }
   int st;
@@ -175,8 +176,9 @@ int main(void) {
   rrule bad = rule_new(AF_INET, FR_ACT_TO_TBL);
   rule_prio(&bad, 5000);
   int e = RULE_ADD(fd, &bad);
-  printf("to_tbl without table: %s\n", nl_errname(e));
-  CHECK(e == -EINVAL, "to_tbl without a table: %s", nl_errname(e));
+  // Natively accepted (table 0): the lookup would simply find nothing.
+  CHECK(e == 0, "to_tbl without a table: %s", nl_errname(e));
+  if (e == 0) rule_del_prio(fd, AF_INET, 5000);
   bad = rule_new(AF_INET, FR_ACT_GOTO);
   rule_prio(&bad, 5000);
   rule_goto(&bad, 5000);
@@ -195,13 +197,14 @@ int main(void) {
   rule_prio(&bad, 5000);
   rule_table(&bad, 100);
   e = RULE_ADD(fd, &bad);
-  printf("unreachable with a table: %s\n", nl_errname(e));
-  CHECK(e == -EINVAL, "unreachable with a table: %s", nl_errname(e));
+  CHECK(e == 0, "unreachable with a table (ignored): %s", nl_errname(e));
+  if (e == 0) rule_del_prio(fd, AF_INET, 5000);
   bad = rule_new(AF_INET, 77);
   rule_prio(&bad, 5000);
   e = RULE_ADD(fd, &bad);
-  printf("unknown action: %s\n", nl_errname(e));
-  CHECK(e == -EINVAL, "unknown action: %s", nl_errname(e));
+  // fib4_rule_configure does not validate the action: any value is stored.
+  CHECK(e == 0, "unknown action 77: %s", nl_errname(e));
+  if (e == 0) rule_del_prio(fd, AF_INET, 5000);
   bad = rule_tbl(AF_INET, 5000, 100);
   rule_iif(&bad, "nosuch0");
   e = RULE_ADD(fd, &bad);
@@ -210,7 +213,6 @@ int main(void) {
   bad = rule_tbl(AF_INET, 5000, 100);
   bad.tos = 0xff;
   e = RULE_ADD(fd, &bad);
-  printf("bad tos: %s\n", nl_errname(e));
   CHECK(e == -EINVAL, "tos 0xff: %s", nl_errname(e));
   // Priorities are 32 bits, 0xffffffff is allowed? A priority only the local rule may have: 0 is allowed again.
   bad = rule_tbl(AF_INET, 0, 100);

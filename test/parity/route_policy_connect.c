@@ -70,6 +70,8 @@ int main(void) {
   EXPECT_CONNECT("oif rule, unbound", co(), ENETUNREACH);
   copts b = co();
   b.bind_dev = 1;
+  // Not a discriminating probe: with an oif and no usable route ip_route_output_key_hash_rcu
+  // assumes the destination is on-link, so a bound socket connects either way.
   EXPECT_CONNECT("oif rule, SO_BINDTODEVICE eth0", b, 0);
   rule_del_prio(rt, AF_INET, 100);
 
@@ -102,9 +104,9 @@ int main(void) {
     rule_del_prio(rt, AF_INET, 100);
   }
 
-  // route types in a table the rule points to
+  // route types in a table the rule points to (fib_props: unreachable is EHOSTUNREACH, unlike the rule action)
   const struct { int type, want; const char *n; } types[] = {
-      {RTN_UNREACHABLE, ENETUNREACH, "unreachable route"}, {RTN_PROHIBIT, EACCES, "prohibit route"},
+      {RTN_UNREACHABLE, EHOSTUNREACH, "unreachable route"}, {RTN_PROHIBIT, EACCES, "prohibit route"},
       {RTN_BLACKHOLE, EINVAL, "blackhole route"}};
   for (int i = 0; i < 3; i++) {
     rroute tr = type_route(AF_INET, types[i].type, 1003);
