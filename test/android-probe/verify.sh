@@ -61,13 +61,13 @@ waitfor() {  # waitfor LABEL UID REGEXP: until uid's sUidOwnerMap line matches (
 echo "gateway=$GW" >> "$L"
 run help-netpolicy 'cmd netpolicy help' >/dev/null; run help-connectivity 'cmd connectivity help' >/dev/null
 T0=$(tc start); WL=$(run whitelist0 'cmd netpolicy list restrict-background-whitelist; cmd netpolicy list restrict-background-blacklist')
-# two app uids that hold INTERNET, can fetch now, and carry no data saver or firewall bits
+# two app uids that hold INTERNET, can fetch now, and carry no data saver or OEM firewall bits
 P=() U=()
 for p in com.android.providers.downloads com.android.statementservice com.android.rkpdapp com.android.devicelockcontroller com.android.htmlviewer com.android.calendar com.android.contacts com.android.systemui; do
   u=$(dx "pm list packages -U $p" | tr -d '\r' | grep -m1 -E "^package:$p uid:" | grep -o 'uid:[0-9]*' | cut -d: -f2)
   [ -n "$u" ] && [ "$u" -ge 10000 ] || continue; case " ${U[*]} " in *" $u "*) continue ;; esac
   dx "dumpsys package $p" 60 | grep -q 'android.permission.INTERNET: granted=true' || continue
-  [ -z "$(owner "$T0" "$u")" ] || { echo "skip $p $u: $(owner "$T0" "$u")" >> "$L"; continue; }
+  owner "$T0" "$u" | grep -q -E 'HAPPY_BOX|PENALTY_BOX|OEM_DENY' && { echo "skip $p $u: $(owner "$T0" "$u")" >> "$L"; continue; }
   printf '%s\n' "$WL" | grep -qw "$u" && { echo "skip $p $u: on a data saver list" >> "$L"; continue; }
   ok "$u" pick || { echo "skip $p $u: baseline fetch failed" >> "$L"; continue; }
   P+=("$p"); U+=("$u"); [ ${#U[@]} = 2 ] && break
