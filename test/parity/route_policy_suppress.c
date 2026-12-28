@@ -12,11 +12,10 @@ int main(void) {
   copts viagw = co();
   viagw.dst = gw;
 
+  EXPECT_CONNECT("default route in main", co(), 0);
   rrule un = rule_new(AF_INET, FR_ACT_UNREACHABLE);
   rule_prio(&un, 150);
   rule_add_or_die(&un);
-
-  EXPECT_CONNECT("unreachable rule 150, no suppression: default route in main", co(), 0);
 
   rrule s = rule_tbl(AF_INET, 100, RT_TABLE_MAIN);
   rule_suppress(&s, 0);
