@@ -505,10 +505,15 @@ func (as *addressSpace) start() error {
 // platform-commit-edge-stuck-engine). Every release terminates the process
 // (kill), whose exit event ends the loop; a stub whose exit event never comes
 // is abandoned by kill after 10 s, with this goroutine.
+var debugLoopPrio = envInt("WINSTUB_DEBUGPRIO", 0)
+
 var debugWaitMs = uintptr(envInt("WINSTUB_DEBUGWAIT_MS", -1)) // experiment: -1 is INFINITE (A/B for the oom cpu-shares-all regression)
 
 func (as *addressSpace) debugLoop() {
 	runtime.LockOSThread() // never unlocked: the OS thread ends with the goroutine
+	if debugLoopPrio != 0 { // experiment: WINSTUB_DEBUGPRIO (THREAD_PRIORITY_*, e.g. 1 above normal, 2 highest)
+		k32.NewProc("SetThreadPriority").Call(^uintptr(1), uintptr(debugLoopPrio)) // GetCurrentThread() is -2
+	}
 	defer close(as.loopDone)
 	if err := as.start(); err != nil {
 		as.dead.Store(true)
