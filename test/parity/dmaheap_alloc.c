@@ -128,8 +128,8 @@ int main(void) {
   CHECK(fd >= 0, "alloc wronly");
   if (fd >= 0) close(fd);
 
-  // fstat reports the (rounded) size. (The mode differs by kernel: the
-  // anonymous inode has no type before 6.7, S_IFREG 0600 after.)
+  // fstat reports the (rounded) size. (The mode is not asserted: the runner shows 0600 with no
+  // file type bits, and it varies by kernel.)
   fd = dh_alloc_fd(heap, 5000, O_RDWR | O_CLOEXEC);
   CHECK(fd >= 0, "alloc for fstat");
   if (fd >= 0) {

@@ -38,6 +38,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/rdma"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
+	"gvisor.dev/gvisor/pkg/sentry/devices/dmaheap"
 	"gvisor.dev/gvisor/pkg/sentry/devices/loop"
 	"gvisor.dev/gvisor/pkg/sentry/devices/memdev"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy"
@@ -164,6 +165,12 @@ func registerFilesystems(k *kernel.Kernel, info *containerInfo, rdmaSnapshot *rd
 			AllowUserMount: true,
 			AllowUserList:  true,
 		})
+	}
+
+	if info.conf.Binder {
+		if err := dmaheap.Register(vfsObj); err != nil {
+			return fmt.Errorf("registering dmaheap: %w", err)
+		}
 	}
 
 	if info.conf.EBPF {
@@ -2183,6 +2190,15 @@ func createDeviceFile(ctx context.Context, creds *auth.Credentials, info *contai
 			major = nvMajor
 			log.Infof("Switching %s device major number from %d to %d", devSpec.Path, devSpec.Major, major)
 		}
+	}
+	if info.conf.Binder && devSpec.Path == "/dev/dma_heap/system" && devSpec.Type == "c" {
+		// The host's heap node becomes the Sentry's (ADR 0083).
+		dmaMajor, err := vfsObj.GetSharedDynamicCharDevMajor(vfs.DMAHeapDeviceMajorKey)
+		if err != nil {
+			return err
+		}
+		major, minor = dmaMajor, dmaheap.Minor
+		log.Infof("Switching %s device number from %d:%d to %d:%d", devSpec.Path, devSpec.Major, devSpec.Minor, major, minor)
 	}
 	return dev.CreateDeviceFile(ctx, vfsObj, creds, root, devSpec.Path, major, minor, mode, devSpec.UID, devSpec.GID)
 }
