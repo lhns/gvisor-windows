@@ -24,6 +24,16 @@ for w in "root:" "shell:su 2000 " "app$U:su $U "; do
   run "$l-ping-name" "${p}ping -c1 -W2 connectivitycheck.gstatic.com 2>&1 | head -5"
   run "$l-nc" "${p}sh -c 'printf \"GET /generate_204 HTTP/1.0\r\nHost: connectivitycheck.gstatic.com\r\n\r\n\" | toybox nc -w 5 connectivitycheck.gstatic.com 80' 2>&1 | head -5"
 done
+run dns 'getprop | grep -iE "dns|net\." ; dumpsys dnsresolver 2>&1 | head -60; dumpsys connectivity 2>&1 | grep -iE "dns|LinkProperties" | head -20' 60
+for u in 10011 10065; do
+  run "app$u-id" "su $u id"
+  run "app$u-nc-ip" "su $u sh -c 'printf \"GET /generate_204 HTTP/1.0\r\nHost: connectivitycheck.gstatic.com\r\n\r\n\" | toybox nc -w 5 142.251.150.120 80' 2>&1 | head -3"
+  run "app$u-nc-name" "su $u sh -c 'printf \"GET /generate_204 HTTP/1.0\r\nHost: connectivitycheck.gstatic.com\r\n\r\n\" | toybox nc -w 5 connectivitycheck.gstatic.com 80' 2>&1 | head -3"
+  run "app$u-ping-ip" "su $u ping -c1 -W2 142.251.150.120 2>&1 | head -3"
+done
+run shell-nc-ip "su 2000 sh -c 'printf \"GET /generate_204 HTTP/1.0\r\nHost: connectivitycheck.gstatic.com\r\n\r\n\" | toybox nc -w 5 142.251.150.120 80' 2>&1 | head -3"
+run root-nc-ip "sh -c 'printf \"GET /generate_204 HTTP/1.0\r\nHost: connectivitycheck.gstatic.com\r\n\r\n\" | toybox nc -w 5 142.251.150.120 80' 2>&1 | head -3"
+run su-help 'su --help 2>&1 | head -20; cat /proc/self/status | grep -E "Groups|Cap"; su 10011 sh -c "grep -E \"Groups|Uid\" /proc/self/status"'
 run ss 'ss -tne 2>&1 | head; cat /proc/net/tcp | head -5'
 run rules 'ip rule; ip -6 rule; ip route show table all | head -40'
 run netd 'dumpsys netd 2>&1 | head -80' 60
