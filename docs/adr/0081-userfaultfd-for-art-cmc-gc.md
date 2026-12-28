@@ -68,3 +68,9 @@ MREMAP_DONTUNMAP when the reported release is < 5.7 (the 4.19.0 leg stays CC lik
   the chunked allocation would fill pages that must stay missing with zeros. Own parity case; merge speed gate.
 - Affects every container: a SIGBUS from a fault (uffd, or a file mapping past EOF) carries si_code BUS_ADRERR as
   on Linux (it kept the SIGSEGV code before). ART's handler checks it. Own parity case; merge speed gate.
+- Without MADV_NOHUGEPAGE a first touch still fills the hugepage-aligned neighbourhood within the vma, as a Linux
+  kernel with transparent hugepages "always" does; a page there registered later is then present, not missing.
+  Users that need exact missing pages (ART) madvise NOHUGEPAGE, so the parity cases do too.
+- Linux 6.6 behaviour kept where the brief guessed otherwise (native control): REGISTER does not reject holes (it
+  needs one vma in the range), UNREGISTER clears any context's registration, COPY/ZEROPAGE need a registered
+  destination of any context (find_dst_vma).
