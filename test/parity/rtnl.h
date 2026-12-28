@@ -67,7 +67,7 @@ static int rt_open(void) {
 static int rt_talk(int fd, nlm *m, char *resp, int cap, int *rlen) {
   struct nlmsghdr *h = nlm_h(m);
   h->nlmsg_seq = ++rt_seq;
-  if (!(h->nlmsg_flags & NLM_F_DUMP)) h->nlmsg_flags |= NLM_F_ACK;
+  if ((h->nlmsg_flags & NLM_F_DUMP) != NLM_F_DUMP) h->nlmsg_flags |= NLM_F_ACK;
   int used = 0;
   if (rlen) *rlen = 0;
   if (send(fd, h, h->nlmsg_len, 0) < 0) return -errno;
@@ -109,7 +109,7 @@ static const char *nl_errname(int e) { return e == 0 ? "ok" : strerror(-e); }
 typedef struct {
   int family, action;
   uint8_t dst_len, src_len, tos, proto;
-  uint32_t flags, table, prio, mark, mask, go, uid0, uid1;
+  uint32_t flags, table, prio, mark, mask, go, uid0, uid1, suppress;
   uint64_t seen;  // B(FRA_x): attribute present
   char iif[IFNAMSIZ], oif[IFNAMSIZ];
   uint8_t src[16], dst[16];
@@ -199,6 +199,7 @@ static void rule_parse(struct nlmsghdr *h, rrule *r) {
       case FRA_PRIORITY: r->prio = *(uint32_t *)RTA_DATA(a); break;
       case FRA_FWMARK: r->mark = *(uint32_t *)RTA_DATA(a); break;
       case FRA_FWMASK: r->mask = *(uint32_t *)RTA_DATA(a); break;
+      case FRA_SUPPRESS_PREFIXLEN: r->suppress = *(uint32_t *)RTA_DATA(a); break;
       case FRA_GOTO: r->go = *(uint32_t *)RTA_DATA(a); break;
       case FRA_PROTOCOL: r->proto = *(uint8_t *)RTA_DATA(a); break;
       case FRA_IIFNAME: snprintf(r->iif, IFNAMSIZ, "%.*s", len, (char *)RTA_DATA(a)); break;
