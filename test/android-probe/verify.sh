@@ -11,7 +11,7 @@
 c=$1 d=$2; mkdir -p "$d"
 APATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
 L="$d/verify-log.txt" V="$d/verify.txt"; : > "$L"; : > "$V"
-N=262144 CHECKS="accounting internet-permission firewall background-chain data-saver"
+N=262144 CHECKS="accounting internet-permission firewall background-chain data-saver data-saver-map"
 dx() { timeout "${2:-40}" docker exec -e PATH=$APATH "$c" /system/bin/sh -c "$1" 2>&1; }
 run() {  # run LABEL CMD [TIMEOUT]: log and print the output
   local o rc; o=$(dx "$2" "${3:-40}"); rc=$?
@@ -129,30 +129,21 @@ if [ -n "$BU" ]; then
   res background-chain $r "$BP uid $BU fetch ok [no entry, allow bit, removed] = $got (want $want); rule: '$k1m'"
 else res background-chain FAIL "no app uid with INTERNET and no owner entry"; fi
 
-# 5. data saver on a costly eth0: restrict-background rejects a uid off the allowlist (system uids
-# pass), the allowlist lets it through, the penalty box rejects even with data saver off. Natively
-# system_server restarts when data saver is toggled and netd's bw_ chains are rebuilt, so wait
-# for a stable system_server and a working network, then (re)make eth0 costly before each test.
+# 5. data saver's packet path on a costly eth0: with bw_data_saver rejecting (what netd's
+# bandwidthEnableDataSaver does) a uid off the allowlist is rejected and system uids pass, the
+# allowlist (HAPPY_BOX, xt_bpf allowlist program) lets it through, and the penalty box
+# (PENALTY_BOX, xt_bpf denylist program) rejects with data saver off. The policy toggle itself is
+# check 6: toggling restrict-background crashes the network stack and with it system_server.
 IPT='iptables -w 10'
 bw() { run "bw-$1" "for t in filter raw mangle; do $IPT -t \$t -S | grep -q -- '-N bw_' && $IPT -t \$t -nvxL | sed -n '/^Chain bw_/,/^\$/p'; done" 30 >/dev/null; }
 costly() { run "costly-$1" "for x in 'bw_INPUT -i eth0' 'bw_OUTPUT -o eth0'; do $IPT -D \$x -j bw_costly_shared 2>/dev/null; $IPT -I \$x -j bw_costly_shared || echo FAILED; done; $IPT -S bw_OUTPUT" >/dev/null; }
-SS=$(dx 'pidof system_server' 10); RS=""
-settle() {  # settle LABEL: same system_server pid 5 s apart, netpolicy answers, root can fetch (2 min at most)
-  local i p q
-  for i in $(seq 1 15); do
-    p=$(dx 'pidof system_server' 10); sleep 5; q=$(dx 'pidof system_server' 10)
-    [ -n "$p" ] && [ "$p" = "$q" ] && dx 'cmd netpolicy get restrict-background' 20 | grep -q 'Restrict background' && [ "$(get 0 "settle-$1-$i")" = $N ] && break
-  done
-  [ "$q" = "$SS" ] || { RS="$RS $1"; SS=$q; }
-}
 costly 0; a0=$(s $U1 ds0)
-run ds-on 'cmd netpolicy set restrict-background true; cmd netpolicy get restrict-background' >/dev/null
-settle on; t1=$(waitfor ds-on 0 'map:sDataSaverEnabledMap: true'); costly 1; a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
+run ds-on "$IPT -R bw_data_saver 1 -j REJECT --reject-with icmp-port-unreachable; $IPT -S bw_data_saver" >/dev/null
+a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
 run ds-allow "cmd netpolicy add restrict-background-whitelist $U1; cmd netpolicy list restrict-background-whitelist" >/dev/null
 h1=$(waitfor ds-allow $U1 HAPPY_BOX); a2=$(s $U1 ds2); b2=$(s $U2 ds2)
 bw on
-run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; cmd netpolicy set restrict-background false" >/dev/null
-settle off; t3=$(waitfor ds-off 0 'map:sDataSaverEnabledMap: false'); costly 2
+run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; $IPT -R bw_data_saver 1 -j RETURN; $IPT -S bw_data_saver" >/dev/null
 run ds-deny "cmd netpolicy add restrict-background-blacklist $U2; cmd netpolicy list restrict-background-blacklist" >/dev/null
 p3=$(waitfor ds-deny $U2 PENALTY_BOX); a3=$(s $U1 ds3); b3=$(s $U2 ds3)
 bw deny
@@ -160,8 +151,27 @@ run ds-undo "cmd netpolicy remove restrict-background-blacklist $U2" >/dev/null
 for i in 1 2 3 4 5; do b4=$(s $U2 ds4-$i); [ $b4 = y ] && break; sleep 4; done
 run costly-off "$IPT -D bw_INPUT -i eth0 -j bw_costly_shared; $IPT -D bw_OUTPUT -o eth0 -j bw_costly_shared" >/dev/null
 got="$a0 $a1 $sh1 $a2 $b2 $a3 $b3 $b4"; want="y n y y n y n y"
-r=PASS; [ "$got" = "$want" ] && [ -n "$t1" ] && [ -n "$h1" ] && [ -n "$p3" ] || r=FAIL
-res data-saver $r "fetch ok [off, on, on uid 2000, $U1 allowlisted, $U2 then, off, $U2 denylisted, undone] = $got (want $want); '$t1'; '$t3'; '$h1'; '$p3'; system_server restarted at:${RS:- none}"
+r=PASS; [ "$got" = "$want" ] && [ -n "$h1" ] && [ -n "$p3" ] || r=FAIL
+res data-saver $r "fetch ok [off, on, on uid 2000, $U1 allowlisted, $U2 then, off, $U2 denylisted, undone] = $got (want $want); '$h1'; '$p3'"
+
+# 6. the data saver toggle: restrict-background sets data_saver_enabled_map (system_server writes it
+# through bpffs). Natively the toggle crashes the network stack (Tethering's USB stop), system_server
+# restarts once and comes back with the map set. Last: the restart may not come back.
+SS=$(dx 'pidof system_server' 10); RS=""
+settle() {  # settle LABEL: same system_server pid 5 s apart, netpolicy answers, root can fetch (2 min at most)
+  local i p q
+  for i in $(seq 1 15); do
+    p=$(dx 'pidof system_server' 10); sleep 5; q=$(dx 'pidof system_server' 10)
+    [ -n "$p" ] && [ "$p" = "$q" ] && dx 'cmd netpolicy get restrict-background' 20 | grep -q 'Restrict background' && [ "$(get 0 "settle-$1-$i")" = $N ] && break
+  done
+  [ "$q" = "$SS" ] || { RS="$RS $1:$q"; SS=$q; }
+}
+run dt-on 'cmd netpolicy set restrict-background true; cmd netpolicy get restrict-background' >/dev/null
+settle on; t1=$(waitfor dt-on 0 'map:sDataSaverEnabledMap: true')
+run dt-off 'cmd netpolicy set restrict-background false; cmd netpolicy get restrict-background' >/dev/null
+settle off; t3=$(waitfor dt-off 0 'map:sDataSaverEnabledMap: false')
+r=PASS; [ -n "$t1" ] && [ -n "$t3" ] && [ -n "$SS" ] || r=FAIL
+res data-saver-map $r "on: '$t1'; off: '$t3'; system_server restarts:${RS:- none}; now: ${SS:-none}"
 
 dx 'logcat -d -b all' 120 > "$d/verify-logcat.txt"
 exit 0
