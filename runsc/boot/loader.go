@@ -746,7 +746,11 @@ func New(args Args) (*Loader, error) {
 	if args.NumCPU == 0 {
 		args.NumCPU = runtime.NumCPU()
 	}
-	gomaxprocs.SetBase(args.NumCPU)
+	baseProcs := args.NumCPU
+	if v, err := strconv.Atoi(os.Getenv("RUNSC_GOMAXPROCS")); err == nil && v > 0 {
+		baseProcs = v // experiment (oom cpu-shares-all): more Ps than CPUs
+	}
+	gomaxprocs.SetBase(baseProcs)
 	l.lifecycleCPUs.init(args.LifecycleNumCPU, args.NumCPU)
 	log.Infof("CPUs: %d, lifecycle CPUs: %d", args.NumCPU, l.lifecycleCPUs.num)
 	if len(args.FSRestoreFDs) != 0 || args.RootfsUpperTarFD >= 0 {
