@@ -189,12 +189,19 @@ func (f *FDTable) forEach(ctx context.Context, fn func(fd int32, file *vfs.FileD
 
 // String is a stringer for FDTable.
 func (f *FDTable) String() string {
-	return f.stringFiles(f.debugFiles())
+	return f.DebugString(f.debugContext())
+}
+
+// DebugString formats f like String, with ctx for the file references it
+// drops.
+func (f *FDTable) DebugString(ctx context.Context) string {
+	return f.stringFiles(ctx, f.debugFiles(ctx))
 }
 
 // debugContext is the context String uses: its references may be the last
-// ones (another thread closed the fd meanwhile), and Release needs a kernel
-// (sockets call Kernel.DeleteSocket); context.Background has none.
+// ones (another thread closed the fd meanwhile), and socket Release needs the
+// kernel (netstack and unix sockets call Kernel.DeleteSocket);
+// context.Background has none. Netlink sockets need a task: use DebugString.
 func (f *FDTable) debugContext() context.Context {
 	if f.k == nil {
 		return context.Background()
@@ -204,12 +211,12 @@ func (f *FDTable) debugContext() context.Context {
 
 // debugFiles returns f's files by fd, with a reference on each for
 // stringFiles to drop.
-func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
+func (f *FDTable) debugFiles(ctx context.Context) map[int32]*vfs.FileDescription {
 	files := make(map[int32]*vfs.FileDescription)
 	f.mu.Lock()
 	// Can't release f.mu from defer, because vfsObj.PathnameWithDeleted
 	// should not be called under the fdtable mutex.
-	f.forEach(f.debugContext(), func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
+	f.forEach(ctx, func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
 		if file != nil {
 			file.IncRef()
 			files[fd] = file
@@ -221,8 +228,7 @@ func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
 }
 
 // stringFiles formats files and drops their references.
-func (f *FDTable) stringFiles(files map[int32]*vfs.FileDescription) string {
-	ctx := f.debugContext()
+func (f *FDTable) stringFiles(ctx context.Context, files map[int32]*vfs.FileDescription) string {
 	// One deferred DecRef per file: if a Release panics (fmt recovers a
 	// String panic silently), the other files are still released instead of
 	// leaking, which would keep them open forever (a leaked binder fd keeps a

@@ -74,7 +74,16 @@ func (t *Task) DebugDumpState() {
 	if mm := t.MemoryManager(); mm != nil {
 		t.Debugf("Mappings:\n%s", mm)
 	}
-	t.Debugf("FDTable:\n%s", t.fdTable)
+	t.Debugf("FDTable:\n%s", taskFDTable{t})
+}
+
+// taskFDTable formats t's fd table with t as the context: the references
+// FDTable.DebugString drops may be the last ones, and netlink socket Release
+// needs the task. (As a Stringer, a panic still only spoils the log line.)
+type taskFDTable struct{ t *Task }
+
+func (d taskFDTable) String() string {
+	return d.t.fdTable.DebugString(d.t)
 }
 
 // debugDumpRegisters logs register state at log level debug.
