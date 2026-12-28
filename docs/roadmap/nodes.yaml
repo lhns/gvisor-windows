@@ -6477,7 +6477,7 @@
   notes: 'Part 1 done: all parity/binder/loop cases pass in the three Windows legs (windows-android, in ci since 5b4027100; eBPF hook cases since 977d95303). Part 2 (redroid boot) started 2026-12-28 as measurement: workflow windows-android-probe; winstub fixes wait for the v0.11.1 kill change (hotfix-killasync).'
 
 - id: platform-kill-waits-for-exit
-  title: Container start waits behind busy guests
+  title: Untimed debugger wait slows container start
   track: platform
   kind: defect
   state: in-progress
@@ -6492,5 +6492,5 @@
   end: ''
   folded: []
   overview: false
-  plain: In v0.11.0, starting a container while guests keep every CPU busy can stall, because the stubs' kill() waits for the killed process to exit through the debugger loop; the fix makes kill() not wait for exit.
-  notes: A regression of the v0.11.0 debugger-loop change (platform-commit-edge-stuck-engine). Fixed for v0.11.1 by a separate worker (branch hotfix-killasync, also onto windows); this node is shared with that worker.
+  plain: 'Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while guests keep every CPU busy takes 12 to 25 s instead of about 1.5 s: Sentry threads blocked in Windows waits hold Go''s Ps, which only Go''s sysmon thread takes back, and sysmon is starved by the busy guest threads; the 100 ms polls had hidden this.'
+  notes: 'v0.11.1 worker (oom native, container B starting while A''s 8 busy processes hold 4 CPUs, build hotfix-5s 7bfcdcd2): no-timeout wait 52312973097 B start 16.8 s, 26-60 schedules/s, sched p99 84-235 ms; 100 ms polls 52312980206 B start 1.57 s, 117-433 schedules/s. hotfix-killasync b5b773b28 (kill without waiting for exit) is not the fix. Candidates: GOMAXPROCS above the CPU count (52326863857 at 8, 52326869523 at 16), or parking long waits on a thread-pool wait. Same mechanism as platform-busy-guest-engine-share. Suspected in the Android batches'' rewrite-mode merge-gate reds (52223021699 pgbench -S 1.148x, 52304923683 python host overhead 1.576x, 52315092844 Check threads 1.257x) and one p/mm_madv_remove rewrite teardown stall (ci 52315087053): re-gate after the fix to tell. The id is kept for continuity with the v0.11.1 worker.'

@@ -130,7 +130,7 @@ gantt
     Engine stuck at the commit edge :platform_commit_edge_stuck_engine, 2026-12-27, 2026-12-27
     vDSO check misreads aliased raw clock :platform_vdso_raw_alias_test, 2026-12-24, 2026-12-24
     Busy guests slow the engine :active, platform_busy_guest_engine_share, 2026-12-28, 2026-12-28
-    Container start waits behind busy guests :active, platform_kill_waits_for_exit, 2026-12-28, 2026-12-28
+    Untimed debugger wait slows container s… :active, platform_kill_waits_for_exit, 2026-12-28, 2026-12-28
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
