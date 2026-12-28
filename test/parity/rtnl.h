@@ -438,10 +438,8 @@ static void rt_dump_print(int fd, int family) {
 // eth0 of the container: its ifindex and IPv4 address, from the netlink dump.
 static int eth0_index(void) {
   int i = if_nametoindex("eth0");
-  if (!i) {
-    printf("no eth0\n");
-    exit(1);
-  }
+  // The Windows legs run with network=none (lo only): nothing to test there.
+  if (!i) SKIP("no eth0");
   return i;
 }
 
