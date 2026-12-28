@@ -115,7 +115,8 @@ static void check_dev(int s, const char *name, int ether, int sysfs) {
   long sf = sysfs ? sys_flags(name) : 0x2;  // sysfs shows the old netns after unshare
   if (ether) {
     CHECK(f & IFF_BROADCAST, "%s: SIOCGIFFLAGS %#x lacks IFF_BROADCAST", name, f);
-    CHECK(f & IFF_MULTICAST, "%s: SIOCGIFFLAGS %#x lacks IFF_MULTICAST", name, f);
+    // dummy_setup clears IFF_MULTICAST (and sets IFF_NOARP); the others keep ether_setup's.
+    if (strncmp(name, "dum", 3)) CHECK(f & IFF_MULTICAST, "%s: SIOCGIFFLAGS %#x lacks IFF_MULTICAST", name, f);
     CHECK(nl >= 0 && (nl & IFF_BROADCAST), "%s: ifi_flags %#lx lacks IFF_BROADCAST", name, nl);
     CHECK(sf >= 0 && (sf & IFF_BROADCAST), "%s: sysfs flags %#lx lacks IFF_BROADCAST", name, sf);
   } else {
