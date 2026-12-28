@@ -2,6 +2,7 @@
 // 6.6 drivers/dma-buf/dma-heap.c (dma_heap_ioctl, dma_heap_ioctl_allocate).
 // Only exposed with --binder.
 // parity-runsc-flags: --binder
+#define _GNU_SOURCE
 #include "dmaheap.h"
 
 static void ioctl_shapes(int heap) {

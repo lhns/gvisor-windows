@@ -3,6 +3,7 @@
 // across mappings, fork and SCM_RIGHTS, MAP_PRIVATE), llseek, read/write,
 // DMA_BUF_IOCTL_SYNC, DMA_BUF_SET_NAME, fdinfo, unknown ioctls.
 // parity-runsc-flags: --binder
+#define _GNU_SOURCE
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/wait.h>

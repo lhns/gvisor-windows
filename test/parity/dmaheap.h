@@ -3,7 +3,9 @@
 #ifndef DMAHEAP_H
 #define DMAHEAP_H
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <fcntl.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
