@@ -1513,6 +1513,8 @@ func (s *Stack) nicInfo(nic *nic, id tcpip.NICID) *NICInfo {
 		Promiscuous: nic.Promiscuous(),
 		Loopback:    nic.IsLoopback(),
 		Multicast:   nic.multicast,
+		// Linux's ether_setup gives every Ethernet device IFF_BROADCAST.
+		Broadcast: nic.NetworkLinkEndpoint.ARPHardwareType() == header.ARPHardwareEther,
 	}
 
 	netStats := make(map[tcpip.NetworkProtocolNumber]NetworkEndpointStats)
@@ -1592,6 +1594,9 @@ type NICStateFlags struct {
 
 	// Multicast indicates whether the interface reports multicast support.
 	Multicast bool
+
+	// Broadcast indicates whether the interface is Ethernet-type (IFF_BROADCAST).
+	Broadcast bool
 }
 
 // AddProtocolAddress adds an address to the specified NIC, possibly with extra

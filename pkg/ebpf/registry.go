@@ -28,9 +28,10 @@ const MemoryCap = 64 << 20
 // idr_alloc_cyclic.
 const maxID = 1<<31 - 1
 
-// Registry is the per-sandbox eBPF state, present only with --ebpf: the
-// unprivileged_bpf_disabled sysctl, the map and program ID spaces and the
-// memory cap. Follows kernel/bpf/syscall.c (map_idr, prog_idr,
+// Registry is the per-sandbox eBPF state: the unprivileged_bpf_disabled
+// sysctl, the map and program ID spaces and the memory cap. With --ebpf it is
+// Kernel.EBPF; without it a store-only one owns the IDs of the CGROUP_DEVICE
+// programs (Kernel.ProgRegistry). Follows kernel/bpf/syscall.c (map_idr, prog_idr,
 // bpf_unpriv_handler) at Linux a79543c1.
 //
 // None of it is checkpointed (eBPF objects are not).
@@ -42,6 +43,9 @@ type Registry struct {
 	mu      sync.Mutex
 	mapIDs  idSpace
 	progIDs idSpace
+	// progs maps a program ID to the program that owns it, for
+	// BPF_PROG_GET_FD_BY_ID (prog_idr). Entries go with FreeProgID.
+	progs map[uint32]*Program
 	// charged is the map memory charged to the cap.
 	charged uint64
 	limit   uint64
@@ -156,6 +160,32 @@ func (r *Registry) FreeProgID(id uint32) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.progIDs.free(id)
+	delete(r.progs, id)
+}
+
+// addProg records the program that owns an allocated ID.
+func (r *Registry) addProg(p *Program) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.progs == nil {
+		r.progs = make(map[uint32]*Program)
+	}
+	r.progs[uint32(p.id)] = p
+}
+
+// ProgByID returns the program with the ID with a new reference the caller
+// must drop, as bpf_prog_inc_not_zero after idr_find in
+// bpf_prog_get_fd_by_id (kernel/bpf/syscall.c, Linux 6.x). A program whose
+// last reference is gone is not found even before its ID is freed. The lookup
+// holds r.mu, which the last DecRef also takes to free the ID.
+func (r *Registry) ProgByID(id uint32) (*Program, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.progs[id]
+	if p == nil || !p.tryIncRef() {
+		return nil, false
+	}
+	return p, true
 }
 
 // idSpace is idr_alloc_cyclic(idr, ptr, 1, INT_MAX): IDs go up from the last

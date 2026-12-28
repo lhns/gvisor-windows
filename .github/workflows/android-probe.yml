@@ -113,7 +113,8 @@ jobs:
           bash $P/stream.sh rd out/stream.txt & ST=$!
           while [ $(( $(date +%s) - t0 )) -lt $((M * 60)) ]; do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
-            if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
+            # The Sentry refuses reboot in the sandbox's root pid namespace and logs it (a Warning, also without strace).
+            if sudo grep -q -a -m1 -e ' X reboot(' -e "reboot(2) refused in the sandbox's root PID namespace" /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
             grep -q '^\[sys.boot_completed\]: \[1\]' out/stream.txt 2>/dev/null && { end=BOOTED; break; }
             # tombstones once mid-run, in case the container is gone by the end
             [ -z "$mid" ] && [ $(( $(date +%s) - t0 )) -ge 120 ] && { mid=1; bash $P/inside.sh rd out/inside-mid tombs & }

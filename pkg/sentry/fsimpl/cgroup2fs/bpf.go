@@ -88,9 +88,6 @@ func (c *cgroup) recomputeBPFLocked() {
 // +checklocks:c.fs.treeMu
 func (c *cgroup) releaseBPF() {
 	reg := c.fs.bpfRegistry()
-	if reg == nil {
-		return
-	}
 	for at := range c.bpfEff {
 		c.bpfEff[at].Replace(nil)
 	}
@@ -100,8 +97,12 @@ func (c *cgroup) releaseBPF() {
 	for at := range c.bpf.Slots {
 		slot := &c.bpf.Slots[at]
 		for _, p := range slot.Progs {
+			// Programs are counted with or without --ebpf; the attach
+			// counts only with it.
 			p.Prog.DecRef()
-			reg.AttachChange(ebpf.CgroupAttachType(at), -1)
+			if reg != nil {
+				reg.AttachChange(ebpf.CgroupAttachType(at), -1)
+			}
 		}
 		slot.Progs = nil
 		slot.Flags = 0

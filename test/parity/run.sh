@@ -8,6 +8,9 @@
 #   // parity-docker-flags: --tmpfs /x    extra docker run flags (both sides)
 #   // parity-mount: REPO_DIR:/dst:ro     bind a directory of the repo (path from its root)
 #   // parity-skip: why                   prepared case, not run yet
+#   // parity-runsc-only: why             no native control possible (e.g. the
+#                                         sandbox's root pid namespace): runs
+#                                         only under runsc and must pass there
 # <case>.fixture.sh, if present, runs on the host first with the /t directory as
 # argument (it may use sudo) and puts the case's input files there.
 # RUNSC_DIR holds runsc and gvisor-bin/gvisor_sentry (default /opt/gv).
@@ -65,15 +68,16 @@ run() { # run NAME RUNTIME SIDE
   echo $?
   set -e
 }
-word() { case $1 in 0) echo pass ;; 77) echo skip ;; 124) echo timeout ;; *) echo "fail($1)" ;; esac; }
+word() { case $1 in -) echo - ;; 0) echo pass ;; 77) echo skip ;; 124) echo timeout ;; *) echo "fail($1)" ;; esac; }
 
 bad=0
 printf '%-32s %-10s %-10s %s\n' case native runsc verdict | tee "$OUT/summary.txt"
 for n in "${cases[@]}"; do
-  a=$(run "$n" "" native)
+  if grep -q '^// parity-runsc-only' "$SRC/$n.c"; then a=-; else a=$(run "$n" "" native); fi
   b=$(run "$n" "${rt[x$(flag "$n" runsc-flags)]}" runsc)
   v=ok
-  if [ "$a" != 0 ] && [ "$a" != 77 ]; then v="BAD: fails natively"; bad=1
+  if [ "$a" = - ]; then [ "$b" = 0 ] && v="(runsc only)" || { v="GAP: runsc-only case fails"; bad=1; }
+  elif [ "$a" != 0 ] && [ "$a" != 77 ]; then v="BAD: fails natively"; bad=1
   elif [ "$a" = 0 ] && [ "$b" != 0 ]; then v="GAP: runsc differs"; bad=1
   elif [ "$a" = 77 ]; then v="(native skip)"; fi
   printf '%-32s %-10s %-10s %s\n' "$n" "$(word "$a")" "$(word "$b")" "$v" | tee -a "$OUT/summary.txt"
