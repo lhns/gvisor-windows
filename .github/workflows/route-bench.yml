@@ -1,5 +1,6 @@
 # ADR 0082 hot-path proof: route lookup cost on base vs head, same runner, interleaved.
-# Dispatch only: `gh workflow run route-bench --ref <head-branch> [-f base=<sha>] [-f count=10]`.
+# Dispatch: `gh workflow run route-bench --ref <head-branch> [-f base=<sha>] [-f count=10]` (once on the default
+# branch); before that, a push to android-net whose head commit says [route-bench] runs it with the defaults.
 name: route-bench
 
 on:
