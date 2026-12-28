@@ -53,7 +53,7 @@ jobs:
           fi
           case $trace in strace|none) ;; *) echo "bad trace $trace"; exit 1;; esac
           case $minutes in ''|*[!0-9]*) echo "bad minutes $minutes"; exit 1;; esac
-          json=$(printf '%s' "$legs" | tr ',' '\n' | while read -r l; do
+          json=$(printf '%s\n' "$legs" | tr ',' '\n' | while read -r l; do
             case $l in native|rewrite|rewrite-fxsave) printf '"%s",' "$l";; '') ;; *) echo "bad leg $l" >&2; exit 1;; esac
           done)
           [ -n "$json" ] || { echo "no legs"; exit 1; }
