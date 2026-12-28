@@ -6338,3 +6338,60 @@
   overview: false
   plain: Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners.
   notes: 'Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs'' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first.'
+
+- id: sentry-userfaultfd
+  title: userfaultfd and MREMAP_DONTUNMAP in the Sentry
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless.
+  notes: 'ADR 0081 accepted by the owner 2026-12-28, option (a): both kernel legs regardless of --kernel-release. Measured natively (52180466347): CMC boot 8.85 s vs CC 15.18 s, am start ~300 vs ~450 ms.'
+
+- id: sentry-policy-routing
+  title: Policy routing in netstack
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network.
+  notes: 'ADR 0082 accepted by the owner 2026-12-28; a connected Android network is part of the goal. Hot path: FindRoute must keep today''s cost when only the default rules exist (prove it with the merge speed gate).'
+
+- id: sentry-dma-heap
+  title: dma-buf heaps in the Sentry
+  track: sentry
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work.
+  notes: 'ADR 0083 accepted by the owner 2026-12-28: exposed only with --binder. Cause measured: C2SoftAvcEnc fetch linear block err 14 after DMABUFHEAPS errors (52192108200); scrcpy 0 bytes on runsc (52188077084).'

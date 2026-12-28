@@ -46,6 +46,9 @@ flowchart TB
     sentry_binder["▶ Android binder in<br/>the Sentry"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_ebpf_tc_attach["⛔ Real eBPF traffic-<br/>control attach"]
+    sentry_userfaultfd["○ userfaultfd and<br/>MREMAP_DONTUNMAP in<br/>the Sentry"]
+    sentry_policy_routing["○ Policy routing in<br/>netstack"]
+    sentry_dma_heap["○ dma-buf heaps in the<br/>Sentry"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -84,6 +87,9 @@ flowchart TB
     sentry_ebpf ~~~ sentry_binder
     sentry_ebpf ~~~ sentry_event_loop_iocp
     sentry_ebpf ~~~ sentry_ebpf_tc_attach
+    sentry_binder ~~~ sentry_userfaultfd
+    sentry_event_loop_iocp ~~~ sentry_policy_routing
+    sentry_ebpf_tc_attach ~~~ sentry_dma_heap
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -112,7 +118,7 @@ flowchart TB
     class sentry_windows_build,sentry_memory_file_sections,sentry_container_resource_limits,sentry_cpu_limit_job_objects,sentry_file_cache_bound,sentry_unenforced_limit_warning,sentry_keyring_release unrated
     class sentry_profile_small_file_path mixed
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
-    class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit next
+    class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
     class sentry_ebpf,sentry_binder inprog
     class sentry_ebpf_tc_attach blocked
 ```
@@ -160,6 +166,9 @@ flowchart TB
 | `sentry-loop-ext4` | Loop devices and read-only ext4 | feature | windows-ci | done | successful | 2026-12-26 | 2026-12-27 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/52130878046; https://github.com/lhns/gvisor-windows/actions/runs/52022435074 |
 | `sentry-ebpf` | Real eBPF in the Sentry | feature | windows-ci | in-progress | unrated | 2026-12-26 |  |  |  |  |  |  |
 | `sentry-ebpf-tc-attach` | Real eBPF traffic-control attach | feature | windows-ci | blocked | unrated |  |  | sentry-ebpf |  |  |  |  |
+| `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-policy-routing` | Policy routing in netstack | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-dma-heap` | dma-buf heaps in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -202,6 +211,9 @@ flowchart TB
 | `sentry-loop-ext4` | Loop devices and read-only ext4 | apex-info-list: 33 entries, 33 active |  | Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified. | ADR 0078 (accepted 2026-12-26): restores upstream's removed pkg/sentry/fsimpl/ext (24487496a3^) on the current VFS; gate: all 33 APEXes of redroid 15 activate under tree runsc. 2026-12-27: Merged into windows: loop devices (loop-control, 7:N, loop0-7 at boot as Linux, uevents, sysfs, unprivileged and user-namespace rules from native cases), ext2/3/4 read-only restored from upstream 24487496a3^ with fuzz targets, checkpoint refused while bound/mounted. ci 52022430202, merge gate 52022435074 (0 FAIL). Probe 52022468784: apexd pre-allocates loop devices as natively and activates the 3 bootstrap APEXes from the unmodified image; full activation of all 33 happens in post-fs-data, which needs binder, so the ADR 0078 gate is checked with milestone 3. 2026-12-27: ADR 0078 gate met on windows: redroid 15 unmodified activates all 33 APEXes from loop devices and ext4 at both reported kernel versions (probe 52130878046). Rating proposed, not confirmed. |  |  |  |  |
 | `sentry-ebpf` | Real eBPF in the Sentry |  |  | An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work. | Owner 2026-12-26: real eBPF, not a no-op; ADR 0079 (Proposed, branch adr-ebpf) must be accepted before it is built. Census (binder-census job ebpf, runs 51980214607, 51981417654, 51981988845, 51983941223): Android makes 62 loads (61 pinned, 1 rejected natively too) of 10 types, 63 maps of 6 types, 123 pins, 14 cgroup attaches (netd), 5 tracepoint perf events (tolerated when ENODEV), 23 helpers, netd's xt_bpf iptables rules; the 63/15 counted runc's CGROUP_DEVICE loads. 2026-12-26: Owner 2026-12-26: ADR 0079 accepted (tc/XDP/tracepoints load-only; android option reports a provisional 6.6.0; unprivileged loads EPERM; CGROUP_DEVICE store-only; --ebpf refused for multi-container sandboxes without separate cgroup subtrees; 64 MiB cap). Build started on the Linux engine. 2026-12-27: Reported kernel version (ADR 0079 owner decision): runsc --kernel-release merged (android-kver). Research: 42 pins at 4.19.0 are a subset of 63 at 6.6.0; at >=5.13 netbpfload's unprivileged_bpf_disabled write is fatal, so the sysctl ships with --ebpf; netd aborts unless PROG_QUERY reports its sockopt/sock_release attaches; Android 16 fails below 5.4.0 and parses BTF from 5.10. 6.6.0 recommended (no sublevel floor). eBPF milestone 1 (maps, bpffs, bpf(2) objects) green on android-ebpf (52027160276). 2026-12-27: Owner 2026-12-27: ADR 0080 accepted: the verifier ports the a79543c1 rewrite (circular ranges, congruences, CFG fixpoint with widening), about 18k-26k Go lines, staged; judged by an a79543c1 kernel built and booted under QEMU/KVM in CI; the runner's 7.0 stays a second reference for the Android census loads. 2026-12-27: Milestone 1 (objects behind --ebpf) merged into windows (ci 52123467055, gate 52123476398). Verifier: a79543c1 judge in CI (KVM), corpus 1,173 accept / 1,525 reject at the 512-byte stack limit (judge with JIT off: no JIT in the Sentry); stages 1, 2a-2c merged on android-ebpf, 658 known failures left (loops 481, stage 4 172). Census correction: at 4.19.0 Android selects 42 programs but 32 load (9 uprobestats EBADF, fuse/media no type), at 6.6.0 61 load plus the uprobe EACCES. 2026-12-27: Milestone 2 batch merged (android-ebpf-m2, acb52a760): PROG_LOAD through the a79543c1-port verifier stages 1-3, checked interpreter, cgroup attach, exact PROG_QUERY, unprivileged EPERM; census parity at 4.19.0 (32 load, 9 EBADF) and 6.6.0 (61 load, uprobe EACCES) matches native (linux-parity 52138923313). ci 52139416563, gate 52139420690 (0 FAIL). Hooks not yet run (ADR 0079 milestone 3). Verifier stage 4 continues on android-ebpf (37 known failures after 4b; no guarded loops in census programs). 2026-12-27: Verifier stage 4 merged (android-ebpf-v4, 6818991fd): known failures 2 of 2,698 at merge (BTF deviation and one loop-peel case, since fixed on android-ebpf); stage-4 transcription fixes included an unsound-prune operand swap now covered by a unit test. ci 52155999064 (rerun after platform-fs-census-guest-miss), gate 52156005160 (0 FAIL). Hooks H1-H4 green on android-ebpf (linux-parity 52161961581); before their batch: unverified-program fuzz, a multi-hour fuzz run, -race. |  |  |  |  |
 | `sentry-ebpf-tc-attach` | Real eBPF traffic-control attach |  |  | Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching. | Follow-up named by the owner when accepting ADR 0079 (2026-12-26). |  |  |  |  |
+| `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry |  |  | userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless. | ADR 0081 accepted by the owner 2026-12-28, option (a): both kernel legs regardless of --kernel-release. Measured natively (52180466347): CMC boot 8.85 s vs CC 15.18 s, am start ~300 vs ~450 ms. |  |  |  |  |
+| `sentry-policy-routing` | Policy routing in netstack |  |  | Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network. | ADR 0082 accepted by the owner 2026-12-28; a connected Android network is part of the goal. Hot path: FindRoute must keep today's cost when only the default rules exist (prove it with the merge speed gate). |  |  |  |  |
+| `sentry-dma-heap` | dma-buf heaps in the Sentry |  |  | /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work. | ADR 0083 accepted by the owner 2026-12-28: exposed only with --binder. Cause measured: C2SoftAvcEnc fetch linear block err 14 after DMABUFHEAPS errors (52192108200); scrcpy 0 bytes on runsc (52188077084). |  |  |  |  |
 
 ### Folded items per node
 
