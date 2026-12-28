@@ -380,6 +380,11 @@ type MRemapOpts struct {
 	// NewAddr is the new address for the remapping. NewAddr is ignored unless
 	// Move is MMRemapMustMove.
 	NewAddr hostarch.Addr
+
+	// DontUnmap is MREMAP_DONTUNMAP (ADR 0081): the mapping is moved but the
+	// old range stays mapped, empty if private. It requires Move to be
+	// MRemapMayMove or MRemapMustMove and oldSize == newSize.
+	DontUnmap bool
 }
 
 // MRemapMoveMode controls MRemap's moving behavior.
@@ -442,6 +447,10 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 		return 0, linuxerr.EFAULT
 	}
 
+	if opts.DontUnmap && (opts.Move == MRemapNoMove || oldSize != newSize) {
+		return 0, linuxerr.EINVAL
+	}
+
 	// Sealed vmas may not be resized, moved, or copied. oldSize can be 0, so
 	// check the vmas starting at oldAddr.
 	if vseg.ValuePtr().sealed || mm.isSealedLocked(hostarch.AddrRange{Start: oldAddr, End: oldEnd}) {
@@ -482,7 +491,7 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 		}
 	}
 
-	if opts.Move != MRemapMustMove {
+	if opts.Move != MRemapMustMove && !opts.DontUnmap {
 		// Handle no-ops and in-place shrinking. These cases don't care if
 		// [oldAddr, oldEnd) maps to a single vma, or is even mapped at all
 		// (aside from oldAddr).
@@ -511,6 +520,8 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 			newOffset = vseg.mappableRange().End
 		}
 		mlockMode := vma.mlockMode
+		noHugepage := vma.noHugepage
+		uffd := vma.uffd // Linux extends the registration with the vma
 		var vseg vmaIterator
 		var ar hostarch.AddrRange
 		var err error
@@ -534,12 +545,14 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 			TranslatorText:  vma.translatorText, // gvisor-windows (ADR 0049)
 		}, droppedIDs)
 		if err == nil {
-			if dontfork || dontdump {
+			if dontfork || dontdump || noHugepage || uffd != nil {
 				// Insert may have merged this range into the next vma.
 				vseg = mm.vmas.Isolate(vseg, ar)
 				grown := vseg.ValuePtr()
 				grown.dontfork = dontfork
 				grown.dontdump = dontdump
+				grown.noHugepage = noHugepage
+				grown.uffd = uffd
 				vseg = mm.vmas.Unisolate(vseg)
 			}
 			if mlockMode == memmap.MLockEager {
@@ -632,6 +645,9 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 
 	// Check against RLIMIT_AS.
 	newUsageAS := mm.usageAS - uint64(oldAR.Length()) + uint64(newAR.Length())
+	if opts.DontUnmap {
+		newUsageAS = mm.usageAS + uint64(newAR.Length())
+	}
 	if limitAS := limits.FromContext(ctx).Get(limits.AS).Cur; newUsageAS > limitAS {
 		return 0, linuxerr.ENOMEM
 	}
@@ -650,6 +666,7 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 		// whereas we've already called Mappable.CopyMapping (which is
 		// consistent with Linux).
 		vma := vseg.ValuePtr().copy()
+		vma.uffd = nil // no UFFD_FEATURE_EVENT_REMAP: the copy is not registered
 		if vma.mappable != nil {
 			vma.off = vseg.mappableOffsetAt(oldAR.Start)
 		}
@@ -670,6 +687,40 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 		return newAR.Start, nil
 	}
 
+	if opts.DontUnmap {
+		// Linux 6.6 mm/mremap.c move_vma with MREMAP_DONTUNMAP. The old vma
+		// stays (split at the range's edges); the new one is a copy of it that
+		// is not registered with a userfaultfd (no EVENT_REMAP) and takes over
+		// the mlock. Private pages move to the new range, so the old one
+		// refaults empty; a shared mapping just maps the same object twice,
+		// like the oldSize == 0 case, and keeps its pmas.
+		vseg = mm.vmas.Isolate(vseg, oldAR)
+		ovma := vseg.ValuePtr()
+		nvma := ovma.copy()
+		nvma.uffd = nil
+		ovma.mlockMode = memmap.MLockNone
+		if nvma.id != nil {
+			nvma.id.IncRef()
+		}
+		movePMAs := nvma.mappable == nil || nvma.private
+		mm.vmas.Insert(mm.vmas.FindGap(newAR.Start), newAR, nvma)
+		mm.vmas.MergeOutsideRange(oldAR)
+		mm.usageAS += uint64(newAR.Length())
+		if nvma.isPrivateDataLocked() {
+			mm.dataAS += uint64(newAR.Length())
+		}
+		// lockedAS is unchanged: the new vma takes the old one's share.
+		if movePMAs {
+			mm.activeMu.Lock()
+			mm.movePMAsLocked(oldAR, newAR)
+			mm.activeMu.Unlock()
+		}
+		if nvma.mlockMode == memmap.MLockEager {
+			mm.populateVMA(ctx, mm.vmas.FindSegment(newAR.Start), newAR, memmap.PlatformEffectCommit)
+		}
+		return newAR.Start, nil
+	}
+
 	// Handle moving.
 	//
 	// Remove the existing vma before inserting the new one to minimize
@@ -684,6 +735,7 @@ func (mm *MemoryManager) MRemap(ctx context.Context, oldAddr hostarch.Addr, oldS
 	// overlapping oldAR.
 	vseg = mm.vmas.Isolate(vseg, oldAR)
 	vma := vseg.ValuePtr().copy()
+	vma.uffd = nil // no UFFD_FEATURE_EVENT_REMAP: the moved vma is not registered
 	mm.vmas.Remove(vseg)
 	vseg = mm.vmas.Insert(mm.vmas.FindGap(newAR.Start), newAR, vma)
 	mm.usageAS = mm.usageAS - uint64(oldAR.Length()) + uint64(newAR.Length())
@@ -1028,7 +1080,8 @@ func (mm *MemoryManager) MLock(ctx context.Context, addr hostarch.Addr, length u
 				mm.activeMu.Unlock()
 				mm.mappingMu.RUnlock()
 				// Linux: mm/mlock.c:__mlock_posix_error_return()
-				if linuxerr.Equals(linuxerr.EFAULT, err) {
+				// (a userfaultfd-registered page is a BusError here)
+				if _, ok := err.(*memmap.BusError); ok || linuxerr.Equals(linuxerr.EFAULT, err) {
 					return linuxerr.ENOMEM
 				}
 				if linuxerr.Equals(linuxerr.ENOMEM, err) {

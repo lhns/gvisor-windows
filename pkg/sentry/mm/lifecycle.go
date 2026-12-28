@@ -212,6 +212,9 @@ func (mm *MemoryManager) Fork(ctx context.Context) (*MemoryManager, error) {
 			vma.id.IncRef()
 		}
 		vma.mlockMode = memmap.MLockNone
+		// No UFFD_FEATURE_EVENT_FORK: the child's vmas are not registered
+		// (ADR 0081).
+		vma.uffd = nil
 		dstvgap = mm2.vmas.Insert(dstvgap, vmaAR, vma).NextGap()
 		// We don't need to update mm2.usageAS since we copied it from mm
 		// above.

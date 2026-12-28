@@ -64,6 +64,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sys"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/tmpfs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/user"
+	"gvisor.dev/gvisor/pkg/sentry/fsimpl/userfaultfd"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -179,6 +180,9 @@ func registerFilesystems(k *kernel.Kernel, info *containerInfo, rdmaSnapshot *rd
 	}
 	if err := loop.Register(vfsObj); err != nil {
 		return fmt.Errorf("registering loop devices: %w", err)
+	}
+	if err := userfaultfd.Register(vfsObj); err != nil {
+		return fmt.Errorf("registering /dev/userfaultfd: %w", err)
 	}
 	ext.Register(vfsObj)
 	if err := ttydev.Register(vfsObj); err != nil {
@@ -2148,7 +2152,10 @@ func createDeviceFile(ctx context.Context, creds *auth.Credentials, info *contai
 		return fmt.Errorf("specified device at %q has invalid type %q", devSpec.Path, devSpec.Type)
 	}
 	// Convert host-assigned device major numbers to sentry-assigned ones.
-	if strings.HasPrefix(devSpec.Path, "/dev/vfio") || strings.HasPrefix(devSpec.Path, "/dev/accel") {
+	if devSpec.Path == "/dev/userfaultfd" && devSpec.Type != "p" {
+		// A misc device with a dynamic minor on the host (ADR 0081).
+		major, minor = linux.MISC_MAJOR, userfaultfd.DevMinor
+	} else if strings.HasPrefix(devSpec.Path, "/dev/vfio") || strings.HasPrefix(devSpec.Path, "/dev/accel") {
 		if devSpec.Path == "/dev/vfio/vfio" {
 			if err := vfio.Register(vfsObj, true /* useDevGofer */); err != nil {
 				return fmt.Errorf("registering vfio driver: %w", err)
