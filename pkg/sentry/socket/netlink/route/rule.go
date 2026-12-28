@@ -37,10 +37,10 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
+	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netlink"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netlink/nlmsg"
 	"gvisor.dev/gvisor/pkg/syserr"
-	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
@@ -178,11 +178,6 @@ func unsupportedAttr(tb map[uint16][]byte) (uint16, bool) {
 			return t, true
 		}
 	}
-	// suppress_prefixlen -1 is the default every dump reports, so a client
-	// that echoes a dumped rule back sends it.
-	if v, ok := tb[linux.FRA_SUPPRESS_PREFIXLEN]; ok && u32(v) != ^uint32(0) {
-		return linux.FRA_SUPPRESS_PREFIXLEN, true
-	}
 	return 0, false
 }
 
@@ -197,7 +192,7 @@ func defaultRulePref(rules []stack.RouteRule) uint32 {
 
 // ruleFromMsg is fib_nl2rule plus the family's address handling: the rule a
 // request describes, with its default priority taken from rules.
-func ruleFromMsg(hdr *linux.RouteMessage, tb map[uint16][]byte, rules []stack.RouteRule, del bool) (r stack.RouteRule, userPriority bool, err *syserr.Error) {
+func ruleFromMsg(ns *auth.UserNamespace, hdr *linux.RouteMessage, tb map[uint16][]byte, rules []stack.RouteRule, del bool) (r stack.RouteRule, userPriority bool, err *syserr.Error) {
 	addrSize := 4
 	if hdr.Family == linux.AF_INET6 {
 		addrSize = 16
@@ -232,6 +227,10 @@ func ruleFromMsg(hdr *linux.RouteMessage, tb map[uint16][]byte, rules []stack.Ro
 	}
 	if v, ok := tb[linux.FRA_PROTOCOL]; ok {
 		r.Protocol = v[0]
+	}
+	r.SuppressPrefixlen = -1
+	if v, ok := tb[linux.FRA_SUPPRESS_PREFIXLEN]; ok {
+		r.SuppressPrefixlen = int32(u32(v))
 	}
 	r.IIFName = attrString(tb[linux.FRA_IIFNAME])
 	r.OIFName = attrString(tb[linux.FRA_OIFNAME])
@@ -277,12 +276,13 @@ func ruleFromMsg(hdr *linux.RouteMessage, tb map[uint16][]byte, rules []stack.Ro
 
 	r.UIDStart, r.UIDEnd = 0, ^uint32(0)
 	if v, ok := tb[linux.FRA_UID_RANGE]; ok {
-		start, end := u32(v), u32(v[4:])
-		// uid_range_set: both ends must be valid uids, and start <= end.
-		if start == ^uint32(0) || end == ^uint32(0) || start > end {
+		// nla_get_kuid_range: the ids are in the requester's user namespace;
+		// the stack keeps kuids. Both ends must map, and start <= end.
+		start, end := ns.MapToKUID(auth.UID(u32(v))), ns.MapToKUID(auth.UID(u32(v[4:])))
+		if !start.Ok() || !end.Ok() || start > end {
 			return r, false, syserr.ErrInvalidArgument
 		}
-		r.UIDStart, r.UIDEnd = start, end
+		r.UIDStart, r.UIDEnd = uint32(start), uint32(end)
 	}
 	return r, userPriority, nil
 }
@@ -334,6 +334,7 @@ func ruleExists(rules []stack.RouteRule, hdr *linux.RouteMessage, nl *stack.Rout
 		if r.Action == nl.Action && ruleTableID(r) == table && r.Priority == nl.Priority &&
 			r.IIFName == nl.IIFName && r.OIFName == nl.OIFName && r.Mark == nl.Mark && r.MarkMask == nl.MarkMask &&
 			r.UIDStart == nl.UIDStart && r.UIDEnd == nl.UIDEnd && r.Protocol == nl.Protocol &&
+			r.SuppressPrefixlen == nl.SuppressPrefixlen &&
 			compare(r, hdr, nl) {
 			return true
 		}
@@ -431,6 +432,7 @@ func (p *Protocol) newRule(ctx context.Context, s *netlink.Socket, msg *nlmsg.Me
 	if err != nil {
 		return err
 	}
+	ns := auth.CredentialsFromContext(ctx).UserNamespace
 	table := requestTable(&hdr, tb)
 	tbGiven := table != linux.RT_TABLE_UNSPEC
 	used := usedTables(pr)
@@ -438,7 +440,7 @@ func (p *Protocol) newRule(ctx context.Context, s *netlink.Socket, msg *nlmsg.Me
 
 	var added stack.RouteRule
 	err = pr.UpdateRouteRules(hdr.Family, func(rules []stack.RouteRule) ([]stack.RouteRule, *syserr.Error) {
-		r, _, err := ruleFromMsg(&hdr, tb, rules, false)
+		r, _, err := ruleFromMsg(ns, &hdr, tb, rules, false)
 		if err != nil {
 			return nil, err
 		}
@@ -473,9 +475,10 @@ func (p *Protocol) delRule(ctx context.Context, s *netlink.Socket, msg *nlmsg.Me
 	if err != nil {
 		return err
 	}
+	ns := auth.CredentialsFromContext(ctx).UserNamespace
 	var deleted stack.RouteRule
 	err = pr.UpdateRouteRules(hdr.Family, func(rules []stack.RouteRule) ([]stack.RouteRule, *syserr.Error) {
-		nl, user, err := ruleFromMsg(&hdr, tb, rules, true)
+		nl, user, err := ruleFromMsg(ns, &hdr, tb, rules, true)
 		if err != nil {
 			return nil, err
 		}
@@ -517,6 +520,7 @@ func (p *Protocol) dumpRules(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 		families = nil
 	}
 	ms.Multi = true
+	ns := auth.CredentialsFromContext(ctx).UserNamespace
 	names := ifaceNames(s.Stack())
 	for _, f := range families {
 		if f == familyIPMR || f == familyIP6MR {
@@ -526,15 +530,15 @@ func (p *Protocol) dumpRules(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 			if f == familyIP6MR {
 				table = linux.RT_TABLE_MAIN
 			}
-			r := stack.RouteRule{Priority: 0x7fff, Action: stack.RuleToTable, Table: tableToStack(table), UIDEnd: ^uint32(0), Protocol: linux.RTPROT_KERNEL}
+			r := stack.RouteRule{Priority: 0x7fff, Action: stack.RuleToTable, Table: tableToStack(table), UIDEnd: ^uint32(0), SuppressPrefixlen: -1, Protocol: linux.RTPROT_KERNEL}
 			m := ms.AddMessage(linux.NetlinkMessageHeader{Type: linux.RTM_NEWRULE})
-			fillRule(m, f, &r, nil, names)
+			fillRule(ns, m, f, &r, nil, names)
 			continue
 		}
 		rules := pr.RouteRules(f)
 		for i := range rules {
 			m := ms.AddMessage(linux.NetlinkMessageHeader{Type: linux.RTM_NEWRULE})
-			fillRule(m, f, &rules[i], rules, names)
+			fillRule(ns, m, f, &rules[i], rules, names)
 		}
 	}
 	return nil
@@ -549,7 +553,7 @@ func ifaceNames(st inet.Stack) map[string]bool {
 }
 
 // fillRule is fib_nl_fill_rule plus the family's fill.
-func fillRule(m *nlmsg.Message, family uint8, r *stack.RouteRule, rules []stack.RouteRule, ifaces map[string]bool) {
+func fillRule(ns *auth.UserNamespace, m *nlmsg.Message, family uint8, r *stack.RouteRule, rules []stack.RouteRule, ifaces map[string]bool) {
 	table := ruleTableID(r)
 	flags := r.Flags
 	if r.Invert {
@@ -578,13 +582,8 @@ func fillRule(m *nlmsg.Message, family uint8, r *stack.RouteRule, rules []stack.
 		Flags:  flags,
 	})
 	m.PutAttr(linux.FRA_TABLE, primitive.AllocateUint32(table))
-	m.PutAttr(linux.FRA_SUPPRESS_PREFIXLEN, primitive.AllocateUint32(^uint32(0)))
-	proto := r.Protocol
-	if proto == 0 && isDefaultRule(family, r) {
-		// The rules every namespace starts with are created by the kernel.
-		proto = linux.RTPROT_KERNEL
-	}
-	m.PutAttr(linux.FRA_PROTOCOL, primitive.AllocateUint8(proto))
+	m.PutAttr(linux.FRA_SUPPRESS_PREFIXLEN, primitive.AllocateUint32(uint32(r.SuppressPrefixlen)))
+	m.PutAttr(linux.FRA_PROTOCOL, primitive.AllocateUint8(r.Protocol))
 	if r.IIFName != "" {
 		m.PutAttrString(linux.FRA_IIFNAME, r.IIFName)
 	}
@@ -605,8 +604,9 @@ func fillRule(m *nlmsg.Message, family uint8, r *stack.RouteRule, rules []stack.
 	}
 	if uidSet(r) {
 		var b [8]byte
-		binary.LittleEndian.PutUint32(b[:], r.UIDStart)
-		binary.LittleEndian.PutUint32(b[4:], r.UIDEnd)
+		// from_kuid_munged in the requester's user namespace.
+		binary.LittleEndian.PutUint32(b[:], uint32(ns.MapFromKUID(auth.KUID(r.UIDStart)).OrOverflow()))
+		binary.LittleEndian.PutUint32(b[4:], uint32(ns.MapFromKUID(auth.KUID(r.UIDEnd)).OrOverflow()))
 		m.PutAttr(linux.FRA_UID_RANGE, primitive.AsByteSlice(b[:]))
 	}
 	if r.Dst.IsValid() {
@@ -615,17 +615,6 @@ func fillRule(m *nlmsg.Message, family uint8, r *stack.RouteRule, rules []stack.
 	if r.Src.IsValid() {
 		m.PutAttr(linux.FRA_SRC, primitive.AsByteSlice(r.Src.Addr().AsSlice()))
 	}
-}
-
-// isDefaultRule reports whether r is one of the rules a namespace starts
-// with. The stack stores them without a protocol so that it can tell when a
-// list is the default one.
-func isDefaultRule(family uint8, r *stack.RouteRule) bool {
-	proto := header.IPv4ProtocolNumber
-	if family == linux.AF_INET6 {
-		proto = header.IPv6ProtocolNumber
-	}
-	return slices.Contains(stack.DefaultRouteRules(proto), *r)
 }
 
 // notifyRule sends the RTM_NEWRULE or RTM_DELRULE notification to the rule
@@ -638,6 +627,6 @@ func (p *Protocol) notifyRule(ctx context.Context, s *netlink.Socket, pr inet.Po
 	// The rule set of the dump, for the unresolved goto flag.
 	ms := nlmsg.NewMessageSet(s.GetPortID(), req.Header().Seq)
 	m := ms.AddMessage(linux.NetlinkMessageHeader{Type: typ})
-	fillRule(m, family, r, pr.RouteRules(family), ifaceNames(s.Stack()))
+	fillRule(auth.CredentialsFromContext(ctx).UserNamespace, m, family, r, pr.RouteRules(family), ifaceNames(s.Stack()))
 	s.NetworkNamespace().NetlinkMcastTable().Broadcast(ctx, linux.NETLINK_ROUTE, group, m.Finalize())
 }

@@ -96,25 +96,10 @@ func (s *Stack) LookupRoute(q inet.RouteQuery) (inet.Route, *syserr.Error) {
 		Type:    linux.RTN_UNICAST,
 		Flags:   linux.RTM_F_CLONED,
 	}
-	r, err := s.Stack.FindRouteWithKey(stack.RouteKey{Sock: &so, IIF: tcpip.NICID(q.IIF)}, tcpip.NICID(q.OIF), src, dst, proto, false /* multicastLoop */)
-	if _, ok := err.(*tcpip.ErrNetworkUnreachable); ok && q.OIF != 0 {
-		// ip_route_output_key_hash_rcu: with an output interface and nothing
-		// in the tables, "assume that the destination is on link".
-		if ni, ok := s.Stack.SingleNICInfo(tcpip.NICID(q.OIF)); ok {
-			out.OutputInterface = q.OIF
-			if src.IsValid() {
-				out.PrefSrc = src.AsSlice()
-			} else {
-				for _, pa := range ni.ProtocolAddresses {
-					if pa.AddressWithPrefix.Addr().BitLen() == dst.BitLen() {
-						out.PrefSrc = pa.AddressWithPrefix.Addr().AsSlice()
-						break
-					}
-				}
-			}
-			return out, nil
-		}
-	}
+	// The stack also applies the IPv4 on-link assumption for an output interface
+	// (ip_route_output_key_hash_rcu) and reports the table that answered.
+	var table uint32
+	r, err := s.Stack.FindRouteWithKey(stack.RouteKey{Sock: &so, IIF: tcpip.NICID(q.IIF), Table: &table}, tcpip.NICID(q.OIF), src, dst, proto, false /* multicastLoop */)
 	if err != nil {
 		return inet.Route{}, syserr.TranslateNetstackError(err)
 	}
@@ -132,80 +117,7 @@ func (s *Stack) LookupRoute(q inet.RouteQuery) (inet.Route, *syserr.Error) {
 	// The reply names table main unless the request asks for the table that
 	// matched (inet_rtm_getroute: table_id is set only with RTM_F_LOOKUP_TABLE).
 	if q.LookupTable {
-		out.Table = tableFromStack(s.matchedTable(proto, q, dst, src))
+		out.Table = tableFromStack(table)
 	}
 	return out, nil
-}
-
-// matchedTable is the table the rules select for q, which FindRouteWithKey
-// has just resolved: the stack does not report it, so this follows its rule
-// walk (fib_rules_lookup) once more over the same rules and routes.
-func (s *Stack) matchedTable(proto tcpip.NetworkProtocolNumber, q inet.RouteQuery, dst, src netip.Addr) uint32 {
-	nics := s.Stack.NICInfo()
-	nicByName := make(map[string]tcpip.NICID, len(nics))
-	var lo tcpip.NICID
-	for id, ni := range nics {
-		nicByName[ni.Name] = id
-		if ni.Flags.Loopback && (lo == 0 || id < lo) {
-			lo = id
-		}
-	}
-	iif, oif := tcpip.NICID(q.IIF), tcpip.NICID(q.OIF)
-	if iif == 0 {
-		iif = lo
-	}
-	if !src.IsValid() {
-		src = netip.IPv6Unspecified()
-		if dst.Is4() {
-			src = netip.IPv4Unspecified()
-		}
-	}
-	rules := s.Stack.RouteRules(proto)
-	routes := s.Stack.GetAllRoutes()
-	for i := 0; i < len(rules); i++ {
-		r := &rules[i]
-		ok := true
-		switch {
-		case r.IIFName != "" && (nicByName[r.IIFName] == 0 || nicByName[r.IIFName] != iif):
-			ok = false
-		case r.OIFName != "" && (nicByName[r.OIFName] == 0 || nicByName[r.OIFName] != oif):
-			ok = false
-		case (q.Mark^r.Mark)&r.MarkMask != 0:
-			ok = false
-		case q.UID < r.UIDStart || q.UID > r.UIDEnd:
-			ok = false
-		case r.Src.IsValid() && !r.Src.Contains(src):
-			ok = false
-		case r.Dst.IsValid() && !r.Dst.Contains(dst):
-			ok = false
-		case r.TOS&0x1e != 0:
-			ok = false
-		}
-		if ok == r.Invert {
-			continue
-		}
-		switch r.Action {
-		case stack.RuleGoto:
-			j := i + 1
-			for j < len(rules) && rules[j].Priority < r.Goto {
-				j++
-			}
-			if r.Goto > r.Priority && j < len(rules) {
-				i = j - 1
-			}
-		case stack.RuleToTable:
-			for _, rt := range routes {
-				if rt.Table != r.Table || !rt.Destination.Contains(dst) {
-					continue
-				}
-				if rt.Type == tcpip.RouteThrow {
-					break
-				}
-				if rt.Type != tcpip.RouteUnicast || oif == 0 || rt.NIC == oif {
-					return r.Table
-				}
-			}
-		}
-	}
-	return 0
 }

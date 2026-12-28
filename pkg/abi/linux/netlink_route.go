@@ -424,31 +424,6 @@ const (
 // IPTOS_TOS_MASK is the TOS bits IPv4 rules and routes accept (uapi/linux/ip.h).
 const IPTOS_TOS_MASK = 0x1E
 
-// FibRuleHdr is struct fib_rule_hdr, from uapi/linux/fib_rules.h. It is not
-// +marshal: the route package reads and writes it by hand.
-type FibRuleHdr struct {
-	Family uint8
-	DstLen uint8
-	SrcLen uint8
-	TOS    uint8
-
-	Table  uint8
-	Res1   uint8
-	Res2   uint8
-	Action uint8
-
-	Flags uint32
-}
-
-// SizeOfFibRuleHdr is the size of FibRuleHdr.
-const SizeOfFibRuleHdr = 12
-
-// FibRuleUIDRange is struct fib_rule_uid_range (FRA_UID_RANGE), also by hand.
-type FibRuleUIDRange struct {
-	Start uint32
-	End   uint32
-}
-
 // FIB rule attributes, from uapi/linux/fib_rules.h.
 const (
 	FRA_UNSPEC             = 0

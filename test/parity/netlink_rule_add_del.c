@@ -39,16 +39,14 @@ static int same(const rrule *a, const rrule *b) {
          ((a->seen & B(FRA_UID_RANGE)) == (b->seen & B(FRA_UID_RANGE))) && a->uid0 == b->uid0 && a->uid1 == b->uid1;
 }
 
-static void flush_but_0(int fam) {  // what netd does: dump, delete all with priority != 0
+static void flush_but_0(int fam) {  // what netd does: dump, delete every rule with priority != 0 by echoing it
+  int n = rule_flush_echo(fd, fam);
+  CHECK(n >= 0, "flush by echo (family %d): %s", fam, nl_errname(n));
   rrule v[64];
-  int n = rule_dump(fd, fam, v, 64);
-  for (int i = 0; i < n; i++) {
-    if (v[i].prio == 0) continue;
-    rrule d = rule_new(fam, 0);
-    rule_prio(&d, v[i].prio);
-    int e = RULE_DEL(fd, &d);
-    CHECK(e == 0, "flush: DELRULE prio %u: %s", v[i].prio, nl_errname(e));
-  }
+  int left = rule_dump(fd, fam, v, 64);
+  CHECK(left == 1 && v[0].prio == 0, "family %d: %d rules left after the echo flush, want only priority 0", fam, left);
+  // Linux has rule 32766 (main) in both families and 32767 (default) in IPv4 to delete.
+  CHECK(n == (fam == AF_INET ? 2 : 1), "family %d: echo flush deleted %d rules", fam, n);
 }
 
 static void check_set(int fam, const rrule *want, int nw, int with_local) {

@@ -1954,6 +1954,7 @@ func (r *RouteRule) StateFields() []string {
 		"Dst",
 		"TOS",
 		"Invert",
+		"SuppressPrefixlen",
 		"Protocol",
 		"Flags",
 	}
@@ -1978,8 +1979,9 @@ func (r *RouteRule) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(11, &r.Dst)
 	stateSinkObject.SaveUint8(12, &r.TOS)
 	stateSinkObject.SaveBool(13, &r.Invert)
-	stateSinkObject.SaveUint8(14, &r.Protocol)
-	stateSinkObject.SaveUint32(15, &r.Flags)
+	stateSinkObject.SaveInt32(14, &r.SuppressPrefixlen)
+	stateSinkObject.SaveUint8(15, &r.Protocol)
+	stateSinkObject.SaveUint32(16, &r.Flags)
 }
 
 func (r *RouteRule) afterLoad(context.Context) {}
@@ -2000,8 +2002,9 @@ func (r *RouteRule) StateLoad(ctx context.Context, stateSourceObject state.Sourc
 	stateSourceObject.Load(11, &r.Dst)
 	stateSourceObject.LoadUint8(12, &r.TOS)
 	stateSourceObject.LoadBool(13, &r.Invert)
-	stateSourceObject.LoadUint8(14, &r.Protocol)
-	stateSourceObject.LoadUint32(15, &r.Flags)
+	stateSourceObject.LoadInt32(14, &r.SuppressPrefixlen)
+	stateSourceObject.LoadUint8(15, &r.Protocol)
+	stateSourceObject.LoadUint32(16, &r.Flags)
 }
 
 func (t *TransportEndpointID) StateTypeName() string {

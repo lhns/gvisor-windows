@@ -191,6 +191,13 @@ func (s *Socket) Stack() inet.Stack {
 	return s.netns.Stack()
 }
 
+// StrictCheck reports whether the socket set NETLINK_GET_STRICT_CHK
+// (NETLINK_DUMP_STRICT_CHK here): requests are validated and dumps filtered
+// by their attributes.
+func (s *Socket) StrictCheck() bool {
+	return s.boolOpts.Load()&(1<<linux.NETLINK_DUMP_STRICT_CHK) != 0
+}
+
 // NetworkNamespace returns the network namespace associated with the socket.
 func (s *Socket) NetworkNamespace() *inet.Namespace {
 	return s.netns

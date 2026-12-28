@@ -20,7 +20,8 @@ static int eth0_ifx;     // eth0 ifindex
 static uint32_t eth0_ip;  // eth0's IPv4 address (network order)
 static rroute defrt;     // the default route as the container had it, table main
 
-static void policy_setup(void) {
+// policy_find_default opens the socket and records eth0 and the default route of table main.
+static void policy_find_default(void) {
   rt = rt_open();
   eth0_ifx = eth0_index();
   eth0_ip = eth0_ipv4();
@@ -35,6 +36,10 @@ static void policy_setup(void) {
     printf("no default route in main\n");
     exit(1);
   }
+}
+
+static void policy_setup(void) {
+  policy_find_default();
   // Move it: add into TBL, then delete from main.
   rroute r = defrt;
   r.seen &= ~B(RTA_TABLE);

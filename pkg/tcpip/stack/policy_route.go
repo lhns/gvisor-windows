@@ -86,21 +86,30 @@ type RouteRule struct {
 	TOS      uint8
 	// Invert is FIB_RULE_INVERT.
 	Invert bool
+	// SuppressPrefixlen is FRA_SUPPRESS_PREFIXLEN: after a to_tbl match, a
+	// route whose prefix length is <= the value is rejected and the walk goes
+	// on with the next rule. -1 means unset, so the zero value suppresses
+	// default routes: build rules from DefaultRouteRules or set it to -1.
+	SuppressPrefixlen int32
 	// Protocol (FRA_PROTOCOL) and Flags (other frh flags) are stored for dumps
 	// only; the stack ignores them.
 	Protocol uint8
 	Flags    uint32
 }
 
+// rtprotKernel is RTPROT_KERNEL: the default rules are created by the kernel,
+// and netd deletes a rule by echoing its dump, protocol included.
+const rtprotKernel = 2
+
 // DefaultRouteRules returns the rules Linux starts every network namespace
 // with: IPv4 has local (0), main (32766) and default (32767), IPv6 only local
 // and main.
 func DefaultRouteRules(proto tcpip.NetworkProtocolNumber) []RouteRule {
-	local := RouteRule{Priority: 0, Action: RuleToTable, Table: RouteTableLocal, UIDEnd: ^uint32(0)}
-	main := RouteRule{Priority: 32766, Action: RuleToTable, Table: 0, UIDEnd: ^uint32(0)}
+	local := RouteRule{Priority: 0, Action: RuleToTable, Table: RouteTableLocal, UIDEnd: ^uint32(0), SuppressPrefixlen: -1, Protocol: rtprotKernel}
+	main := RouteRule{Priority: 32766, Action: RuleToTable, Table: 0, UIDEnd: ^uint32(0), SuppressPrefixlen: -1, Protocol: rtprotKernel}
 	switch proto {
 	case header.IPv4ProtocolNumber:
-		def := RouteRule{Priority: 32767, Action: RuleToTable, Table: RouteTableDefault, UIDEnd: ^uint32(0)}
+		def := RouteRule{Priority: 32767, Action: RuleToTable, Table: RouteTableDefault, UIDEnd: ^uint32(0), SuppressPrefixlen: -1, Protocol: rtprotKernel}
 		return []RouteRule{local, main, def}
 	case header.IPv6ProtocolNumber:
 		return []RouteRule{local, main}
@@ -113,9 +122,17 @@ type RouteKey struct {
 	// Sock supplies the mark (SO_MARK) and uid (sk_uid), read only on the
 	// policy path. nil means mark 0 and uid 0.
 	Sock *tcpip.SocketOptions
+	// Mark is the fwmark when Sock is nil, e.g. of a forwarded packet (the
+	// netfilter MARK target sets it). Rerouting after a mangle OUTPUT mark
+	// change (ip_route_me_harder) is not done.
+	Mark uint32
 	// IIF is the input NIC of a forwarded packet; 0 means locally generated
 	// (Linux's "iif lo").
 	IIF tcpip.NICID
+	// Table, if set, receives the id of the table that answered a policy
+	// lookup (0 is main), for RTM_F_LOOKUP_TABLE. It is written only on the
+	// policy path.
+	Table *uint32
 }
 
 // boundRule is a RouteRule with its interface names resolved to NIC IDs.
@@ -253,15 +270,7 @@ func (s *Stack) nicsChangedLocked() {
 //
 // +checklocks:s.routeMu
 func (s *Stack) recomputePolicyLocked() {
-	active := s.ruleSets[0] != nil || s.ruleSets[1] != nil || len(s.routeTables) > 0
-	if !active {
-		for r := s.routeTable.Front(); r != nil; r = r.Next() {
-			if r.Type != tcpip.RouteUnicast {
-				active = true
-				break
-			}
-		}
-	}
+	active := s.ruleSets[0] != nil || s.ruleSets[1] != nil || len(s.routeTables) > 0 || s.mainNonUnicast > 0
 	if !active {
 		s.policy = nil
 		return
@@ -363,42 +372,39 @@ func (r *boundRule) match(iif, oif tcpip.NICID, mark, uid uint32, src, dst netip
 	return ok != r.Invert
 }
 
-// findRoutePolicyRLocked is FindRoute's lookup when s.policy is set: the rule
-// walk, then Linux's IPv4 on-link fallback for a bound output device.
+// onLinkRouteRLocked is Linux's IPv4 on-link fallback, for FindRoute's failure
+// tail. ip_route_output_key_hash_rcu (net/ipv4/route.c, 6.6): when the FIB
+// lookup fails for any reason (no route, or a rule or route says unreachable,
+// prohibit or blackhole) and the flow has an output device (SO_BINDTODEVICE,
+// IP_PKTINFO), the destination is assumed on-link through that device: a
+// unicast route without gateway and with the device's source address. IPv6 has
+// no such fallback. Not inlined, to keep FindRoute's frame as it was.
 //
 // +checklocksread:s.mu
-// +checklocksread:s.routeMu
-func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (*Route, tcpip.Route, tcpip.Error) {
-	r, chosen, err := s.policyLookupRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
-	if r != nil || id == 0 || netProto != header.IPv4ProtocolNumber || (err == nil && !chosen.Equal(tcpip.Route{})) {
-		return r, chosen, err
+//
+//go:noinline
+func (s *Stack) onLinkRouteRLocked(id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) *Route {
+	if id == 0 || netProto != header.IPv4ProtocolNumber {
+		return nil
 	}
-	// ip_route_output_key_hash_rcu (net/ipv4/route.c, 6.6): when the FIB lookup
-	// fails for any reason (no rule matched, or a rule or route says
-	// unreachable, prohibit or blackhole) and the flow has an output device,
-	// the destination is assumed on-link through that device: a unicast route
-	// without gateway and with the device's source address. IPv6 has no such
-	// fallback. A forwarding candidate (chosen) is left to FindRoute.
 	nic, ok := s.nics[id]
 	if !ok || !nic.Enabled() {
-		return nil, tcpip.Route{}, err
+		return nil
 	}
 	addressEndpoint := s.getAddressEP(nic, localAddr, remoteAddr, netip.Addr{}, netProto)
 	if addressEndpoint == nil {
-		return nil, tcpip.Route{}, err
+		return nil
 	}
-	if r := constructAndValidateRoute(netProto, addressEndpoint, nic, nic, netip.Addr{}, localAddr, remoteAddr, s.handleLocal, multicastLoop, 0); r != nil {
-		return r, tcpip.Route{}, nil
-	}
-	return nil, tcpip.Route{}, err
+	return constructAndValidateRoute(netProto, addressEndpoint, nic, nic, netip.Addr{}, localAddr, remoteAddr, s.handleLocal, multicastLoop, 0)
 }
 
-// policyLookupRLocked is the rule walk. It walks
-// the family's rules in priority order (fib_rules_lookup); a to_tbl rule looks
-// the destination up in its table and a miss or throw route continues with the
-// next rule. It builds the route like FindRoute's table walk. If only a
-// forwarding candidate was found, it is returned as chosen, for FindRoute to
-// finish as it does for table main.
+// policyLookupRLocked is FindRoute's lookup when s.policy is set: the rule
+// walk. It walks the family's rules in priority order (fib_rules_lookup); a
+// to_tbl rule looks the destination up in its table and a miss or throw route
+// continues with the next rule. It builds the route like FindRoute's table
+// walk. If only a forwarding candidate was found, it is returned as chosen,
+// for FindRoute to finish as it does for table main. Not inlined, so that the
+// policy code stays out of FindRoute's frame.
 //
 // Known deviation: table local is not consulted for own addresses; those are
 // answered by findLocalRouteRLocked before, and other destinations in
@@ -406,6 +412,8 @@ func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, 
 //
 // +checklocksread:s.mu
 // +checklocksread:s.routeMu
+//
+//go:noinline
 func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (r *Route, chosen tcpip.Route, err tcpip.Error) {
 	fam, ok := ruleFamily(netProto)
 	if !ok {
@@ -415,7 +423,7 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 	if iif == 0 && s.loopbackNIC != nil {
 		iif = s.loopbackNIC.id
 	}
-	var mark, uid uint32
+	mark, uid := key.Mark, uint32(0)
 	if key.Sock != nil {
 		mark, uid = key.Sock.GetMark(), key.Sock.GetUID()
 	}
@@ -429,6 +437,7 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 	dst := remoteAddr
 	onlyGlobalAddresses := !header.IsV6LinkLocalUnicastAddress(localAddr)
 
+	var chosenTable uint32
 	rules := s.policy.bound[fam]
 	for i := 0; i < len(rules); i++ {
 		rule := &rules[i]
@@ -457,16 +466,28 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 			if list == nil {
 				continue
 			}
-			if r, err := s.lookupTableRLocked(list, id, localAddr, remoteAddr, netProto, multicastLoop, onlyGlobalAddresses, &chosen); r != nil || err != nil {
+			// chosen.NIC is nonzero once a candidate was recorded; Route.Equal would
+			// allocate (netip.Prefix.Masked on an invalid prefix builds an error).
+			hadChosen := chosen.NIC != 0
+			r, err := s.lookupTableRLocked(list, id, localAddr, remoteAddr, netProto, multicastLoop, onlyGlobalAddresses, rule.SuppressPrefixlen, &chosen)
+			if r != nil || err != nil {
 				if err != nil {
 					chosen = tcpip.Route{}
+				} else if key.Table != nil {
+					*key.Table = rule.Table
 				}
 				return r, chosen, err
+			}
+			if !hadChosen && chosen.NIC != 0 {
+				chosenTable = rule.Table
 			}
 		default:
 			// fib4_rule_action: an unknown action fails the lookup.
 			return nil, tcpip.Route{}, &tcpip.ErrInvalidOptionValue{}
 		}
+	}
+	if key.Table != nil {
+		*key.Table = chosenTable
 	}
 	return nil, chosen, nil
 }
@@ -476,7 +497,7 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 //
 // +checklocksread:s.mu
 // +checklocksread:s.routeMu
-func (s *Stack) lookupTableRLocked(list *tcpip.RouteList, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop, onlyGlobalAddresses bool, chosen *tcpip.Route) (*Route, tcpip.Error) {
+func (s *Stack) lookupTableRLocked(list *tcpip.RouteList, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop, onlyGlobalAddresses bool, suppress int32, chosen *tcpip.Route) (*Route, tcpip.Error) {
 	for route := list.Front(); route != nil; route = route.Next() {
 		if remoteAddr.IsValid() && !route.Destination.Contains(remoteAddr) {
 			continue
@@ -493,6 +514,13 @@ func (s *Stack) lookupTableRLocked(list *tcpip.RouteList, id tcpip.NICID, localA
 			return nil, &tcpip.ErrPermissionDenied{}
 		case tcpip.RouteBlackhole:
 			return nil, &tcpip.ErrInvalidOptionValue{}
+		}
+
+		// fib4_rule_suppress / fib6_rule_suppress: the best route is rejected
+		// when its prefix is short enough, and the table is not searched for a
+		// less specific one (prefix lengths only decrease along the list).
+		if suppress >= 0 && route.Destination.Bits() <= int(suppress) {
+			return nil, nil
 		}
 
 		nic, ok := s.nics[route.NIC]
