@@ -305,5 +305,5 @@ gantt
     Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-fs-census-guest-miss`, `platform-busy-guest-engine-share`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-fs-census-guest-miss`, `platform-busy-guest-engine-share`, `platform-gate-pgbench-rewrite-variance`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
