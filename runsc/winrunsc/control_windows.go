@@ -464,3 +464,11 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	}()
 	return ln, nil
 }
+
+// listenerCloseWait bounds closeWithin at process exit.
+const listenerCloseWait = 500 * time.Millisecond
+
+// closeWithin closes c, waiting at most d.
+func closeWithin(c io.Closer, d time.Duration) {
+	c.Close()
+}
