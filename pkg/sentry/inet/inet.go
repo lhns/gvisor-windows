@@ -286,6 +286,9 @@ type RouteQuery struct {
 	// OIF (RTA_OIF) is the requested output interface and IIF (RTA_IIF) the
 	// input interface, 0 if unset.
 	OIF, IIF int32
+	// LookupTable is RTM_F_LOOKUP_TABLE: report the table the rules selected
+	// instead of table main.
+	LookupTable bool
 }
 
 // PolicyRouter is implemented by stacks with FIB rules and several routing

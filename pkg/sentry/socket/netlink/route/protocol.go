@@ -579,7 +579,7 @@ func routeQuery(msg *nlmsg.Message) (inet.RouteQuery, *syserr.Error) {
 	default:
 		return inet.RouteQuery{}, syserr.ErrNotSupported
 	}
-	q := inet.RouteQuery{Family: rtMsg.Family}
+	q := inet.RouteQuery{Family: rtMsg.Family, LookupTable: rtMsg.Flags&linux.RTM_F_LOOKUP_TABLE != 0}
 	for !attrs.Empty() {
 		hdr, value, rest, ok := attrs.ParseFirst()
 		if !ok {

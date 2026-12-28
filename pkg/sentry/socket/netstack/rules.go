@@ -87,30 +87,53 @@ func (s *Stack) LookupRoute(q inet.RouteQuery) (inet.Route, *syserr.Error) {
 	var so tcpip.SocketOptions
 	so.SetMark(q.Mark)
 	so.SetUID(q.UID)
+	out := inet.Route{
+		Family:  q.Family,
+		DstLen:  uint8(dst.BitLen()),
+		DstAddr: q.Dst,
+		Table:   linux.RT_TABLE_MAIN,
+		Scope:   linux.RT_SCOPE_UNIVERSE,
+		Type:    linux.RTN_UNICAST,
+		Flags:   linux.RTM_F_CLONED,
+	}
 	r, err := s.Stack.FindRouteWithKey(stack.RouteKey{Sock: &so, IIF: tcpip.NICID(q.IIF)}, tcpip.NICID(q.OIF), src, dst, proto, false /* multicastLoop */)
+	if _, ok := err.(*tcpip.ErrNetworkUnreachable); ok && q.OIF != 0 {
+		// ip_route_output_key_hash_rcu: with an output interface and nothing
+		// in the tables, "assume that the destination is on link".
+		if ni, ok := s.Stack.SingleNICInfo(tcpip.NICID(q.OIF)); ok {
+			out.OutputInterface = q.OIF
+			if src.IsValid() {
+				out.PrefSrc = src.AsSlice()
+			} else {
+				for _, pa := range ni.ProtocolAddresses {
+					if pa.AddressWithPrefix.Addr().BitLen() == dst.BitLen() {
+						out.PrefSrc = pa.AddressWithPrefix.Addr().AsSlice()
+						break
+					}
+				}
+			}
+			return out, nil
+		}
+	}
 	if err != nil {
 		return inet.Route{}, syserr.TranslateNetstackError(err)
 	}
 	defer r.Release()
-
-	out := inet.Route{
-		Family:          q.Family,
-		DstLen:          uint8(dst.BitLen()),
-		DstAddr:         q.Dst,
-		Table:           linux.RT_TABLE_MAIN,
-		Scope:           linux.RT_SCOPE_UNIVERSE,
-		Type:            linux.RTN_UNICAST,
-		Flags:           linux.RTM_F_CLONED,
-		OutputInterface: int32(r.OutgoingNIC()),
-		PrefSrc:         r.LocalAddress().AsSlice(),
-		GatewayAddr:     r.NextHop().AsSlice(),
-	}
+	out.OutputInterface = int32(r.OutgoingNIC())
+	out.PrefSrc = r.LocalAddress().AsSlice()
+	out.GatewayAddr = r.NextHop().AsSlice()
 	if s.isLocalAddress(dst) {
-		out.Table, out.Type = linux.RT_TABLE_LOCAL, linux.RTN_LOCAL
-		out.Scope = linux.RT_SCOPE_HOST
+		out.Type, out.Scope = linux.RTN_LOCAL, linux.RT_SCOPE_HOST
+		if q.LookupTable {
+			out.Table = linux.RT_TABLE_LOCAL
+		}
 		return out, nil
 	}
-	out.Table = tableFromStack(s.matchedTable(proto, q, dst, src))
+	// The reply names table main unless the request asks for the table that
+	// matched (inet_rtm_getroute: table_id is set only with RTM_F_LOOKUP_TABLE).
+	if q.LookupTable {
+		out.Table = tableFromStack(s.matchedTable(proto, q, dst, src))
+	}
 	return out, nil
 }
 

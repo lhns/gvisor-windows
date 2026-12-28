@@ -504,17 +504,33 @@ func (p *Protocol) dumpRules(ctx context.Context, s *netlink.Socket, msg *nlmsg.
 	}
 	var family primitive.Uint8
 	msg.GetData(&family)
-	families := []uint8{linux.AF_INET, linux.AF_INET6}
+	// A dump of all families also lists the multicast-routing rule sets
+	// (RTNL_FAMILY_IPMR, RTNL_FAMILY_IP6MR), in this order.
+	const familyIPMR, familyIP6MR = 128, 129
+	families := []uint8{linux.AF_INET, familyIPMR, familyIP6MR, linux.AF_INET6}
 	switch uint8(family) {
 	case linux.AF_UNSPEC:
 	case linux.AF_INET, linux.AF_INET6:
 		families = []uint8{uint8(family)}
 	default:
-		return syserr.ErrAddressFamilyNotSupported
+		// Linux answers a dump of a family without rules with an empty one.
+		families = nil
 	}
 	ms.Multi = true
 	names := ifaceNames(s.Stack())
 	for _, f := range families {
+		if f == familyIPMR || f == familyIP6MR {
+			// One default rule each (ipmr_rules_init, ip6mr_rules_init): the
+			// IPv4 one looks up the IPMR default table, the IPv6 one table main.
+			table := uint32(linux.RT_TABLE_DEFAULT)
+			if f == familyIP6MR {
+				table = linux.RT_TABLE_MAIN
+			}
+			r := stack.RouteRule{Priority: 0x7fff, Action: stack.RuleToTable, Table: tableToStack(table), UIDEnd: ^uint32(0), Protocol: linux.RTPROT_KERNEL}
+			m := ms.AddMessage(linux.NetlinkMessageHeader{Type: linux.RTM_NEWRULE})
+			fillRule(m, f, &r, nil, names)
+			continue
+		}
 		rules := pr.RouteRules(f)
 		for i := range rules {
 			m := ms.AddMessage(linux.NetlinkMessageHeader{Type: linux.RTM_NEWRULE})
