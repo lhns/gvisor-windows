@@ -130,6 +130,8 @@ func bpfObjects(t *kernel.Task, reg *ebpf.Registry, cmd int32, addr hostarch.Add
 		ret, err = bpfObjGet(t, attr)
 	case linux.BPF_OBJ_GET_INFO_BY_FD:
 		err = bpfObjGetInfo(t, attr, addr)
+	case linux.BPF_PROG_GET_FD_BY_ID:
+		ret, err = bpfProgGetFDByID(t, reg, attr)
 	default:
 		return 0, false, nil
 	}
@@ -652,6 +654,38 @@ func bpfObjGet(t *kernel.Task, attr []byte) (uintptr, error) {
 		defer pinned.Prog.DecRef()
 		file, err = ebpffd.New(t, t.Kernel().VFS(), uint32(linux.O_RDWR), pinned.Prog)
 	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.DecRef(t)
+	fd, err := t.NewFDFrom(0, file, kernel.FDFlags{CloseOnExec: true})
+	if err != nil {
+		return 0, err
+	}
+	return uintptr(fd), nil
+}
+
+// bpfProgGetFDByID is BPF_PROG_GET_FD_BY_ID (bpf_prog_get_fd_by_id,
+// kernel/bpf/syscall.c, Linux 6.x): a new fd for the program with the ID.
+// Programs restored from a checkpoint are not registered (ENOENT).
+func bpfProgGetFDByID(t *kernel.Task, reg *ebpf.Registry, attr []byte) (uintptr, error) {
+	// BPF_PROG_GET_FD_BY_ID_LAST_FIELD is open_flags (offset 8, 4 bytes).
+	if err := checkAttr(attr, 12); err != nil {
+		return 0, err
+	}
+	if !t.HasRootCapability(linux.CAP_SYS_ADMIN) {
+		return 0, linuxerr.EPERM
+	}
+	if le.Uint32(attr[8:]) != 0 {
+		return 0, linuxerr.EINVAL
+	}
+	prog, ok := reg.ProgByID(le.Uint32(attr[0:]))
+	if !ok {
+		return 0, linuxerr.ENOENT
+	}
+	// The fd takes its own reference; drop the lookup's.
+	defer prog.DecRef()
+	file, err := ebpffd.New(t, t.Kernel().VFS(), uint32(linux.O_RDWR), prog)
 	if err != nil {
 		return 0, err
 	}

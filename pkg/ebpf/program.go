@@ -33,14 +33,37 @@ func (p *Program) Own(reg *Registry, name [linux.BPF_OBJ_NAME_LEN]byte, loadTime
 	p.tag = ProgramTag(p.instructions)
 }
 
+// Publish makes p findable by ID (BPF_PROG_GET_FD_BY_ID), as bpf_prog_alloc_id
+// does at the end of bpf_prog_load. Call after Own and SetVerified.
+func (p *Program) Publish() {
+	p.reg.addProg(p)
+}
+
 // IncRef takes a reference.
 func (p *Program) IncRef() {
 	p.refs.Add(1)
 }
 
+// tryIncRef takes a reference unless the last one is already gone.
+func (p *Program) tryIncRef() bool {
+	for {
+		v := p.refs.Load()
+		if v <= 0 {
+			return false
+		}
+		if p.refs.CompareAndSwap(v, v+1) {
+			return true
+		}
+	}
+}
+
 // DecRef drops a reference; the last one frees the program's ID.
 func (p *Program) DecRef() {
 	switch v := p.refs.Add(-1); {
+	case v < 0 && p.reg == nil:
+		// A program restored from a checkpoint: its references and registry
+		// are not saved, so it is never counted or freed.
+		p.refs.Store(0)
 	case v < 0:
 		panic("ebpf: program reference count below zero")
 	case v == 0 && p.reg != nil:

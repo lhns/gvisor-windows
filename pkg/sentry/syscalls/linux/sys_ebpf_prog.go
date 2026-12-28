@@ -368,6 +368,7 @@ func bpfProgLoadVerified(t *kernel.Task, reg *ebpf.Registry, attr []byte, attrAd
 		}
 	}
 	prog.SetVerified(res.Code, res.Processed, mapIDs, expected, releaseMaps)
+	prog.Publish()
 	// The fd takes its own reference; drop the creator's (the last one
 	// releases the maps and the ID if the fd cannot be made).
 	defer prog.DecRef()

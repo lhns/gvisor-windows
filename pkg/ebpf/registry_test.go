@@ -129,6 +129,82 @@ func TestProgramRefs(t *testing.T) {
 	}
 }
 
+func newOwnedProg(t *testing.T, r *Registry) *Program {
+	t.Helper()
+	id, err := r.AllocProgID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := NewUnverifiedProgram([]linux.EBPFInstruction{{Code: 0xb7, Immediate: 1}, {Code: 0x95}})
+	p, err := u.Validate(BPFID(id), linux.BPF_PROG_TYPE_CGROUP_DEVICE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Own(r, [linux.BPF_OBJ_NAME_LEN]byte{'x'}, 5, 7, true)
+	p.Publish()
+	return p
+}
+
+func TestProgByID(t *testing.T) {
+	r := NewRegistry()
+	if _, ok := r.ProgByID(1); ok {
+		t.Fatal("found a program in an empty registry")
+	}
+	p := newOwnedProg(t, r)
+	id := uint32(p.ID())
+
+	// Alive: found, with a reference of its own.
+	got, ok := r.ProgByID(id)
+	if !ok || got != p {
+		t.Fatalf("ProgByID(%d) = %v, %v", id, got, ok)
+	}
+	p.DecRef() // the creator's: the lookup's reference keeps it alive
+	got2, ok := r.ProgByID(id)
+	if !ok || got2 != p {
+		t.Fatalf("program with one reference left not found")
+	}
+	got2.DecRef()
+	// Registered with no references left: not found.
+	p.refs.Store(0)
+	if _, ok := r.ProgByID(id); ok {
+		t.Errorf("ProgByID(%d) found a program with no references", id)
+	}
+	p.refs.Store(1)
+	got.DecRef() // the last reference (got and p are the same program)
+
+	// Dead: not found, and the ID is free.
+	if _, ok := r.ProgByID(id); ok {
+		t.Errorf("ProgByID(%d) found a program with no references", id)
+	}
+
+	// Freed then reused: the ID finds the new program, not the old one.
+	r.progIDs.next = 0
+	q := newOwnedProg(t, r)
+	if uint32(q.ID()) != id {
+		t.Fatalf("ID %d not reused: %d", id, q.ID())
+	}
+	got3, ok := r.ProgByID(id)
+	if !ok || got3 != q || got3 == p {
+		t.Errorf("ProgByID(%d) after reuse: %p, %v; want the new program", id, got3, ok)
+	}
+	got3.DecRef()
+	q.DecRef()
+}
+
+// A program whose references were not restored (no registry) is never freed
+// and its DecRef does not panic.
+func TestProgramRestoredDecRef(t *testing.T) {
+	u := NewUnverifiedProgram([]linux.EBPFInstruction{{Code: 0xb7, Immediate: 1}, {Code: 0x95}})
+	p, err := u.Validate(1, linux.BPF_PROG_TYPE_CGROUP_DEVICE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.refs.Store(0)
+	p.DecRef()
+	p.IncRef()
+	p.DecRef()
+}
+
 // TestRegistryConcurrent has the registry's counters used from many
 // goroutines at once (-race): charges, ids and attach counts.
 func TestRegistryConcurrent(t *testing.T) {
