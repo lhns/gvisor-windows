@@ -4,6 +4,8 @@
 name: route-bench
 
 on:
+  push:
+    branches: [android-net]
   workflow_dispatch:
     inputs:
       base: {description: "base commit to compare against", default: "82913f985"}
@@ -11,6 +13,7 @@ on:
 
 jobs:
   bench:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-bench]') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
