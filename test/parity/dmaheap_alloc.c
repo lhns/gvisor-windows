@@ -128,13 +128,12 @@ int main(void) {
   CHECK(fd >= 0, "alloc wronly");
   if (fd >= 0) close(fd);
 
-  // The buffer is an S_IFREG, mode 0777 file of the (rounded) size.
+  // fstat reports the (rounded) size. (The mode differs by kernel: the
+  // anonymous inode has no type before 6.7, S_IFREG 0600 after.)
   fd = dh_alloc_fd(heap, 5000, O_RDWR | O_CLOEXEC);
   CHECK(fd >= 0, "alloc for fstat");
   if (fd >= 0) {
     CHECK_OK(fstat(fd, &st));
-    CHECK(S_ISREG(st.st_mode), "dma-buf mode %o", st.st_mode);
-    CHECK((st.st_mode & 0777) == 0777, "dma-buf perms %o", st.st_mode & 0777);
     CHECK(st.st_size == 8192, "dma-buf st_size %lld", (long long)st.st_size);
     close(fd);
   }
