@@ -3,6 +3,7 @@
 name: route-bench
 
 on:
+  push: {branches: [android-net-bench]}  # TEMP: registers the workflow for the A/A run; removed after
   workflow_dispatch:
     inputs:
       base: {description: "base commit to compare against", default: "82913f985"}
@@ -15,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {path: head}
       - uses: actions/checkout@v4
-        with: {ref: "${{ inputs.base }}", path: base, fetch-depth: 0}
+        with: {ref: "${{ inputs.base || '82913f985' }}", path: base, fetch-depth: 0}
       - uses: actions/setup-go@v5
         with: {go-version-file: head/go.mod, cache: false}
       - name: Build both benchmark binaries
@@ -35,7 +36,7 @@ jobs:
           set -e
           args="-test.run ^$ -test.bench . -test.benchmem -test.benchtime 1s -test.count=1"
           : > base.txt; : > head.txt
-          for i in $(seq 1 "${{ inputs.count }}"); do
+          for i in $(seq 1 "${{ inputs.count || '10' }}"); do
             ./base.test $args | tee -a base.txt
             ./head.test $args | tee -a head.txt
           done
@@ -46,7 +47,7 @@ jobs:
           go install golang.org/x/perf/cmd/benchstat@latest
           "$(go env GOPATH)/bin/benchstat" base.txt head.txt | tee benchstat.txt
           {
-            echo "### route-bench: base \`${{ inputs.base }}\` vs head \`$(git -C head rev-parse --short HEAD)\`"
+            echo "### route-bench: base \`${{ inputs.base || '82913f985' }}\` vs head \`$(git -C head rev-parse --short HEAD)\`"
             echo '```'; cat benchstat.txt; echo '```'
             if [ -f policy.txt ]; then echo '### head only (policytest)'; echo '```'; cat policy.txt; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
