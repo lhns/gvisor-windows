@@ -226,6 +226,7 @@ flowchart TB
 | userfaultfd and MREMAP_DONTUNMAP in the Sentry | ○ next | userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless. |
 | Policy routing in netstack | ○ next | Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network. |
 | dma-buf heaps in the Sentry | ○ next | /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work. |
+| Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -274,6 +275,7 @@ flowchart TB
 - `sentry-policy-routing`: Policy routing in netstack
 - `sentry-dma-heap`: dma-buf heaps in the Sentry
 - `platform-gate-pgbench-rewrite-variance`: Merge gate pgbench read-only check in rewrite mode varies
+- `sentry-fdtable-exit-flush`: Exit skips file flush
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -645,7 +647,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 115 nodes (92 done, 1 in progress, 9 next, 1 blocked, 10 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 40 nodes (30 done, 2 in progress, 5 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 41 nodes (30 done, 2 in progress, 6 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

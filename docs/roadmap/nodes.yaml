@@ -6433,3 +6433,22 @@
   overview: false
   plain: The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept.
   notes: 'Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause.'
+
+- id: sentry-fdtable-exit-flush
+  title: Exit skips file flush
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file''s flush; the Sentry''s fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file''s OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container.'
+  notes: 'Found 2026-12-28 by the binder death-notification investigator (not the cause of the system_server restart flake). pkg/sentry/kernel/fd_table.go RemoveIf does fileUnlock + DecRef without OnClose; close(2), close_range and dup2 call it (sys_file.go). OnClose users: binder (flush wakes loopers; harmless at exit), fuse (FUSE_FLUSH), gofer regular/special files (host flush), mqfs (mq_notify removal). Probably inherited from upstream gVisor: check upstream first. Fix sketch: OnClose for each removed file in RemoveIf before the DecRef (Linux close_files / do_close_on_exec -> filp_close). Test: a parity case observing flush at exit and at execve (FUSE or mq_notify).'

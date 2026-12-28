@@ -49,6 +49,7 @@ flowchart TB
     sentry_userfaultfd["○ userfaultfd and<br/>MREMAP_DONTUNMAP in<br/>the Sentry"]
     sentry_policy_routing["○ Policy routing in<br/>netstack"]
     sentry_dma_heap["○ dma-buf heaps in the<br/>Sentry"]
+    sentry_fdtable_exit_flush>"⚠ Exit skips file<br/>flush"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -90,6 +91,9 @@ flowchart TB
     sentry_binder ~~~ sentry_userfaultfd
     sentry_event_loop_iocp ~~~ sentry_policy_routing
     sentry_ebpf_tc_attach ~~~ sentry_dma_heap
+    sentry_userfaultfd ~~~ sentry_fdtable_exit_flush
+    sentry_policy_routing ~~~ sentry_fdtable_exit_flush
+    sentry_dma_heap ~~~ sentry_fdtable_exit_flush
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -121,6 +125,7 @@ flowchart TB
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
     class sentry_ebpf,sentry_binder inprog
     class sentry_ebpf_tc_attach blocked
+    class sentry_fdtable_exit_flush finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -169,6 +174,7 @@ flowchart TB
 | `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-policy-routing` | Policy routing in netstack | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-dma-heap` | dma-buf heaps in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-fdtable-exit-flush` | Exit skips file flush | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -214,6 +220,7 @@ flowchart TB
 | `sentry-userfaultfd` | userfaultfd and MREMAP_DONTUNMAP in the Sentry |  |  | userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless. | ADR 0081 accepted by the owner 2026-12-28, option (a): both kernel legs regardless of --kernel-release. Measured natively (52180466347): CMC boot 8.85 s vs CC 15.18 s, am start ~300 vs ~450 ms. |  |  |  |  |
 | `sentry-policy-routing` | Policy routing in netstack |  |  | Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network. | ADR 0082 accepted by the owner 2026-12-28; a connected Android network is part of the goal. Hot path: FindRoute must keep today's cost when only the default rules exist (prove it with the merge speed gate). |  |  |  |  |
 | `sentry-dma-heap` | dma-buf heaps in the Sentry |  |  | /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work. | ADR 0083 accepted by the owner 2026-12-28: exposed only with --binder. Cause measured: C2SoftAvcEnc fetch linear block err 14 after DMABUFHEAPS errors (52192108200); scrcpy 0 bytes on runsc (52188077084). |  |  |  |  |
+| `sentry-fdtable-exit-flush` | Exit skips file flush |  |  | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. | Found 2026-12-28 by the binder death-notification investigator (not the cause of the system_server restart flake). pkg/sentry/kernel/fd_table.go RemoveIf does fileUnlock + DecRef without OnClose; close(2), close_range and dup2 call it (sys_file.go). OnClose users: binder (flush wakes loopers; harmless at exit), fuse (FUSE_FLUSH), gofer regular/special files (host flush), mqfs (mq_notify removal). Probably inherited from upstream gVisor: check upstream first. Fix sketch: OnClose for each removed file in RemoveIf before the DecRef (Linux close_files / do_close_on_exec -> filp_close). Test: a parity case observing flush at exit and at execve (FUSE or mq_notify). |  |  |  |  |
 
 ### Folded items per node
 
