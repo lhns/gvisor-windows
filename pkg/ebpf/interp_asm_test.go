@@ -433,7 +433,8 @@ var (
 
 	// r1 = ptr, r2 = n: writes n bytes of 0xAA through the pointer.
 	protoWrite = &helpers.Proto{ID: 5, Name: "t_write", Run: func(env helpers.Env, a [5]helpers.Value) (helpers.Value, bool) {
-		buf := make([]byte, a[1].Val)
+		// Unverified programs pass any n: a length past every region fails Write anyway.
+		buf := make([]byte, min(a[1].Val, 1<<16))
 		for i := range buf {
 			buf[i] = 0xAA
 		}
