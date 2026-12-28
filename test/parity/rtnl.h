@@ -132,6 +132,7 @@ static rrule *rule_iif(rrule *r, const char *n) { snprintf(r->iif, IFNAMSIZ, "%s
 static rrule *rule_oif(rrule *r, const char *n) { snprintf(r->oif, IFNAMSIZ, "%s", n); r->seen |= B(FRA_OIFNAME); return r; }
 static rrule *rule_uid(rrule *r, uint32_t a, uint32_t b) { r->uid0 = a; r->uid1 = b; r->seen |= B(FRA_UID_RANGE); return r; }
 static rrule *rule_goto(rrule *r, uint32_t t) { r->go = t; r->seen |= B(FRA_GOTO); return r; }
+static rrule *rule_suppress(rrule *r, uint32_t n) { r->suppress = n; r->seen |= B(FRA_SUPPRESS_PREFIXLEN); return r; }
 
 // One-call constructors for the common shapes.
 static rrule rule_tbl(int family, uint32_t prio, uint32_t table) {
@@ -167,6 +168,7 @@ static void rule_build(nlm *m, int cmd, int flags, const rrule *r) {
   if (r->seen & B(FRA_SRC)) nlm_attr(m, FRA_SRC, r->src, alen);
   if (r->seen & B(FRA_DST)) nlm_attr(m, FRA_DST, r->dst, alen);
   if (r->seen & B(FRA_PROTOCOL)) nlm_u8(m, FRA_PROTOCOL, r->proto);
+  if (r->seen & B(FRA_SUPPRESS_PREFIXLEN)) nlm_u32(m, FRA_SUPPRESS_PREFIXLEN, r->suppress);
 }
 
 static int rule_op(int fd, int cmd, int flags, const rrule *r) {
@@ -246,6 +248,41 @@ static int rule_dump(int fd, int family, rrule *out, int max) {
     n++;
   }
   return n > max ? max : n;
+}
+
+// rule_flush_echo is netd's flushRules: dump the family's rules and delete every one with a
+// nonzero priority by sending the dumped message back verbatim as RTM_DELRULE. Returns the
+// number of rules deleted, or -errno of the first failure.
+static int rule_flush_echo(int fd, int family) {
+  struct fib_rule_hdr f;
+  memset(&f, 0, sizeof f);
+  f.family = family;
+  nlm m;
+  nlm_init(&m, RTM_GETRULE, NLM_F_DUMP, &f, sizeof f);
+  static char buf[RT_BUF];
+  int len, e = rt_talk(fd, &m, buf, sizeof buf, &len);
+  if (e) return e;
+  int off = 0, deleted = 0;
+  struct nlmsghdr *h;
+  while ((h = nl_nth(buf, len, &off))) {
+    if (h->nlmsg_type != RTM_NEWRULE) continue;
+    rrule r;
+    rule_parse(h, &r);
+    if (r.prio == 0) continue;
+    nlm d;
+    if (h->nlmsg_len > sizeof d.b) return -EMSGSIZE;
+    memset(&d, 0, sizeof d);
+    memcpy(d.b, h, h->nlmsg_len);
+    nlm_h(&d)->nlmsg_type = RTM_DELRULE;
+    nlm_h(&d)->nlmsg_flags = NLM_F_REQUEST;
+    e = rt_talk(fd, &d, NULL, 0, NULL);
+    if (e) {
+      printf("echo DELRULE prio %u: %s\n", r.prio, nl_errname(e));
+      return e;
+    }
+    deleted++;
+  }
+  return deleted;
 }
 
 // ---- routes ----
