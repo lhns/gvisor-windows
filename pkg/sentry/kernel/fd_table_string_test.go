@@ -27,6 +27,13 @@ import (
 // another thread closes an fd meanwhile, String drops the last reference and
 // runs Release. These tests split String at that point (debugFiles, then
 // stringFiles) to close the fd in between.
+//
+// Socket Release needs the caller's task or kernel: netlink sockets call
+// kernel.TaskFromContext(ctx).Kernel(), netstack and unix sockets
+// KernelFromContext(ctx). With context.Background it panicked, fmt swallowed
+// the panic, and the references String held on the table's other files
+// leaked (a killed system_server's binder fd stayed open, so servicemanager
+// never got its death notifications).
 
 // stringTestFD is a FileDescriptionImpl whose Release calls release.
 type stringTestFD struct {
@@ -77,12 +84,51 @@ func installAndDrop(ctx context.Context, t *testing.T, f *FDTable, file *vfs.Fil
 	return fds[0]
 }
 
-// TestFDTableStringLastRefHasKernel: a file closed while String formats the
-// table is released by String with a context that has the kernel, as socket
-// Release needs (netstack and unix sockets call Kernel.DeleteSocket). With
-// context.Background the Release panicked, fmt swallowed the panic, and the
-// references String held on the table's other files leaked.
-func TestFDTableStringLastRefHasKernel(t *testing.T) {
+// closeWhileFormatting snapshots f like DebugString(ctx), closes fd as
+// another thread would, then formats and releases the snapshot. It reports a
+// panic of stringFiles.
+func closeWhileFormatting(ctx context.Context, f *FDTable, fd int32) (panicked any) {
+	files := f.debugFiles(ctx)
+	if file := f.Remove(ctx, fd); file != nil {
+		file.DecRef(ctx)
+	}
+	defer func() { panicked = recover() }()
+	f.stringFiles(ctx, files)
+	return nil
+}
+
+type stringTestKey struct{}
+
+// TestFDTableStringReleasesWithCallerContext: DebugString releases a file
+// closed meanwhile with the caller's context (Task.DebugDumpState passes the
+// task, which netlink socket Release needs).
+func TestFDTableStringReleasesWithCallerContext(t *testing.T) {
+	ctx, vfsObj, f := newStringTestTable(t)
+	released := false
+	sock := newStringTestFD(ctx, vfsObj, func(ctx context.Context) {
+		if ctx.Value(stringTestKey{}) == nil {
+			panic("Release without the caller's context")
+		}
+		released = true
+	})
+	sockFD := installAndDrop(ctx, t, f, sock)
+	other := newStringTestFD(ctx, vfsObj, nil)
+	installAndDrop(ctx, t, f, other)
+
+	if r := closeWhileFormatting(context.WithValue(ctx, stringTestKey{}, true), f, sockFD); r != nil {
+		t.Errorf("DebugString panicked: %v", r)
+	}
+	if !released {
+		t.Errorf("closed file not released by DebugString")
+	}
+	if got := other.ReadRefs(); got != 1 {
+		t.Errorf("other file has %d references after DebugString, want 1 (the table's)", got)
+	}
+}
+
+// TestFDTableStringContextHasKernel: String (no caller context) releases with
+// a context that has the kernel, as netstack and unix socket Release need.
+func TestFDTableStringContextHasKernel(t *testing.T) {
 	ctx, vfsObj, f := newStringTestTable(t)
 	released := false
 	sock := newStringTestFD(ctx, vfsObj, func(ctx context.Context) {
@@ -92,27 +138,12 @@ func TestFDTableStringLastRefHasKernel(t *testing.T) {
 		released = true
 	})
 	sockFD := installAndDrop(ctx, t, f, sock)
-	other := newStringTestFD(ctx, vfsObj, nil)
-	installAndDrop(ctx, t, f, other)
 
-	files := f.debugFiles()
-	// Another thread closes the socket's fd.
-	if file := f.Remove(ctx, sockFD); file != nil {
-		file.DecRef(ctx)
+	if r := closeWhileFormatting(f.debugContext(), f, sockFD); r != nil {
+		t.Errorf("String panicked: %v", r)
 	}
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Errorf("String panicked: %v", r)
-			}
-		}()
-		f.stringFiles(files)
-	}()
 	if !released {
 		t.Errorf("closed file not released by String")
-	}
-	if got := other.ReadRefs(); got != 1 {
-		t.Errorf("other file has %d references after String, want 1 (the table's)", got)
 	}
 }
 
@@ -129,14 +160,9 @@ func TestFDTableStringReleasePanicNoLeak(t *testing.T) {
 		others = append(others, o)
 	}
 
-	files := f.debugFiles()
-	if file := f.Remove(ctx, badFD); file != nil {
-		file.DecRef(ctx)
+	if r := closeWhileFormatting(ctx, f, badFD); r == nil {
+		t.Errorf("the failing Release's panic was lost")
 	}
-	func() {
-		defer func() { _ = recover() }()
-		f.stringFiles(files)
-	}()
 	for i, o := range others {
 		if got := o.ReadRefs(); got != 1 {
 			t.Errorf("file %d has %d references after String, want 1 (the table's)", i, got)

@@ -189,7 +189,13 @@ func (f *FDTable) forEach(ctx context.Context, fn func(fd int32, file *vfs.FileD
 
 // String is a stringer for FDTable.
 func (f *FDTable) String() string {
-	return f.stringFiles(f.debugFiles())
+	return f.DebugString(f.debugContext())
+}
+
+// DebugString formats f like String, with ctx for the file references it
+// drops.
+func (f *FDTable) DebugString(ctx context.Context) string {
+	return f.stringFiles(ctx, f.debugFiles(ctx))
 }
 
 // debugContext is the context String uses.
@@ -199,12 +205,12 @@ func (f *FDTable) debugContext() context.Context {
 
 // debugFiles returns f's files by fd, with a reference on each for
 // stringFiles to drop.
-func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
+func (f *FDTable) debugFiles(ctx context.Context) map[int32]*vfs.FileDescription {
 	files := make(map[int32]*vfs.FileDescription)
 	f.mu.Lock()
 	// Can't release f.mu from defer, because vfsObj.PathnameWithDeleted
 	// should not be called under the fdtable mutex.
-	f.forEach(f.debugContext(), func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
+	f.forEach(context.Background(), func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
 		if file != nil {
 			file.IncRef()
 			files[fd] = file
@@ -216,8 +222,8 @@ func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
 }
 
 // stringFiles formats files and drops their references.
-func (f *FDTable) stringFiles(files map[int32]*vfs.FileDescription) string {
-	ctx := f.debugContext()
+func (f *FDTable) stringFiles(_ context.Context, files map[int32]*vfs.FileDescription) string {
+	ctx := context.Background()
 	defer func() {
 		for _, f := range files {
 			f.DecRef(ctx)
