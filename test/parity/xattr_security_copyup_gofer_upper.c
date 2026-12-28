@@ -22,6 +22,9 @@ static void show(const char* p) {
 }
 
 int main(void) {
+  // The fixture (a host bind mount) exists only in the Linux harness; the Windows
+  // legs have no host side to label.
+  if (access("/sx2/lower", F_OK) != 0) SKIP("no /sx2 fixture");
   char tmpl[] = "/sx2/run.XXXXXX", p[256], u[256], w[256], o[512];
   char* r = mkdtemp(tmpl);
   CHECK(r != NULL, "mkdtemp");

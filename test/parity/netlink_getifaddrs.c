@@ -152,6 +152,8 @@ static void body_fresh(void) {
 }
 
 int main(void) {
+  // The Windows legs run with network=none (lo only).
+  if (!if_nametoindex("eth0")) SKIP("no eth0");
   struct ifaddrs *all = NULL;
   CHECK_OK(getifaddrs(&all));
   item d4[MAXI], d6[MAXI];

@@ -55,6 +55,9 @@ static void copyup(const char* dir) {
 }
 
 int main(void) {
+  // The fixture (a host bind mount) exists only in the Linux harness; the Windows
+  // legs have no host side to label.
+  if (access("/sx", F_OK) != 0) SKIP("no /sx fixture");
   printf("-- /sx (bind mount; runsc: overlay2 memory upper)\n");
   copyup("/sx");
   printf("-- own overlay over /t/sx, tmpfs upper\n");
