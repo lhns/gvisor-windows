@@ -4,14 +4,14 @@
 # command, its rc and output) and DIR/verify-logcat.txt. Traffic goes to a listener on
 # the docker bridge gateway (netd neither counts nor filters loopback): port 8701 sends
 # N bytes, 8702 reads N. Checks: per-uid accounting (app_uid_stats_map deltas, netstats),
-# INTERNET permission (socket create hook), per-app firewall (OEM_DENY_3, cgroup skb) and
-# data saver (xt_bpf allow/deny lists on a costly eth0, simulated as BandwidthController
-# does it minus its quota2 rule). Run it last: it toggles netd state (undone at the end;
+# INTERNET permission (socket create hook), per-app firewall (OEM_DENY_3) and background
+# chain (cgroup skb), data saver (xt_bpf allow/deny lists on a costly eth0, simulated as
+# BandwidthController does it minus its quota2 rule). Run it last: it toggles netd state (undone at the end;
 # natively system_server may restart). Never fails.
 c=$1 d=$2; mkdir -p "$d"
 APATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
 L="$d/verify-log.txt" V="$d/verify.txt"; : > "$L"; : > "$V"
-N=262144 CHECKS="accounting internet-permission firewall data-saver"
+N=262144 CHECKS="accounting internet-permission firewall background-chain data-saver"
 dx() { timeout "${2:-40}" docker exec -e PATH=$APATH "$c" /system/bin/sh -c "$1" 2>&1; }
 run() {  # run LABEL CMD [TIMEOUT]: log and print the output
   local o rc; o=$(dx "$2" "${3:-40}"); rc=$?
@@ -61,19 +61,26 @@ waitfor() {  # waitfor LABEL UID REGEXP: until uid's sUidOwnerMap line matches (
 echo "gateway=$GW" >> "$L"
 run help-netpolicy 'cmd netpolicy help' >/dev/null; run help-connectivity 'cmd connectivity help' >/dev/null
 T0=$(tc start); WL=$(run whitelist0 'cmd netpolicy list restrict-background-whitelist; cmd netpolicy list restrict-background-blacklist')
-# two app uids that hold INTERNET, can fetch now, and carry no data saver or OEM firewall bits
-P=() U=()
-for p in com.android.providers.downloads com.android.statementservice com.android.rkpdapp com.android.devicelockcontroller com.android.htmlviewer com.android.calendar com.android.contacts com.android.systemui; do
-  u=$(dx "pm list packages -U $p" | tr -d '\r' | grep -m1 -E "^package:$p uid:" | grep -o 'uid:[0-9]*' | cut -d: -f2)
-  [ -n "$u" ] && [ "$u" -ge 10000 ] || continue; case " ${U[*]} " in *" $u "*) continue ;; esac
-  dx "dumpsys package $p" 60 | grep -q 'android.permission.INTERNET: granted=true' || continue
-  owner "$T0" "$u" | grep -q -E 'HAPPY_BOX|PENALTY_BOX|OEM_DENY' && { echo "skip $p $u: $(owner "$T0" "$u")" >> "$L"; continue; }
+echo "root fetch: $(get 0 root) bytes" >> "$L"
+# Android 15 enables FIREWALL_CHAIN_BACKGROUND: only uids with BACKGROUND_MATCH have network. Pick two
+# app uids that hold INTERNET and whose owner entry is exactly that bit (no data saver or OEM bits),
+# and one with INTERNET and no entry at all (blocked in the background) for check 3.
+PK=$(dx 'pm list packages -U' 60 | tr -d '\r')
+pkg() { printf '%s\n' "$PK" | grep -m1 -E " uid:$1(,|$)" | sed 's/^package://; s/ uid:.*//'; }
+inet() { dx "dumpsys package $1" 60 | grep -q 'android.permission.INTERNET: granted=true'; }
+P=() U=() BP="" BU=""
+for u in $(printf '%s\n' "$T0" | sed -n '/sUidOwnerMap/,/sUidPermissionMap/p' | awk '$1 >= 10000 && $1 < 20000 && $2 == "BACKGROUND_MATCH" && NF == 2 {print $1}'); do
+  p=$(pkg $u); [ -n "$p" ] && inet "$p" || continue
   printf '%s\n' "$WL" | grep -qw "$u" && { echo "skip $p $u: on a data saver list" >> "$L"; continue; }
   ok "$u" pick || { echo "skip $p $u: baseline fetch failed" >> "$L"; continue; }
   P+=("$p"); U+=("$u"); [ ${#U[@]} = 2 ] && break
 done
-echo "apps: ${P[*]} uids: ${U[*]}" >> "$L"
-[ ${#U[@]} = 2 ] || allfail "no two clean app uids with INTERNET that can fetch: ${U[*]}"
+for u in $(printf '%s\n' "$PK" | grep -o 'uid:[0-9]*' | cut -d: -f2 | sort -un); do
+  [ "$u" -ge 10000 ] && [ -z "$(owner "$T0" "$u")" ] || continue
+  p=$(pkg $u); inet "$p" && { BP=$p BU=$u; break; }
+done
+echo "apps: ${P[*]} uids: ${U[*]}; background-blocked: $BP $BU" >> "$L"
+[ ${#U[@]} = 2 ] || allfail "no two app uids with INTERNET and only BACKGROUND_MATCH that can fetch: ${U[*]}"
 U1=${U[0]} U2=${U[1]}
 
 # 1. accounting: both uids' rx/tx deltas in app_uid_stats_map cover N (headers on top: N..1.5N)
@@ -111,7 +118,18 @@ f2=$(s $U1 fw2)
 got="$f0 $f1 $g1 $f2"; want="y n y y"; r=PASS; [ "$got" = "$want" ] && [ -n "$o1" ] || r=FAIL
 res firewall $r "fetch ok [before, ${P[0]} blocked, uid $U2 meanwhile, unblocked] = $got (want $want); rule: '$o1'"
 
-# 4. data saver on a costly eth0: restrict-background rejects a uid off the allowlist (system uids
+# 4. background chain: a uid without BACKGROUND_MATCH is dropped; the allow bit lets it through
+if [ -n "$BU" ]; then
+  k0=$(s $BU bg0)
+  run bg-allow "cmd connectivity set-background-networking-enabled-for-uid $BU true" >/dev/null
+  k1m=$(waitfor bg-allow $BU BACKGROUND_MATCH); k1=$(s $BU bg1)
+  run bg-undo "cmd connectivity set-background-networking-enabled-for-uid $BU false" >/dev/null
+  k2=$(s $BU bg2)
+  got="$k0 $k1 $k2"; want="n y n"; r=PASS; [ "$got" = "$want" ] && [ -n "$k1m" ] || r=FAIL
+  res background-chain $r "$BP uid $BU fetch ok [no entry, allow bit, removed] = $got (want $want); rule: '$k1m'"
+else res background-chain FAIL "no app uid with INTERNET and no owner entry"; fi
+
+# 5. data saver on a costly eth0: restrict-background rejects a uid off the allowlist (system uids
 # pass), the allowlist lets it through, the penalty box rejects even with data saver off
 IPT='iptables -w 10'
 bw() { run "bw-$1" "for t in filter raw mangle; do $IPT -t \$t -S | grep -q -- '-N bw_' && $IPT -t \$t -nvxL | sed -n '/^Chain bw_/,/^\$/p'; done" 30 >/dev/null; }
