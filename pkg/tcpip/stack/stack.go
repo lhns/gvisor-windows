@@ -1914,9 +1914,16 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 
 	// Find a route to the remote with the route table.
 	var chosenRoute tcpip.Route
+	var policyErr tcpip.Error
 	if r := func() *Route {
 		s.routeMu.RLock()
 		defer s.routeMu.RUnlock()
+
+		if s.policy != nil && needRoute {
+			var r *Route
+			r, chosenRoute, policyErr = s.findRoutePolicyRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
+			return r
+		}
 
 		for route := s.routeTable.Front(); route != nil; route = route.Next() {
 			if remoteAddr.IsValid() && !route.Destination.Contains(remoteAddr) {
@@ -2009,6 +2016,9 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 	}
 
 	if needRoute {
+		if policyErr != nil {
+			return nil, policyErr
+		}
 		return nil, &tcpip.ErrNetworkUnreachable{}
 	}
 	if header.IsV6LoopbackAddress(remoteAddr) {
