@@ -6,6 +6,7 @@ int main(void) {
   sb_install();
   int fd = uffd_open();
   char *p = anon(8 * PG);
+  CHECK_OK(madvise(p, 8 * PG, MADV_NOHUGEPAGE));
   char *srcbuf = anon(5 * PG);
   char *src = srcbuf + 3;  // the source need not be aligned
   for (size_t i = 0; i < 4 * PG; i++) src[i] = (char)(i * 7 + 1);

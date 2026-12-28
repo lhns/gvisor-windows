@@ -7,6 +7,8 @@ int main(void) {
   sb_install();
   int fd = uffd_open();
   char *p = anon(8 * PG);
+  // As ART does: without it the Sentry fills the 2 MiB around a touched page.
+  CHECK_OK(madvise(p, 8 * PG, MADV_NOHUGEPAGE));
   p[0] = 'a';  // page 0 present before the registration
   CHECK_OK(uffd_register(fd, p, 8 * PG, NULL));
 

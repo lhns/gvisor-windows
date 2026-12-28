@@ -16,10 +16,17 @@ int main(void) {
     struct uffdio_api api = {.api = UFFD_API, .features = UFFD_FEATURE_SIGBUS};
     CHECK_OK(ioctl(fd, UFFDIO_API, &api));
     char *p = anon(PG);
+    CHECK_OK(madvise(p, PG, MADV_NOHUGEPAGE));
     CHECK_OK(uffd_register(fd, p, PG, NULL));
     sb_install();
     int v;
     CHECK(sb_read(p, &v), "SIGBUS on the context from the device");
+    if (!sb_hit) {
+      FILE *f = fopen("/proc/self/maps", "r");
+      char line[256];
+      while (f && fgets(line, sizeof(line), f)) printf("maps: %s", line);
+      printf("p=%p\n", (void *)p);
+    }
   }
   PARITY_DONE();
 }

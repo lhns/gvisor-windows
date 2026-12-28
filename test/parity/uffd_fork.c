@@ -7,6 +7,7 @@ int main(void) {
   sb_install();
   int fd = uffd_open();
   char *p = anon(4 * PG);
+  CHECK_OK(madvise(p, 4 * PG, MADV_NOHUGEPAGE));
   p[0] = 0x55;
   CHECK_OK(uffd_register(fd, p, 4 * PG, NULL));
   char page[PG];
