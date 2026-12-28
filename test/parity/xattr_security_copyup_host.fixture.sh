@@ -14,10 +14,13 @@ printf ro > "$D/ro"; chmod 0444 "$D/ro"
 printf u > "$D/u"; chown 1000:1000 "$D/u"; chmod 0600 "$D/u"
 printf x > "$D/d/x"
 ln -s f "$D/l"
-for p in "$D" "$D/d" "$D/f" "$D/ro" "$D/u" "$D/d/x"; do
-  setfattr -n security.selinux -v '"system_u:object_r:container_file_t:s0"' "$p"
-done
-setfattr -h -n security.selinux -v '"system_u:object_r:container_file_t:s0"' "$D/l"
-getfattr -d -m - -h "$D/f" "$D/l" "$D/ro"
+python3 -c '
+import os, sys
+D = sys.argv[1]
+for p in ["", "d", "f", "ro", "u", "d/x", "l"]:
+    q = os.path.join(D, p); f = p != "l"
+    os.setxattr(q, "security.selinux", b"system_u:object_r:container_file_t:s0", follow_symlinks=f)
+    print(q, os.getxattr(q, "security.selinux", follow_symlinks=f))
+' "$D"
 SH
 done
