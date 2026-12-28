@@ -70,6 +70,7 @@ jobs:
           echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           sleep 10
           bash $P/inside.sh rd out/inside
+          bash $P/media.sh rd out/media out/inside
           sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
           python3 $P/summary.py native out/dmesg.txt out/inside > out/summary.txt 2>&1 || true
           head -5 out/summary.txt
@@ -121,6 +122,7 @@ jobs:
           python3 $P/split.py out/stream.txt out/inside || true
           echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           bash $P/inside.sh rd out/inside
+          bash $P/media.sh rd out/media out/inside
           docker logs rd > out/docker-logs.txt 2>&1 || true
           docker rm -f rd >/dev/null || true; kill $ST 2>/dev/null || true
       - name: Summary
@@ -133,7 +135,7 @@ jobs:
           python3 $P/compare.py native out > out/compare.txt 2>&1 || true
           {
             echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
-            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
+            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt; cat out/media/gates.txt; echo "native: $(tr '\n' ' ' < native/media/gates.txt 2>/dev/null)"
             echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 20000 out/summary.txt; cat out/compare.txt

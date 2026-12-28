@@ -2939,6 +2939,31 @@ func (d *mmapMinAddrData) StateLoad(ctx context.Context, stateSourceObject state
 	stateSourceObject.Load(1, &d.k)
 }
 
+func (f *unprivUffdFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/proc.unprivUffdFile"
+}
+
+func (f *unprivUffdFile) StateFields() []string {
+	return []string{
+		"DynamicBytesFile",
+	}
+}
+
+func (f *unprivUffdFile) beforeSave() {}
+
+// +checklocksignore
+func (f *unprivUffdFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.DynamicBytesFile)
+}
+
+func (f *unprivUffdFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *unprivUffdFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.DynamicBytesFile)
+}
+
 func (h *hostnameData) StateTypeName() string {
 	return "pkg/sentry/fsimpl/proc.hostnameData"
 }
@@ -3551,6 +3576,7 @@ func init() {
 	state.Register((*tcpMemDir)(nil))
 	state.RegisterNoHooks((*lazySysDir)(nil))
 	state.RegisterNoHooks((*mmapMinAddrData)(nil))
+	state.RegisterNoHooks((*unprivUffdFile)(nil))
 	state.RegisterNoHooks((*hostnameData)(nil))
 	state.RegisterNoHooks((*domainnameData)(nil))
 	state.RegisterNoHooks((*uuidData)(nil))

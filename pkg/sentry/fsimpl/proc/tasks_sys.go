@@ -287,6 +287,8 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 			"max_map_count":     fs.newInode(ctx, root, 0444, newStaticFile("2147483647\n")),
 			"mmap_min_addr":     fs.newInode(ctx, root, 0444, &mmapMinAddrData{k: k}),
 			"overcommit_memory": fs.newInode(ctx, root, 0444, newStaticFile("0\n")),
+			// ADR 0081.
+			"unprivileged_userfaultfd": fs.newInode(ctx, root, 0644, &unprivUffdFile{}),
 		}
 		// Like kptr_restrict, these only hold a value. Linux's range is the
 		// architecture's, and the value starts at the strongest setting.
