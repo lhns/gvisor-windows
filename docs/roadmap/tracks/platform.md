@@ -123,6 +123,7 @@ flowchart TB
     platform_fs_census_guest_miss>"⚠ FS census guest<br/>cases miss sometimes"]
     platform_busy_guest_engine_share>"⚠ Busy guests slow the<br/>engine"]
     platform_gate_pgbench_rewrite_variance>"⚠ Merge gate pgbench<br/>read-only check in<br/>rewrite mode varies"]
+    platform_engine_death_keyring>"⚠ Engine died once in<br/>keyring test"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -248,7 +249,7 @@ flowchart TB
     platform_upx_stub_block_headers ~~~ platform_fs_census_guest_miss
     platform_large_relocation_cost ~~~ platform_busy_guest_engine_share
     platform_exec_never_returns_rare ~~~ platform_gate_pgbench_rewrite_variance
-    platform_fs_census_guest_miss ~~~ platform_gate_pgbench_rewrite_variance
+    platform_fs_census_guest_miss ~~~ platform_engine_death_keyring
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -333,7 +334,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_busy_guest_engine_share,platform_gate_pgbench_rewrite_variance finding
+    class platform_guest_reads_patched_code,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_busy_guest_engine_share,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -456,6 +457,7 @@ flowchart TB
 | `platform-fs-census-guest-miss` | FS census guest cases miss sometimes | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-busy-guest-engine-share` | Busy guests slow the engine | defect | windows-ci | next | unrated |  |  | platform-commit-edge-stuck-engine |  |  |  |  |
 | `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-engine-death-keyring` | Engine died once in keyring test | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -575,6 +577,7 @@ flowchart TB
 | `platform-fs-census-guest-miss` | FS census guest cases miss sometimes |  |  | The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg. | Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0's engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076's documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise. |  |  |  |  |
 | `platform-busy-guest-engine-share` | Busy guests slow the engine |  |  | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. | Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first. |  |  |  |  |
 | `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies |  |  | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. | Runs: merge gate 52223021699 FAIL (rewrite 14170 vs 12340 tps, Xeon 8573C), 52209044612 PASS 1.085x, rerun 52230253727 PASS 1.006x, all android-batch-hooks-m5 (diff between them: eBPF hook install without network args, returns early without --ebpf). Not yet checked whether it predates v0.11.0's engine (370605f79f): look through older merge-gate runs. |  |  |  |  |
+| `platform-engine-death-keyring` | Engine died once in keyring test |  |  | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. | Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause. |  |  |  |  |
 
 ### Folded items per node
 

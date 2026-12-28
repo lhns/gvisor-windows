@@ -6414,3 +6414,22 @@
   overview: false
   plain: The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound.
   notes: 'Runs: merge gate 52223021699 FAIL (rewrite 14170 vs 12340 tps, Xeon 8573C), 52209044612 PASS 1.085x, rerun 52230253727 PASS 1.006x, all android-batch-hooks-m5 (diff between them: eBPF hook install without network args, returns early without --ebpf). Not yet checked whether it predates v0.11.0''s engine (370605f79f): look through older merge-gate runs.'
+
+- id: platform-engine-death-keyring
+  title: Engine died once in keyring test
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept.
+  notes: 'Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause.'
