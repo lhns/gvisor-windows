@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "parity.h"
@@ -56,6 +57,8 @@ static int rt_open(void) {
     printf("netlink socket: errno %d (%s)\n", errno, strerror(errno));
     exit(1);
   }
+  struct timeval tv = {10, 0};  // an unanswered request must fail the case, not hang it
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   return fd;
 }
 
