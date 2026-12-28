@@ -316,6 +316,14 @@ func (s *Stack) tableIDsLocked() []uint32 {
 	return ids
 }
 
+// PolicyRoutingActive reports whether FindRoute takes the policy path (see
+// Stack.policy). It is for tests and diagnostics.
+func (s *Stack) PolicyRoutingActive() bool {
+	s.routeMu.RLock()
+	defer s.routeMu.RUnlock()
+	return s.policy != nil
+}
+
 // GetAllRoutes returns the routes of every table: main first, then the others
 // by ascending id, each in lookup order.
 func (s *Stack) GetAllRoutes() []tcpip.Route {
@@ -329,4 +337,151 @@ func (s *Stack) GetAllRoutes() []tcpip.Route {
 		}
 	}
 	return routes
+}
+
+// match reports whether the rule applies to the lookup (fib_rule_match plus
+// the per-family match of fib4_rule_match/fib6_rule_match). TOS is not
+// available in FindRoute and is treated as 0.
+func (r *boundRule) match(iif, oif tcpip.NICID, mark, uid uint32, src, dst netip.Addr) bool {
+	ok := true
+	switch {
+	case r.iifSet && (r.iif == 0 || r.iif != iif):
+		ok = false
+	case r.oifSet && (r.oif == 0 || r.oif != oif):
+		ok = false
+	case (mark^r.Mark)&r.MarkMask != 0:
+		ok = false
+	case uid < r.UIDStart || uid > r.UIDEnd:
+		ok = false
+	case r.Src.IsValid() && !r.Src.Contains(src):
+		ok = false
+	case r.Dst.IsValid() && !r.Dst.Contains(dst):
+		ok = false
+	case r.TOS&0x1e != 0:
+		ok = false
+	}
+	return ok != r.Invert
+}
+
+// findRoutePolicyRLocked is FindRoute's lookup when s.policy is set. It walks
+// the family's rules in priority order (fib_rules_lookup); a to_tbl rule looks
+// the destination up in its table and a miss or throw route continues with the
+// next rule. It builds the route like FindRoute's table walk. If only a
+// forwarding candidate was found, it is returned as chosen, for FindRoute to
+// finish as it does for table main.
+//
+// Known deviation: table local is not consulted for own addresses; those are
+// answered by findLocalRouteRLocked before, and other destinations in
+// loopback, multicast, broadcast and link-local space bypass policy routing.
+//
+// +checklocksread:s.mu
+// +checklocksread:s.routeMu
+func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (r *Route, chosen tcpip.Route, err tcpip.Error) {
+	fam, ok := ruleFamily(netProto)
+	if !ok {
+		return nil, tcpip.Route{}, &tcpip.ErrNetworkUnreachable{}
+	}
+	iif := key.IIF
+	if iif == 0 && s.loopbackNIC != nil {
+		iif = s.loopbackNIC.id
+	}
+	var mark, uid uint32
+	if key.Sock != nil {
+		mark, uid = key.Sock.GetMark(), key.Sock.GetUID()
+	}
+	src := localAddr
+	if !src.IsValid() {
+		src = netip.IPv6Unspecified()
+		if fam == 0 {
+			src = netip.IPv4Unspecified()
+		}
+	}
+	dst := remoteAddr
+	onlyGlobalAddresses := !header.IsV6LinkLocalUnicastAddress(localAddr)
+
+	rules := s.policy.bound[fam]
+	for i := 0; i < len(rules); i++ {
+		rule := &rules[i]
+		if !rule.match(iif, id, mark, uid, src, dst) {
+			continue
+		}
+		switch rule.Action {
+		case RuleNop:
+		case RuleGoto:
+			j := i + 1
+			for j < len(rules) && rules[j].Priority < rule.Goto {
+				j++
+			}
+			// Like Linux, an unresolvable or backward goto acts as nop.
+			if rule.Goto > rule.Priority && j < len(rules) {
+				i = j - 1
+			}
+		case RuleBlackhole:
+			return nil, tcpip.Route{}, &tcpip.ErrInvalidOptionValue{}
+		case RuleUnreachable:
+			return nil, tcpip.Route{}, &tcpip.ErrNetworkUnreachable{}
+		case RuleProhibit:
+			return nil, tcpip.Route{}, &tcpip.ErrPermissionDenied{}
+		case RuleToTable:
+			list := s.routeListLocked(rule.Table, false)
+			if list == nil {
+				continue
+			}
+			if r, err := s.lookupTableRLocked(list, id, localAddr, remoteAddr, netProto, multicastLoop, onlyGlobalAddresses, &chosen); r != nil || err != nil {
+				if err != nil {
+					chosen = tcpip.Route{}
+				}
+				return r, chosen, err
+			}
+		}
+	}
+	return nil, chosen, nil
+}
+
+// lookupTableRLocked is fib_table_lookup plus route construction. It returns
+// (nil, nil) when the table has no usable route or a throw route matches.
+//
+// +checklocksread:s.mu
+// +checklocksread:s.routeMu
+func (s *Stack) lookupTableRLocked(list *tcpip.RouteList, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop, onlyGlobalAddresses bool, chosen *tcpip.Route) (*Route, tcpip.Error) {
+	for route := list.Front(); route != nil; route = route.Next() {
+		if remoteAddr.IsValid() && !route.Destination.Contains(remoteAddr) {
+			continue
+		}
+		// Non-unicast routes have no NIC and match any oif.
+		switch route.Type {
+		case tcpip.RouteThrow:
+			return nil, nil
+		case tcpip.RouteUnreachable:
+			return nil, &tcpip.ErrNetworkUnreachable{}
+		case tcpip.RouteProhibit:
+			return nil, &tcpip.ErrPermissionDenied{}
+		case tcpip.RouteBlackhole:
+			return nil, &tcpip.ErrInvalidOptionValue{}
+		}
+
+		nic, ok := s.nics[route.NIC]
+		if !ok || !nic.Enabled() {
+			continue
+		}
+		if id == 0 || id == route.NIC {
+			if addressEndpoint := s.getAddressEP(nic, localAddr, remoteAddr, route.SourceHint, netProto); addressEndpoint != nil {
+				if r := constructAndValidateRoute(netProto, addressEndpoint, nic, nic, route.Gateway, localAddr, remoteAddr, s.handleLocal, multicastLoop, route.MTU); r != nil {
+					return r, nil
+				}
+			}
+		}
+		// Same forwarding fallback as FindRoute's main table walk.
+		locallyGenerated := id != 0 || localAddr != netip.Addr{}
+		if onlyGlobalAddresses && chosen.Equal(tcpip.Route{}) && isNICForwarding(nic, netProto) {
+			if locallyGenerated {
+				*chosen = *route
+				continue
+			}
+			if r := s.findRouteWithLocalAddrFromAnyInterfaceRLocked(nic, localAddr, remoteAddr, route.SourceHint, route.Gateway, netProto, multicastLoop, route.MTU); r != nil {
+				return r, nil
+			}
+		}
+	}
+	return nil, nil
 }
