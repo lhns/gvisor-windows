@@ -1,19 +1,25 @@
 #!/bin/bash
 # ADR 0079 milestone 4: do netd's BPF programs do their job? verify.sh CONTAINER DIR
-# writes DIR/verify.txt (one PASS/FAIL line per check) and DIR/verify-log.txt (every
-# command, its rc and output). Traffic goes to a listener on the docker bridge gateway
-# (netd does not count or filter loopback): port 8701 sends N bytes, 8702 reads N.
-# Checks: per-uid accounting (app_uid_stats_map deltas, netstats), INTERNET permission
-# (socket create hook), data saver (xt_bpf allow/deny lists on a costly eth0, simulated
-# as BandwidthController does minus its quota2 rule) and the per-app firewall (OEM_DENY_3
-# chain, cgroup skb). Everything it changes is undone at the end. Never fails.
+# writes DIR/verify.txt (one PASS/FAIL line per check), DIR/verify-log.txt (every
+# command, its rc and output) and DIR/verify-logcat.txt. Traffic goes to a listener on
+# the docker bridge gateway (netd neither counts nor filters loopback): port 8701 sends
+# N bytes, 8702 reads N. Checks: per-uid accounting (app_uid_stats_map deltas, netstats),
+# INTERNET permission (socket create hook), per-app firewall (OEM_DENY_3, cgroup skb) and
+# data saver (xt_bpf allow/deny lists on a costly eth0, simulated as BandwidthController
+# does it minus its quota2 rule). Run it last: it toggles netd state (undone at the end;
+# natively system_server may restart). Never fails.
 c=$1 d=$2; mkdir -p "$d"
 APATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
 L="$d/verify-log.txt" V="$d/verify.txt"; : > "$L"; : > "$V"
-N=262144
+N=262144 CHECKS="accounting internet-permission firewall data-saver"
 dx() { timeout "${2:-40}" docker exec -e PATH=$APATH "$c" /system/bin/sh -c "$1" 2>&1; }
-run() { local o rc; o=$(dx "$2" "${3:-40}"); rc=$?; printf '## [%s] %s\n(rc=%s)\n%s\n' "$1" "$2" "$rc" "$o" >> "$L"; printf '%s' "$o"; }
+run() {  # run LABEL CMD [TIMEOUT]: log and print the output
+  local o rc; o=$(dx "$2" "${3:-40}"); rc=$?
+  printf '## [%s] %s (system_server %s)\n(rc=%s)\n%s\n' "$1" "$2" "$(dx 'pidof system_server' 10)" "$rc" "$o" >> "$L"; printf '%s' "$o"
+}
 res() { echo "$1: $2 ($3)" | tee -a "$V"; }
+allfail() { for k in $CHECKS; do res $k FAIL "$1"; done; exit 0; }
+[ "$(dx 'getprop sys.boot_completed' 20 | tr -d '\r')" = 1 ] || allfail "not booted"
 GW=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$c")
 python3 - "$GW" $N > "$d/verify-srv.txt" 2>&1 <<'EOF' &
 import socket, sys, threading
@@ -34,31 +40,43 @@ def serve(port, send):
 for p, snd in ((8701, True), (8702, False)): threading.Thread(target=serve, args=(p, snd), daemon=True).start()
 threading.Event().wait(1800)
 EOF
-SRV=$!; sleep 1
-as() { [ "$1" = 0 ] && echo "" || echo "su $1,$1,3003 "; }  # prefix that runs as uid $1
+SRV=$!; trap 'kill $SRV 2>/dev/null' EXIT; sleep 1
+as() { [ "$1" = 0 ] || echo "su $1,$1,3003 "; }  # prefix that runs as uid $1
 get() { run "get-$1-$2" "$(as "$1")sh -c 'toybox nc -w 5 $GW 8701 </dev/null | wc -c'" 30 | tr -d '\r ' | tail -1; }  # bytes received
 put() { run "put-$1-$2" "$(as "$1")sh -c 'head -c $N /dev/zero | toybox nc -w 5 $GW 8702'" 30 >/dev/null; }
 ok() { [ "$(get "$1" "$2")" = $N ]; }
+s() { ok "$@" && echo y || echo n; }
 stats() { run "stats-$1" 'dumpsys netstats' 60 | awk -v u="$2" '/mAppUidStatsMap/{s=1;next} s&&/Map/{s=0} s&&NF==5&&$1==u{print $2, $4}'; }
 tc() { run "tc-$1" 'dumpsys connectivity trafficcontroller' 60; }
+owner() { printf '%s\n' "$1" | sed -n '/sUidOwnerMap/,/sUidPermissionMap/p' | grep -m1 -E "^ *$2 "; }
+waitfor() {  # waitfor LABEL UID REGEXP: until uid's sUidOwnerMap line matches (or 'map:REGEXP' for any line), 30 s at most
+  local i t m
+  for i in 1 2 3 4 5 6; do
+    t=$(tc "$1-$i")
+    case $3 in map:*) m=$(printf '%s\n' "$t" | grep -m1 -E "${3#map:}") ;; *) m=$(owner "$t" "$2" | grep -E "$3") ;; esac
+    [ -n "$m" ] && { echo "$m" | sed 's/^ *//'; return 0; }
+    sleep 4
+  done; return 1
+}
 echo "gateway=$GW" >> "$L"
 run help-netpolicy 'cmd netpolicy help' >/dev/null; run help-connectivity 'cmd connectivity help' >/dev/null
-# two app uids that hold INTERNET, by package (the firewall check needs the name)
+T0=$(tc start); WL=$(run whitelist0 'cmd netpolicy list restrict-background-whitelist; cmd netpolicy list restrict-background-blacklist')
+# two app uids that hold INTERNET, can fetch now, and carry no data saver or firewall bits
 P=() U=()
-for p in com.android.providers.downloads com.android.statementservice com.android.rkpdapp com.android.devicelockcontroller com.android.systemui com.android.htmlviewer; do
-  u=$(dx "pm list packages -U $p" | grep -m1 -E "^package:$p uid:" | grep -o 'uid:[0-9]*' | cut -d: -f2)
+for p in com.android.providers.downloads com.android.statementservice com.android.rkpdapp com.android.devicelockcontroller com.android.htmlviewer com.android.calendar com.android.contacts com.android.systemui; do
+  u=$(dx "pm list packages -U $p" | tr -d '\r' | grep -m1 -E "^package:$p uid:" | grep -o 'uid:[0-9]*' | cut -d: -f2)
   [ -n "$u" ] && [ "$u" -ge 10000 ] || continue; case " ${U[*]} " in *" $u "*) continue ;; esac
   dx "dumpsys package $p" 60 | grep -q 'android.permission.INTERNET: granted=true' || continue
+  [ -z "$(owner "$T0" "$u")" ] || { echo "skip $p $u: $(owner "$T0" "$u")" >> "$L"; continue; }
+  printf '%s\n' "$WL" | grep -qw "$u" && { echo "skip $p $u: on a data saver list" >> "$L"; continue; }
+  ok "$u" pick || { echo "skip $p $u: baseline fetch failed" >> "$L"; continue; }
   P+=("$p"); U+=("$u"); [ ${#U[@]} = 2 ] && break
 done
 echo "apps: ${P[*]} uids: ${U[*]}" >> "$L"
-if [ ${#U[@]} -lt 2 ]; then
-  for k in accounting internet-permission data-saver firewall; do res $k FAIL "no two app uids with INTERNET: ${U[*]}"; done
-  kill $SRV 2>/dev/null; exit 0
-fi
+[ ${#U[@]} = 2 ] || allfail "no two clean app uids with INTERNET that can fetch: ${U[*]}"
 U1=${U[0]} U2=${U[1]}
 
-# 1. accounting: both uids' rx/tx deltas in app_uid_stats_map cover N (headers on top, so N..1.5N)
+# 1. accounting: both uids' rx/tx deltas in app_uid_stats_map cover N (headers on top: N..1.5N)
 declare -A B A
 for u in $U1 $U2; do B[$u]=$(stats before $u); done
 for u in $U1 $U2; do get $u acct >/dev/null; put $u acct; done
@@ -74,44 +92,45 @@ for u in $U1 $U2; do
   [ $dr -ge $N ] && [ $dr -le $((N * 3 / 2)) ] && [ $dt -ge $N ] && [ $dt -le $((N * 3 / 2)) ] || r=FAIL
   grep -q "uid=$u " "$d/netstats-uid.txt" || { r=FAIL; m="$m uid $u not in netstats --uid;"; }
 done
-res accounting $r "N=$N;$m stats_map lines: $(grep -c -E '^ *[0-9]+ [a-z0-9_]+ 0x' "$d/netstats-maps.txt")"
+res accounting $r "N=$N;$m stats_map lines: $(grep -c -E '^ *[0-9]+ [A-Za-z0-9_]+ 0x' "$d/netstats-maps.txt")"
 
-# 2. a uid whose permission entry lacks INTERNET gets EPERM from socket(2); an app with INTERNET does not
-T0=$(tc perm)
-NU=$(printf '%s\n' "$T0" | sed -n '/sUidPermissionMap/,/^ *s[A-Z]/p' | awk '$1 ~ /^[0-9]+$/ && $1 >= 10000 && $0 !~ /INTERNET/ {print $1; exit}')
+# 2. a uid whose permission entry lacks INTERNET gets EPERM from socket(2)
+NU=$(printf '%s\n' "$T0" | sed -n '/sUidPermissionMap/,/sIngressDiscardMap/p' | awk '$1 ~ /^[0-9]+$/ && $1 >= 10000 && $0 !~ /INTERNET/ {print $1; exit}')
 if [ -n "$NU" ]; then
   o=$(run noperm-$NU "su $NU,$NU,3003 toybox nc -w 3 $GW 8701 </dev/null" 20 | tr -d '\r' | head -2 | tr '\n' ' ')
-  case $o in *ermission*|*EPERM*|*'not permitted'*) r=PASS ;; *) r=FAIL ;; esac
-  ok $U1 perm || r=FAIL
-  res internet-permission $r "uid $NU: $o; uid $U1 fetch ok: $(ok $U1 perm2 && echo yes || echo no)"
+  case $o in *ermission*|*EPERM*) r=PASS ;; *) r=FAIL ;; esac
+  res internet-permission $r "uid $NU: '$o'; uid $U1 fetch ok: $(s $U1 perm)"
 else res internet-permission FAIL "no uid >= 10000 without INTERNET in sUidPermissionMap"; fi
 
-# 3. data saver on a costly eth0: restrict-background rejects a uid off the allowlist, the allowlist
-# lets it through, the penalty box rejects even with data saver off; system uids pass
-run costly-on 'iptables -I bw_INPUT 1 -i eth0 -j bw_costly_shared && iptables -I bw_OUTPUT 1 -o eth0 -j bw_costly_shared && iptables -S bw_OUTPUT && iptables -S bw_costly_shared && iptables -S bw_penalty_box && iptables -S bw_happy_box && iptables -S bw_data_saver' >/dev/null
-s() { ok "$@" && echo y || echo n; }
-a0=$(s $U1 ds0)
-run ds-on 'cmd netpolicy set restrict-background true; sleep 3; cmd netpolicy get restrict-background' >/dev/null
-t1=$(tc ds-on | grep -m1 sDataSaverEnabledMap); a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
-run ds-allow "cmd netpolicy add restrict-background-whitelist $U1; sleep 3; cmd netpolicy list restrict-background-whitelist" >/dev/null
-h1=$(tc ds-allow | grep -m1 -E "^ *$U1 .*HAPPY_BOX"); a2=$(s $U1 ds2); b2=$(s $U2 ds2)
-run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; cmd netpolicy set restrict-background false; sleep 3; cmd netpolicy add restrict-background-blacklist $U2; sleep 3" >/dev/null
-p3=$(tc ds-deny | grep -m1 -E "^ *$U2 .*PENALTY_BOX"); t3=$(tc ds-off2 | grep -m1 sDataSaverEnabledMap); a3=$(s $U1 ds3); b3=$(s $U2 ds3)
-run ds-undo "cmd netpolicy remove restrict-background-blacklist $U2; sleep 3" >/dev/null; b4=$(s $U2 ds4)
-run costly-dump 'iptables -nvL bw_costly_shared; iptables -nvL bw_penalty_box; iptables -nvL bw_happy_box; iptables -nvL bw_data_saver' >/dev/null
-run costly-off 'iptables -D bw_INPUT -i eth0 -j bw_costly_shared; iptables -D bw_OUTPUT -o eth0 -j bw_costly_shared' >/dev/null
-got="$a0 $a1 $sh1 $a2 $b2 $a3 $b3 $b4"; want="y n y y n y n y"
-r=PASS; [ "$got" = "$want" ] && [ -n "$t1" ] && [ -n "$h1" ] && [ -n "$p3" ] || r=FAIL
-res data-saver $r "fetch ok [off, on, on uid 2000, allowlisted, other uid, off, denylisted, undone] = $got (want $want); map on: '$(echo $t1)'; off: '$(echo $t3)'; $U1: '$(echo $h1)'; $U2: '$(echo $p3)'"
-
-# 4. per-app firewall: OEM_DENY_3 blocks one package's uid only, re-enabling restores it
+# 3. per-app firewall: OEM_DENY_3 blocks one package's uid only; re-enabling restores it
 f0=$(s $U1 fw0)
 run fw-block "cmd connectivity set-chain3-enabled true; cmd connectivity set-package-networking-enabled false ${P[0]}; cmd connectivity get-package-networking-enabled ${P[0]}" >/dev/null
-o1=$(tc fw-block | grep -m1 -E "^ *$U1 .*OEM_DENY_3"); f1=$(s $U1 fw1); g1=$(s $U2 fw1)
-run fw-unblock "cmd connectivity set-package-networking-enabled true ${P[0]}; cmd connectivity set-chain3-enabled false" >/dev/null
+o1=$(waitfor fw-block $U1 OEM_DENY_3); f1=$(s $U1 fw1); g1=$(s $U2 fw1)
+run fw-unblock "cmd connectivity set-package-networking-enabled true ${P[0]}; cmd connectivity set-chain3-enabled false; cmd connectivity get-chain3-enabled" >/dev/null
 f2=$(s $U1 fw2)
 got="$f0 $f1 $g1 $f2"; want="y n y y"; r=PASS; [ "$got" = "$want" ] && [ -n "$o1" ] || r=FAIL
-res firewall $r "fetch ok [before, ${P[0]} blocked, $U2 meanwhile, unblocked] = $got (want $want); rule: '$(echo $o1)'"
+res firewall $r "fetch ok [before, ${P[0]} blocked, uid $U2 meanwhile, unblocked] = $got (want $want); rule: '$o1'"
 
-kill $SRV 2>/dev/null
+# 4. data saver on a costly eth0: restrict-background rejects a uid off the allowlist (system uids
+# pass), the allowlist lets it through, the penalty box rejects even with data saver off
+IPT='iptables -w 10'
+bw() { run "bw-$1" "for t in filter raw mangle; do $IPT -t \$t -S | grep -q -- '-N bw_' && $IPT -t \$t -nvxL | sed -n '/^Chain bw_/,/^\$/p'; done" 30 >/dev/null; }
+run costly-on "$IPT -I bw_INPUT 1 -i eth0 -j bw_costly_shared && $IPT -I bw_OUTPUT 1 -o eth0 -j bw_costly_shared" >/dev/null
+bw before
+a0=$(s $U1 ds0)
+run ds-on 'cmd netpolicy set restrict-background true; cmd netpolicy get restrict-background' >/dev/null
+t1=$(waitfor ds-on 0 'map:sDataSaverEnabledMap: true'); a1=$(s $U1 ds1); sh1=$(s 2000 ds1)
+run ds-allow "cmd netpolicy add restrict-background-whitelist $U1; cmd netpolicy list restrict-background-whitelist" >/dev/null
+h1=$(waitfor ds-allow $U1 HAPPY_BOX); a2=$(s $U1 ds2); b2=$(s $U2 ds2)
+run ds-off "cmd netpolicy remove restrict-background-whitelist $U1; cmd netpolicy set restrict-background false; cmd netpolicy add restrict-background-blacklist $U2" >/dev/null
+t3=$(waitfor ds-off 0 'map:sDataSaverEnabledMap: false'); p3=$(waitfor ds-deny $U2 PENALTY_BOX); a3=$(s $U1 ds3); b3=$(s $U2 ds3)
+run ds-undo "cmd netpolicy remove restrict-background-blacklist $U2" >/dev/null
+for i in 1 2 3 4 5; do b4=$(s $U2 ds4-$i); [ $b4 = y ] && break; sleep 4; done
+bw after
+run costly-off "$IPT -D bw_INPUT -i eth0 -j bw_costly_shared; $IPT -D bw_OUTPUT -o eth0 -j bw_costly_shared" >/dev/null
+got="$a0 $a1 $sh1 $a2 $b2 $a3 $b3 $b4"; want="y n y y n y n y"
+r=PASS; [ "$got" = "$want" ] && [ -n "$t1" ] && [ -n "$h1" ] && [ -n "$p3" ] || r=FAIL
+res data-saver $r "fetch ok [off, on, on uid 2000, $U1 allowlisted, $U2 then, off, $U2 denylisted, undone] = $got (want $want); '$t1'; '$t3'; '$h1'; '$p3'"
+
+dx 'logcat -d -b all' 120 > "$d/verify-logcat.txt"
 exit 0
