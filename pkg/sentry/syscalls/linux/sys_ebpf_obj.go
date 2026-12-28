@@ -669,15 +669,14 @@ func bpfObjGet(t *kernel.Task, attr []byte) (uintptr, error) {
 // kernel/bpf/syscall.c, Linux 6.x): a new fd for the program with the ID.
 // Programs restored from a checkpoint are not registered (ENOENT).
 func bpfProgGetFDByID(t *kernel.Task, reg *ebpf.Registry, attr []byte) (uintptr, error) {
-	// BPF_PROG_GET_FD_BY_ID_LAST_FIELD is open_flags (offset 8, 4 bytes).
-	if err := checkAttr(attr, 12); err != nil {
+	// BPF_PROG_GET_FD_BY_ID_LAST_FIELD is next_id (prog_id at 0, next_id at
+	// 4): open_flags, used only for maps, fails CHECK_ATTR before the
+	// capability check.
+	if err := checkAttr(attr, 8); err != nil {
 		return 0, err
 	}
 	if !t.HasRootCapability(linux.CAP_SYS_ADMIN) {
 		return 0, linuxerr.EPERM
-	}
-	if le.Uint32(attr[8:]) != 0 {
-		return 0, linuxerr.EINVAL
 	}
 	prog, ok := reg.ProgByID(le.Uint32(attr[0:]))
 	if !ok {
