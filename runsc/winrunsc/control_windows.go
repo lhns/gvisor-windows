@@ -7,12 +7,14 @@ package winrunsc
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -260,10 +262,7 @@ func sandboxCmd(args []string) int {
 	if err != nil {
 		return fatalf("creating the control pipe: %v", err)
 	}
-	defer l.Close()
-	if in.pf != nil {
-		defer func() {}()
-	}
+	defer closeWithin(l, listenerCloseWait)
 	// Forwarders start with the container (they need its NAT).
 	go func() {
 		<-s.startedC()
@@ -279,15 +278,7 @@ func sandboxCmd(args []string) int {
 		}
 	}()
 	_ = st.save()
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go s.serve(c, stdio)
-		}
-	}()
+	go serveControl("sandbox control pipe", l, func(c net.Conn) { s.serve(c, stdio) })
 	<-s.done
 	time.Sleep(2 * time.Second) // let a pending wait or state call finish
 	return 0
@@ -415,6 +406,52 @@ var _ = config.NetworkNone
 // serveRunControl serves the control pipe for a container started with `run`,
 // so `runsc kill <id> TERM` can reach its init process (a graceful stop of an
 // engine started by a script). Only state, kill and memdump are answered.
+// listenerCloseWait bounds closeWithin at process exit.
+const listenerCloseWait = 500 * time.Millisecond
+
+// closeWithin closes c but gives up after d. go-winio's pipe listener Close waits for its listenRoutine, which
+// never ends when the in-flight Accept took the close token and failed with an error other than nil/ErrFileClosed:
+// runsc then hung at exit (p/mm_madv_remove, ci 52326264572). The process ending closes the handles.
+func closeWithin(c io.Closer, d time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		c.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Warningf("closing the control pipe listener did not finish in %v; leaving it to process exit", d)
+	}
+}
+
+// serveControl accepts on l and serves each connection in its own goroutine until l is closed. Any other Accept
+// error is logged with its errno and retried after a pause: a transient connect error must not end the control pipe
+// for later state/kill/exec.
+func serveControl(name string, l net.Listener, serve func(net.Conn)) {
+	const maxPause = time.Second
+	pause := 5 * time.Millisecond
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			var en syscall.Errno
+			if errors.As(err, &en) {
+				log.Warningf("%s: accept failed (errno %d), retrying in %v: %v", name, uintptr(en), pause, err)
+			} else {
+				log.Warningf("%s: accept failed, retrying in %v: %v", name, pause, err)
+			}
+			time.Sleep(pause)
+			pause = min(2*pause, maxPause)
+			continue
+		}
+		pause = 5 * time.Millisecond
+		go serve(c)
+	}
+}
+
 func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	sd, err := securityDescriptor()
 	if err != nil {
@@ -428,47 +465,31 @@ func serveRunControl(id string, l *boot.Loader) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
+	go serveControl("run control pipe", ln, func(c net.Conn) {
+		defer c.Close()
+		var req request
+		if err := json.NewDecoder(c).Decode(&req); err != nil {
+			return
+		}
+		enc := json.NewEncoder(c)
+		switch req.Op {
+		case "state":
+			_ = enc.Encode(&response{OK: true, Status: "running"})
+		case "kill":
+			if err := l.Signal(int32(req.Signal)); err != nil {
+				_ = enc.Encode(&response{Err: err.Error()})
 				return
 			}
-			go func() {
-				defer c.Close()
-				var req request
-				if err := json.NewDecoder(c).Decode(&req); err != nil {
-					return
-				}
-				enc := json.NewEncoder(c)
-				switch req.Op {
-				case "state":
-					_ = enc.Encode(&response{OK: true, Status: "running"})
-				case "kill":
-					if err := l.Signal(int32(req.Signal)); err != nil {
-						_ = enc.Encode(&response{Err: err.Error()})
-						return
-					}
-					_ = enc.Encode(&response{OK: true})
-				case "memdump":
-					if err := writeMemDump(l, req.Path, req.Free, req.Stacks); err != nil {
-						_ = enc.Encode(&response{Err: err.Error()})
-						return
-					}
-					_ = enc.Encode(&response{OK: true})
-				default:
-					_ = enc.Encode(&response{Err: "run supports only state, kill and memdump"})
-				}
-			}()
+			_ = enc.Encode(&response{OK: true})
+		case "memdump":
+			if err := writeMemDump(l, req.Path, req.Free, req.Stacks); err != nil {
+				_ = enc.Encode(&response{Err: err.Error()})
+				return
+			}
+			_ = enc.Encode(&response{OK: true})
+		default:
+			_ = enc.Encode(&response{Err: "run supports only state, kill and memdump"})
 		}
-	}()
+	})
 	return ln, nil
-}
-
-// listenerCloseWait bounds closeWithin at process exit.
-const listenerCloseWait = 500 * time.Millisecond
-
-// closeWithin closes c, waiting at most d.
-func closeWithin(c io.Closer, d time.Duration) {
-	c.Close()
 }
