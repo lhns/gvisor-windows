@@ -86,6 +86,12 @@ func ClockGetres(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uin
 	return 0, nil, copyTimespecOut(t, addr, &r)
 }
 
+// isAlarmClock returns true for the clocks that need CAP_WAKE_ALARM to arm
+// timers or sleep on (kernel/time/alarmtimer.c).
+func isAlarmClock(clockID int32) bool {
+	return clockID == linux.CLOCK_REALTIME_ALARM || clockID == linux.CLOCK_BOOTTIME_ALARM
+}
+
 type cpuClocker interface {
 	UserCPUClock() ktime.Clock
 	CPUClock() ktime.Clock
@@ -121,13 +127,15 @@ func getClock(t *kernel.Task, clockID int32) (ktime.Clock, error) {
 	}
 
 	switch clockID {
-	case linux.CLOCK_REALTIME, linux.CLOCK_REALTIME_COARSE:
+	case linux.CLOCK_REALTIME, linux.CLOCK_REALTIME_COARSE, linux.CLOCK_REALTIME_ALARM:
+		// The alarm clocks read as their base clocks (kernel/time/alarmtimer.c);
+		// the sandbox never suspends, so there is nothing to wake.
 		return t.Kernel().RealtimeClock(), nil
 	case linux.CLOCK_MONOTONIC_RAW:
 		return t.Kernel().MonotonicRawClock(), nil
 	case linux.CLOCK_MONOTONIC, linux.CLOCK_MONOTONIC_COARSE:
 		return t.Kernel().MonotonicClock(), nil
-	case linux.CLOCK_BOOTTIME:
+	case linux.CLOCK_BOOTTIME, linux.CLOCK_BOOTTIME_ALARM:
 		// Unlike CLOCK_MONOTONIC, CLOCK_BOOTTIME counts the time that the
 		// sandbox spends checkpointed, as it counts the time that the
 		// system spends suspended on Linux.
@@ -217,9 +225,14 @@ func ClockNanosleep(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (
 		if clockID != linux.CLOCK_REALTIME &&
 			clockID != linux.CLOCK_MONOTONIC &&
 			clockID != linux.CLOCK_BOOTTIME &&
+			clockID != linux.CLOCK_REALTIME_ALARM &&
+			clockID != linux.CLOCK_BOOTTIME_ALARM &&
 			clockID != linux.CLOCK_PROCESS_CPUTIME_ID {
 			return 0, nil, linuxerr.EINVAL
 		}
+	}
+	if isAlarmClock(clockID) && !t.HasCapabilityIn(linux.CAP_WAKE_ALARM, t.Kernel().RootUserNamespace()) {
+		return 0, nil, linuxerr.EPERM
 	}
 
 	c, err := getClock(t, clockID)
@@ -236,7 +249,7 @@ func ClockNanosleep(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (
 	// such as its jump forward on restore, do not change their duration.
 	// glibc implements nanosleep(3), and thus sleep(3) and usleep(3), with
 	// relative CLOCK_REALTIME sleeps.
-	if clockID == linux.CLOCK_REALTIME {
+	if clockID == linux.CLOCK_REALTIME || clockID == linux.CLOCK_REALTIME_ALARM {
 		c = t.Kernel().MonotonicClock()
 	}
 

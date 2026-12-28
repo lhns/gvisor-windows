@@ -127,6 +127,7 @@ func (s *specKey) StateTypeName() string {
 func (s *specKey) StateFields() []string {
 	return []string{
 		"dev",
+		"ifindex",
 		"isDir",
 	}
 }
@@ -137,7 +138,8 @@ func (s *specKey) beforeSave() {}
 func (s *specKey) StateSave(stateSinkObject state.Sink) {
 	s.beforeSave()
 	stateSinkObject.Save(0, &s.dev)
-	stateSinkObject.SaveBool(1, &s.isDir)
+	stateSinkObject.SaveInt32(1, &s.ifindex)
+	stateSinkObject.SaveBool(2, &s.isDir)
 }
 
 func (s *specKey) afterLoad(context.Context) {}
@@ -145,7 +147,8 @@ func (s *specKey) afterLoad(context.Context) {}
 // +checklocksignore
 func (s *specKey) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &s.dev)
-	stateSourceObject.LoadBool(1, &s.isDir)
+	stateSourceObject.LoadInt32(1, &s.ifindex)
+	stateSourceObject.LoadBool(2, &s.isDir)
 }
 
 func (d *dynDir) StateTypeName() string {
@@ -664,6 +667,7 @@ func (f *ueventFile) StateFields() []string {
 		"major",
 		"minor",
 		"loopDev",
+		"ifEnv",
 	}
 }
 
@@ -679,6 +683,7 @@ func (f *ueventFile) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveUint32(4, &f.major)
 	stateSinkObject.SaveUint32(5, &f.minor)
 	stateSinkObject.Save(6, &f.loopDev)
+	stateSinkObject.Save(7, &f.ifEnv)
 }
 
 func (f *ueventFile) afterLoad(context.Context) {}
@@ -692,6 +697,128 @@ func (f *ueventFile) StateLoad(ctx context.Context, stateSourceObject state.Sour
 	stateSourceObject.LoadUint32(4, &f.major)
 	stateSourceObject.LoadUint32(5, &f.minor)
 	stateSourceObject.Load(6, &f.loopDev)
+	stateSourceObject.Load(7, &f.ifEnv)
+}
+
+func (s *netListSource) StateTypeName() string {
+	return "pkg/sentry/fsimpl/sys.netListSource"
+}
+
+func (s *netListSource) StateFields() []string {
+	return []string{
+		"virtual",
+	}
+}
+
+func (s *netListSource) beforeSave() {}
+
+// +checklocksignore
+func (s *netListSource) StateSave(stateSinkObject state.Sink) {
+	s.beforeSave()
+	stateSinkObject.SaveBool(0, &s.virtual)
+}
+
+func (s *netListSource) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (s *netListSource) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.LoadBool(0, &s.virtual)
+}
+
+func (s *netDevSource) StateTypeName() string {
+	return "pkg/sentry/fsimpl/sys.netDevSource"
+}
+
+func (s *netDevSource) StateFields() []string {
+	return []string{
+		"idx",
+		"name",
+	}
+}
+
+func (s *netDevSource) beforeSave() {}
+
+// +checklocksignore
+func (s *netDevSource) StateSave(stateSinkObject state.Sink) {
+	s.beforeSave()
+	stateSinkObject.SaveInt32(0, &s.idx)
+	stateSinkObject.SaveString(1, &s.name)
+}
+
+func (s *netDevSource) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (s *netDevSource) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.LoadInt32(0, &s.idx)
+	stateSourceObject.LoadString(1, &s.name)
+}
+
+func (d *netDevDir) StateTypeName() string {
+	return "pkg/sentry/fsimpl/sys.netDevDir"
+}
+
+func (d *netDevDir) StateFields() []string {
+	return []string{
+		"dynDir",
+		"idx",
+		"name",
+	}
+}
+
+func (d *netDevDir) beforeSave() {}
+
+// +checklocksignore
+func (d *netDevDir) StateSave(stateSinkObject state.Sink) {
+	d.beforeSave()
+	stateSinkObject.Save(0, &d.dynDir)
+	stateSinkObject.SaveInt32(1, &d.idx)
+	stateSinkObject.SaveString(2, &d.name)
+}
+
+func (d *netDevDir) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (d *netDevDir) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &d.dynDir)
+	stateSourceObject.LoadInt32(1, &d.idx)
+	stateSourceObject.LoadString(2, &d.name)
+}
+
+func (f *netAttrFile) StateTypeName() string {
+	return "pkg/sentry/fsimpl/sys.netAttrFile"
+}
+
+func (f *netAttrFile) StateFields() []string {
+	return []string{
+		"implStatFS",
+		"DynamicBytesFile",
+		"fs",
+		"idx",
+		"name",
+	}
+}
+
+func (f *netAttrFile) beforeSave() {}
+
+// +checklocksignore
+func (f *netAttrFile) StateSave(stateSinkObject state.Sink) {
+	f.beforeSave()
+	stateSinkObject.Save(0, &f.implStatFS)
+	stateSinkObject.Save(1, &f.DynamicBytesFile)
+	stateSinkObject.Save(2, &f.fs)
+	stateSinkObject.SaveInt32(3, &f.idx)
+	stateSinkObject.SaveString(4, &f.name)
+}
+
+func (f *netAttrFile) afterLoad(context.Context) {}
+
+// +checklocksignore
+func (f *netAttrFile) StateLoad(ctx context.Context, stateSourceObject state.Source) {
+	stateSourceObject.Load(0, &f.implStatFS)
+	stateSourceObject.Load(1, &f.DynamicBytesFile)
+	stateSourceObject.Load(2, &f.fs)
+	stateSourceObject.LoadInt32(3, &f.idx)
+	stateSourceObject.LoadString(4, &f.name)
 }
 
 func init() {
@@ -704,6 +831,10 @@ func init() {
 	state.RegisterNoHooks((*loopDevDir)(nil))
 	state.RegisterNoHooks((*devSource)(nil))
 	state.RegisterNoHooks((*listSource)(nil))
+	state.RegisterNoHooks((*netListSource)(nil))
+	state.RegisterNoHooks((*netDevSource)(nil))
+	state.RegisterNoHooks((*netDevDir)(nil))
+	state.RegisterNoHooks((*netAttrFile)(nil))
 	state.RegisterNoHooks((*FilesystemType)(nil))
 	state.RegisterNoHooks((*InternalData)(nil))
 	state.RegisterNoHooks((*filesystem)(nil))

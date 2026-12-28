@@ -17,6 +17,7 @@ package route
 
 import (
 	"bytes"
+	"encoding/binary"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -380,6 +381,10 @@ func (p *Protocol) AddAddrMessage(ms *nlmsg.MessageSet, typ uint16, idx int32, i
 	if (i.Flags & linux.IFF_LOOPBACK) != 0 {
 		scope = linux.RT_SCOPE_HOST
 	}
+	// Addresses are permanent: gVisor keeps no lifetimes. Android's parser
+	// (RtNetlinkAddressMessage.parse) rejects a message without IFA_FLAGS.
+	// Follows inet_fill_ifaddr / inet6_fill_ifaddr (Linux 6.6).
+	flags := uint32(a.Flags) | linux.IFA_F_PERMANENT
 	m := ms.AddMessage(linux.NetlinkMessageHeader{
 		Type: typ,
 	})
@@ -387,18 +392,41 @@ func (p *Protocol) AddAddrMessage(ms *nlmsg.MessageSet, typ uint16, idx int32, i
 	m.Put(&linux.InterfaceAddrMessage{
 		Family:    a.Family,
 		PrefixLen: a.PrefixLen,
+		Flags:     uint8(flags),
 		Scope:     uint8(scope),
 		Index:     uint32(idx),
 	})
 
 	addr := primitive.ByteSlice([]byte(a.Addr))
-	m.PutAttr(linux.IFA_LOCAL, &addr)
-	m.PutAttr(linux.IFA_ADDRESS, &addr)
-	if i.Name != "" {
-		m.PutAttrString(linux.IFA_LABEL, i.Name)
+	if a.Family == linux.AF_INET {
+		m.PutAttr(linux.IFA_ADDRESS, &addr)
+		m.PutAttr(linux.IFA_LOCAL, &addr)
+		if i.Name != "" {
+			m.PutAttrString(linux.IFA_LABEL, i.Name)
+		}
+		// The kernel sets the broadcast address of broadcast-capable
+		// prefixes (devinet_ioctl, SIOCSIFADDR), never on loopback. An
+		// address added by netlink without IFA_BROADCAST has none on
+		// Linux; gVisor does not track that and always reports it.
+		if a.PrefixLen < 31 && len(a.Addr) == 4 && i.Flags&linux.IFF_LOOPBACK == 0 {
+			mask := ^uint32(0) << (32 - a.PrefixLen)
+			ip := binary.BigEndian.Uint32(a.Addr)
+			var brd [4]byte
+			binary.BigEndian.PutUint32(brd[:], ip|^mask)
+			b := primitive.ByteSlice(brd[:])
+			m.PutAttr(linux.IFA_BROADCAST, &b)
+		}
+	} else {
+		m.PutAttr(linux.IFA_ADDRESS, &addr)
 	}
-
-	// TODO(gvisor.dev/issue/578): There are many more attributes.
+	// prefered and valid are infinite; the stamps stay 0.
+	var ci [linux.IfaCacheInfoSize]byte
+	binary.LittleEndian.PutUint32(ci[0:], linux.IFA_INFINITE_LIFE_TIME)
+	binary.LittleEndian.PutUint32(ci[4:], linux.IFA_INFINITE_LIFE_TIME)
+	cache := primitive.ByteSlice(ci[:])
+	m.PutAttr(linux.IFA_CACHEINFO, &cache)
+	f := primitive.Uint32(flags)
+	m.PutAttr(linux.IFA_FLAGS, &f)
 }
 
 // commonPrefixLen reports the length of the longest IP address prefix.

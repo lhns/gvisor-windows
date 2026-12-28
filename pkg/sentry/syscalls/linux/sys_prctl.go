@@ -324,6 +324,11 @@ func Prctl(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, 
 		} else {
 			var err error
 			name, err = t.CopyInString(nameAddr, linux.ANON_VMA_NAME_MAX_LEN)
+			if linuxerr.Equals(linuxerr.ENAMETOOLONG, err) {
+				// Linux's strndup_user() returns EINVAL for a name that,
+				// with its NUL, exceeds ANON_VMA_NAME_MAX_LEN.
+				err = linuxerr.EINVAL
+			}
 			if err != nil {
 				return 0, nil, err
 			}

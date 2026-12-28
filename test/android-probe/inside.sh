@@ -27,6 +27,18 @@ x service-list.txt 'service list' 20
 x lshal.txt 'lshal --neat -i 2>&1' 20
 x apex-info-list.txt 'cat /apex/apex-info-list.xml' 20
 if [ "$mode" = full ]; then
+  # Milestone 5: start an app once booted; the gate is am's Status plus a resumed
+  # activity and a screencap that is not blank. net.txt: the routing state netd set up.
+  if grep -q '^\[sys.boot_completed\]: \[1\]' "$d/getprop.txt" 2>/dev/null; then
+    x am-start.txt 'date +%s.%N; am start -W -n com.android.settings/.Settings 2>&1; date +%s.%N' 180
+    sleep 5
+    x activities.txt 'dumpsys activity activities' 60
+    x window.txt 'dumpsys window windows' 60
+    x sf.txt 'dumpsys SurfaceFlinger' 60
+    timeout 60 docker exec -e PATH=$APATH "$c" /system/bin/sh -c 'screencap -p /data/local/tmp/sc.png && cat /data/local/tmp/sc.png' > "$d/screencap.png" 2>>"$d/errors.txt"
+  fi
+  x net.txt 'for c in "ip rule" "ip -6 rule" "ip route show table all" "ip -6 route show table all" "ip addr" "ls /sys/class/net"; do echo "## $c"; $c 2>&1; done' 30
+  x connectivity.txt 'dumpsys connectivity' 60
   x ps.txt 'ps -A -o PID,PPID,USER,STAT,NAME'
   x apex-ls.txt 'ls /apex'
   x mount.txt mount
@@ -42,6 +54,9 @@ fi
            init.svc.vold init.svc.zygote init.svc.bpfloader init.svc.netd init.svc.surfaceflinger; do
     echo "$p=$(grep -F "[$p]" "$d/getprop.txt" 2>/dev/null | sed 's/.*: \[\(.*\)\]/\1/')"
   done
+  echo "am start: $(grep -m1 '^Status:' "$d/am-start.txt" 2>/dev/null) $(grep -m1 -E '^(Error|TotalTime)' "$d/am-start.txt" 2>/dev/null)"
+  echo "resumed: $(grep -m1 -E 'topResumedActivity|mResumedActivity|ResumedActivity:' "$d/activities.txt" 2>/dev/null | sed 's/^ *//')"
+  echo "screencap: $(stat -c %s "$d/screencap.png" 2>/dev/null) bytes"
   echo "services running: $(grep -c '\[init\.svc\.[^]]*\]: \[running\]' "$d/getprop.txt" 2>/dev/null)"
   echo "as of: $(stat -c %y "$d/getprop.txt" 2>/dev/null)"
 } > "$d/checks.txt"
