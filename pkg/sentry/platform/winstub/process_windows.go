@@ -505,7 +505,7 @@ func (as *addressSpace) start() error {
 // platform-commit-edge-stuck-engine). Every release terminates the process
 // (kill), whose exit event ends the loop; a stub whose exit event never comes
 // is abandoned by kill after 10 s, with this goroutine.
-const debugWaitMs = 0xFFFFFFFF // INFINITE
+const debugWaitMs = 5000 // experiment: the 5 s poll (A/B for the oom cpu-shares-all regression)
 
 func (as *addressSpace) debugLoop() {
 	runtime.LockOSThread() // never unlocked: the OS thread ends with the goroutine
