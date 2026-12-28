@@ -1,9 +1,10 @@
 #define _GNU_SOURCE
-// The eBPF hooks work without network setup args (runsc --network=none, and
-// the Windows engine): a CGROUP_SKB egress counter sees loopback UDP, a
+// The eBPF hooks work when runsc gets no network setup args (the Windows
+// engine; on Linux --network=windows-nat builds its stack inside the sandbox
+// the same way, with a loopback; --network=none still sends args): a CGROUP_SKB egress counter sees loopback UDP, a
 // SO_ATTACH_BPF socket filter filters a loopback UDP socket, and SO_DETACH_BPF
 // restores delivery.
-// parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2 --network=none
+// parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2 --network=windows-nat
 // parity-docker-flags: --network none
 #include "ebpf_skb.h"
 
