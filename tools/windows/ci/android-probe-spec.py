@@ -20,8 +20,9 @@ p = spec.get('process', {})
 for k in ('apparmorProfile', 'selinuxLabel', 'oomScoreAdj'):
     drop(p, k, 'host LSM or OOM setting', 'process')
 l = spec.setdefault('linux', {})
-for k in ('cgroupsPath', 'devices', 'seccomp', 'mountLabel', 'intelRdt'):
-    drop(l, k, 'host cgroup path, device nodes, seccomp or label', 'linux')
+# linux.devices stays: runsc creates those device files (the loop devices apexd needs) as it does on Linux.
+for k in ('cgroupsPath', 'seccomp', 'mountLabel', 'intelRdt'):
+    drop(l, k, 'host cgroup path, seccomp or label', 'linux')
 drop(l.get('resources'), 'devices', 'device cgroup rules', 'linux.resources')
 for ns in l.get('namespaces', []):
     drop(ns, 'path', 'joins a host namespace', f'linux.namespaces[{ns.get("type")}]')

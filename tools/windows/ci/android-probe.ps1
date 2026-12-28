@@ -102,7 +102,8 @@ $env:GVISOR_PROFSTATS = '1'
 $env:RUNSC_HANG_DUMP = "$dbg\hang.txt:$([Math]::Max(60, $Minutes * 60 - 30))"
 if ($Trace -eq 'none') { $env:RUNSC_CPUPROFILE = "$dbg\cpu.pprof" }
 
-$end = ''; $booted = $false
+try {
+$end = ''; $stream = $null
 Say 'create'
 $t0 = $sw.Elapsed.TotalSeconds
 $rc = Invoke-Timed $Runsc ($flags + @('create', '-bundle', $bundle, $id)) 300 "$out\create.out" "$out\create.err"
@@ -125,12 +126,12 @@ if (-not $end) {
     $rb = Find-Reboot
     if ($rb) { $end = 'init reboot'; $rb | Set-Content "$out\reboot.txt"; break }
     $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/getprop', 'sys.boot_completed') 30
-    if ($r.Out.Trim() -eq '1') { $end = 'BOOTED'; break }
+    if ("$($r.Out)".Trim() -eq '1') { $end = 'BOOTED'; break }
     if (-not $mid -and $now - $t0 -ge 120) {
       $mid = $true; Say 'tombstones, mid-run'
       $null = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside-mid"), 'tombs') 'inside-mid'
     }
-    if ($now - $last -ge 60) { $last = $now; Say "waiting: $($r.Rc) '$($r.Out.Trim())' $($r.Err.Trim())" }
+    if ($now - $last -ge 60) { $last = $now; Say "waiting: $($r.Rc) '$("$($r.Out)".Trim())' $("$($r.Err)".Trim())" }
     Start-Sleep -Seconds 5
   }
 }
@@ -145,6 +146,12 @@ if ($end -notin 'create failed', 'start failed') {
   if (-not $ib.WaitForExit(1500 * 1000)) { $ib.Kill($true); Say 'inside.sh timed out' }
   Say 'dmesg'
   $null = Invoke-Timed $Runsc @("--root=$state", 'exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'dmesg 2>&1 || timeout 5 cat /dev/kmsg 2>&1') 60 "$out\dmesg.txt" "$out\dmesg.err"
+}
+} catch {
+  $end = "harness error: $($_.Exception.Message)"
+  Say "$end`n$($_.ScriptStackTrace)"
+  "$end`n$($_.ScriptStackTrace)" | Set-Content "$out\harness-error.txt"
+  if (-not (Test-Path "$out\state.txt")) { "end=$end seconds=$([int]($sw.Elapsed.TotalSeconds - $t0))" | Set-Content "$out\state.txt" }
 }
 
 # Stop it, keep the sandbox's own logs (GVISOR_PROFSTATS goes to its stderr).

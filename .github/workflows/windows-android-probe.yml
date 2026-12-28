@@ -84,7 +84,11 @@ jobs:
           t=$(date +%s); sudo mkfs.erofs out/rootfs.erofs R 2>&1 | tail -5
           echo "mkfs.erofs: $(( $(date +%s) - t )) s" | tee -a out/build.txt
           sudo chown "$USER" out/rootfs.erofs; ls -l out/rootfs.erofs | tee -a out/build.txt
-          sudo getfattr -R -d -m - R/system/bin 2>/dev/null | head -20 | tee out/xattr-sample.txt || true
+          # Does anything carry xattrs? docker export keeps only what docker's archiver reads (security.capability).
+          sudo apt-get install -y -qq attr >/dev/null
+          { echo "files with xattrs in the extract: $(sudo getfattr -R -h -d -m - R 2>/dev/null | grep -c '^# file')"
+            sudo getfattr -R -h -d -m - R 2>/dev/null | head -60
+            echo "SCHILY.xattr records in the image's layers: $(docker save "$IMG" | tar -xOf - --wildcards 'blobs/*' 2>/dev/null | grep -a -c 'SCHILY.xattr')"; } | tee out/xattr-sample.txt || true
       - name: Docker's spec for the container
         run: |
           set -eux
@@ -138,7 +142,7 @@ jobs:
           $a = @('-NoProfile', '-File', 'C:\ci\bin\android-probe.ps1', '-Work', 'C:\ci\work', '-Leg', '${{ matrix.leg }}',
             '-Minutes', '${{ needs.setup.outputs.minutes }}', '-Trace', '${{ needs.setup.outputs.trace }}')
           & tools/windows/ci/run-as-standard-user.ps1 -Program (Get-Command pwsh).Source -Arguments $a `
-            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds (${{ needs.setup.outputs.minutes }} * 60 + 3600)
+            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds (${{ needs.setup.outputs.minutes }} * 60 + 1200)
       - name: Post-process and summary
         if: always()
         shell: pwsh

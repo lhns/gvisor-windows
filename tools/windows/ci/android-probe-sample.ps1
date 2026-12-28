@@ -22,7 +22,7 @@ $mb = 1MB
 $t0 = Get-Date
 while (-not (Test-Path $Stop)) {
   try {
-    $p = [PerfInfo]::Get(); $ps = [double]$p.PageSize
+    $p = [PerfInfo]::Get(); $ps = [double]$p.PageSize.ToUInt64()
     $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
     $ids = [System.Collections.Generic.HashSet[int]]::new()
     foreach ($r in $all) { if ($r.Name -eq 'runsc.exe') { [void]$ids.Add([int]$r.ProcessId) } }
@@ -33,8 +33,8 @@ while (-not (Test-Path $Stop)) {
       try { $cpu += $q.TotalProcessorTime.TotalSeconds } catch {}
     }
     '{0:F1},{1:F0},{2:F0},{3:F0},{4:F0},{5},{6:F0},{7:F0},{8:F1},{9:F0}' -f ((Get-Date) - $t0).TotalSeconds,
-      ([double]$p.CommitTotal * $ps / $mb), ([double]$p.CommitPeak * $ps / $mb), ([double]$p.CommitLimit * $ps / $mb),
-      ([double]$p.PhysicalAvailable * $ps / $mb), $ids.Count, ($priv / $mb), ($ws / $mb), $cpu, ($max / $mb) |
+      ([double]$p.CommitTotal.ToUInt64() * $ps / $mb), ([double]$p.CommitPeak.ToUInt64() * $ps / $mb), ([double]$p.CommitLimit.ToUInt64() * $ps / $mb),
+      ([double]$p.PhysicalAvailable.ToUInt64() * $ps / $mb), $ids.Count, ($priv / $mb), ($ws / $mb), $cpu, ($max / $mb) |
       Add-Content $Out
   } catch { Add-Content $Out "# $($_.Exception.Message)" }
   Start-Sleep -Seconds $Interval
