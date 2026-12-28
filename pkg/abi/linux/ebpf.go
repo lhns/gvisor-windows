@@ -290,6 +290,10 @@ type BPFAttrProgAttach struct {
 // BPF_ATTR_SIZE is immutable.
 var BPF_ATTR_SIZE = max((*BPFAttrProgLoad)(nil).SizeBytes(), (*BPFAttrProgQuery)(nil).SizeBytes(), (*BPFAttrProgAttach)(nil).SizeBytes())
 
+// BPF_F_QUERY_EFFECTIVE is the BPF_PROG_QUERY flag that asks for the programs
+// that run for the cgroup, inherited ones included.
+const BPF_F_QUERY_EFFECTIVE = 1 << 0
+
 // eBPF-related flags
 const (
 	BPF_F_ALLOW_OVERRIDE = 1 << iota

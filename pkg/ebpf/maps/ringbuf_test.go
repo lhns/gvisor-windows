@@ -663,3 +663,39 @@ func TestRingbufConcurrent(t *testing.T) {
 	}
 	r.mem.checkGuards(t)
 }
+
+// TestRingbufConcurrentConsumer runs producers in rounds, with Readable
+// polled by each, and the consumer moving consumer_pos up between rounds
+// (-race). It is not concurrent with the producers: the ring reads
+// consumer_pos with a plain copy (the guest owns that memory and may write it
+// at any time, which the ring tolerates), and the race detector would flag
+// this test's own writer.
+func TestRingbufConcurrentConsumer(t *testing.T) {
+	const workers, rounds, perWorker = 4, 20, 300
+	r := newRing(t, 1<<16, nil)
+	defer r.m.Release()
+	for round := 0; round < rounds; round++ {
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < perWorker; i++ {
+					rec, ok := r.rb.Reserve(24)
+					if !ok {
+						continue // full until the consumer catches up
+					}
+					if err := r.rb.RecordWrite(rec, 0, make([]byte, 24)); err != nil {
+						t.Errorf("RecordWrite: %v", err)
+						return
+					}
+					r.rb.Submit(rec, i%5 == 0, 0)
+					r.rb.Readable()
+				}
+			}()
+		}
+		wg.Wait()
+		r.setConsumer(r.mem.producerPos())
+	}
+	r.mem.checkGuards(t)
+}

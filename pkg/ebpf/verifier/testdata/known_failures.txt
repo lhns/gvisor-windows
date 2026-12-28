@@ -1,7 +1,4 @@
 # Cases of the labelled corpus (testdata/cases.jsonl.gz) that the Go verifier does not match yet:
 # "<id>\t<cause>". The list only shrinks (TestSelftests fails on a listed case that matches).
 # needs-btf             map_ptr field reads.
-# bug:loop_peel_stops   conditional_assignment_on_second_iteration: the passes end after pass 1 with the trip
-#                       index thresholds 1, 2 and 3 known; the judge peels on until the stack read is on no path.
 progs/verifier_map_ptr.c:ptr_read_ops_field_accepted	needs-btf
-progs/verifier_trip_count.c:conditional_assignment_on_second_iteration	bug:loop_peel_stops

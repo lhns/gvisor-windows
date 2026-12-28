@@ -47,6 +47,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
+	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/metric"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
@@ -471,6 +472,10 @@ type sock struct {
 	// packetMmapMu serializes PACKET_RX_RING, PACKET_VERSION, PACKET_RESERVE,
 	// and ConfigureMMap.
 	packetMmapMu sync.Mutex `state:"nosave"`
+
+	// bpf is the socket's BPF state with --ebpf, else nil (ADR 0079). Set
+	// before the file is published. eBPF objects are not checkpointed.
+	bpf *ebpfhooks.SockState `state:"nosave"`
 }
 
 var _ = socket.Socket(&sock{})
@@ -506,12 +511,18 @@ func New(t *kernel.Task, family int, skType linux.SockType, protocol int, queue 
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (s *sock) Release(ctx context.Context) {
+	if s.bpf != nil {
+		s.bpfRelease(ctx)
+	}
 	kernel.KernelFromContext(ctx).DeleteSocket(&s.vfsfd)
 	e, ch := waiter.NewChannelEntry(waiter.EventHUp | waiter.EventErr | waiter.EventInternal)
 	s.EventRegister(&e)
 	defer s.EventUnregister(&e)
 
 	s.Endpoint.Close()
+	if s.bpf != nil {
+		s.bpf.Filter().Release()
+	}
 
 	// SO_LINGER option is valid only for TCP. For other socket types
 	// return after endpoint close.
@@ -640,6 +651,15 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 		return 0, nil, 0, err
 	}
 	defer ns.DecRef(t)
+	if s.bpf != nil {
+		if st := acceptedSockBPF(ep); st != nil {
+			// sk_set_socket (sock_graft) sets sk_uid from the new socket's
+			// inode: the accepting task's fsuid, not the listener's.
+			st.SetUID(uint32(t.Credentials().FilesystemKUID))
+			st.Accepted()
+			attachSockBPF(ns, st)
+		}
+	}
 
 	if err := ns.SetStatusFlags(t, t.Credentials(), uint32(flags&linux.SOCK_NONBLOCK)); err != nil {
 		return 0, nil, 0, syserr.FromError(err)
@@ -661,11 +681,12 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 	return fd, addr, addrLen, syserr.FromError(e)
 }
 
-// GetSockOpt implements the linux syscall getsockopt(2) for sockets backed by
+// getSockOpt is GetSockOpt (ebpf_sock.go) without the eBPF hook: it implements
+// the linux syscall getsockopt(2) for sockets backed by
 // tcpip.Endpoint.
 //
 // +checklocksexclude:s.readMu
-func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr, outLen int) (marshal.Marshallable, *syserr.Error) {
+func (s *sock) getSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr, outLen int) (marshal.Marshallable, *syserr.Error) {
 	// TODO(b/78348848): Unlike other socket options, SO_TIMESTAMP is
 	// implemented specifically for netstack.Socket rather than
 	// commonEndpoint. commonEndpoint should be extended to support socket
@@ -722,11 +743,12 @@ func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr,
 
 }
 
-// SetSockOpt implements the linux syscall setsockopt(2) for sockets backed by
+// setSockOpt is SetSockOpt (ebpf_sock.go) without the eBPF hook: it implements
+// the linux syscall setsockopt(2) for sockets backed by
 // tcpip.Endpoint.
 //
 // +checklocksexclude:s.readMu
-func (s *sock) SetSockOpt(t *kernel.Task, level int, name int, optVal []byte) *syserr.Error {
+func (s *sock) setSockOpt(t *kernel.Task, level int, name int, optVal []byte) *syserr.Error {
 	if level == linux.SOL_TLS || (level == linux.SOL_TCP && name == linux.TCP_ULP) {
 		return syserr.ErrProtocolNotAvailable
 	}
@@ -844,6 +866,12 @@ func (s *sock) mapFamily(addr tcpip.FullAddress, family uint16) tcpip.FullAddres
 // Connect implements the linux syscall connect(2) for sockets backed by
 // tpcip.Endpoint.
 func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.Error {
+	if s.bpf != nil {
+		var err *syserr.Error
+		if sockaddr, err = s.bpfConnect(t, sockaddr); err != nil {
+			return err
+		}
+	}
 	addr, family, err := socket.AddressAndFamily(sockaddr)
 	if err != nil {
 		return err
@@ -898,7 +926,7 @@ func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.E
 
 // Bind implements the linux syscall bind(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
+func (s *sock) Bind(t *kernel.Task, sockaddr []byte) *syserr.Error {
 	if len(sockaddr) < 2 {
 		return syserr.ErrInvalidArgument
 	}
@@ -926,6 +954,13 @@ func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
 	} else {
 		if s.minSockAddrLen() > len(sockaddr) {
 			return syserr.ErrInvalidArgument
+		}
+		if s.bpf != nil {
+			// Before the family checks, as inet_bind_sk.
+			var berr *syserr.Error
+			if sockaddr, berr = s.bpfBind(t, sockaddr); berr != nil {
+				return berr
+			}
 		}
 
 		var err *syserr.Error
@@ -1223,6 +1258,27 @@ func GetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, family
 
 		v := primitive.Uint32(ep.SocketOptions().GetMark())
 		return &v, nil
+
+	case linux.SO_GET_FILTER:
+		// sk_get_filter: an eBPF filter cannot be read back (EACCES), no
+		// filter is 0 blocks. Only with --ebpf; without, as before.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if ns.bpf.Filter().Attached() {
+				return nil, syserr.ErrPermissionDenied
+			}
+			return &primitive.ByteSlice{}, nil
+		}
+		return nil, syserr.ErrProtocolNotAvailable
+	case linux.SO_COOKIE:
+		// sock_gen_cookie, with --ebpf; without, as before.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if outLen < 8 {
+				return nil, syserr.ErrInvalidArgument
+			}
+			v := primitive.Uint64(ns.bpf.Cookie())
+			return &v, nil
+		}
+		fallthrough
 	default:
 		if v, err, handled := getSockOptSocketCustom(t, s, ep, name, outLen); handled {
 			return v, err
@@ -2168,10 +2224,32 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 			!t.HasCapabilityIn(linux.CAP_NET_ADMIN, t.NetworkNamespace().UserNamespace()) {
 			return syserr.ErrNotPermitted
 		}
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			ns.bpf.Filter().Classic.Store(true)
+		}
+		incrementBadSetSocketOptionMetric(t, &socketLevelSocketFieldValue, name)
+		return nil
+
+	case linux.SO_ATTACH_BPF:
+		// sk_attach_bpf, with --ebpf; without, accepted and ignored.
+		if ns, ok := s.(*sock); ok && ns.bpf != nil {
+			if len(optVal) < sizeOfInt32 {
+				return syserr.ErrInvalidArgument
+			}
+			return syserr.FromError(ns.bpf.Filter().Attach(t, int32(hostarch.ByteOrder.Uint32(optVal))))
+		}
 		incrementBadSetSocketOptionMetric(t, &socketLevelSocketFieldValue, name)
 		return nil
 
 	case linux.SO_DETACH_FILTER:
+		// An eBPF filter (SO_ATTACH_BPF) is detached by the same option
+		// (sk_detach_filter).
+		if ns, ok := s.(*sock); ok && ns.bpf != nil && ns.bpf.Filter().Attached() {
+			return syserr.FromError(ns.bpf.Filter().Detach())
+		}
+		if ns, ok := s.(*sock); ok && ns.bpf != nil && !ns.bpf.Filter().Classic.Swap(false) {
+			return syserr.ErrNoFileOrDir
+		}
 		// optval is ignored.
 		var v tcpip.SocketDetachFilterOption
 		return syserr.TranslateNetstackError(ep.SetSockOpt(&v))
@@ -2228,7 +2306,6 @@ func SetSockOptSocket(t *kernel.Task, s socket.Socket, ep commonEndpoint, name i
 		linux.SO_MAX_PACING_RATE,
 		linux.SO_BPF_EXTENSIONS,
 		linux.SO_INCOMING_CPU,
-		linux.SO_ATTACH_BPF,
 		linux.SO_ATTACH_REUSEPORT_CBPF,
 		linux.SO_ATTACH_REUSEPORT_EBPF,
 		linux.SO_CNX_ADVICE,
@@ -2629,7 +2706,7 @@ func (s *sock) setSockOptIPv6(t *kernel.Task, ep commonEndpoint, name int, optVa
 			return syserr.ErrNoDevice
 		}
 		// Stack must be a netstack stack.
-		return netfilter.SetEntries(t.Credentials().UserNamespace, stk.(*Stack).Stack, optVal, true)
+		return netfilter.SetEntries(iptablesMapper(t), stk.(*Stack).Stack, optVal, true)
 
 	case linux.IP6T_SO_SET_ADD_COUNTERS:
 		log.Infof("IP6T_SO_SET_ADD_COUNTERS is not supported")
@@ -2926,7 +3003,7 @@ func (s *sock) setSockOptIP(t *kernel.Task, ep commonEndpoint, name int, optVal 
 			return syserr.ErrNoDevice
 		}
 		// Stack must be a netstack stack.
-		return netfilter.SetEntries(t.Credentials().UserNamespace, stk.(*Stack).Stack, optVal, false)
+		return netfilter.SetEntries(iptablesMapper(t), stk.(*Stack).Stack, optVal, false)
 
 	case linux.IP_MTU_DISCOVER:
 		if len(optVal) == 0 {
@@ -3084,26 +3161,26 @@ func (s *sock) teardownPacketRingLocked(ep stack.MappablePacketEndpoint, pme *pa
 
 // GetSockName implements the linux syscall getsockname(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) GetSockName(*kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
+func (s *sock) GetSockName(t *kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
 	addr, err := s.Endpoint.GetLocalAddress()
 	if err != nil {
 		return nil, 0, syserr.TranslateNetstackError(err)
 	}
 
 	a, l := socket.ConvertAddress(s.family, addr)
-	return a, l, nil
+	return s.bpfNameAddr(t, false, a), l, nil
 }
 
 // GetPeerName implements the linux syscall getpeername(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) GetPeerName(*kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
+func (s *sock) GetPeerName(t *kernel.Task) (linux.SockAddr, uint32, *syserr.Error) {
 	addr, err := s.Endpoint.GetRemoteAddress()
 	if err != nil {
 		return nil, 0, syserr.TranslateNetstackError(err)
 	}
 
 	a, l := socket.ConvertAddress(s.family, addr)
-	return a, l, nil
+	return s.bpfNameAddr(t, true, a), l, nil
 }
 
 func (s *sock) GetPeerCreds(*kernel.Task) (marshal.Marshallable, *syserr.Error) {
@@ -3201,6 +3278,7 @@ func (s *sock) nonBlockingRead(ctx context.Context, dst usermem.IOSequence, peek
 		var addrLen uint32
 		if senderRequested {
 			addr, addrLen = socket.ConvertAddress(s.family, res.RemoteAddr)
+			addr = s.bpfRecvAddr(ctx, addr)
 			switch v := addr.(type) {
 			case *linux.SockAddrLink:
 				v.Protocol = socket.Htons(uint16(res.LinkPacketInfo.Protocol))
@@ -3434,6 +3512,12 @@ func (s *sock) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flags 
 
 	var addr *tcpip.FullAddress
 	if len(to) > 0 {
+		if s.bpf != nil {
+			var err *syserr.Error
+			if to, err = s.bpfSendTo(t, to); err != nil {
+				return 0, err
+			}
+		}
 		addrBuf, family, err := socket.AddressAndFamily(to)
 		if err != nil {
 			return 0, err

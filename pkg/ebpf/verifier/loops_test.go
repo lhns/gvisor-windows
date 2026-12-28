@@ -149,6 +149,26 @@ func TestLoopLog(t *testing.T) {
 	}
 }
 
+// The stack read is on no path: r7 is 10 after the loop. The passes must go on
+// (peel the trips) until that shows; add_transitive_deps stops at the first
+// round that adds to the deps, the next pass keeps the jump on r7 apart. Linux
+// accepts (selftests verifier_trip_count.c: conditional_assignment_on_second_iteration).
+func TestSecondIterationAssignment(t *testing.T) {
+	v := vfilter(t, prog(
+		movImm(7, 5), movImm(6, 0),
+		jImm(ebpf.OpJGE, 6, 3, 4), // 2: header
+		jImm(ebpf.OpJNE, 6, 1, 1),
+		movImm(7, 10),
+		addImm(6, 1),
+		ja(-5),
+		jImm(ebpf.OpJEQ, 7, 10, 1), // 7
+		ldx(szDW, 0, ebpf.RegFP, 0),
+		movImm(0, 0), exit()))
+	if v.err != nil {
+		t.Errorf("rejected: %v\n%s", v.err, v.log)
+	}
+}
+
 func TestIdoms(t *testing.T) {
 	// 0 -> 1 -> 2 -> 3, and 2 -> 1 (the loop).
 	e := &env{raw: countUp(10)}

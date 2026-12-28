@@ -42,6 +42,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
@@ -167,6 +168,11 @@ type cgroup struct {
 	// bpf contains eBPF programs associated with the cgroup.
 	// +checklocks:fs.treeMu
 	bpf *kernel.Cgroup2BPF
+
+	// bpfEff holds the effective eBPF programs per attach type (empty: none),
+	// each replaced as a whole under fs.treeMu and acquired by runs without a
+	// lock. Only with --ebpf. Not checkpointed.
+	bpfEff [ebpf.MAX_CGROUP_BPF_ATTACH_TYPE]ebpf.ProgListRef `state:"nosave"`
 }
 
 // freezeOrderedLocked reports whether c.freezeRequested is set on this
@@ -331,6 +337,7 @@ func (c *cgroup) RmDir(ctx context.Context, name string, child kernfs.Inode) err
 		m.detach()
 	}
 	childCgroup.closeCPUGroup()
+	childCgroup.releaseBPF() // +checklocksforce: c.fs.treeMu is locked
 
 	// Walk up the ancestry to keep nrDescendants up to date.
 	for curr := c; curr != nil; curr = curr.parent {
@@ -973,6 +980,13 @@ func (c *cgroup) WriteBPF(f func(*kernel.Cgroup2BPF, []*kernel.Cgroup2BPF) error
 	err := f(bpf, ancestors)
 	if err == nil {
 		c.bpf = bpf
+		if c.fs.bpfRegistry() != nil {
+			c.recomputeBPFLocked()
+			c.walkSubtreeLocked(func(d *cgroup) bool {
+				d.recomputeBPFLocked() // +checklocksforce: c.fs.treeMu is locked
+				return true
+			})
+		}
 	}
 	return err
 }

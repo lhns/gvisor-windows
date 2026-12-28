@@ -166,6 +166,7 @@ static int possible_cpus(void) {
 
 enum {
   B_PROG_ATTACH = 8,
+  B_PROG_DETACH = 9,
   B_PROG_QUERY = 16,
 };
 
@@ -293,13 +294,24 @@ static long prog_attach(int target, int prog, uint32_t atype, uint32_t flags) {
   return bpf(B_PROG_ATTACH, &a, ASZ);
 }
 
+// BPF_PROG_DETACH; prog is the program fd (0 or -1 for none).
+static long prog_detach(int target, int prog, uint32_t atype) {
+  struct attr a;
+  memset(&a, 0, sizeof(a));
+  p32(&a, 0, target);
+  p32(&a, 4, prog);
+  p32(&a, 8, atype);
+  return bpf(B_PROG_DETACH, &a, ASZ);
+}
+
 // BPF_PROG_QUERY of a cgroup: *cnt is the room in ids on input and the number
 // attached on output.
-static long prog_query(int target, uint32_t atype, uint32_t* ids, uint32_t* cnt, uint32_t* flags) {
+static long prog_query_f(int target, uint32_t atype, uint32_t qflags, uint32_t* ids, uint32_t* cnt, uint32_t* flags) {
   struct attr a;
   memset(&a, 0, sizeof(a));
   p32(&a, 0, target);
   p32(&a, 4, atype);
+  p32(&a, 8, qflags);
   p64(&a, 16, (uintptr_t)ids);
   p32(&a, 24, *cnt);
   long r = bpf(B_PROG_QUERY, &a, ASZ);
@@ -307,6 +319,12 @@ static long prog_query(int target, uint32_t atype, uint32_t* ids, uint32_t* cnt,
   *flags = g32(a.b, 12);
   return r;
 }
+
+static long prog_query(int target, uint32_t atype, uint32_t* ids, uint32_t* cnt, uint32_t* flags) {
+  return prog_query_f(target, atype, 0, ids, cnt, flags);
+}
+
+#define QUERY_EFFECTIVE 1
 
 static int sysctl_unpriv(void) {
   char b[16] = {0};

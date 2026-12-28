@@ -519,6 +519,14 @@ func (d *dispatcher) queuePacket(stackEP stack.TransportEndpoint, id stack.Trans
 		ep.stack.Stats().TCP.ResetsReceived.Increment()
 	}
 
+	// eBPF cgroup skb ingress (tcp_filter's sk_filter_trim_cap): a dropped
+	// segment never reaches the endpoint, so no TCP state changes and the peer
+	// retransmits, as on Linux. One atomic load when nothing is attached.
+	if h := ep.stack.BPFHooks(); h != nil && !h.CgroupSkbIngress(ep.owner, pkt) {
+		ep.stack.Stats().DroppedPackets.Increment()
+		return
+	}
+
 	if !ep.enqueueSegment(s) {
 		return
 	}

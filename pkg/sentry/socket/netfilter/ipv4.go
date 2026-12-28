@@ -166,7 +166,7 @@ func modifyEntries4(mapper IDMapper, stk *stack.Stack, optVal []byte, replace *l
 		matchers, err := parseMatchers(mapper, stk, filter, optVal[:matchersSize])
 		if err != nil {
 			nflog("failed to parse matchers: %v", err)
-			return nil, nil, syserr.ErrInvalidArgument
+			return nil, nil, matcherErrno(err)
 		}
 		optVal = optVal[matchersSize:]
 
@@ -174,6 +174,7 @@ func modifyEntries4(mapper IDMapper, stk *stack.Stack, optVal []byte, replace *l
 		targetSize := entry.NextOffset - entry.TargetOffset
 		if len(optVal) < int(targetSize) {
 			nflog("entry doesn't have enough room for its target (only %d bytes remain)", len(optVal))
+			stack.ReleaseMatchers(matchers)
 			return nil, nil, syserr.ErrInvalidArgument
 		}
 
@@ -187,6 +188,7 @@ func modifyEntries4(mapper IDMapper, stk *stack.Stack, optVal []byte, replace *l
 			target, err := parseTarget(filter, optVal[:targetSize], false /* ipv6 */, replace.Name.String())
 			if err != nil {
 				nflog("failed to parse target: %v", err)
+				stack.ReleaseMatchers(matchers)
 				return nil, nil, err
 			}
 			rule.Target = target

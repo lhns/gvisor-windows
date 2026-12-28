@@ -27,12 +27,14 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/abi/linux/errno"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/sentry/inet"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
@@ -46,6 +48,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/usermem"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
@@ -140,6 +143,10 @@ type Socket struct {
 	// this is just bookkeeping for tracking add/remove.
 	// +checklocks:mu
 	filter bool
+
+	// bpf is the SO_ATTACH_BPF filter (ADR 0079), with --ebpf only. It runs on
+	// every datagram delivered to the socket (sk_filter in af_netlink.c).
+	bpf ebpfhooks.SocketFilter `state:"nosave"`
 }
 
 var _ socket.Socket = (*Socket)(nil)
@@ -200,6 +207,7 @@ func (s *Socket) Release(ctx context.Context) {
 
 	t := kernel.TaskFromContext(ctx)
 	t.Kernel().DeleteSocket(&s.vfsfd)
+	s.bpf.Release()
 	s.connection.Release(ctx)
 	s.ep.Close(ctx)
 
@@ -725,6 +733,15 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 			s.ep.SocketOptions().SetPassCred(passcred != 0)
 			return nil
 
+		case linux.SO_ATTACH_BPF:
+			// sk_attach_bpf, with --ebpf; without, as before (not available).
+			if t.Kernel().EBPF() != nil {
+				if len(opt) < sizeOfInt32 {
+					return syserr.ErrInvalidArgument
+				}
+				return syserr.FromError(s.bpf.Attach(t, int32(hostarch.ByteOrder.Uint32(opt))))
+			}
+
 		case linux.SO_TIMESTAMP, linux.SO_TIMESTAMPNS:
 			if len(opt) < sizeOfInt32 {
 				return syserr.ErrInvalidArgument
@@ -752,6 +769,10 @@ func (s *Socket) SetSockOpt(t *kernel.Task, level int, name int, opt []byte) *sy
 			return nil
 
 		case linux.SO_DETACH_FILTER:
+			// SO_DETACH_BPF is the same option (sk_detach_filter).
+			if s.bpf.Attached() {
+				return syserr.FromError(s.bpf.Detach())
+			}
 			// TODO(gvisor.dev/issue/1119): See above.
 			if s.protocol.CanSend() {
 				return syserr.ErrProtocolNotAvailable
@@ -984,6 +1005,12 @@ func (s *Socket) sendBufs(ctx context.Context, bufs [][]byte, cms transport.Cont
 // sendBufsToGroup is sendBufs for a multicast message: dstGroups (the group
 // as a bit mask) is what recvmsg reports in nl_groups.
 func (s *Socket) sendBufsToGroup(ctx context.Context, bufs [][]byte, cms transport.ControlMessages, srcPort, dstGroups uint32) *syserr.Error {
+	if s.bpf.Attached() {
+		var keep bool
+		if bufs, keep = s.runFilter(bufs); !keep {
+			return nil
+		}
+	}
 	addr := strconv.FormatUint(uint64(srcPort), 10)
 	if dstGroups != 0 {
 		addr += ":" + strconv.FormatUint(uint64(dstGroups), 10)
@@ -998,6 +1025,38 @@ func (s *Socket) sendBufsToGroup(ctx context.Context, bufs [][]byte, cms transpo
 		s.connection.NotifyDataReady()
 	}
 	return nil
+}
+
+// runFilter runs the socket's SO_ATTACH_BPF program over a datagram about to be
+// queued, as sk_filter(sk, skb) does in netlink_unicast, do_one_broadcast and
+// the dump paths: the program sees the message bytes from the first (no
+// network header, protocol 0) and may drop the datagram or trim it, to at least
+// one byte. It returns the datagram to queue, and false if it is dropped.
+func (s *Socket) runFilter(bufs [][]byte) ([][]byte, bool) {
+	r := ebpfhooks.SandboxRunner()
+	if r == nil {
+		return bufs, true
+	}
+	n := 0
+	for _, b := range bufs {
+		n += len(b)
+	}
+	msg := make([]byte, 0, n)
+	for _, b := range bufs {
+		msg = append(msg, b...)
+	}
+	pk := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(msg)})
+	cx := ebpfhooks.NewSkbCtx(pk, nil, true, r.Clock())
+	keep := s.bpf.Run(r, cx, n, 1)
+	cx.Release()
+	pk.DecRef()
+	switch {
+	case keep == 0:
+		return nil, false
+	case keep < n:
+		return [][]byte{msg[:keep]}, true
+	}
+	return bufs, true
 }
 
 // HandleMulticast implements inet.NetlinkSocket.HandleMulticast: msg is a raw

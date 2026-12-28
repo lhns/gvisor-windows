@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/socket"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
@@ -119,20 +120,43 @@ func (p *provider) Socket(t *kernel.Task, stype linux.SockType, protocol int) (*
 	// Create the endpoint.
 	var ep tcpip.Endpoint
 	var e tcpip.Error
+	var bpf *ebpfhooks.SockState
 	wq := &waiter.Queue{}
 	if stype == linux.SOCK_RAW {
 		ep, e = eps.Stack.NewRawEndpoint(transProto, p.netProto, wq, associated)
+
+		// Raw sockets are full sockets for eBPF (cgroup skb sees what they
+		// send and receive). Only with --ebpf do they get an owner, so the
+		// default container's raw sockets stay as they were.
+		if e == nil && t.Kernel().EBPF() != nil {
+			bpf = newSockBPF(t, p.family, stype, int(transProto))
+			ep.SetOwner(bpf)
+		}
 	} else {
 		ep, e = eps.Stack.NewEndpoint(transProto, p.netProto, wq)
 
 		// Assign task to PacketOwner interface to get the UID and GID for
-		// iptables owner matching.
+		// iptables owner matching. With --ebpf the owner is the socket's BPF
+		// state, which answers the same.
 		if e == nil {
-			ep.SetOwner(t)
+			if t.Kernel().EBPF() != nil {
+				bpf = newSockBPF(t, p.family, stype, int(transProto))
+				ep.SetOwner(bpf)
+			} else {
+				ep.SetOwner(t)
+			}
 		}
 	}
 	if e != nil {
 		return nil, syserr.TranslateNetstackError(e)
+	}
+
+	// CGROUP_SOCK create programs (inet_create): a deny is EPERM.
+	if t.Kernel().EBPF() != nil {
+		if serr := bpfSockCreate(t, ep, bpf, p.family, stype, int(transProto)); serr != nil {
+			ep.Close()
+			return nil, serr
+		}
 	}
 
 	// Nagle's algorithm is enabled by default on new stream sockets. Sockets
@@ -141,7 +165,11 @@ func (p *provider) Socket(t *kernel.Task, stype linux.SockType, protocol int) (*
 		ep.SocketOptions().SetDelayOption(true)
 	}
 
-	return New(t, p.family, stype, int(transProto), wq, ep)
+	fd, serr := New(t, p.family, stype, int(transProto), wq, ep)
+	if serr == nil && bpf != nil {
+		attachSockBPF(fd, bpf)
+	}
+	return fd, serr
 }
 
 func packetSocket(t *kernel.Task, epStack *Stack, stype linux.SockType, protocol int) (*vfs.FileDescription, *syserr.Error) {

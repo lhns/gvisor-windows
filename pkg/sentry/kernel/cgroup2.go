@@ -18,6 +18,7 @@ import (
 	"math"
 	"time"
 
+	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/ebpf"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
@@ -84,6 +85,49 @@ type Cgroup2BPFAttachmentSlot struct {
 type Cgroup2BPF struct {
 	// Slots stores the programs slot for each cgroup attachment type.
 	Slots [ebpf.MAX_CGROUP_BPF_ATTACH_TYPE]Cgroup2BPFAttachmentSlot
+}
+
+// Detach removes a program from the slot of the attach type, as
+// __cgroup_bpf_detach and find_detach_entry do (kernel/bpf/cgroup.c, Linux
+// a79543c1), and returns it so the caller can drop the reference the cgroup
+// held. prog is the program the caller named, or nil. netCapable is
+// bpf_net_capable: without the program a flag 0 or override slot can only be
+// detached by CAP_NET_ADMIN or CAP_SYS_ADMIN. The caller recomputes the
+// effective arrays (WriteBPF does).
+func (b *Cgroup2BPF) Detach(at ebpf.CgroupAttachType, prog *ebpf.Program, netCapable bool) (*ebpf.Program, error) {
+	slot := &b.Slots[at]
+	idx := 0
+	if slot.Flags&linux.BPF_F_ALLOW_MULTI == 0 {
+		if len(slot.Progs) == 0 {
+			return nil, linuxerr.ENOENT
+		}
+		if slot.Progs[0].Prog != prog && !netCapable {
+			return nil, linuxerr.EPERM
+		}
+	} else {
+		// Detaching one of several needs the program.
+		if prog == nil {
+			return nil, linuxerr.EINVAL
+		}
+		idx = -1
+		for i, p := range slot.Progs {
+			if p.Prog == prog {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, linuxerr.ENOENT
+		}
+	}
+	removed := slot.Progs[idx].Prog
+	slot.Progs = append(slot.Progs[:idx:idx], slot.Progs[idx+1:]...)
+	if len(slot.Progs) == 0 {
+		// The last program is gone: the slot's flags reset.
+		slot.Flags = 0
+	}
+	slot.Revision++
+	return removed, nil
 }
 
 // Cgroup2 is an interface representing a cgroup v2 node.
@@ -187,6 +231,17 @@ type Cgroup2 interface {
 	//
 	// WriteBPF returns the error returned by f.
 	WriteBPF(f func(*Cgroup2BPF, []*Cgroup2BPF) error) error
+
+	// AcquireEffectiveBPF returns the programs that run for the cgroup and
+	// attach type: its own and the ones inherited from its ancestors (ADR
+	// 0079, kernel/bpf/cgroup.c compute_effective_progs), or nil if there are
+	// none. The list is immutable and the caller must Release it when its run
+	// is over: until then, detaching or replacing the programs, or removing the
+	// cgroup, does not free them or their maps. Cost: one atomic load and one
+	// atomic add. It is nil without --ebpf. The list holds every attached
+	// program, also the ones the Sentry only stores (CGROUP_DEVICE, programs
+	// without verified code): the runner skips those.
+	AcquireEffectiveBPF(at ebpf.CgroupAttachType) *ebpf.ProgList
 }
 
 // Cgroup2CPUPolicy is what a cgroup asks of the platform and the scheduler

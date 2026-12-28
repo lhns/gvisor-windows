@@ -716,6 +716,12 @@ func (e *endpoint) HandlePacket(id stack.TransportEndpointID, pkt *stack.PacketB
 		}
 	}
 
+	// eBPF cgroup skb ingress, as ping_queue_rcv_skb's sk_filter.
+	if !e.net.IngressAllowed(pkt) {
+		e.stack.Stats().DroppedPackets.Increment()
+		return
+	}
+
 	e.rcvMu.Lock()
 
 	// Drop the packet if our buffer is currently full.

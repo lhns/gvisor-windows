@@ -201,6 +201,28 @@ func (e *Endpoint) Close() {
 	e.setEndpointState(transport.DatagramEndpointStateClosed)
 }
 
+// Owner returns the owner of transmitted packets, for the eBPF ingress hook
+// that needs the receiving socket's state.
+func (e *Endpoint) Owner() tcpip.PacketOwner {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.owner
+}
+
+// IngressAllowed runs the eBPF cgroup-skb ingress hook (ADR 0079) for a packet
+// about to be queued on this socket: sk_filter_trim_cap. It is one atomic load
+// when no program is attached.
+func (e *Endpoint) IngressAllowed(pkt *stack.PacketBuffer) bool {
+	h := e.stack.BPFHooks()
+	if h == nil {
+		return true
+	}
+	e.mu.RLock()
+	owner := e.owner
+	e.mu.RUnlock()
+	return h.CgroupSkbIngress(owner, pkt)
+}
+
 // SetOwner sets the owner of transmitted packets.
 func (e *Endpoint) SetOwner(owner tcpip.PacketOwner) {
 	e.mu.Lock()

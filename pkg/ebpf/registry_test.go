@@ -15,6 +15,7 @@
 package ebpf
 
 import (
+	"sync"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -125,5 +126,43 @@ func TestProgramRefs(t *testing.T) {
 	want := [8]byte{0xb1, 0x14, 0x59, 0xa0, 0xe1, 0x1c, 0xa1, 0x4c}
 	if got := p.Tag(); got != want {
 		t.Errorf("tag %x, want %x", got, want)
+	}
+}
+
+// TestRegistryConcurrent has the registry's counters used from many
+// goroutines at once (-race): charges, ids and attach counts.
+func TestRegistryConcurrent(t *testing.T) {
+	r := NewRegistry()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				if err := r.Charge(4096); err == nil {
+					r.Uncharge(4096)
+				}
+				if id, err := r.AllocMapID(); err == nil {
+					r.FreeMapID(id)
+				}
+				if id, err := r.AllocProgID(); err == nil {
+					r.FreeProgID(id)
+				}
+				at := CgroupAttachType(g % int(MAX_CGROUP_BPF_ATTACH_TYPE))
+				r.AttachChange(at, 1)
+				_ = r.Attached(at)
+				r.AttachChange(at, -1)
+				r.SocketFilterChange(1)
+				r.SocketFilterChange(-1)
+				_ = r.Charged()
+				if i%50 == 0 {
+					r.SetUnpriv(int32(g%2), true)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	if got := r.Charged(); got != 0 {
+		t.Errorf("charged %d after all uncharges", got)
 	}
 }

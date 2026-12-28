@@ -330,10 +330,27 @@ func (it *IPTables) replaceTable(id TableID, table Table, ipv6, force bool) {
 		it.startReaper(reaperDelay)
 	}
 	it.modified = true
+	// The old table's matchers may still be running in packets that took the
+	// table before this call; they keep what they need until they end.
 	if ipv6 {
+		it.v6Tables[id].ReleaseMatchers()
 		it.v6Tables[id] = table
 	} else {
+		it.v4Tables[id].ReleaseMatchers()
 		it.v4Tables[id] = table
+	}
+}
+
+// releaseMatchers releases the matchers of every table, when the stack that
+// owns them is closed.
+func (it *IPTables) releaseMatchers() {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	for i := range it.v4Tables {
+		it.v4Tables[i].ReleaseMatchers()
+	}
+	for i := range it.v6Tables {
+		it.v6Tables[i].ReleaseMatchers()
 	}
 }
 

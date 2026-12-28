@@ -15,3 +15,6 @@
 ./pkg/ebpf/helpers
 ./pkg/ebpf/verifier
 ./pkg/ebpf/verifier/selftest
+./pkg/sentry/ebpfhooks
+./pkg/sentry/fsimpl/cgroup2fs
+./pkg/sentry/socket/netfilter

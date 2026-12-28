@@ -153,6 +153,7 @@ func (s *Stack) sendRouteEvent(ctx context.Context, rt tcpip.Route, added bool, 
 
 // Destroy implements inet.Stack.Destroy.
 func (s *Stack) Destroy() {
+	unregisterBPFStack(s)
 	if s.Stack != nil {
 		s.Stack.Close()
 		refs.CleanupSync.Add(1)
