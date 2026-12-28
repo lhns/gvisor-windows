@@ -448,11 +448,14 @@ func (app *runApp) execute(t *Task) taskRunState {
 
 			// Continue to signal handling.
 			//
-			// Convert a BusError error to a SIGBUS from a SIGSEGV. All
-			// other info bits stay the same (address, etc.).
+			// Convert a BusError error to a SIGBUS from a SIGSEGV. The
+			// address stays the same; the code is BUS_ADRERR, as Linux
+			// reports for a file mapping past EOF (mm/fault: do_sigbus) and
+			// for a userfaultfd-registered page (ART's handler checks it).
 			if _, ok := err.(*memmap.BusError); ok {
 				sig = linux.SIGBUS
 				info.Signo = int32(linux.SIGBUS)
+				info.Code = linux.BUS_ADRERR
 			}
 		}
 
