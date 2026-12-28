@@ -83,7 +83,7 @@ func addNIC(t testing.TB, st *stack.Stack, id tcpip.NICID, name, addr string) {
 
 // rule returns a rule with the "any" selectors set and the given priority.
 func rule(prio uint32, action stack.RuleAction) stack.RouteRule {
-	return stack.RouteRule{Priority: prio, Action: action, UIDEnd: ^uint32(0)}
+	return stack.RouteRule{Priority: prio, Action: action, UIDEnd: ^uint32(0), SuppressPrefixlen: -1}
 }
 
 func toTable(prio, table uint32) stack.RouteRule {
@@ -728,4 +728,113 @@ func TestUnknownRuleAction(t *testing.T) {
 	addRules(t, st, bad, toTable(60, 100))
 	wantErr(t, st, stack.RouteKey{Sock: sockWith(5, 0)}, 0, remote, &tcpip.ErrInvalidOptionValue{})
 	wantGW(t, st, stack.RouteKey{Sock: sockWith(6, 0)}, 0, netip.Addr{}, remote, gwA)
+}
+
+// netd deletes a rule by echoing its dump, protocol included: the default rules
+// carry RTPROT_KERNEL in the stack.
+func TestDefaultRulesProtocol(t *testing.T) {
+	for _, proto := range []tcpip.NetworkProtocolNumber{v4, v6} {
+		for _, r := range stack.DefaultRouteRules(proto) {
+			if r.Protocol != 2 || r.SuppressPrefixlen != -1 {
+				t.Errorf("default rule %d: protocol %d suppress %d, want 2 and -1", r.Priority, r.Protocol, r.SuppressPrefixlen)
+			}
+		}
+	}
+}
+
+// The mark of a forwarded packet (no socket) is RouteKey.Mark; a socket's own
+// mark wins.
+func TestKeyMark(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
+	m := toTable(50, 100)
+	m.Mark, m.MarkMask = 0x64, 0xffff
+	addRules(t, st, m)
+	wantGW(t, st, stack.RouteKey{Mark: 0x64}, 0, netip.Addr{}, remote, gwA)
+	wantGW(t, st, stack.RouteKey{Mark: 0x65}, 0, netip.Addr{}, remote, gwMain)
+	wantGW(t, st, stack.RouteKey{Mark: 0x64, Sock: sockWith(0x65, 0)}, 0, netip.Addr{}, remote, gwMain)
+	wantGW(t, st, stack.RouteKey{Mark: 0x65, Sock: sockWith(0x64, 0)}, 0, netip.Addr{}, remote, gwA)
+}
+
+// RouteKey.Table reports the table that answered.
+func TestKeyTable(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
+	m := toTable(50, 100)
+	m.Mark, m.MarkMask = 0x64, 0xffff
+	addRules(t, st, m)
+	for _, tc := range []struct {
+		mark, want uint32
+	}{{0x64, 100}, {0, 0}} {
+		table := uint32(999)
+		r, err := st.FindRouteWithKey(stack.RouteKey{Mark: tc.mark, Table: &table}, 0, netip.Addr{}, remote, v4, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Release()
+		if table != tc.want {
+			t.Errorf("mark %#x: table %d, want %d", tc.mark, table, tc.want)
+		}
+	}
+}
+
+// The on-link assumption for a bound output device does not depend on rules.
+func TestOnLinkWithoutRules(t *testing.T) {
+	st := newStack(t)
+	st.RemoveRoutes(func(r tcpip.Route) bool { return r.Table == 0 })
+	if st.PolicyRoutingActive() {
+		t.Fatal("policy routing active without rules")
+	}
+	if _, _, err := lookup(st, stack.RouteKey{}, 0, netip.Addr{}, remote); err == nil {
+		t.Errorf("unbound lookup succeeded without any route")
+	}
+	gw, nic, err := lookup(st, stack.RouteKey{}, nicWlan0, netip.Addr{}, remote)
+	if err != nil || nic != nicWlan0 || gw.IsValid() {
+		t.Errorf("bound to wlan0: gw %s nic %d err %v, want an on-link route through wlan0", gw, nic, err)
+	}
+}
+
+// fib4_rule_suppress: a route of the rule's table with a prefix length <= the
+// value is rejected and the walk goes on.
+func TestSuppressPrefixlen(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
+	sup := toTable(50, 0)
+	sup.SuppressPrefixlen = 0
+	addRules(t, st, sup, toTable(60, 100))
+	// Main's default route (/0) is suppressed, table 100 answers.
+	wantGW(t, st, stack.RouteKey{}, 0, netip.Addr{}, remote, gwA)
+	// The connected /24 is longer than the value and stays.
+	onLink := netip.MustParseAddr("10.0.0.77")
+	wantGW(t, st, stack.RouteKey{}, 0, netip.Addr{}, onLink, netip.Addr{})
+	sup.SuppressPrefixlen = 24
+	setRules(t, st, stack.DefaultRouteRules(v4)[0], sup, toTable(60, 100), stack.DefaultRouteRules(v4)[1])
+	// Now the /24 is suppressed as well, and table 100's default answers.
+	wantGW(t, st, stack.RouteKey{}, 0, netip.Addr{}, onLink, gwA)
+	// A table other than the one the rule names is not suppressed.
+	sup.SuppressPrefixlen = -1
+	setRules(t, st, sup, toTable(60, 100))
+	wantGW(t, st, stack.RouteKey{}, 0, netip.Addr{}, remote, gwMain)
+}
+
+// Policy routing stays on while any non-unicast route is left in main.
+func TestMainNonUnicastCount(t *testing.T) {
+	st := newStack(t)
+	a := tcpip.Route{Destination: netip.MustParsePrefix("192.0.2.0/24"), Type: tcpip.RouteUnreachable}
+	b := tcpip.Route{Destination: netip.MustParsePrefix("198.51.100.0/24"), Type: tcpip.RouteBlackhole}
+	st.AddRoute(a)
+	st.AddRoute(b)
+	st.RemoveRoutes(func(r tcpip.Route) bool { return r.Destination == a.Destination })
+	if !st.PolicyRoutingActive() {
+		t.Error("inactive with a blackhole route left")
+	}
+	st.ReplaceRoute(tcpip.Route{Destination: b.Destination, Gateway: gwMain, NIC: nicEth0})
+	if st.PolicyRoutingActive() {
+		t.Error("active after the last non-unicast route was replaced")
+	}
+	st.AddRoute(a)
+	st.SetRouteTable(nil)
+	if st.PolicyRoutingActive() {
+		t.Error("active after SetRouteTable cleared main")
+	}
 }

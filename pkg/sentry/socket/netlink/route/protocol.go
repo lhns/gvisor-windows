@@ -675,10 +675,13 @@ func (p *Protocol) dumpRoutes(ctx context.Context, s *netlink.Socket, msg *nlmsg
 			routeTables = stack.RouteTable()
 		}
 		family := dumpFamily(msg)
-		// A dump asks for one table with rtm_table or RTA_TABLE, when the
-		// socket sets NETLINK_GET_STRICT_CHK (Linux ignores them otherwise;
-		// clients filter again, so honouring them always is harmless).
-		table := dumpFilterTable(msg)
+		// A dump asks for one table with rtm_table or RTA_TABLE only when the
+		// socket sets NETLINK_GET_STRICT_CHK (inet_dump_fib, ip_valid_fib_dump_req);
+		// otherwise Linux dumps every table.
+		var table uint32
+		if s.StrictCheck() {
+			table = dumpFilterTable(msg)
+		}
 		for _, rt := range routeTables {
 			if family != linux.AF_UNSPEC && rt.Family != family {
 				continue

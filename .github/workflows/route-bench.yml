@@ -5,7 +5,7 @@ name: route-bench
 
 on:
   push:
-    branches: [android-net]
+    branches: [android-net, android-net-fix]
   workflow_dispatch:
     inputs:
       base: {description: "base commit to compare against", default: "82913f985"}

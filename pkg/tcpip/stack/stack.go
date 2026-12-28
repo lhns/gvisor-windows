@@ -100,6 +100,11 @@ type Stack struct {
 	// +checklocks:routeMu
 	routeTables map[uint32]*tcpip.RouteList `state:"nosave"`
 
+	// mainNonUnicast counts the routes of table main whose Type is not
+	// unicast (they switch policy routing on).
+	// +checklocks:routeMu
+	mainNonUnicast int `state:"nosave"`
+
 	// ruleSets are the installed FIB rules of IPv4 (0) and IPv6 (1); nil means
 	// Linux's default set. They are saved with the stack; policy and
 	// policyData are rebuilt on restore.
@@ -951,6 +956,7 @@ func (s *Stack) SetRouteTable(table []tcpip.Route) {
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	s.routeTable.Reset()
+	s.mainNonUnicast = 0
 	for _, r := range table {
 		s.addRouteLocked(&r)
 	}
@@ -984,6 +990,9 @@ func (s *Stack) addRouteLocked(route *tcpip.Route) {
 	route.Destination = route.Destination.Masked()
 	routePrefix := route.Destination.Bits()
 	list := s.routeListLocked(route.Table, true /* create */)
+	if route.Table == 0 && route.Type != tcpip.RouteUnicast {
+		s.mainNonUnicast++
+	}
 	n := list.Front()
 	for ; n != nil; n = n.Next() {
 		if nb := n.Destination.Bits(); nb < routePrefix || (nb == routePrefix && n.Metric > route.Metric) {
@@ -1014,6 +1023,9 @@ func (s *Stack) removeRoutesLocked(match func(tcpip.Route) bool) int {
 		for route := list.Front(); route != nil; {
 			next := route.Next()
 			if match(*route) {
+				if id == 0 && route.Type != tcpip.RouteUnicast {
+					s.mainNonUnicast--
+				}
 				list.Remove(route)
 				count++
 			}
@@ -1319,6 +1331,9 @@ func (s *Stack) removeNICLocked(id tcpip.NICID, closeLinkEndpoint bool) (func(),
 		for r := list.Front(); r != nil; {
 			next := r.Next()
 			if r.NIC == id {
+				if tid == 0 && r.Type != tcpip.RouteUnicast {
+					s.mainNonUnicast--
+				}
 				list.Remove(r)
 			}
 			r = next
@@ -1921,7 +1936,7 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 
 		if s.policy != nil && needRoute {
 			var r *Route
-			r, chosenRoute, policyErr = s.findRoutePolicyRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
+			r, chosenRoute, policyErr = s.policyLookupRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
 			return r
 		}
 
@@ -2016,6 +2031,12 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 	}
 
 	if needRoute {
+		// Failure tail: the IPv4 on-link assumption for a bound output device.
+		if id != 0 {
+			if r := s.onLinkRouteRLocked(id, localAddr, remoteAddr, netProto, multicastLoop); r != nil {
+				return r, nil
+			}
+		}
 		if policyErr != nil {
 			return nil, policyErr
 		}

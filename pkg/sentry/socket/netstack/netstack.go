@@ -522,6 +522,7 @@ func (s *sock) SetSocketUID(uid uint32) {
 
 // Release implements vfs.FileDescriptionImpl.Release.
 func (s *sock) Release(ctx context.Context) {
+	sockfs.ClearOwner(s.vfsfd.Dentry())
 	if s.bpf != nil {
 		s.bpfRelease(ctx)
 	}
@@ -669,7 +670,8 @@ func (s *sock) Accept(t *kernel.Task, peerRequested bool, flags int, blocking bo
 		}
 	}
 	// sk_set_socket (sock_graft) sets sk_uid from the new socket's inode: the
-	// accepting task's fsuid, not the listener's.
+	// accepting task's fsuid, not the listener's. Until now the child carried
+	// the listener's uid (sk_clone), a window Linux has as well.
 	ns.Impl().(*sock).SetSocketUID(uint32(t.Credentials().FilesystemKUID))
 
 	if err := ns.SetStatusFlags(t, t.Credentials(), uint32(flags&linux.SOCK_NONBLOCK)); err != nil {

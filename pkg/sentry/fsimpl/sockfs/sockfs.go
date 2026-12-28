@@ -105,9 +105,9 @@ type inode struct {
 
 	// owner, if set, is the socket whose sk_uid a chown updates, as
 	// sockfs_setattr does (ADR 0079, ADR 0082). It is the socket's file, whose
-	// implementation is an OwnerSetter; storing it costs no allocation. Not
-	// checkpointed.
-	owner atomic.Pointer[vfs.FileDescription] `state:"nosave"`
+	// implementation is an OwnerSetter; storing it costs no allocation. The
+	// socket clears it on release, so a saved owner is a live socket.
+	owner atomic.Pointer[vfs.FileDescription] `state:".(*vfs.FileDescription)"`
 }
 
 // SetStat implements kernfs.Inode.SetStat.
@@ -137,6 +137,13 @@ type OwnerSetter interface {
 func SetOwner(d *vfs.Dentry, fd *vfs.FileDescription) {
 	i := d.Impl().(*kernfs.Dentry).Inode().(*inode)
 	i.owner.Store(fd)
+}
+
+// ClearOwner undoes SetOwner; the socket calls it when it is released, so that
+// fchown never reaches a released file description.
+func ClearOwner(d *vfs.Dentry) {
+	i := d.Impl().(*kernfs.Dentry).Inode().(*inode)
+	i.owner.Store(nil)
 }
 
 // Open implements kernfs.Inode.Open.
