@@ -189,13 +189,22 @@ func (f *FDTable) forEach(ctx context.Context, fn func(fd int32, file *vfs.FileD
 
 // String is a stringer for FDTable.
 func (f *FDTable) String() string {
-	var buf strings.Builder
-	ctx := context.Background()
+	return f.stringFiles(f.debugFiles())
+}
+
+// debugContext is the context String uses.
+func (f *FDTable) debugContext() context.Context {
+	return context.Background()
+}
+
+// debugFiles returns f's files by fd, with a reference on each for
+// stringFiles to drop.
+func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
 	files := make(map[int32]*vfs.FileDescription)
 	f.mu.Lock()
 	// Can't release f.mu from defer, because vfsObj.PathnameWithDeleted
 	// should not be called under the fdtable mutex.
-	f.forEach(ctx, func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
+	f.forEach(f.debugContext(), func(fd int32, file *vfs.FileDescription, flags FDFlags) bool {
 		if file != nil {
 			file.IncRef()
 			files[fd] = file
@@ -203,12 +212,19 @@ func (f *FDTable) String() string {
 		return true
 	})
 	f.mu.Unlock()
+	return files
+}
+
+// stringFiles formats files and drops their references.
+func (f *FDTable) stringFiles(files map[int32]*vfs.FileDescription) string {
+	ctx := f.debugContext()
 	defer func() {
 		for _, f := range files {
 			f.DecRef(ctx)
 		}
 	}()
 
+	var buf strings.Builder
 	for fd, file := range files {
 		vfsObj := file.Mount().Filesystem().VirtualFilesystem()
 		vd := file.VirtualDentry()
