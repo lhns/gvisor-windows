@@ -1,0 +1,139 @@
+<#
+.SYNOPSIS
+  Boots redroid under runsc.exe and captures what test/android-probe captures
+  (windows-android-probe.yml). Run as the standard user (one script: the control pipe is
+  per user, so create, start, exec and kill must all come from it). Everything goes to
+  $Work\out; exit 0 unless the harness itself failed (a boot that stops is a finding).
+.PARAMETER Work   has rootfs.erofs and config.json (the capture of docker's spec, root.path = @ROOTFS@)
+.PARAMETER Probe  folder with inside.sh, stream.sh and winprobe-docker.sh
+.PARAMETER Trace  strace: --debug with --strace of android-probe.yml's syscalls; none: timing mode (no debug log)
+#>
+param([string]$Work = 'C:\ci\work', [Parameter(Mandatory)][string]$Leg, [int]$Minutes = 20,
+  [ValidateSet('strace', 'none')][string]$Trace = 'strace', [string]$Runsc = 'C:\ci\bin\runsc.exe',
+  [string]$Probe = 'C:\ci\bin\probe')
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'leg.ps1')
+Set-Leg $Leg
+
+$out = "$Work\out"; $dbg = "$out\debug"; $state = "$Work\state"; $bundle = "$Work\bundle"; $shim = "$Work\shim"; $tmp = "$Work\tmp"
+New-Item -ItemType Directory -Force $out, "$out\inside", "$out\inside-mid", $dbg, $state, $bundle, $shim, $tmp | Out-Null
+Set-Content -LiteralPath "$Work\empty" -Value '' -NoNewline
+$bash = 'C:\Program Files\Git\bin\bash.exe'
+$APATH = '/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin'
+$SC = 'execve,execveat,write,writev,openat,mkdirat,fchownat,mount,umount2,reboot,ioctl,socket,connect,bind,mknodat,fsetxattr,setxattr,lsetxattr,memfd_create,fcntl,bpf,perf_event_open,userfaultfd,unshare,setns,keyctl,symlinkat,pivot_root,exit_group,kill,tgkill,prctl,capset,setsockopt,sendmsg,sendto,recvmsg'
+$id = 'rd'
+$sw = [Diagnostics.Stopwatch]::StartNew()
+function Say([string]$m) { Write-Host ('[{0,7:F1}s] {1}' -f $sw.Elapsed.TotalSeconds, $m) }
+function Fwd([string]$p) { $p -replace '\\', '/' }
+
+# Run a program with a time limit (the tree is killed on expiry: 124); output to files.
+function Invoke-Timed([string]$exe, [string[]]$a, [int]$secs, [string]$o, [string]$e) {
+  $p = Start-Process -FilePath $exe -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e -RedirectStandardInput "$Work\empty"
+  $null = $p.Handle # (or ExitCode stays empty)
+  if (-not $p.WaitForExit($secs * 1000)) { $p.Kill($true); $p.WaitForExit(); return 124 }
+  return $p.ExitCode
+}
+# runsc with only --root (not the debug flags: those are for the sandbox, which create hands them to).
+function Rs([string[]]$a, [int]$secs = 60) {
+  $rc = Invoke-Timed $Runsc (@("--root=$state") + $a) $secs "$tmp\o.txt" "$tmp\e.txt"
+  [pscustomobject]@{ Rc = $rc; Out = [string](Get-Content -Raw "$tmp\o.txt"); Err = [string](Get-Content -Raw "$tmp\e.txt") }
+}
+function Get-Status { $r = Rs @('state', $id) 20; if ($r.Out -match '"status":\s*"(\w+)"') { $Matches[1] } else { 'gone' } }
+function Start-Bash([string[]]$a, [string]$name) {
+  Start-Process -FilePath $bash -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput "$out\$name.out" -RedirectStandardError "$out\$name.err" -RedirectStandardInput "$Work\empty"
+}
+
+# What this runner is.
+$cs = Get-CimInstance Win32_ComputerSystem; $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+@("cpu: $($cpu.Name)", "logical CPUs: $($cs.NumberOfLogicalProcessors)", ('RAM: {0:F1} GiB' -f ($cs.TotalPhysicalMemory / 1GB)),
+  "leg: $Leg  trace: $Trace  minutes: $Minutes", "os: $([Environment]::OSVersion.VersionString)",
+  "env: WINSTUB_FSMODE=$env:WINSTUB_FSMODE WINSTUB_FPMODE=$env:WINSTUB_FPMODE WINSTUB_SANDBOX=$env:WINSTUB_SANDBOX",
+  "image: $((Get-Item "$Work\rootfs.erofs").Length) bytes") | Tee-Object "$out\runner.txt" | Write-Host
+& $Runsc --version | Add-Content "$out\runner.txt"
+
+# The bundle: docker's spec with the erofs image as its root.
+$img = (Get-Item "$Work\rootfs.erofs").FullName
+$esc = ($img | ConvertTo-Json -Compress).Trim('"')
+(Get-Content -Raw "$Work\config.json").Replace('@ROOTFS@', $esc) | Set-Content -Encoding utf8NoBOM "$bundle\config.json"
+
+# The docker shim for inside.sh and stream.sh.
+Copy-Item "$Probe\winprobe-docker.sh" "$shim\docker"
+$env:WINPROBE_RUNSC = Fwd $Runsc; $env:WINPROBE_ROOT = Fwd $state
+$env:MSYS_NO_PATHCONV = '1'; $env:MSYS2_ARG_CONV_EXCL = '*'
+$env:PATH = "$shim;" + $env:PATH
+
+# Sampler.
+$stopFile = "$Work\sample.stop"; Remove-Item $stopFile -ErrorAction SilentlyContinue
+$pwsh = (Get-Process -Id $PID).Path
+$sampler = Start-Process -FilePath $pwsh -PassThru -NoNewWindow -ArgumentList @('-NoProfile', '-File', "$PSScriptRoot\android-probe-sample.ps1", '-Out', "$out\resources.csv", '-Stop', $stopFile) `
+  -RedirectStandardOutput "$out\sampler.out" -RedirectStandardError "$out\sampler.err"
+
+# Flags.
+$flags = @("--root=$state", '--binder', '--ebpf', '--kernel-release=6.6.0', '--in-sandbox-cgroup=v2', '--net-raw', '--allow-suid', '--network=windows-nat')
+if ($Trace -eq 'strace') { $flags += '--debug', "--debug-log=$dbg\debug.log", '--strace', '--strace-log-size=512', "--strace-syscalls=$SC" }
+$flags | Set-Content "$out\runsc-flags.txt"
+
+# Diagnostics for the sandbox process only (create hands its environment to it): an exec client with
+# RUNSC_CPUPROFILE would truncate the profile, one with RUNSC_HANG_DUMP would dump.
+$env:GVISOR_PROFSTATS = '1'
+$env:RUNSC_HANG_DUMP = "$dbg\hang.txt:$([Math]::Max(60, $Minutes * 60 - 30))"
+if ($Trace -eq 'none') { $env:RUNSC_CPUPROFILE = "$dbg\cpu.pprof" }
+
+$end = ''; $booted = $false
+Say 'create'
+$t0 = $sw.Elapsed.TotalSeconds
+$rc = Invoke-Timed $Runsc ($flags + @('create', '-bundle', $bundle, $id)) 300 "$out\create.out" "$out\create.err"
+Remove-Item Env:GVISOR_PROFSTATS, Env:RUNSC_HANG_DUMP, Env:RUNSC_CPUPROFILE -ErrorAction SilentlyContinue
+Say "create rc=$rc after $([int]($sw.Elapsed.TotalSeconds - $t0)) s"
+if ($rc -eq 0) {
+  $r = Rs @('start', $id) 120
+  Say "start rc=$($r.Rc) $($r.Out) $($r.Err)"
+  Set-Content "$out\start.txt" "rc=$($r.Rc)`n$($r.Out)`n$($r.Err)"
+  if ($r.Rc -ne 0) { $end = 'start failed' }
+} else { $end = 'create failed' }
+
+if (-not $end) {
+  $stream = Start-Bash @((Fwd "$Probe\stream.sh"), $id, (Fwd "$out\stream.txt")) 'stream-sh'
+  $mid = $false; $last = 0; $deadline = $t0 + $Minutes * 60
+  while ($true) {
+    $now = $sw.Elapsed.TotalSeconds
+    if ($now -ge $deadline) { $end = "timeout $Minutes min"; break }
+    if ((Get-Status) -notin 'running', 'created') { $end = 'container exited'; break }
+    $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/getprop', 'sys.boot_completed') 30
+    if ($r.Out.Trim() -eq '1') { $end = 'BOOTED'; break }
+    if (-not $mid -and $now - $t0 -ge 120) {
+      $mid = $true; Say 'tombstones, mid-run'
+      $null = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside-mid"), 'tombs') 'inside-mid'
+    }
+    if ($now - $last -ge 60) { $last = $now; Say "waiting: $($r.Rc) '$($r.Out.Trim())' $($r.Err.Trim())" }
+    Start-Sleep -Seconds 5
+  }
+}
+$secs = [int]($sw.Elapsed.TotalSeconds - $t0)
+"end=$end seconds=$secs" | Tee-Object "$out\state.txt" | Write-Host
+
+# Captures (inside.sh as android-probe runs it), then dmesg.
+if ($end -notin 'create failed', 'start failed') {
+  if ($end -eq 'BOOTED') { Start-Sleep -Seconds 10 }
+  Say 'inside.sh'
+  $ib = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside")) 'inside-sh'
+  if (-not $ib.WaitForExit(1500 * 1000)) { $ib.Kill($true); Say 'inside.sh timed out' }
+  Say 'dmesg'
+  $null = Invoke-Timed $Runsc @("--root=$state", 'exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'dmesg 2>&1 || timeout 5 cat /dev/kmsg 2>&1') 60 "$out\dmesg.txt" "$out\dmesg.err"
+}
+
+# Stop it, keep the sandbox's own logs (GVISOR_PROFSTATS goes to its stderr).
+Say 'kill'
+$k = Rs @('kill', $id, 'KILL') 30
+for ($i = 0; $i -lt 30 -and (Get-Status) -in 'running', 'created'; $i++) { Start-Sleep -Seconds 2 }
+Copy-Item "$state\$id\stdout.log" "$out\sandbox-stdout.log" -ErrorAction SilentlyContinue
+Copy-Item "$state\$id\stderr.log" "$out\sandbox-stderr.log" -ErrorAction SilentlyContinue
+Copy-Item "$state\$id\state.json" "$out\sandbox-state.json" -ErrorAction SilentlyContinue
+$d = Rs @('delete', '-f', $id) 60
+Say "kill rc=$($k.Rc), delete rc=$($d.Rc), $(Get-Status)"
+Get-Process runsc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+if ($stream) { try { $stream.Kill($true) } catch {} }
+Set-Content $stopFile ''
+if (-not $sampler.WaitForExit(30000)) { $sampler.Kill($true) }
+Say 'done'
+exit 0
