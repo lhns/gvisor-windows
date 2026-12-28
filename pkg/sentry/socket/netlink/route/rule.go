@@ -65,25 +65,31 @@ var attrMinLen = map[uint16]int{
 }
 
 // ruleAction maps an FR_ACT_* value to the stack's action.
-func ruleAction(fr uint8) (stack.RuleAction, bool) {
+func ruleAction(fr uint8) stack.RuleAction {
 	switch fr {
 	case linux.FR_ACT_TO_TBL:
-		return stack.RuleToTable, true
+		return stack.RuleToTable
 	case linux.FR_ACT_GOTO:
-		return stack.RuleGoto, true
+		return stack.RuleGoto
 	case linux.FR_ACT_NOP:
-		return stack.RuleNop, true
+		return stack.RuleNop
 	case linux.FR_ACT_BLACKHOLE:
-		return stack.RuleBlackhole, true
+		return stack.RuleBlackhole
 	case linux.FR_ACT_UNREACHABLE:
-		return stack.RuleUnreachable, true
+		return stack.RuleUnreachable
 	case linux.FR_ACT_PROHIBIT:
-		return stack.RuleProhibit, true
+		return stack.RuleProhibit
 	}
-	return 0, false
+	// Linux stores any action number and answers EINVAL at lookup for the
+	// unknown ones. The stack's lookup skips an action it does not know; the
+	// number is kept (marked with the high bit) so that dumps report it.
+	return stack.RuleAction(0x80 | fr&0x7f)
 }
 
 func frAction(a stack.RuleAction) uint8 {
+	if a >= 0x80 {
+		return uint8(a & 0x7f)
+	}
 	switch a {
 	case stack.RuleGoto:
 		return linux.FR_ACT_GOTO
@@ -244,11 +250,10 @@ func ruleFromMsg(hdr *linux.RouteMessage, tb map[uint16][]byte, rules []stack.Ro
 	r.TOS = hdr.TOS
 
 	table := requestTable(hdr, tb)
-	act, ok := ruleAction(hdr.Type)
-	if !ok && !del {
-		// Linux stores any action and treats unknown ones as blackhole at
-		// lookup; the stack cannot hold the number.
-		return r, false, syserr.ErrInvalidArgument
+	act := ruleAction(hdr.Type)
+	if del && hdr.Type == linux.FR_ACT_UNSPEC {
+		// A delete request without an action matches any (frAction below).
+		act = stack.RuleToTable
 	}
 	r.Action = act
 	if act == stack.RuleToTable {

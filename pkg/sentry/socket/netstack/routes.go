@@ -317,9 +317,9 @@ func localTableRoutes(id tcpip.NICID, ni stack.NICInfo) []inet.Route {
 				for i := range brd {
 					brd[i] |= byte(host >> (8 * (3 - i)))
 				}
-				out = append(out,
-					kernel(inet.Route{Family: linux.AF_INET, DstLen: 32, DstAddr: pb[:], Scope: linux.RT_SCOPE_LINK, Type: linux.RTN_BROADCAST, PrefSrc: ab[:]}),
-					kernel(inet.Route{Family: linux.AF_INET, DstLen: 32, DstAddr: brd[:], Scope: linux.RT_SCOPE_LINK, Type: linux.RTN_BROADCAST, PrefSrc: ab[:]}))
+				// Only the subnet's broadcast address: Linux 6.6 does not add one
+				// for the network address.
+				out = append(out, kernel(inet.Route{Family: linux.AF_INET, DstLen: 32, DstAddr: brd[:], Scope: linux.RT_SCOPE_LINK, Type: linux.RTN_BROADCAST, PrefSrc: ab[:]}))
 			}
 		} else {
 			hasV6 = true
