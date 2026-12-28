@@ -107,12 +107,12 @@ static long sys_flags(const char *name) {
   return v;
 }
 
-static void check_dev(int s, const char *name, int ether) {
+static void check_dev(int s, const char *name, int ether, int sysfs) {
   int idx = if_nametoindex(name);
   CHECK(idx > 0, "%s: if_nametoindex", name);
   unsigned f = ioctl_flags(s, name);
   long nl = dump_flags(idx);
-  long sf = sys_flags(name);
+  long sf = sysfs ? sys_flags(name) : 0x2;  // sysfs shows the old netns after unshare
   if (ether) {
     CHECK(f & IFF_BROADCAST, "%s: SIOCGIFFLAGS %#x lacks IFF_BROADCAST", name, f);
     CHECK(f & IFF_MULTICAST, "%s: SIOCGIFFLAGS %#x lacks IFF_MULTICAST", name, f);
@@ -123,15 +123,16 @@ static void check_dev(int s, const char *name, int ether) {
     CHECK(!(f & IFF_BROADCAST), "%s: SIOCGIFFLAGS %#x has IFF_BROADCAST", name, f);
     CHECK(nl >= 0 && (nl & IFF_LOOPBACK) && !(nl & IFF_BROADCAST), "%s: ifi_flags %#lx", name, nl);
   }
-  if (nl >= 0) CHECK((unsigned)nl == f, "%s: ifi_flags %#lx vs SIOCGIFFLAGS %#x", name, nl, f);
+  // ifreq flags are a short: IFF_LOWER_UP (0x10000) only shows in ifi_flags.
+  if (nl >= 0) CHECK(((unsigned)nl & 0xffff) == f, "%s: ifi_flags %#lx vs SIOCGIFFLAGS %#x", name, nl, f);
 }
 
 int main(void) {
   int s = socket(AF_INET, SOCK_DGRAM, 0);
   CHECK_OK(s);
   if (if_nametoindex("eth0") == 0) SKIP("no eth0 in the container");
-  check_dev(s, "eth0", 1);
-  check_dev(s, "lo", 0);
+  check_dev(s, "eth0", 1, 1);
+  check_dev(s, "lo", 0, 1);
 
   // getifaddrs: eth0's AF_INET entry has IFF_BROADCAST and ifa_broadaddr = addr | ~netmask.
   struct ifaddrs *ifa, *p;
@@ -163,17 +164,19 @@ int main(void) {
 
   // Other Ethernet-type links in a fresh netns.
   CHECK_OK(unshare(CLONE_NEWNET));
+  close(s);
+  s = socket(AF_INET, SOCK_DGRAM, 0);
   int rc = link_new("dum0", "dummy");
   if (rc < 0) {
     printf("note: creating a dummy link failed (%s)\n", strerror(-rc));
   } else {
-    check_dev(s, "dum0", 1);
+    check_dev(s, "dum0", 1, 0);
   }
   rc = link_new("vethp0", "veth");
   if (rc < 0) {
     printf("note: creating a veth pair failed (%s)\n", strerror(-rc));
   } else {
-    check_dev(s, "vethp0", 1);
+    check_dev(s, "vethp0", 1, 0);
   }
   PARITY_DONE();
 }
