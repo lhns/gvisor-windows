@@ -192,9 +192,14 @@ func (f *FDTable) String() string {
 	return f.stringFiles(f.debugFiles())
 }
 
-// debugContext is the context String uses.
+// debugContext is the context String uses: its references may be the last
+// ones (another thread closed the fd meanwhile), and Release needs a kernel
+// (sockets call Kernel.DeleteSocket); context.Background has none.
 func (f *FDTable) debugContext() context.Context {
-	return context.Background()
+	if f.k == nil {
+		return context.Background()
+	}
+	return f.k.SupervisorContext()
 }
 
 // debugFiles returns f's files by fd, with a reference on each for
@@ -218,11 +223,13 @@ func (f *FDTable) debugFiles() map[int32]*vfs.FileDescription {
 // stringFiles formats files and drops their references.
 func (f *FDTable) stringFiles(files map[int32]*vfs.FileDescription) string {
 	ctx := f.debugContext()
-	defer func() {
-		for _, f := range files {
-			f.DecRef(ctx)
-		}
-	}()
+	// One deferred DecRef per file: if a Release panics (fmt recovers a
+	// String panic silently), the other files are still released instead of
+	// leaking, which would keep them open forever (a leaked binder fd keeps a
+	// dead process's services registered).
+	for _, file := range files {
+		defer file.DecRef(ctx)
+	}
 
 	var buf strings.Builder
 	for fd, file := range files {
