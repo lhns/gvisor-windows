@@ -38,6 +38,7 @@ if [ "$mode" = full ]; then
     timeout 60 docker exec -e PATH=$APATH "$c" /system/bin/sh -c 'screencap -p /data/local/tmp/sc.png && cat /data/local/tmp/sc.png' > "$d/screencap.png" 2>>"$d/errors.txt"
   fi
   x net.txt 'for c in "ip rule" "ip -6 rule" "ip route show table all" "ip -6 route show table all" "ip addr" "ls /sys/class/net"; do echo "## $c"; $c 2>&1; done' 30
+  bash "$(dirname "$0")/net.sh" "$c" "$d"
   x connectivity.txt 'dumpsys connectivity' 60
   x ps.txt 'ps -A -o PID,PPID,USER,STAT,NAME'
   x apex-ls.txt 'ls /apex'
