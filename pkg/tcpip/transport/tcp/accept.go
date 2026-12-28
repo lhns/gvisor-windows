@@ -201,10 +201,13 @@ func (l *listenContext) createConnectingEndpoint(s *segment, rcvdSynOpts header.
 		netProto = s.pkt.NetworkProtocolNumber
 	}
 
-	// The SYN-ACK route is selected by the listener's mark and uid.
+	// The SYN-ACK route is selected by the listener's mark and uid. The
+	// arrival NIC restricts the route but is the oif only for a listener
+	// with SO_BINDTODEVICE.
 	var key stack.RouteKey
 	if l.listenEP != nil {
 		key.Sock = &l.listenEP.ops
+		key.NoOIF = l.listenEP.ops.GetBindToDevice() == 0
 	}
 	route, err := l.stack.FindRouteWithKey(key, s.pkt.NICID, s.pkt.Network().DestinationAddress(), s.pkt.Network().SourceAddress(), s.pkt.NetworkProtocolNumber, false /* multicastLoop */)
 	if err != nil {
@@ -567,7 +570,7 @@ func (e *Endpoint) handleListenSegment(ctx *listenContext, s *segment) tcpip.Err
 		}
 
 		net := s.pkt.Network()
-		route, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: &e.ops}, s.pkt.NICID, net.DestinationAddress(), net.SourceAddress(), s.pkt.NetworkProtocolNumber, false /* multicastLoop */)
+		route, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: &e.ops, NoOIF: e.ops.GetBindToDevice() == 0}, s.pkt.NICID, net.DestinationAddress(), net.SourceAddress(), s.pkt.NetworkProtocolNumber, false /* multicastLoop */)
 		if err != nil {
 			return err
 		}

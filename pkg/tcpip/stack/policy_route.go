@@ -129,6 +129,12 @@ type RouteKey struct {
 	// IIF is the input NIC of a forwarded packet; 0 means locally generated
 	// (Linux's "iif lo").
 	IIF tcpip.NICID
+	// NoOIF says that FindRoute's id only restricts the NIC (netstack's strong
+	// host model, e.g. a socket bound to a local address) and is not the
+	// flow's oif. Linux's oif comes only from an explicit device
+	// (SO_BINDTODEVICE, scope id, pktinfo). With NoOIF, rules match oif 0 and
+	// the IPv4 on-link fallback does not run.
+	NoOIF bool
 	// Table, if set, receives the id of the table that answered a policy
 	// lookup (0 is main), for RTM_F_LOOKUP_TABLE. It is written only on the
 	// policy path.
@@ -447,6 +453,10 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 		iif = s.loopbackNIC.id
 	}
 	mark, uid := key.Mark, uint32(0)
+	oif := id
+	if key.NoOIF {
+		oif = 0
+	}
 	if key.Sock != nil {
 		mark, uid = key.Sock.GetMark(), key.Sock.GetUID()
 	}
@@ -469,7 +479,7 @@ func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, rem
 	}
 	for i := 0; i < len(rules); i++ {
 		rule := &rules[i]
-		if !rule.match(iif, id, mark, uid, src, dst) {
+		if !rule.match(iif, oif, mark, uid, src, dst) {
 			continue
 		}
 		switch rule.Action {

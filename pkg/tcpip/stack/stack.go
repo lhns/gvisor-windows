@@ -2038,8 +2038,10 @@ func (s *Stack) FindRouteWithKey(key RouteKey, id tcpip.NICID, localAddr, remote
 	}
 
 	if needRoute {
-		// Failure tail: the IPv4 on-link assumption for a bound output device.
-		if id != 0 {
+		// Failure tail: the IPv4 on-link assumption for a socket flow with an
+		// explicit output device. Kernel replies (no socket) and NoOIF flows
+		// have none.
+		if id != 0 && key.Sock != nil && !key.NoOIF {
 			if r := s.onLinkRouteRLocked(id, localAddr, remoteAddr, netProto, multicastLoop); r != nil {
 				return r, nil
 			}
