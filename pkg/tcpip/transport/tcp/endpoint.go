@@ -2581,6 +2581,9 @@ func (e *Endpoint) connect(addr tcpip.FullAddress, handshake bool) tcpip.Error {
 	}
 
 	nicID := addr.NIC
+	// The NIC is Linux's oif only if it was given explicitly (scope id or
+	// SO_BINDTODEVICE), not when it comes from binding to a local address.
+	noOIF := false
 	switch e.EndpointState() {
 	case StateBound:
 		// If we're already bound to a NIC but the caller is requesting
@@ -2593,6 +2596,7 @@ func (e *Endpoint) connect(addr tcpip.FullAddress, handshake bool) tcpip.Error {
 			return &tcpip.ErrHostUnreachable{}
 		}
 
+		noOIF = addr.NIC == 0 && e.boundNICID != tcpip.NICID(e.ops.GetBindToDevice())
 		nicID = e.boundNICID
 
 	case StateInitial:
@@ -2621,7 +2625,7 @@ func (e *Endpoint) connect(addr tcpip.FullAddress, handshake bool) tcpip.Error {
 	}
 
 	// Find a route to the desired destination.
-	r, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: &e.ops}, nicID, e.TransportEndpointInfo.ID.Local.Addr(), addr.Addr, netProto, false /* multicastLoop */)
+	r, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: &e.ops, NoOIF: noOIF}, nicID, e.TransportEndpointInfo.ID.Local.Addr(), addr.Addr, netProto, false /* multicastLoop */)
 	if err != nil {
 		return err
 	}

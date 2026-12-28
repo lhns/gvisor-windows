@@ -54,6 +54,7 @@ typedef struct {
   int tcp;
   uint32_t mark;         // SO_MARK when nonzero
   int bind_dev;          // SO_BINDTODEVICE eth0
+  int bind_addr;         // bind() to eth0's address, port 0 (no device binding)
   int fchown_uid;        // -1: none; else fchown(fd, uid, -1) after socket()
   int as_uid;            // -1: stay root; else a forked child does the work after setresuid
   const char *dst;       // default TARGET
@@ -77,6 +78,13 @@ static int do_connect(const copts *o) {
   if (o->fchown_uid >= 0 && fchown(s, o->fchown_uid, -1) < 0) { int e = errno; close(s); return -e; }
   if (o->mark && setsockopt(s, SOL_SOCKET, SO_MARK, &o->mark, 4) < 0) { int e = errno; close(s); return -e; }
   if (o->bind_dev && setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, "eth0", 5) < 0) { int e = errno; close(s); return -e; }
+  if (o->bind_addr) {
+    struct sockaddr_in b;
+    memset(&b, 0, sizeof b);
+    b.sin_family = AF_INET;
+    b.sin_addr.s_addr = eth0_ip;
+    if (bind(s, (void *)&b, sizeof b) < 0) { int e = errno; close(s); return -e; }
+  }
   struct sockaddr_storage ss;
   socklen_t sl;
   memset(&ss, 0, sizeof ss);

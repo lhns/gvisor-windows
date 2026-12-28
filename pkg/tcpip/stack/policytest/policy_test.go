@@ -697,7 +697,7 @@ func TestOnLinkFallback(t *testing.T) {
 			if _, _, err := lookup(st, stack.RouteKey{}, 0, netip.Addr{}, remote); err == nil {
 				t.Errorf("unbound lookup succeeded")
 			}
-			gw, nic, err := lookup(st, stack.RouteKey{}, nicWlan0, netip.Addr{}, remote)
+			gw, nic, err := lookup(st, stack.RouteKey{Sock: sockWith(0, 0)}, nicWlan0, netip.Addr{}, remote)
 			if err != nil || nic != nicWlan0 || gw.IsValid() && gw != remote {
 				t.Errorf("bound to wlan0: gw %s nic %d err %v, want an on-link route through wlan0", gw, nic, err)
 			}
@@ -788,7 +788,7 @@ func TestOnLinkWithoutRules(t *testing.T) {
 	if _, _, err := lookup(st, stack.RouteKey{}, 0, netip.Addr{}, remote); err == nil {
 		t.Errorf("unbound lookup succeeded without any route")
 	}
-	gw, nic, err := lookup(st, stack.RouteKey{}, nicWlan0, netip.Addr{}, remote)
+	gw, nic, err := lookup(st, stack.RouteKey{Sock: sockWith(0, 0)}, nicWlan0, netip.Addr{}, remote)
 	if err != nil || nic != nicWlan0 || gw.IsValid() {
 		t.Errorf("bound to wlan0: gw %s nic %d err %v, want an on-link route through wlan0", gw, nic, err)
 	}
@@ -837,5 +837,40 @@ func TestMainNonUnicastCount(t *testing.T) {
 	st.SetRouteTable(nil)
 	if st.PolicyRoutingActive() {
 		t.Error("active after SetRouteTable cleared main")
+	}
+}
+
+// An id that is not the flow's oif (a socket bound to a local address, kernel
+// replies) restricts the NIC but matches no oif rule and gets no on-link
+// fallback.
+func TestNoOIF(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
+	oif := toTable(50, 100)
+	oif.OIFName = "eth0"
+	addRules(t, st, oif)
+	sock := sockWith(0, 0)
+	st.RemoveRoutes(func(r tcpip.Route) bool { return r.Table == 0 })
+
+	wantGW(t, st, stack.RouteKey{Sock: sock}, nicEth0, netip.Addr{}, remote, gwA)
+	wantErr(t, st, stack.RouteKey{Sock: sock, NoOIF: true}, nicEth0, remote, &tcpip.ErrNetworkUnreachable{})
+	wantErr(t, st, stack.RouteKey{NoOIF: true}, nicEth0, remote, &tcpip.ErrNetworkUnreachable{})
+
+	// Without a matching rule only an explicit device on a socket flow gets the
+	// on-link assumption.
+	setRules(t, st, toTable(50, 7))
+	for _, tc := range []struct {
+		name string
+		key  stack.RouteKey
+		ok   bool
+	}{
+		{"socket with device", stack.RouteKey{Sock: sock}, true},
+		{"socket without oif", stack.RouteKey{Sock: sock, NoOIF: true}, false},
+		{"kernel reply", stack.RouteKey{}, false},
+	} {
+		_, _, err := lookup(st, tc.key, nicWlan0, netip.Addr{}, remote)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want success %v", tc.name, err, tc.ok)
+		}
 	}
 }
