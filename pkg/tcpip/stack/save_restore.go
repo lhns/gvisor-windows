@@ -29,11 +29,13 @@ func (s *Stack) beforeSave() {
 	s.mu.Lock()
 	s.routeMu.RLock()
 	s.preservedRoutes = nil
-	for r := s.routeTable.Front(); r != nil; r = r.Next() {
-		if _, ok := s.preservedNICs[r.NIC]; ok {
-			rCopy := *r
-			rCopy.RouteEntry = tcpip.RouteEntry{}
-			s.preservedRoutes = append(s.preservedRoutes, rCopy)
+	for _, id := range s.tableIDsLocked() {
+		for r := s.routeListLocked(id, false).Front(); r != nil; r = r.Next() {
+			if _, ok := s.preservedNICs[r.NIC]; ok {
+				rCopy := *r
+				rCopy.RouteEntry = tcpip.RouteEntry{}
+				s.preservedRoutes = append(s.preservedRoutes, rCopy)
+			}
 		}
 	}
 	s.routeMu.RUnlock()

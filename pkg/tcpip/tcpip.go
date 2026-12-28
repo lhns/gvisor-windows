@@ -1389,7 +1389,41 @@ type Route struct {
 	// If MTU is 0, this field is ignored and the MTU of the NIC for which this route
 	// is configured is used for egress packets.
 	MTU uint32
+
+	// Table is the routing table the route lives in. 0 is table main; the
+	// Sentry maps RT_TABLE_UNSPEC and RT_TABLE_MAIN to 0.
+	Table uint32
+
+	// Type is the route type. The zero value is a unicast route.
+	Type RouteType
+
+	// Metric is RTA_PRIORITY. Routes with the same prefix are ordered by
+	// ascending Metric, then by insertion order.
+	Metric uint32
+
+	// Protocol is rtm_protocol and Scope is rtm_scope. They are stored for
+	// route dumps only; the stack ignores them.
+	Protocol uint8
+	Scope    uint8
 }
+
+// RouteType is the type of a route (rtm_type).
+type RouteType uint8
+
+// Route types.
+const (
+	// RouteUnicast is a normal route. It is the zero value.
+	RouteUnicast RouteType = iota
+	// RouteThrow ends the lookup in its table; the next rule is tried.
+	RouteThrow
+	// RouteUnreachable fails the lookup with ErrNetworkUnreachable.
+	RouteUnreachable
+	// RouteProhibit fails the lookup with ErrPermissionDenied.
+	RouteProhibit
+	// RouteBlackhole fails the lookup with ErrInvalidOptionValue (EINVAL, as
+	// Linux does for locally generated packets).
+	RouteBlackhole
+)
 
 // String implements the fmt.Stringer interface.
 func (r Route) String() string {
@@ -1404,7 +1438,7 @@ func (r Route) String() string {
 
 // Equal returns true if the given Route is equal to this Route.
 func (r Route) Equal(to Route) bool {
-	return r.Destination.Masked() == to.Destination.Masked() && r.NIC == to.NIC
+	return r.Destination.Masked() == to.Destination.Masked() && r.NIC == to.NIC && r.Table == to.Table
 }
 
 // TransportProtocolNumber is the number of a transport protocol.
