@@ -363,7 +363,37 @@ func (r *boundRule) match(iif, oif tcpip.NICID, mark, uid uint32, src, dst netip
 	return ok != r.Invert
 }
 
-// findRoutePolicyRLocked is FindRoute's lookup when s.policy is set. It walks
+// findRoutePolicyRLocked is FindRoute's lookup when s.policy is set: the rule
+// walk, then Linux's IPv4 on-link fallback for a bound output device.
+//
+// +checklocksread:s.mu
+// +checklocksread:s.routeMu
+func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (*Route, tcpip.Route, tcpip.Error) {
+	r, chosen, err := s.policyLookupRLocked(key, id, localAddr, remoteAddr, netProto, multicastLoop)
+	if r != nil || id == 0 || netProto != header.IPv4ProtocolNumber || (err == nil && !chosen.Equal(tcpip.Route{})) {
+		return r, chosen, err
+	}
+	// ip_route_output_key_hash_rcu (net/ipv4/route.c, 6.6): when the FIB lookup
+	// fails for any reason (no rule matched, or a rule or route says
+	// unreachable, prohibit or blackhole) and the flow has an output device,
+	// the destination is assumed on-link through that device: a unicast route
+	// without gateway and with the device's source address. IPv6 has no such
+	// fallback. A forwarding candidate (chosen) is left to FindRoute.
+	nic, ok := s.nics[id]
+	if !ok || !nic.Enabled() {
+		return nil, tcpip.Route{}, err
+	}
+	addressEndpoint := s.getAddressEP(nic, localAddr, remoteAddr, netip.Addr{}, netProto)
+	if addressEndpoint == nil {
+		return nil, tcpip.Route{}, err
+	}
+	if r := constructAndValidateRoute(netProto, addressEndpoint, nic, nic, netip.Addr{}, localAddr, remoteAddr, s.handleLocal, multicastLoop, 0); r != nil {
+		return r, tcpip.Route{}, nil
+	}
+	return nil, tcpip.Route{}, err
+}
+
+// policyLookupRLocked is the rule walk. It walks
 // the family's rules in priority order (fib_rules_lookup); a to_tbl rule looks
 // the destination up in its table and a miss or throw route continues with the
 // next rule. It builds the route like FindRoute's table walk. If only a
@@ -376,7 +406,7 @@ func (r *boundRule) match(iif, oif tcpip.NICID, mark, uid uint32, src, dst netip
 //
 // +checklocksread:s.mu
 // +checklocksread:s.routeMu
-func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (r *Route, chosen tcpip.Route, err tcpip.Error) {
+func (s *Stack) policyLookupRLocked(key RouteKey, id tcpip.NICID, localAddr, remoteAddr netip.Addr, netProto tcpip.NetworkProtocolNumber, multicastLoop bool) (r *Route, chosen tcpip.Route, err tcpip.Error) {
 	fam, ok := ruleFamily(netProto)
 	if !ok {
 		return nil, tcpip.Route{}, &tcpip.ErrNetworkUnreachable{}
@@ -433,6 +463,9 @@ func (s *Stack) findRoutePolicyRLocked(key RouteKey, id tcpip.NICID, localAddr, 
 				}
 				return r, chosen, err
 			}
+		default:
+			// fib4_rule_action: an unknown action fails the lookup.
+			return nil, tcpip.Route{}, &tcpip.ErrInvalidOptionValue{}
 		}
 	}
 	return nil, chosen, nil
@@ -453,7 +486,9 @@ func (s *Stack) lookupTableRLocked(list *tcpip.RouteList, id tcpip.NICID, localA
 		case tcpip.RouteThrow:
 			return nil, nil
 		case tcpip.RouteUnreachable:
-			return nil, &tcpip.ErrNetworkUnreachable{}
+			// fib_props[RTN_UNREACHABLE] is EHOSTUNREACH; the rule action
+			// unreachable is ENETUNREACH.
+			return nil, &tcpip.ErrHostUnreachable{}
 		case tcpip.RouteProhibit:
 			return nil, &tcpip.ErrPermissionDenied{}
 		case tcpip.RouteBlackhole:

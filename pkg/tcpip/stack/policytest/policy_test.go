@@ -369,7 +369,7 @@ func TestActions(t *testing.T) {
 		typ  tcpip.RouteType
 		want tcpip.Error
 	}{
-		{"unreachable route", tcpip.RouteUnreachable, &tcpip.ErrNetworkUnreachable{}},
+		{"unreachable route", tcpip.RouteUnreachable, &tcpip.ErrHostUnreachable{}},
 		{"prohibit route", tcpip.RouteProhibit, &tcpip.ErrPermissionDenied{}},
 		{"blackhole route", tcpip.RouteBlackhole, &tcpip.ErrInvalidOptionValue{}},
 	} {
@@ -381,8 +381,9 @@ func TestActions(t *testing.T) {
 			wantErr(t, st, stack.RouteKey{}, 0, remote, tc.want)
 			// Other destinations still use the table's unicast default.
 			wantGW(t, st, stack.RouteKey{}, 0, netip.Addr{}, otherDst, gwA)
-			// Non-unicast routes match any oif.
-			wantErr(t, st, stack.RouteKey{}, nicEth0, remote, tc.want)
+			// Non-unicast routes match any oif; with an oif the IPv4 on-link
+			// fallback then takes over (see TestOnLinkFallback).
+			wantErr(t, st, stack.RouteKey{}, 0, remote, tc.want)
 		})
 	}
 	t.Run("throw route falls through", func(t *testing.T) {
@@ -504,7 +505,7 @@ func TestNameBinding(t *testing.T) {
 	if err := st.SetNICName(usb, "usb1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := lookup(st, stack.RouteKey{}, usb, netip.Addr{}, remote); err == nil {
+	if gw, _, _ := lookup(st, stack.RouteKey{}, usb, netip.Addr{}, remote); gw == gwB {
 		t.Errorf("rule still matches after the NIC was renamed away")
 	}
 	if err := st.SetNICName(usb, "usb0"); err != nil {
@@ -653,4 +654,78 @@ func BenchmarkFindRouteDefault(b *testing.B) {
 		}
 		r.Release()
 	}
+}
+
+// Linux: an unreachable route gives EHOSTUNREACH, the unreachable rule action
+// ENETUNREACH.
+func TestUnreachableErrnos(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(tcpip.Route{Destination: netip.MustParsePrefix("8.8.8.0/24"), Table: 100, Type: tcpip.RouteUnreachable})
+	addRules(t, st, toTable(50, 100))
+	wantErr(t, st, stack.RouteKey{}, 0, remote, &tcpip.ErrHostUnreachable{})
+	setRules(t, st, rule(50, stack.RuleUnreachable))
+	wantErr(t, st, stack.RouteKey{}, 0, remote, &tcpip.ErrNetworkUnreachable{})
+}
+
+// ip_route_output_key_hash_rcu: with an oif, a failed IPv4 lookup assumes the
+// destination on-link through the device. IPv6 has no fallback.
+func TestOnLinkFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, *stack.Stack)
+	}{
+		{"no rule matched", func(t *testing.T, st *stack.Stack) { setRules(t, st, toTable(50, 7)) }},
+		{"rule unreachable", func(t *testing.T, st *stack.Stack) { setRules(t, st, rule(50, stack.RuleUnreachable)) }},
+		{"rule prohibit", func(t *testing.T, st *stack.Stack) { setRules(t, st, rule(50, stack.RuleProhibit)) }},
+		{"rule blackhole", func(t *testing.T, st *stack.Stack) { setRules(t, st, rule(50, stack.RuleBlackhole)) }},
+		{"route unreachable", func(t *testing.T, st *stack.Stack) {
+			st.AddRoute(tcpip.Route{Destination: anyPrefix, Table: 100, Type: tcpip.RouteUnreachable})
+			setRules(t, st, toTable(50, 100))
+		}},
+		{"route prohibit", func(t *testing.T, st *stack.Stack) {
+			st.AddRoute(tcpip.Route{Destination: anyPrefix, Table: 100, Type: tcpip.RouteProhibit})
+			setRules(t, st, toTable(50, 100))
+		}},
+		{"route blackhole", func(t *testing.T, st *stack.Stack) {
+			st.AddRoute(tcpip.Route{Destination: anyPrefix, Table: 100, Type: tcpip.RouteBlackhole})
+			setRules(t, st, toTable(50, 100))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStack(t)
+			tc.setup(t, st)
+			if _, _, err := lookup(st, stack.RouteKey{}, 0, netip.Addr{}, remote); err == nil {
+				t.Errorf("unbound lookup succeeded")
+			}
+			gw, nic, err := lookup(st, stack.RouteKey{}, nicWlan0, netip.Addr{}, remote)
+			if err != nil || nic != nicWlan0 || gw.IsValid() && gw != remote {
+				t.Errorf("bound to wlan0: gw %s nic %d err %v, want an on-link route through wlan0", gw, nic, err)
+			}
+		})
+	}
+	t.Run("IPv6 has none", func(t *testing.T) {
+		st := newStack(t)
+		err := st.UpdateRouteRules(v6, func([]stack.RouteRule) ([]stack.RouteRule, tcpip.Error) {
+			return []stack.RouteRule{rule(50, stack.RuleUnreachable)}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, nerr := st.FindRouteWithKey(stack.RouteKey{}, nicWlan0, netip.Addr{}, netip.MustParseAddr("2001:db8::1"), v6, false)
+		if _, ok := nerr.(*tcpip.ErrNetworkUnreachable); !ok {
+			t.Errorf("v6 error = %v, want ErrNetworkUnreachable", nerr)
+		}
+	})
+}
+
+// fib4_rule_action: an unknown action fails the lookup with EINVAL when the
+// rule matches.
+func TestUnknownRuleAction(t *testing.T) {
+	st := newStack(t)
+	st.AddRoute(defaultVia(100, gwA, nicEth0, 0))
+	bad := rule(50, stack.RuleAction(77))
+	bad.Mark, bad.MarkMask = 5, 0xff
+	addRules(t, st, bad, toTable(60, 100))
+	wantErr(t, st, stack.RouteKey{Sock: sockWith(5, 0)}, 0, remote, &tcpip.ErrInvalidOptionValue{})
+	wantGW(t, st, stack.RouteKey{Sock: sockWith(6, 0)}, 0, netip.Addr{}, remote, gwA)
 }
