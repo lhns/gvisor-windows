@@ -213,7 +213,7 @@ func TestPolicyActivation(t *testing.T) {
 
 	// IPv6 rules count too.
 	err := st.UpdateRouteRules(v6, func(cur []stack.RouteRule) ([]stack.RouteRule, tcpip.Error) {
-		return append(cur, toTable(100, 100)), nil
+		return []stack.RouteRule{cur[0], toTable(100, 100), cur[1]}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
