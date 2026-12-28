@@ -128,6 +128,15 @@ int main(void) {
   if (fd_c >= 0) {
     CHECK_OK(info_of(fd_c, &got_id, &got_type));
     CHECK(got_id == id_c && got_type == PT_CGROUP_DEVICE, "info of C: %u %u", got_id, got_type);
+    char info[PROG_INFO_LEN];
+    CHECK_OK(prog_info(fd_c, info));
+    CHECK(strncmp(info + 64, "crun_c", 16) == 0, "info name %.16s", info + 64);
+    CHECK(g32(info, 48) == 0, "info created_by_uid %u", g32(info, 48));
+    CHECK((info[84] & 1) != 0, "info gpl_compatible");
+    CHECK(g32(info, 20) == 16, "info xlated_prog_len %u", g32(info, 20));
+    // Informational: what the native kernel reports for the rest.
+    printf("info: jited_prog_len %u load_time %llu nr_map_ids %u nr_jited_ksyms %u\n", g32(info, 16),
+           (unsigned long long)g64(info, 40), g32(info, 52), g32(info, 104));
     close(fd_c);
   }
 

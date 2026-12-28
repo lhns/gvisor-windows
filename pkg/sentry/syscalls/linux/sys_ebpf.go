@@ -100,42 +100,34 @@ func bpfProgLoad(t *kernel.Task, attr *linux.BPFAttrProgLoad) (uintptr, error) {
 
 	unverifiedProg := ebpf.NewUnverifiedProgram(instructions)
 
-	// With --ebpf, programs are objects: they have an ID, a name and a
-	// reference count. Without it they have none.
-	reg := t.Kernel().EBPF()
-	var id ebpf.BPFID
-	var name [linux.BPF_OBJ_NAME_LEN]byte
-	var gpl bool
-	if reg != nil {
-		var err error
-		if name, err = objNameCopy(attr.ProgName[:]); err != nil {
-			return 0, err
-		}
-		license, err := t.CopyInString(hostarch.Addr(attr.License), 127)
-		if err != nil {
-			return 0, err
-		}
-		gpl = licenseIsGPLCompatible(license)
-		rawID, err := reg.AllocProgID()
-		if err != nil {
-			return 0, err
-		}
-		id = ebpf.BPFID(rawID)
-	}
-	prog, err := unverifiedProg.Validate(id, progType)
+	// Programs are objects with or without --ebpf: an ID, a name and a
+	// reference count (bpf_prog_alloc_id, bpf_obj_name_cpy in bpf_prog_load,
+	// kernel/bpf/syscall.c, Linux 6.x).
+	reg := t.Kernel().ProgRegistry()
+	name, err := objNameCopy(attr.ProgName[:])
 	if err != nil {
-		if reg != nil {
-			reg.FreeProgID(uint32(id))
-		}
 		return 0, err
 	}
-	if reg != nil {
-		creds := t.Credentials()
-		uid := creds.UserNamespace.MapFromKUID(creds.RealKUID).OrOverflow()
-		prog.Own(reg, name, t.Kernel().MonotonicClock().Now().Nanoseconds(), uint32(uid), gpl)
-		// The fd takes its own reference; drop the creator's.
-		defer prog.DecRef()
+	license, err := t.CopyInString(hostarch.Addr(attr.License), 127)
+	if err != nil {
+		return 0, err
 	}
+	rawID, err := reg.AllocProgID()
+	if err != nil {
+		return 0, err
+	}
+	id := ebpf.BPFID(rawID)
+	prog, err := unverifiedProg.Validate(id, progType)
+	if err != nil {
+		reg.FreeProgID(rawID)
+		return 0, err
+	}
+	creds := t.Credentials()
+	uid := creds.UserNamespace.MapFromKUID(creds.RealKUID).OrOverflow()
+	prog.Own(reg, name, t.Kernel().MonotonicClock().Now().Nanoseconds(), uint32(uid), licenseIsGPLCompatible(license))
+	prog.Publish()
+	// The fd takes its own reference; drop the creator's.
+	defer prog.DecRef()
 
 	// Make a file descriptor referring to the newly-loaded program
 	file, err := ebpffd.New(t, t.Kernel().VFS(), uint32(linux.O_RDWR), prog)
@@ -275,12 +267,17 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 	// Per-attachment type attach flags validation
 	switch attachType.(type) {
 	case ebpf.CgroupAttachType:
-		if flags&^(linux.BPF_F_ALLOW_MULTI|linux.BPF_F_ALLOW_OVERRIDE) != 0 {
-			// Only BPF_F_ALLOW_MULTI and BPF_F_ALLOW_OVERRIDE are supported.
+		if flags&^(linux.BPF_F_ALLOW_MULTI|linux.BPF_F_ALLOW_OVERRIDE|linux.BPF_F_REPLACE) != 0 {
+			// Only BPF_F_ALLOW_MULTI, BPF_F_ALLOW_OVERRIDE and BPF_F_REPLACE
+			// are supported.
 			return 0, linuxerr.EINVAL
 		}
 		if flags&linux.BPF_F_ALLOW_MULTI != 0 && flags&linux.BPF_F_ALLOW_OVERRIDE != 0 {
 			// BPF_F_ALLW_MULTI and BPF_F_ALLOW_OVERRIDE are mutually exclusive.
+			return 0, linuxerr.EINVAL
+		}
+		if flags&linux.BPF_F_REPLACE != 0 && flags&linux.BPF_F_ALLOW_MULTI == 0 {
+			// __cgroup_bpf_attach: a replace needs a multi slot.
 			return 0, linuxerr.EINVAL
 		}
 	default:
@@ -310,6 +307,24 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 	if prog.Code() != nil && !progAttachTypeAllowed(t, prog, attr.AttachType) {
 		// bpf_prog_attach_check_attach_type: EINVAL whatever the reason.
 		return 0, linuxerr.EINVAL
+	}
+
+	// BPF_F_REPLACE: the attached program to replace (bpf_prog_get_type of
+	// replace_bpf_fd in cgroup_bpf_prog_attach, Linux 6.x).
+	var replaceProg *ebpf.Program
+	if flags&linux.BPF_F_REPLACE != 0 {
+		rf := t.GetFile(int32(attr.ReplaceBPFFD))
+		if rf == nil {
+			return 0, linuxerr.EBADF
+		}
+		rfd, ok := rf.Impl().(*ebpffd.ProgramFD)
+		if ok {
+			replaceProg = rfd.Program()
+		}
+		rf.DecRef(t)
+		if !ok || replaceProg.ProgType() != matchingProgType {
+			return 0, linuxerr.EINVAL
+		}
 	}
 
 	switch attachType := attachType.(type) {
@@ -342,38 +357,54 @@ func bpfProgAttach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 			}
 
 			// Disallow attaching the same program twice at the same
-			// attachment slot with BPF_F_ALLOW_MULTI. Without it the attach
-			// replaces the attached program (find_attach_entry), even by itself.
+			// attachment slot with BPF_F_ALLOW_MULTI (find_attach_entry),
+			// except as the replacement of itself. Without it the attach
+			// replaces the attached program, even by itself.
+			replaceIdx := -1
 			if !single {
-				for _, existingProg := range slot.Progs {
-					if prog == existingProg.Prog {
+				for i, existingProg := range slot.Progs {
+					if replaceProg != nil && existingProg.Prog == replaceProg {
+						replaceIdx = i
+					}
+					if prog == existingProg.Prog && prog != replaceProg {
 						return linuxerr.EINVAL
 					}
 				}
+				if replaceProg != nil && replaceIdx < 0 {
+					return linuxerr.ENOENT
+				}
 			}
 
-			// Now, we can do the attachment.
+			// Now, we can do the attachment. The cgroup holds the program
+			// until it is detached or the cgroup is removed. A replaced
+			// program is released (runs in progress hold the effective list
+			// it is still in).
 			newProg := &kernel.Cgroup2BPFProgram{
 				Prog:  prog,
-				Flags: flags,
+				Flags: flags &^ linux.BPF_F_REPLACE,
 			}
-			old := slot.Progs
-			if single {
+			prog.IncRef()
+			countAttach := t.Kernel().EBPF() != nil
+			switch {
+			case single:
+				for _, o := range slot.Progs {
+					o.Prog.DecRef()
+				}
+				if countAttach {
+					attachDelta = 1 - int32(len(slot.Progs))
+				}
 				slot.Progs = []*kernel.Cgroup2BPFProgram{newProg}
-			} else {
+			case replaceProg != nil:
+				// In place: the position and the count stay. A new slice, as
+				// the effective lists read the old one.
+				progs := append([]*kernel.Cgroup2BPFProgram(nil), slot.Progs...)
+				progs[replaceIdx].Prog.DecRef()
+				progs[replaceIdx] = newProg
+				slot.Progs = progs
+			default:
 				slot.Progs = append(slot.Progs, newProg)
-			}
-			if t.Kernel().EBPF() != nil {
-				// The cgroup holds the program until it is detached or the
-				// cgroup is removed. A replaced program is released (runs
-				// in progress hold the effective list it is still in).
-				prog.IncRef()
-				attachDelta = 1
-				if single {
-					for _, o := range old {
-						o.Prog.DecRef()
-					}
-					attachDelta -= int32(len(old))
+				if countAttach {
+					attachDelta = 1
 				}
 			}
 			slot.Flags = slotFlags
@@ -431,9 +462,9 @@ func bpfProgDetach(t *kernel.Task, attr *linux.BPFAttrProgAttach) (uintptr, erro
 	if err != nil {
 		return 0, err
 	}
+	// The reference the cgroup held.
+	removed.DecRef()
 	if reg := t.Kernel().EBPF(); reg != nil {
-		// The reference the cgroup held.
-		removed.DecRef()
 		reg.AttachChange(cgroupType, -1)
 	}
 	return 0, nil
@@ -453,6 +484,18 @@ func Bpf(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr, *k
 		if ret, handled, err := bpfObjects(t, reg, cmd, attrAddr, size); handled {
 			return ret, nil, err
 		}
+	} else if cmd == linux.BPF_PROG_GET_FD_BY_ID || cmd == linux.BPF_OBJ_GET_INFO_BY_FD {
+		// The commands on program objects work without --ebpf too (maps,
+		// and so the other object commands, do not exist then).
+		attr, err := bpfObjectsAttr(t, attrAddr, size)
+		if err != nil {
+			return 0, nil, err
+		}
+		if cmd == linux.BPF_OBJ_GET_INFO_BY_FD {
+			return 0, nil, bpfObjGetInfo(t, attr, attrAddr)
+		}
+		ret, err := bpfProgGetFDByID(t, t.Kernel().ProgRegistry(), attr)
+		return ret, nil, err
 	}
 
 	// Copy in BPF attr struct from userspace
