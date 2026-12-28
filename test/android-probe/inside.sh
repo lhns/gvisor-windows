@@ -46,6 +46,7 @@ if [ "$mode" = full ]; then
   x logcat.txt 'logcat -d -b all' 120
   x logcat-crash.txt 'logcat -d -b crash' 30
   tombs
+  bash "$(dirname "$0")/verify.sh" "$c" "$d"  # ADR 0079 M4: last, it toggles netd state
 fi
 {
   echo "service list: $(grep -cE '^[0-9]+\s' "$d/service-list.txt" 2>/dev/null) services; first line: $(head -1 "$d/service-list.txt" 2>/dev/null)"
