@@ -17,6 +17,9 @@
   scrcpy records an 8 s mp4 (59.7 KB); under runsc at both legs the encoder fails ("Pending dequeue output buffer
   request cancelled" after err 14) and no video is produced. adb screencap works on both (68 KB PNG).
   redroid's vendor.vncserver is not running natively either (port 5900 refused), so scrcpy is the display path.
+  The encoder's failure is the heap (full logcat after scrcpy, run 52192108200, 6.6.0 leg): in media.swcodec,
+  "DMABUFHEAPS: No ion heap of name system exists" twice, then "C2SoftAvcEnc: fetch linear block err = 14", then
+  MediaCodec err 14 in scrcpy's process, on each of scrcpy's three retries.
 
 ## Options
 1. **A dma-buf heap device in the Sentry** following Linux 6.6 drivers/dma-buf/dma-heap.c, heaps/system_heap.c and
