@@ -3985,6 +3985,9 @@ func nicStateFlagsToLinux(f stack.NICStateFlags) uint32 {
 	if f.Multicast {
 		rv |= linux.IFF_MULTICAST
 	}
+	if f.Broadcast {
+		rv |= linux.IFF_BROADCAST
+	}
 	return rv
 }
 

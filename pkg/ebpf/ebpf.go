@@ -59,9 +59,10 @@ type Program struct {
 	// progType is the program's type.
 	progType linux.BPFProgramType
 
-	// The rest is set by Own, with --ebpf, and is not checkpointed.
+	// The rest is set by Own and is not checkpointed.
 
-	// reg owns the program's ID. Nil without --ebpf.
+	// reg owns the program's ID. Nil for a program restored from a
+	// checkpoint (GET_FD_BY_ID finds no such program, ENOENT).
 	reg *Registry `state:"nosave"`
 
 	// refs counts the references of fds, pins and attachments; the last

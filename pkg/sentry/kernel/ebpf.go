@@ -22,6 +22,19 @@ func (k *Kernel) EnableEBPF() {
 	k.ebpf = ebpf.NewRegistry()
 }
 
+// ProgRegistry returns the registry that owns program IDs: EBPF with --ebpf,
+// otherwise a store-only one (CGROUP_DEVICE programs are stored, never run;
+// ADR 0079). Programs always have an ID and a counted lifetime so that
+// BPF_PROG_GET_FD_BY_ID and BPF_PROG_QUERY work as on Linux. Programs
+// restored from a checkpoint are not registered.
+func (k *Kernel) ProgRegistry() *ebpf.Registry {
+	if k.ebpf != nil {
+		return k.ebpf
+	}
+	k.storeProgsOnce.Do(func() { k.storeProgs = ebpf.NewRegistry() })
+	return k.storeProgs
+}
+
 // EBPF returns the sandbox's eBPF state, or nil if --ebpf is off.
 func (k *Kernel) EBPF() *ebpf.Registry {
 	return k.ebpf
