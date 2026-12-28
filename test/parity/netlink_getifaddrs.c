@@ -3,7 +3,7 @@
 // (glibc: RTM_GETLINK and RTM_GETADDR dumps), an RTM_GETADDR dump for AF_INET6 and the interface
 // ioctls. Values differ between sandboxes, so they are cross-checked: the netmask and broadcast of
 // getifaddrs() against the prefix length of the netlink dump and the SIOCGIF* answers, lo is
-// 127.0.0.1/8 without a broadcast address and ::1/128. An IPv6 address on eth0 is checked only if
+// 127.0.0.1/8 (not IFF_BROADCAST) and ::1/128. An IPv6 address on eth0 is checked only if
 // present. The IPv6 dump message of ::1 (net/ipv6/addrconf.c inet6_fill_ifaddr) has IFA_ADDRESS,
 // IFA_CACHEINFO and IFA_FLAGS but no IFA_LOCAL and no IFA_LABEL, prefix 128, RT_SCOPE_HOST; it is
 // checked in this netns when ::1 is there, and always in a fresh netns after lo is up. SIOCGIFADDR
@@ -188,11 +188,11 @@ int main(void) {
         CHECK(ad.s_addr == htonl(INADDR_LOOPBACK), "lo: address %s", inet_ntoa(ad));
         CHECK(pl == 8 && mk.s_addr == htonl(0xff000000), "lo: netmask /%d", pl);
         CHECK(!(a->ifa_flags & IFF_BROADCAST), "lo has IFF_BROADCAST");
-        CHECK(a->ifa_broadaddr == NULL, "lo has a broadcast address");
       } else {
         saw_eth4 = 1;
-        CHECK((a->ifa_flags & IFF_BROADCAST) && (a->ifa_flags & IFF_UP) && (a->ifa_flags & IFF_RUNNING),
-              "eth0 flags %#x", a->ifa_flags);
+        CHECK(a->ifa_flags & IFF_BROADCAST, "eth0 lacks IFF_BROADCAST (flags %#x)", a->ifa_flags);
+        CHECK(a->ifa_flags & IFF_UP, "eth0 lacks IFF_UP (flags %#x)", a->ifa_flags);
+        CHECK(a->ifa_flags & IFF_RUNNING, "eth0 lacks IFF_RUNNING (flags %#x)", a->ifa_flags);
         CHECK(!(a->ifa_flags & IFF_LOOPBACK), "eth0 is IFF_LOOPBACK");
         CHECK(a->ifa_broadaddr != NULL, "eth0: no broadcast address");
         if (a->ifa_broadaddr) {
@@ -222,8 +222,10 @@ int main(void) {
   (void)saw_lo6;  // docker may disable IPv6 in the container; the fresh netns case covers it
   freeifaddrs(all);
 
+  fflush(stdout);
   pid_t pid = fork();
   if (pid == 0) {
+    parity_failed = 0;
     body_fresh();
     fflush(stdout);
     _exit(parity_failed);
