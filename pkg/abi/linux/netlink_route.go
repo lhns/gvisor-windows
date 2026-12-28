@@ -227,6 +227,19 @@ const (
 	IFA_FLAGS     = 8
 )
 
+// Address flags, from uapi/linux/if_addr.h.
+const (
+	IFA_F_PERMANENT = 0x80
+)
+
+// IfaCacheInfoSize is the size of struct ifa_cacheinfo (IFA_CACHEINFO):
+// prefered, valid, cstamp and tstamp, all u32. Lifetimes are in seconds, the
+// stamps in hundredths of a second since boot.
+const IfaCacheInfoSize = 16
+
+// IFA_INFINITE_LIFE_TIME is the lifetime of an address that never expires.
+const IFA_INFINITE_LIFE_TIME = 0xffffffff
+
 // Device types, from uapi/linux/if_arp.h.
 const (
 	ARPHRD_NONE     = 65534
