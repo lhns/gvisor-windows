@@ -403,7 +403,13 @@ func (fs *filesystem) sysDirFiles(ctx context.Context, root *auth.Credentials, k
 	}
 	if strings.HasPrefix(path, "net/ipv6/conf/") {
 		files := fs.ifaceConfFiles(ctx, root, ipv6IfaceConf)
-		fs.addIPv6RAConf(ctx, root, files)
+		genMode, secret := fs.addIPv6RAConf(ctx, root, files)
+		files["disable_ipv6"] = fs.newInode(ctx, root, 0644, &ipv6DisableFile{
+			name:    strings.TrimPrefix(path, "net/ipv6/conf/"),
+			val:     new(atomicbitops.Int32),
+			genMode: genMode,
+			secret:  secret,
+		})
 		return files
 	}
 	panic(fmt.Sprintf("unknown /proc/sys directory %q", path))
@@ -831,7 +837,7 @@ func (ipf *ipForwarding) Write(ctx context.Context, _ *vfs.FileDescription, src 
 // kept (as Linux would); netstack does not act on them.
 var (
 	ipv4IfaceConf = []string{"arp_accept", "arp_announce", "arp_filter", "arp_ignore", "arp_notify", "accept_local", "accept_redirects", "accept_source_route", "forwarding", "log_martians", "proxy_arp", "route_localnet", "rp_filter", "send_redirects", "promote_secondaries"}
-	ipv6IfaceConf = []string{"accept_dad", "accept_ra", "accept_redirects", "autoconf", "dad_transmits", "disable_ipv6", "forwarding", "keep_addr_on_down", "use_tempaddr"}
+	ipv6IfaceConf = []string{"accept_dad", "accept_ra", "accept_redirects", "autoconf", "dad_transmits", "forwarding", "keep_addr_on_down", "use_tempaddr"}
 )
 
 // ifaceConfFiles returns stub files for a conf/<ifname> directory.
@@ -846,13 +852,17 @@ func (fs *filesystem) ifaceConfFiles(ctx context.Context, root *auth.Credentials
 // addIPv6RAConf adds to an ipv6/conf directory the files that netd writes when
 // it provisions an interface (InterfaceController::setProcSysNet and
 // setIPv6AddrGenMode). Like the other knobs they only hold their value.
-func (fs *filesystem) addIPv6RAConf(ctx context.Context, root *auth.Credentials, files map[string]kernfs.Inode) {
+// It returns the interface's addr_gen_mode and stable_secret, which
+// disable_ipv6 uses to generate the link-local address.
+func (fs *filesystem) addIPv6RAConf(ctx context.Context, root *auth.Credentials, files map[string]kernfs.Inode) (*atomicbitops.Int32, *ipv6StableSecret) {
 	genMode := newInt32(0)
+	secret := &ipv6StableSecret{genMode: genMode}
 	// addrconf_sysctl_addr_gen_mode accepts the four IN6_ADDR_GEN_MODE_* values.
 	files["addr_gen_mode"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: genMode, min: 0, max: 3})
-	files["stable_secret"] = fs.newInode(ctx, root, 0600, &ipv6StableSecret{genMode: genMode})
+	files["stable_secret"] = fs.newInode(ctx, root, 0600, secret)
 	files["accept_ra_defrtr"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(1), min: math.MinInt32, max: math.MaxInt32})
 	files["accept_ra_min_lft"] = fs.newInode(ctx, root, 0644, &atomicInt32File{val: newInt32(0), min: math.MinInt32, max: math.MaxInt32})
+	return genMode, secret
 }
 
 // ipv6StableSecret implements conf/<if>/stable_secret (addrconf_sysctl_stable_secret):

@@ -950,7 +950,7 @@ func (e *endpoint) forwardUnicastPacket(pkt *stack.PacketBuffer) ip.ForwardingEr
 		return nil
 	}
 
-	r, err := stk.FindRoute(0, netip.Addr{}, dstAddr, ProtocolNumber, false /* multicastLoop */)
+	r, err := stk.FindRouteWithKey(stack.RouteKey{IIF: e.nic.ID(), Mark: pkt.Mark}, 0, netip.Addr{}, dstAddr, ProtocolNumber, false /* multicastLoop */)
 	switch err.(type) {
 	case nil:
 	case *tcpip.ErrNetworkUnreachable:

@@ -38,6 +38,7 @@ if [ "$mode" = full ]; then
     timeout 60 docker exec -e PATH=$APATH "$c" /system/bin/sh -c 'screencap -p /data/local/tmp/sc.png && cat /data/local/tmp/sc.png' > "$d/screencap.png" 2>>"$d/errors.txt"
   fi
   x net.txt 'for c in "ip rule" "ip -6 rule" "ip route show table all" "ip -6 route show table all" "ip addr" "ls /sys/class/net"; do echo "## $c"; $c 2>&1; done' 30
+  bash "$(dirname "$0")/net.sh" "$c" "$d"
   x connectivity.txt 'dumpsys connectivity' 60
   x ps.txt 'ps -A -o PID,PPID,USER,STAT,NAME'
   x apex-ls.txt 'ls /apex'
@@ -57,6 +58,7 @@ fi
   echo "am start: $(grep -m1 '^Status:' "$d/am-start.txt" 2>/dev/null) $(grep -m1 -E '^(Error|TotalTime)' "$d/am-start.txt" 2>/dev/null)"
   echo "resumed: $(grep -m1 -E 'topResumedActivity|mResumedActivity|ResumedActivity:' "$d/activities.txt" 2>/dev/null | sed 's/^ *//')"
   echo "screencap: $(stat -c %s "$d/screencap.png" 2>/dev/null) bytes"
+  echo "net: $(sed -e 's/^ip rule //' "$d/net-checks.txt" 2>/dev/null | tr '\n' ';')"
   echo "services running: $(grep -c '\[init\.svc\.[^]]*\]: \[running\]' "$d/getprop.txt" 2>/dev/null)"
   echo "as of: $(stat -c %y "$d/getprop.txt" 2>/dev/null)"
 } > "$d/checks.txt"

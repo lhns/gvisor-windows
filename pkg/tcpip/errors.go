@@ -475,6 +475,20 @@ func (*ErrNotPermitted) IgnoreStats() bool {
 }
 func (*ErrNotPermitted) String() string { return "operation not permitted" }
 
+// ErrPermissionDenied indicates access was denied (EACCES), e.g. by a prohibit
+// route or rule.
+//
+// +stateify savable
+type ErrPermissionDenied struct{}
+
+func (*ErrPermissionDenied) isError() {}
+
+// IgnoreStats implements Error.
+func (*ErrPermissionDenied) IgnoreStats() bool {
+	return false
+}
+func (*ErrPermissionDenied) String() string { return "permission denied" }
+
 // ErrNotSupported indicates the operation is not supported.
 //
 // +stateify savable
