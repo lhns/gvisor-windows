@@ -127,6 +127,7 @@ flowchart TB
     platform_engine_death_keyring>"⚠ Engine died once in<br/>keyring test"]
     platform_boringcrypto_patched_hash["○ BoringCrypto self-<br/>check over patched<br/>code"]
     platform_guest_layout_art_asan["⛔ Guest ranges free<br/>for ART and ASAN"]
+    platform_guest_gs_base[/"○ Guest GS base spike"/]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -256,8 +257,8 @@ flowchart TB
     platform_exec_never_returns_rare ~~~ platform_engine_death_keyring
     platform_fs_census_guest_miss ~~~ platform_boringcrypto_patched_hash
     platform_gate_pgbench_rewrite_variance ~~~ platform_guest_layout_art_asan
-    platform_engine_death_keyring ~~~ platform_guest_layout_art_asan
-    platform_boringcrypto_patched_hash ~~~ platform_guest_layout_art_asan
+    platform_engine_death_keyring ~~~ platform_guest_gs_base
+    platform_boringcrypto_patched_hash ~~~ platform_guest_gs_base
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -342,7 +343,7 @@ flowchart TB
     class platform_java_fix_decided,platform_appcontainer_stubs_default,platform_textcache_bound_decision decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback,platform_upx_stub_block_headers parked
     class platform_windows_security_boundary inprog
-    class platform_sentry_confinement,platform_stub_recycle_cost,platform_boringcrypto_patched_hash next
+    class platform_sentry_confinement,platform_stub_recycle_cost,platform_boringcrypto_patched_hash,platform_guest_gs_base next
     class platform_stub_recycle_per_container,platform_guest_layout_art_asan blocked
     class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_kill_waits_for_exit,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring finding
 ```
@@ -471,6 +472,7 @@ flowchart TB
 | `platform-engine-death-keyring` | Engine died once in keyring test | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | blocked | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
+| `platform-guest-gs-base` | Guest GS base spike | experiment | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -594,6 +596,7 @@ flowchart TB
 | `platform-engine-death-keyring` | Engine died once in keyring test |  |  | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. | Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause. |  |  |  |  |
 | `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code |  |  | In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B). | ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module. |  |  |  |  |
 | `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN |  |  | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). | ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable's isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows' loader finds the moved window at once. |  |  |  |  |
+| `platform-guest-gs-base` | Guest GS base spike |  |  | Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086). | ADR 0086 accepted by the owner 2026-12-29 (spike first). Counts: probe-gs-oat 52553113394 (capstone): 753,401 %gs instructions, 520k call *%gs:off, boot image 173,678; libart.so 1,558 in ELF code. Rewrite budget today: 9,824 pinned slots and 28.75 MiB of veneers per address space. |  |  |  |  |
 
 ### Folded items per node
 
