@@ -48,3 +48,25 @@
 - Risk: the low 64 MiB is where lld places non-PIE programs (0x200000-0x400000, ADR 0035's LowGuest) and their brk;
   a non-PIE program with a large brk now meets FSBig at 0x1000000 instead of 0x3FC00000. Measure with the existing
   non-PIE cases before deciding (alternative placement: just below 0x7FFE0000, if Android's boot image range allows).
+
+## Amendment (2026-12-29, owner): placement by intersection, CC and part 3 out of scope
+- Part 1's [0x1000000, 0x3400000) is withdrawn: it overlaps non-PIE programs with their brk (lld links Claude Code,
+  417 MB, and opencode at 0x200000; python-build-standalone at 0x1ff000) and ART CMC's moving space
+  [0x2000000, 0x22000000).
+- Constraints as intervals in the low 2 GiB: non-PIE images + brk from 0x1ff000 up; winstub's PIE load window
+  [0x10000000, 0x20000000) + image (arch.PIELoadBase); CMC [0x2000000, 0x22000000); ART's CC hint
+  [0x6000000, 0x46040000); MAP_32BIT [0x40000000, 0x80000000) (capacity only); Android's measured envelope below
+  2 GiB (probe-lowmap 52603895604, Linux native, 3 boots): boot image and zygote/non-moving spaces
+  [0x6FE3B000, 0x77AE5000), nothing in [0x7DBE0000, 0x7FFE0000); KUSER_SHARED_DATA and the PEB block
+  [0x7FFE0000, 0x80240000); abs32 below 0x80000000; ADR 0026's pinned rows need a 0x..CC0000 block at the top.
+- Decision: VeneersShared2 [0x7DBE0000, 0x7DFE0000), FSBig [0x7DFE0000, 0x7FFE0000), pinned slots
+  [0x7FCC0000, 0x7FFE0000) (9,760 instead of 9,824). Reach: rel32 from 0x200000 and from the PIE window, abs32 from
+  everywhere. MAP_32BIT keeps [0x40000000, 0x7DBE0000) (today [0x42000000, 0x7FFE0000)). Part 2 (WinWindow at
+  0x1100_0000_0000) stays.
+- ART's CC collector is out of scope (owner): redroid 15 runs CMC (ADR 0081). On Windows the CC hint fails anyway
+  because PIE executables (app_process64) load at 0x10000000-0x20000000; the PIE load base does not move. CC for
+  old or custom images is an open roadmap node (platform-art-cc-windows).
+- Part 3 is dropped (btcrash 52586273497: Android boots and passes the M5 gate with the ASAN bluetooth sim HAL
+  crash-looping); the PEB block at 0x80000000 stays inside ASAN's shadow, so ASAN builds still fail there.
+- The planned red case `mmap(0x6000000, 0x40040000)` is wrong on Linux too (kernel 7.0 randomises brk up to ~1 GiB,
+  0x0c32c000 seen: the hint is not free natively, probe-lowmap job hint). The red case is the moved hole instead.
