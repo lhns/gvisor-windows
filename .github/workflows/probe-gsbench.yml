@@ -1,0 +1,53 @@
+# ADR 0086 microbenchmark (never merged): %gs veneers (the winstub planner's own) against native %gs accesses.
+name: probe-gsbench
+
+on:
+  push:
+    branches: [probe-m6-gsbench]
+
+jobs:
+  gsbench:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Generate guest code and veneers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ci\gsbench, C:\ci\gsbench-out | Out-Null
+          go run ./tools/windows/gssize/gsbench -o C:\ci\gsbench\gen.h
+          if ($LASTEXITCODE) { throw "generator failed" }
+          (Get-Item C:\ci\gsbench\gen.h).Length
+      - name: Build
+        shell: pwsh
+        run: |
+          $gcc = (Get-Command gcc -ErrorAction SilentlyContinue).Source
+          if (-not $gcc) { $gcc = 'C:\msys64\mingw64\bin\gcc.exe' }
+          Write-Host "compiler: $gcc"
+          & $gcc --version
+          & $gcc -O2 -static -I C:\ci\gsbench -o C:\ci\gsbench\gsbench.exe tools\windows\gsbench\gsbench.c
+          if ($LASTEXITCODE) { throw "build failed" }
+      - name: Run
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $out = 'C:\ci\gsbench-out\results.txt'
+          $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          "HOST cpu=$cpu os=$([Environment]::OSVersion.VersionString) ver=$((cmd /c ver))" | Tee-Object $out
+          $names = & C:\ci\gsbench\gsbench.exe list
+          foreach ($n in $names) {
+            & C:\ci\gsbench\gsbench.exe run $n $out
+            if ($LASTEXITCODE) { "CRASH $n exit code $LASTEXITCODE" | Tee-Object $out -Append }
+          }
+      - name: Table
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content C:\ci\gsbench-out\results.txt | Where-Object { $_ -match '^(HOST|INFO|TABLE|SKIP|CRASH|KINDS)|MISMATCH|UNSTABLE' } | Tee-Object C:\ci\gsbench-out\table.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gsbench-results
+          path: C:\ci\gsbench-out\*.txt
