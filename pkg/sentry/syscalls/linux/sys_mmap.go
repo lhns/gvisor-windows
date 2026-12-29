@@ -169,11 +169,12 @@ func Mremap(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr,
 	flags := args[3].Uint64()
 	newAddr := args[4].Pointer()
 
-	if flags&^(linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED) != 0 {
+	if flags&^(linux.MREMAP_MAYMOVE|linux.MREMAP_FIXED|linux.MREMAP_DONTUNMAP) != 0 {
 		return 0, nil, linuxerr.EINVAL
 	}
 	mayMove := flags&linux.MREMAP_MAYMOVE != 0
 	fixed := flags&linux.MREMAP_FIXED != 0
+	dontUnmap := flags&linux.MREMAP_DONTUNMAP != 0
 	var moveMode mm.MRemapMoveMode
 	switch {
 	case !mayMove && !fixed:
@@ -188,9 +189,19 @@ func Mremap(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr,
 		return 0, nil, linuxerr.EINVAL
 	}
 
+	if dontUnmap {
+		// Linux 6.6 mm/mremap.c: always a move, never a resize. Without
+		// MREMAP_FIXED newAddr is only a hint, but it must still be aligned
+		// (mremap_to).
+		if !mayMove || oldSize != newSize || (!fixed && hostarch.Addr(newAddr).RoundDown() != hostarch.Addr(newAddr)) {
+			return 0, nil, linuxerr.EINVAL
+		}
+	}
+
 	rv, err := t.MemoryManager().MRemap(t, oldAddr, oldSize, newSize, mm.MRemapOpts{
-		Move:    moveMode,
-		NewAddr: newAddr,
+		Move:      moveMode,
+		NewAddr:   newAddr,
+		DontUnmap: dontUnmap,
 	})
 	return uintptr(rv), nil, err
 }
@@ -224,8 +235,10 @@ func Madvise(t *kernel.Task, sysno uintptr, args arch.SyscallArguments) (uintptr
 		return 0, nil, t.MemoryManager().SetDontDump(addr, length, true)
 	case linux.MADV_DODUMP:
 		return 0, nil, t.MemoryManager().SetDontDump(addr, length, false)
-	case linux.MADV_HUGEPAGE, linux.MADV_NOHUGEPAGE:
-		fallthrough
+	case linux.MADV_HUGEPAGE:
+		return 0, nil, t.MemoryManager().SetNoHugepage(addr, length, false)
+	case linux.MADV_NOHUGEPAGE:
+		return 0, nil, t.MemoryManager().SetNoHugepage(addr, length, true)
 	case linux.MADV_MERGEABLE, linux.MADV_UNMERGEABLE:
 		fallthrough
 	case linux.MADV_NORMAL, linux.MADV_RANDOM, linux.MADV_SEQUENTIAL, linux.MADV_WILLNEED:

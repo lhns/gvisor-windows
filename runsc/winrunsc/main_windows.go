@@ -219,7 +219,7 @@ func runCmd(args []string) int {
 		if c, err := serveRunControl(id, l); err != nil {
 			log.Warningf("control pipe of %s: %v", id, err)
 		} else {
-			defer c.Close()
+			defer closeWithin(c, listenerCloseWait)
 		}
 	}
 	ws := l.WaitExit()

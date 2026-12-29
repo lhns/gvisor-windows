@@ -179,6 +179,11 @@ type Kernel struct {
 	// eBPF objects are not checkpointed.
 	ebpf *ebpf.Registry `state:"nosave"`
 
+	// storeProgs owns the IDs of the CGROUP_DEVICE programs without --ebpf
+	// (ProgRegistry), created on first use.
+	storeProgsOnce sync.Once      `state:"nosave"`
+	storeProgs     *ebpf.Registry `state:"nosave"`
+
 	// See InitKernelArgs for the meaning of these fields.
 	featureSet           cpuid.FeatureSet
 	timekeeper           *Timekeeper

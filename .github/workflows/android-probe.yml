@@ -59,6 +59,8 @@ jobs:
         run: |
           mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
           uname -r | tee out/uname.txt; docker pull -q "$IMG"
+          # netd's iptables as on a device (mangle/raw tables, xt_bpf, REJECT, owner): the eBPF checks need them
+          for m in ip_tables ip6_tables iptable_filter iptable_nat iptable_mangle iptable_raw ip6table_filter ip6table_nat ip6table_mangle ip6table_raw xt_bpf nf_reject_ipv4 nf_reject_ipv6 ipt_REJECT ip6t_REJECT xt_owner xt_mark xt_connmark xt_comment xt_state xt_quota; do sudo modprobe $m 2>/dev/null || echo "no $m"; done | tee out/modules.txt
           # init logs to /dev/kmsg: no rate limit, and follow it (the ring buffer wraps during a boot)
           sudo sysctl -qw kernel.printk_devkmsg=on; sudo dmesg -C; sudo sh -c 'dmesg -w > /tmp/dmesg.txt' & t0=$(date +%s); end=""
           docker run -d --name rd --privileged "$IMG" $RDARGS
@@ -70,6 +72,9 @@ jobs:
           echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           sleep 10
           bash $P/inside.sh rd out/inside
+          bash $P/media.sh rd out/media out/inside
+          bash $P/restart.sh rd out/restart
+          bash $P/verify.sh rd out/inside  # last: it toggles netd state
           sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
           python3 $P/summary.py native out/dmesg.txt out/inside > out/summary.txt 2>&1 || true
           head -5 out/summary.txt
@@ -112,7 +117,8 @@ jobs:
           bash $P/stream.sh rd out/stream.txt & ST=$!
           while [ $(( $(date +%s) - t0 )) -lt $((M * 60)) ]; do
             docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
-            if sudo grep -q -a -m1 ' X reboot(' /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
+            # The Sentry refuses reboot in the sandbox's root pid namespace and logs it (a Warning, also without strace).
+            if sudo grep -q -a -m1 -e ' X reboot(' -e "reboot(2) refused in the sandbox's root PID namespace" /tmp/runsc/*boot* 2>/dev/null; then end="init reboot"; break; fi
             grep -q '^\[sys.boot_completed\]: \[1\]' out/stream.txt 2>/dev/null && { end=BOOTED; break; }
             # tombstones once mid-run, in case the container is gone by the end
             [ -z "$mid" ] && [ $(( $(date +%s) - t0 )) -ge 120 ] && { mid=1; bash $P/inside.sh rd out/inside-mid tombs & }
@@ -121,6 +127,9 @@ jobs:
           python3 $P/split.py out/stream.txt out/inside || true
           echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           bash $P/inside.sh rd out/inside
+          bash $P/media.sh rd out/media out/inside
+          bash $P/restart.sh rd out/restart
+          bash $P/verify.sh rd out/inside  # last: it toggles netd state
           docker logs rd > out/docker-logs.txt 2>&1 || true
           docker rm -f rd >/dev/null || true; kill $ST 2>/dev/null || true
       - name: Summary
@@ -133,7 +142,9 @@ jobs:
           python3 $P/compare.py native out > out/compare.txt 2>&1 || true
           {
             echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
-            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt
+            head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt; cat out/media/gates.txt; echo "native: $(tr '\n' ' ' < native/media/gates.txt 2>/dev/null)"
+            echo "verify (ADR 0079 M4):"; cat out/inside/verify.txt; echo "native verify:"; cat native/inside/verify.txt 2>/dev/null
+            cat out/restart/gates.txt; echo "native $(head -1 native/restart/gates.txt 2>/dev/null)"
             echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 20000 out/summary.txt; cat out/compare.txt

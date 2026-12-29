@@ -283,20 +283,35 @@ func (mm *MemoryManager) getPMAsInternalLocked(ctx context.Context, vseg vmaIter
 					}
 				}
 				if vma.mappable == nil {
+					// A page missing from a vma registered with a userfaultfd
+					// (ADR 0081; SIGBUS mode) is never filled here: this is
+					// the only place a private anonymous vma gets pmas, so
+					// the application's fault becomes SIGBUS (BusError) and
+					// a Sentry-internal access, populate or prefault fails.
+					// This is one field read of the vma this branch already
+					// holds.
+					if vma.uffd != nil {
+						return pstart, pgap, &memmap.BusError{Err: linuxerr.EFAULT}
+					}
 					// Private anonymous mappings get pmas by allocating.
 					// The allocated range is limited to ar, expanded to
 					// hugepage alignment. This is done even if the allocation
 					// will not be hugepage-backed, in an attempt to reduce
 					// application page faults (that trap into the sentry) by
-					// creating AddressSpace mappings in advance.
+					// creating AddressSpace mappings in advance. MADV_NOHUGEPAGE
+					// vmas get exactly ar (ART expects the pages next to a
+					// touched one to stay missing, ADR 0081).
 					allocAR := optAR.Intersect(hugeMaskAR)
+					if vma.noHugepage {
+						allocAR = optAR.Intersect(ar)
+					}
 					if stackAllocWindow != 0 && (vma.growsDown || vma.isStack) {
 						// (Windows: a stack faults in a window, allocwindow.go)
 						allocAR = optAR.Intersect(windowAligned(ar, stackAllocWindow))
 					}
 					// Don't back stacks with huge pages due to low utilization
 					// and because they're often fragmented by copy-on-write.
-					mayHuge := mm.mf.HugepagesEnabled() && !vma.growsDown && !vma.isStack
+					mayHuge := mm.mf.HugepagesEnabled() && !vma.growsDown && !vma.isStack && !vma.noHugepage
 					huge := false
 					if mayHuge {
 						if allocAR.IsHugePageAligned() {

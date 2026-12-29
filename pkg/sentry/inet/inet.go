@@ -239,8 +239,8 @@ type Route struct {
 	// TOS is the Type of Service filter.
 	TOS uint8
 
-	// Table is the routing table ID.
-	Table uint8
+	// Table is the routing table ID, a Linux RT_TABLE_* value (main is 254).
+	Table uint32
 
 	// Protocol is the route origin, a Linux RTPROT_* constant.
 	Protocol uint8
@@ -265,6 +265,51 @@ type Route struct {
 
 	// GatewayAddr is the route gateway address (RTA_GATEWAY).
 	GatewayAddr []byte
+
+	// Metric is the route priority (RTA_PRIORITY). Dumps always report it
+	// for IPv6 and when non-zero for IPv4.
+	Metric uint32
+
+	// PrefSrc is the preferred source address (RTA_PREFSRC), or nil.
+	PrefSrc []byte
+}
+
+// RouteQuery is an RTM_GETROUTE lookup (inet_rtm_getroute): the flow whose
+// route is asked for.
+type RouteQuery struct {
+	// Family is AF_INET or AF_INET6.
+	Family uint8
+	// Dst is the destination address and Src the optional source address.
+	Dst, Src []byte
+	// Mark (RTA_MARK) and UID (RTA_UID) are the flow's fwmark and socket uid.
+	Mark, UID uint32
+	// OIF (RTA_OIF) is the requested output interface and IIF (RTA_IIF) the
+	// input interface, 0 if unset.
+	OIF, IIF int32
+	// LookupTable is RTM_F_LOOKUP_TABLE: report the table the rules selected
+	// instead of table main.
+	LookupTable bool
+}
+
+// PolicyRouter is implemented by stacks with FIB rules and several routing
+// tables (ADR 0082); the route netlink handlers use it when present.
+type PolicyRouter interface {
+	// RouteRules returns a copy of the FIB rules of a family (AF_INET or
+	// AF_INET6).
+	RouteRules(family uint8) []stack.RouteRule
+
+	// UpdateRouteRules runs f with the family's rules, atomically with
+	// installing what it returns (sorted by priority).
+	UpdateRouteRules(family uint8, f func([]stack.RouteRule) ([]stack.RouteRule, *syserr.Error)) *syserr.Error
+
+	// AllRoutes returns the routes of every table, as an RTM_GETROUTE dump
+	// reports them: grouped by table in Linux's order, table local
+	// synthesized from the interface addresses.
+	AllRoutes() []Route
+
+	// LookupRoute resolves q like a routed packet would be and returns the
+	// route as an RTM_GETROUTE reply reports it.
+	LookupRoute(q RouteQuery) (Route, *syserr.Error)
 }
 
 // Below SNMP metrics are from Linux/usr/include/linux/snmp.h.

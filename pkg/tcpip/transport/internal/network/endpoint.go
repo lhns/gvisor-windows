@@ -502,6 +502,8 @@ func (e *Endpoint) AcquireContextForWrite(opts tcpip.WriteOptions) (WriteContext
 		if nicID == 0 {
 			nicID = tcpip.NICID(e.ops.GetBindToDevice())
 		}
+		// A NIC taken from the bound address is not the flow's oif.
+		noOIF := false
 
 		var localAddr netip.Addr
 		if ipv6PktInfoValid {
@@ -559,6 +561,7 @@ func (e *Endpoint) AcquireContextForWrite(opts tcpip.WriteOptions) (WriteContext
 			}
 			if nicID == 0 {
 				nicID = info.RegisterNICID
+				noOIF = true
 			}
 		}
 
@@ -567,7 +570,7 @@ func (e *Endpoint) AcquireContextForWrite(opts tcpip.WriteOptions) (WriteContext
 			return WriteContext{}, err
 		}
 
-		route, _, err = e.connectRouteRLocked(nicID, localAddr, dst, netProto)
+		route, _, err = e.connectRouteRLocked(nicID, noOIF, localAddr, dst, netProto)
 		if err != nil {
 			return WriteContext{}, err
 		}
@@ -653,7 +656,7 @@ func (e *Endpoint) Disconnect() {
 // specified address is a multicast address.
 //
 // +checklocksread:e.mu
-func (e *Endpoint) connectRouteRLocked(nicID tcpip.NICID, localAddr netip.Addr, addr tcpip.FullAddress, netProto tcpip.NetworkProtocolNumber) (*stack.Route, tcpip.NICID, tcpip.Error) {
+func (e *Endpoint) connectRouteRLocked(nicID tcpip.NICID, noOIF bool, localAddr netip.Addr, addr tcpip.FullAddress, netProto tcpip.NetworkProtocolNumber) (*stack.Route, tcpip.NICID, tcpip.Error) {
 	if !localAddr.IsValid() {
 		localAddr = e.Info().ID.Local.Addr()
 		if e.isBroadcastOrMulticast(nicID, netProto, localAddr) {
@@ -675,7 +678,7 @@ func (e *Endpoint) connectRouteRLocked(nicID tcpip.NICID, localAddr netip.Addr, 
 	}
 
 	// Find a route to the desired destination.
-	r, err := e.stack.FindRoute(nicID, localAddr, addr.Addr, netProto, e.ops.GetMulticastLoop())
+	r, err := e.stack.FindRouteWithKey(stack.RouteKey{Sock: e.ops, NoOIF: noOIF}, nicID, localAddr, addr.Addr, netProto, e.ops.GetMulticastLoop())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -719,13 +722,18 @@ func (e *Endpoint) ConnectAndThen(addr tcpip.FullAddress, f func(netProto tcpip.
 	default:
 		return &tcpip.ErrInvalidEndpointState{}
 	}
+	// Like Linux (flowi oif = sk_bound_dev_if), SO_BINDTODEVICE picks the
+	// output device of the route.
+	if nicID == 0 {
+		nicID = tcpip.NICID(e.ops.GetBindToDevice())
+	}
 
 	addr, netProto, err := e.checkV4Mapped(addr, false /* bind */)
 	if err != nil {
 		return err
 	}
 
-	r, nicID, err := e.connectRouteRLocked(nicID, netip.Addr{}, addr, netProto)
+	r, nicID, err := e.connectRouteRLocked(nicID, false /* noOIF */, netip.Addr{}, addr, netProto)
 	if err != nil {
 		return err
 	}

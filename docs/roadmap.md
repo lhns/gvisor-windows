@@ -89,9 +89,9 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-7 of 105 rated nodes are confirmed by the owner.
+7 of 106 rated nodes are confirmed by the owner.
 
-Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `net-forwarder-api-probe`, `net-forwarder-api-auth`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`, `sentry-android-parity`, `sentry-loop-ext4`.
+Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `net-forwarder-api-probe`, `net-forwarder-api-auth`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`, `sentry-android-parity`, `sentry-loop-ext4`, `platform-guest-gs-base`.
 <!-- END GENERATED: ratings -->
 
 ## Overview
@@ -214,6 +214,11 @@ flowchart TB
 | FS census guest cases miss sometimes | ⚠ open | The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg. |
 | Busy guests slow the engine | ⚠ open | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. |
 | Merge gate pgbench read-only check in rewrite mode varies | ⚠ open | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. |
+| Engine died once in keyring test | ⚠ open | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. |
+| BoringCrypto self-check over patched code | ○ next | In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B). |
+| Guest ranges free for ART and ASAN | ⛔ blocked | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). |
+| Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
+| Guest %gs rewritten in file-backed code | ⛔ blocked | The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -225,6 +230,10 @@ flowchart TB
 | userfaultfd and MREMAP_DONTUNMAP in the Sentry | ○ next | userfaultfd (SIGBUS mode, MISSING registration, COPY/ZEROPAGE/WAKE) and mremap MREMAP_DONTUNMAP, so Android's ART runs its CMC garbage collector with its boot image instead of falling back to CC and running imageless. |
 | Policy routing in netstack | ○ next | Multiple routing tables and FIB rules (priority, fwmark/mask, iif/oif, uid range; to-table, unreachable, prohibit actions) in netstack, as Linux 6.6 fib_rules, so Android's netd can set up its networks and an Android app gets a connected network. |
 | dma-buf heaps in the Sentry | ○ next | /dev/dma_heap/system (DMA_HEAP_IOCTL_ALLOC, memory-file-backed dma-buf fds) so Android's media codecs and scrcpy's screen encoder work. |
+| Checkpoint of new Sentry state untested | ⚠ open | Checkpoint and restore of the state added for Android (policy routing rules and tables in every netstack, the userfaultfd refusal, netlink socket fields, mm fields) has never run in CI, and several *_state_autogen.go files were edited by hand or are stale instead of generated by go_stateify. |
+| Android boots about 2x slower | ⚠ open | redroid 15 under runsc reaches boot_completed in about 25 s from init vs 10.7 s natively, and app start takes 670-940 ms vs 263 ms, even with ART's CMC collector and boot image; the biggest single part is first-boot dexopt, where dex2oat runs about 3x slower. |
+| Android on the Windows engine | ▶ in progress | redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there. |
+| Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -252,6 +261,12 @@ flowchart TB
 ## Ready now
 
 <!-- BEGIN GENERATED: ready-now -->
+**linux-ci**
+
+- `sentry-checkpoint-android-state`: Checkpoint of new Sentry state untested
+- `sentry-android-boot-gap`: Android boots about 2x slower
+- `platform-engine-death-keyring`: Engine died once in keyring test
+
 **windows-ci**
 
 - `sentry-foreign-arch-containers`: Foreign-architecture containers
@@ -264,11 +279,13 @@ flowchart TB
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
 - `platform-fs-census-guest-miss`: FS census guest cases miss sometimes
-- `platform-busy-guest-engine-share`: Busy guests slow the engine
 - `sentry-userfaultfd`: userfaultfd and MREMAP_DONTUNMAP in the Sentry
 - `sentry-policy-routing`: Policy routing in netstack
 - `sentry-dma-heap`: dma-buf heaps in the Sentry
 - `platform-gate-pgbench-rewrite-variance`: Merge gate pgbench read-only check in rewrite mode varies
+- `sentry-fdtable-exit-flush`: Exit skips file flush
+- `platform-boringcrypto-patched-hash`: BoringCrypto self-check over patched code
+- `platform-debug-poll-effect`: Why debugger polls help busy hosts
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -279,6 +296,7 @@ flowchart TB
 - `platform-windows-security-boundary`: A real security boundary on Windows
 - `sentry-binder`: Android binder in the Sentry
 - `sentry-ebpf`: Real eBPF in the Sentry
+- `sentry-android-windows-engine`: Android on the Windows engine
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -300,13 +318,13 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-28.
+Generated on 2026-12-29.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 103 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 105 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -416,6 +434,8 @@ Generated on 2026-12-28.
 - `sentry-android-parity`: Linux parity fixes Android's init needs (✔ done · successful). Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc.
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge (✔ fixed). At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,400 engine processes on a 16 GB runner) the engine stopped answering for minutes and could stay stuck; the cause was every stub's debugger loop polling every 100 ms on a goroutine locked to its thread, which filled the Go scheduler's run queue. The loops now wait without a timeout.
 - `sentry-loop-ext4`: Loop devices and read-only ext4 (✔ done · successful). Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified.
+- `platform-guest-gs-base`: Guest GS base spike (✔ done · successful). Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086).
+- `platform-kill-waits-for-exit`: Untimed debugger wait slows container start (✔ fixed). Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while another container's busy processes in a CPU job held every CPU took 12 to 25 s instead of about 1.5 s; the stubs in a CPU job now keep their 100 ms polls, which restores it (0.6 to 2.2 s), and idle stubs still cost nothing.
 
 </details>
 
@@ -639,8 +659,8 @@ Generated on 2026-12-28.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 114 nodes (92 done, 1 in progress, 8 next, 1 blocked, 10 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 40 nodes (30 done, 2 in progress, 5 next, 1 blocked, 2 parked)
+- [platform - platform](roadmap/tracks/platform.md): 121 nodes (94 done, 2 in progress, 10 next, 3 blocked, 10 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 44 nodes (30 done, 3 in progress, 8 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

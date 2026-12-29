@@ -16,7 +16,6 @@ package overlay
 
 import (
 	"fmt"
-	"strings"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/context"
@@ -512,9 +511,16 @@ func (d *dentry) checkCopyUpData(ctx context.Context, parent *dentry, oldStat *l
 // fs/overlayfs/util.c:ovl_must_copy_xattr(). Here are the differences:
 //   - Linux includes "system.posix_acl_access" and "system.posix_acl_default".
 //     In gVisor, we handle these separately.
-//   - Linux includes all "security.*" xattrs (no LSM), and so do we.
+//   - Linux includes all "security.*" xattrs. Every security.* name is
+//     still copied where the upper accepts it (tmpfs does), but only
+//     "security.capability" must be: an upper that refuses the others
+//     (EOPNOTSUPP: the gofer refuses security.* writes on host files) must
+//     not fail the copy-up. On an SELinux host every host file carries
+//     security.selinux, so Podman's overlay over its storage could not copy
+//     anything up. Unlike SELinux (selinux_inode_copy_up_xattr), the label is
+//     not discarded: there is no LSM in the Sentry to relabel the copy.
 func mustCopyXattr(name string) bool {
-	return strings.HasPrefix(name, linux.XATTR_SECURITY_PREFIX)
+	return name == linux.XATTR_SECURITY_CAPABILITY
 }
 
 // copyXattrsLocked copies a subset of lower's extended attributes to upper.
