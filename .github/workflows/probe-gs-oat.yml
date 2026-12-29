@@ -38,9 +38,9 @@ jobs:
       - name: Diagnose and count
         run: |
           mkdir -p out
-          pip install capstone >/dev/null
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q capstone
           cp tools/gsoat.py "$RUNNER_TEMP/gsoat.py"
-          python3 -I "$RUNNER_TEMP/gsoat.py" "$RUNNER_TEMP" out
+          "$RUNNER_TEMP/venv/bin/python" -I "$RUNNER_TEMP/gsoat.py" "$RUNNER_TEMP" out
           head -c 40000 out/report.md
           { echo "## gs-oat"; head -c 100000 out/report.md; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
