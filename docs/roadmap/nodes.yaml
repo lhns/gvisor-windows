@@ -6703,3 +6703,23 @@
   overview: false
   plain: The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows.
   notes: 'ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable''s read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first.'
+
+- id: sentry-android-hostnet-engine-death
+  title: Host-network redroid kills the engine
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pp run 52631982588
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Starting redroid privileged with --network host inside podman-portable's Linux engine ended the whole engine (Sentry, launcher supervisor and Podman) 5 s after start. A container must never bring down the engine, privileged or not.
+  notes: 'Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run''s engine logs and runsc boot log for what died first and why.'

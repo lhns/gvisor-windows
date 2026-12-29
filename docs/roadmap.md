@@ -235,6 +235,7 @@ flowchart TB
 | Android boots about 2x slower | ⚠ open | redroid 15 under runsc reaches boot_completed in about 25 s from init vs 10.7 s natively, and app start takes 670-940 ms vs 263 ms, even with ART's CMC collector and boot image; the biggest single part is first-boot dexopt, where dex2oat runs about 3x slower. |
 | Android on the Windows engine | ▶ in progress | redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there. |
 | Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
+| Host-network redroid kills the engine | ⚠ open | Starting redroid privileged with --network host inside podman-portable's Linux engine ended the whole engine (Sentry, launcher supervisor and Podman) 5 s after start. A container must never bring down the engine, privileged or not. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -267,6 +268,7 @@ flowchart TB
 - `sentry-checkpoint-android-state`: Checkpoint of new Sentry state untested
 - `sentry-android-boot-gap`: Android boots about 2x slower
 - `platform-engine-death-keyring`: Engine died once in keyring test
+- `sentry-android-hostnet-engine-death`: Host-network redroid kills the engine
 
 **windows-ci**
 
@@ -664,7 +666,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 124 nodes (96 done, 3 in progress, 10 next, 2 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 44 nodes (30 done, 3 in progress, 8 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 45 nodes (30 done, 3 in progress, 9 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

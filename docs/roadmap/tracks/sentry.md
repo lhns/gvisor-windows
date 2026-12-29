@@ -53,6 +53,7 @@ flowchart TB
     sentry_android_boot_gap>"⚠ Android boots about<br/>2x slower"]
     sentry_fdtable_exit_flush>"⚠ Exit skips file<br/>flush"]
     sentry_android_windows_engine["▶ Android on the<br/>Windows engine"]
+    sentry_android_hostnet_engine_death>"⚠ Host-network redroid<br/>kills the engine"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -98,8 +99,8 @@ flowchart TB
     sentry_policy_routing ~~~ sentry_android_boot_gap
     sentry_dma_heap ~~~ sentry_fdtable_exit_flush
     sentry_checkpoint_android_state ~~~ sentry_android_windows_engine
-    sentry_android_boot_gap ~~~ sentry_android_windows_engine
-    sentry_fdtable_exit_flush ~~~ sentry_android_windows_engine
+    sentry_android_boot_gap ~~~ sentry_android_hostnet_engine_death
+    sentry_fdtable_exit_flush ~~~ sentry_android_hostnet_engine_death
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -133,7 +134,7 @@ flowchart TB
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
     class sentry_ebpf,sentry_binder,sentry_android_windows_engine inprog
     class sentry_ebpf_tc_attach blocked
-    class sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush finding
+    class sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush,sentry_android_hostnet_engine_death finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -186,6 +187,7 @@ flowchart TB
 | `sentry-android-boot-gap` | Android boots about 2x slower | defect | linux-ci | next | unrated |  |  | sentry-userfaultfd |  |  |  |  |
 | `sentry-android-windows-engine` | Android on the Windows engine | feature | windows-ci | in-progress | unrated | 2026-12-28 |  | sentry-binder, platform-boringcrypto-patched-hash, platform-guest-layout-art-asan, platform-guest-gs-base, platform-guest-gs-rewrite |  |  |  |  |
 | `sentry-fdtable-exit-flush` | Exit skips file flush | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-android-hostnet-engine-death` | Host-network redroid kills the engine | defect | linux-ci | next | unrated |  |  |  |  |  |  | pp run 52631982588 |
 
 ### Details per node
 
@@ -235,6 +237,7 @@ flowchart TB
 | `sentry-android-boot-gap` | Android boots about 2x slower |  |  | redroid 15 under runsc reaches boot_completed in about 25 s from init vs 10.7 s natively, and app start takes 670-940 ms vs 263 ms, even with ART's CMC collector and boot image; the biggest single part is first-boot dexopt, where dex2oat runs about 3x slower. | Probe 52223013724 (no strace, after ADR 0081; artifacts in the media lead's notes): init->boot_completed 25.0/22.4 s vs 10.7 s. Contributors (overlapping): UpdatePackagesIfNeeded +6.2/+5.7 s, dex2oat 11-13 runs wall 10.1/10.9 s vs 3.4 s, cpu ~3x, ~0.3-0.4 s fixed per process (inferred from the smallest run); zygote->system_server +3.3/+2.9 s; other system_server phases +0.6 to +1.4 s each; init->zygote +1.1/+0.85 s; sandbox create->init 2.65 s. Costs are defects: profile dex2oat under runsc next. |  |  |  |  |
 | `sentry-android-windows-engine` | Android on the Windows engine |  |  | redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there. | Part 1 done: all parity/binder/loop cases pass in the three Windows legs (windows-android, in ci since 5b4027100; eBPF hook cases since 977d95303). Part 2 (redroid boot) started 2026-12-28 as measurement: workflow windows-android-probe; winstub fixes wait for the v0.11.1 kill change (hotfix-killasync). |  |  |  |  |
 | `sentry-fdtable-exit-flush` | Exit skips file flush |  |  | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. | Found 2026-12-28 by the binder death-notification investigator (not the cause of the system_server restart flake). pkg/sentry/kernel/fd_table.go RemoveIf does fileUnlock + DecRef without OnClose; close(2), close_range and dup2 call it (sys_file.go). OnClose users: binder (flush wakes loopers; harmless at exit), fuse (FUSE_FLUSH), gofer regular/special files (host flush), mqfs (mq_notify removal). Probably inherited from upstream gVisor: check upstream first. Fix sketch: OnClose for each removed file in RemoveIf before the DecRef (Linux close_files / do_close_on_exec -> filp_close). Test: a parity case observing flush at exit and at execve (FUSE or mq_notify). |  |  |  |  |
+| `sentry-android-hostnet-engine-death` | Host-network redroid kills the engine |  |  | Starting redroid privileged with --network host inside podman-portable's Linux engine ended the whole engine (Sentry, launcher supervisor and Podman) 5 s after start. A container must never bring down the engine, privileged or not. | Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run's engine logs and runsc boot log for what died first and why. |  |  |  |  |
 
 ### Folded items per node
 
