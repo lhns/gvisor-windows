@@ -130,14 +130,28 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
 		td.TLSSlots = elfdata.TLSSlots(fdReader{ctx, fd}, int64(size))
+		td.SelfHash = selfHashOf(fdReader{ctx, fd}, int64(size))
 	}
-	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && !lazy {
+	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && td.SelfHash == nil && !lazy {
 		td = nil
 	}
 	if cacheable {
 		storeTextData(key, td)
 	}
 	return td
+}
+
+// selfHashOf returns the BoringCrypto module of the file r, in the form of memmap.
+func selfHashOf(r io.ReaderAt, size int64) *memmap.SelfHash {
+	sh := elfdata.SelfHashOf(r, size)
+	if sh == nil {
+		return nil
+	}
+	return &memmap.SelfHash{
+		TextOff: sh.TextOff, TextLen: sh.TextLen,
+		RodataOff: sh.RodataOff, RodataLen: sh.RodataLen, Rodata: sh.Rodata,
+		HashOff: sh.HashOff, Sum: sh.Sum,
+	}
 }
 
 func mappableRanges(rs []elfdata.Range) []memmap.MappableRange {
@@ -404,6 +418,9 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {
 		mm.textPieces.remove(piece)
 		return 0, false, err
+	}
+	if pma.textData != nil && pma.textData.SelfHash != nil {
+		mm.selfHashMapped(piece, pma.textData.SelfHash, pma.textOff)
 	}
 	return piece.End, true, nil
 }

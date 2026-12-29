@@ -89,6 +89,10 @@ type MemoryManager struct {
 	// mappings, so that missing pages stay missing as on Linux.
 	uffds atomicbitops.Int32 `state:"nosave"`
 
+	// selfHash is the bookkeeping of the BoringCrypto module hash fixups (ADR
+	// 0084, selfhash.go).
+	selfHash selfHashState `state:"nosave"`
+
 	// mappingMu is analogous to Linux's struct mm_struct::mmap_sem.
 	mappingMu mappingRWMutex `state:"nosave"`
 
