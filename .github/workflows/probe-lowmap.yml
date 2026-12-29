@@ -1,0 +1,70 @@
+# ADR 0085 placement probe (never merged): A) why mm_low4g_hint fails natively,
+# B) every mapping below 2 GiB in redroid 15 natively, CMC and CC arms.
+name: probe-lowmap
+on:
+  push:
+    branches: ['probe-m6-lowmap']
+defaults:
+  run:
+    shell: bash
+env:
+  IMG: redroid/redroid:15.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+  APATH: /product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
+  P: test/android-probe
+jobs:
+  hint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test}
+      - name: Build and run natively x3
+        run: |
+          D=$P/lowmap; mkdir -p /tmp/b
+          gcc -O1 -static -pthread -I$D -o /tmp/b/case $D/mm_low4g_hint.c
+          gcc -O1 -static -pthread -I$D -o /tmp/b/dbg $D/hint_dbg.c
+          for i in 1 2 3; do
+            echo "=================== run $i"
+            docker run --rm --privileged -v /tmp/b:/b ubuntu:24.04 sh -c '
+              echo "uname -r: $(uname -r)"
+              echo "overcommit_memory: $(cat /proc/sys/vm/overcommit_memory)"
+              echo "randomize_va_space: $(cat /proc/sys/kernel/randomize_va_space)"
+              echo "mmap_min_addr: $(cat /proc/sys/vm/mmap_min_addr)  max_map_count: $(cat /proc/sys/vm/max_map_count)"
+              echo "ulimit -a: $(ulimit -v) / $(ulimit -s)"
+              echo "--- parity case as built by run.sh"; /b/case; echo "case exit=$?"
+              echo "--- diagnostic variant"; /b/dbg; echo "dbg exit=$?"
+            '
+          done 2>&1 | tee hint.txt
+          { echo '### hint (job A)'; echo '```'; cat hint.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  lowmap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test}
+      - name: Setup
+        run: |
+          mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r | tee out/uname.txt; docker pull -q "$IMG"
+          for m in ip_tables ip6_tables iptable_filter iptable_nat iptable_mangle iptable_raw ip6table_filter ip6table_nat ip6table_mangle ip6table_raw xt_bpf nf_reject_ipv4 nf_reject_ipv6 ipt_REJECT ip6t_REJECT xt_owner xt_mark xt_connmark xt_comment xt_state xt_quota; do sudo modprobe $m 2>/dev/null || echo "no $m"; done > out/modules.txt
+          mkdir -p root && docker create --name ex "$IMG" >/dev/null && docker export ex | tar -x -C root --wildcards '*.prop' '*/build.prop' 2>/dev/null || true; docker rm ex >/dev/null
+          echo "== props mentioning gc/uffd in the image"; grep -rn -i -E 'uffd|gctype|userfaultfd|dalvik.vm.gc|usejit=' root --include='*.prop' | tee out/gcprops.txt || true
+          # CC arm: build.prop with the props that make ART 15 choose CC; the real values are printed per round
+          cp root/system/build.prop /tmp/cc.prop
+          { echo; echo 'ro.dalvik.vm.enable_uffd_gc=false'; echo 'persist.device_config.runtime_native_boot.enable_uffd_gc_2=false'; echo 'dalvik.vm.gctype=CC'; echo 'dalvik.vm.backgroundgctype=CC'; } >> /tmp/cc.prop
+          diff root/system/build.prop /tmp/cc.prop | tee out/cc-diff.txt || true
+          sudo apt-get -qq install -y bc >/dev/null 2>&1 || true
+      - name: Rounds (alternating arms)
+        run: |
+          for r in 1 2 3; do for a in cmc cc; do
+            echo "== $a round $r"; sudo -E env PATH=$PATH bash $P/lowmap.sh $a $r out || true
+          done; done
+      - name: Summary
+        run: |
+          sudo chown -R "$USER" out
+          python3 $P/lowmap.py sum out | tee out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat out/summary.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: probe-lowmap, path: out}
