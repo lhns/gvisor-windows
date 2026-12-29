@@ -1,6 +1,6 @@
 # 0085. The guest ranges ART and ASAN need stay free of the platform's reserved holes
 
-- Status: Proposed (2026-12-29)
+- Status: Accepted (owner, 2026-12-29; building waits for the v0.11.1 winstub fix; full podman-portable checks before any pin, it changes every Windows container)
 - Date: 2026-12-29
 - Changes: the addresses of winstub's reserved guest holes (ADR 0025/0026 veneer areas, the Windows loader window,
   the stub's first PEB/TEB/stack block of ADR 0035/0050). Relates to ADR 0077 milestone 6.

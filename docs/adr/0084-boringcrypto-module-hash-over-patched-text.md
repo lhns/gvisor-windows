@@ -1,6 +1,6 @@
 # 0084. BoringCrypto's module hash is recomputed over the patched text
 
-- Status: Proposed (owner chose option B, 2026-12-29; the ADR text awaits acceptance)
+- Status: Accepted (owner, 2026-12-29: option B)
 - Date: 2026-12-29
 - Relates to: ADR 0020 (rewrite mode), ADR 0060 (ptrace over patched text), ADR 0066/0067 (patched-text cache),
   ADR 0069 (a text piece is the mapping), ADR 0077 (milestone 6: Android on the Windows engine); roadmap node
