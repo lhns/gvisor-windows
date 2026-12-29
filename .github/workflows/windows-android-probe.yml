@@ -85,9 +85,9 @@ jobs:
           t=$(date +%s); sudo mkfs.erofs out/rootfs.erofs R 2>&1 | tail -5
           echo "mkfs.erofs: $(( $(date +%s) - t )) s" | tee -a out/build.txt
           # build.prop with the JIT off, for a read-only single-file bind mount over /system/build.prop (bindprop=1)
-          sed -e 's/^dalvik.vm.usejit=true$/dalvik.vm.usejit=false/' R/system/build.prop > out/build.prop.nojit
+          sudo cat R/system/build.prop | sed -e 's/^dalvik.vm.usejit=true$/dalvik.vm.usejit=false/' > out/build.prop.nojit
           echo 'dalvik.vm.usejitprofiles=false' >> out/build.prop.nojit
-          diff R/system/build.prop out/build.prop.nojit | tee out/build.prop.diff || true
+          sudo cat R/system/build.prop | diff - out/build.prop.nojit | tee out/build.prop.diff || true
           sudo chown "$USER" out/rootfs.erofs; ls -l out/rootfs.erofs | tee -a out/build.txt
           # Does anything carry xattrs? docker export keeps only what docker's archiver reads (security.capability).
           sudo apt-get install -y -qq attr >/dev/null
