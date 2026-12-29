@@ -64,3 +64,22 @@
 - Option 1 adds a second segment to the rewrite machinery (scanner, planner, veneers, cache records) and puts
   veneers on ART's hottest paths; option 2 touches the trampoline's entry and exit sequences, which every guest
   syscall and fault crosses.
+
+## Spike result (2026-12-29, probe-gsspike 52563134048, windows-latest: AMD EPYC 9V74, Windows 10.0.26100, 4 CPUs)
+A GS base written with `wrgsbase` is reset to the thread's TEB whenever the thread is switched out; it never takes
+another value (as the runner user and as a standard user alike):
+
+| event in the region | 1 thread survived | 4 threads survived |
+|---|---|---|
+| yield (NtYieldExecution) | 10,000 / 10,000 | 39,305-39,973 / 40,000 |
+| demand-zero page fault | 9,999-10,000 / 10,000 | 39,958-39,970 / 40,000 |
+| sleep 1-20 ms + CPU migration | 0 / 4,000 | 0 / 16,000 |
+| first-chance ud2 handled by a debugger (as winstub) | 0 / 2,000 | 0 / 8,000 |
+| 50 ms spin, timer interrupts only | 504-737 / 1,000 | 30-60 / 4,000 |
+
+Every loss is "reset to the TEB". So guest code that runs long enough to be preempted, or that takes any debug
+event, loses its %gs base at an arbitrary instruction: option 2 (the guest owns the real GS base in native mode)
+is not possible. Choice: option 1 (rewrite %gs sites) for both modes, or option 3 (a hypervisor platform); option 1
+needs its sizing first (per-process veneer memory and slots for the boot image's 173,678 sites, shared veneers for
+code mapped at the same address in zygote's children, first-map patch time, JIT patching rate, and the veneer cost
+on managed code), to be put to the owner with option 3.
