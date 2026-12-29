@@ -110,6 +110,9 @@ type thread struct {
 	// veneer the debugger set up for it, if any.
 	teb uint64
 	dyn *fsVenInfo
+	// gsGiven: the guest %gs base in the stub thread's TebGS (0 for a new thread);
+	// gsWant: the one the Sentry resumes it with (syncGS writes it when they differ).
+	gsGiven, gsWant uint64
 
 	lastRepairRIP  uint64
 	lastRepairAddr uint64
@@ -295,6 +298,12 @@ func (as *addressSpace) startThread(t *thread) error {
 		time.Sleep(time.Millisecond)
 	}
 	if atomic.LoadUint32(t.u32(stubasm.PgRunning)) != 0 {
+		if as.tlsChecked.CompareAndSwap(false, true) {
+			if err := as.checkTLSSlots(t); err != nil {
+				log.Print(err)
+				return err
+			}
+		}
 		return nil
 	}
 	as.nThreadReplaced.Add(1) // (counted in the dump: a thread that never started)
@@ -309,6 +318,11 @@ func (as *addressSpace) createThread(t *thread) error {
 		return fmt.Errorf("CreateRemoteThread: %w", err)
 	}
 	t.hThread, t.tid, t.teb, t.dyn = h, tid, 0, nil // a new thread: a new TEB (readTebSlot), no veneer of the old one
+	t.gsGiven = 0
+	if t.gsWant != 0 && !as.syncGS(t) { // (suspended still)
+		pTerminateThread.Call(h, 0)
+		return fmt.Errorf("cannot set the %%gs base of a new stub thread")
+	}
 	t.drHave = drSet{}
 	if want := as.breakpoints(); want != (drSet{}) && writeBreakpoints(h, want) { // (it is suspended still)
 		t.drHave = want
@@ -745,7 +759,7 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 		if as.p.fsRewrite {
 			// The %fs base is always zero in this mode: an %fs instruction that runs
 			// natively is one the patcher missed (the %fs tripwire).
-			if b, ok := as.readStub(rip, 16); ok && hasFSPrefix(b) {
+			if b, ok := as.readStub(rip, 16); ok && hasFSOnlyPrefix(b) {
 				ctxb, _ := as.readStub(rip-16, 48)
 				log.Printf("winstub: FS TRIPWIRE: an %%fs instruction at %#x ran unrewritten (fault address %#x, thread %d): % x", rip, addr, t.idx, ctxb)
 			}
@@ -968,7 +982,7 @@ func (as *addressSpace) fsBaseLost(ctx *ctxBuf, rip, addr, fsBase uint64) (lost,
 	if !ok {
 		return false, false
 	}
-	if !hasFSPrefix(b) {
+	if !hasFSOnlyPrefix(b) {
 		return false, true
 	}
 	r, ok := parseFS(b)
