@@ -15,11 +15,13 @@
 package nat_test
 
 import (
+	"encoding/binary"
 	"fmt"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/rand"
+	"gvisor.dev/gvisor/pkg/sentry/socket/netlink/nlmsg"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/nftables"
@@ -77,82 +79,171 @@ func makeL4Packet(v6 bool, proto tcpip.TransportProtocolNumber) *stack.PacketBuf
 	return pkt
 }
 
-// TestIPTablesThenNFTablesNATSamePacket checks that a packet that went through
-// a replaced legacy NAT table and then an nftables NAT base chain at the same
-// hook, as ipv4.go and ipv6.go do, is not NATed twice. This used to panic with
-// "packet already had NAT".
-func TestIPTablesThenNFTablesNATSamePacket(t *testing.T) {
-	hooks := []struct {
-		name string
-		hook stack.NFHook
-		ipt  func(*stack.IPTables, *stack.PacketBuffer) bool
-		nft  func(*nftables.NFTables, *stack.PacketBuffer, stack.AddressFamily) bool
-	}{
-		{"prerouting", stack.NFPrerouting,
-			func(it *stack.IPTables, p *stack.PacketBuffer) bool { return it.CheckPrerouting(p, nil, "") },
-			func(nf *nftables.NFTables, p *stack.PacketBuffer, af stack.AddressFamily) bool {
-				return nf.CheckPrerouting(p, nil, af)
-			}},
-		{"input", stack.NFInput,
-			func(it *stack.IPTables, p *stack.PacketBuffer) bool { return it.CheckInput(p, "") },
-			func(nf *nftables.NFTables, p *stack.PacketBuffer, af stack.AddressFamily) bool {
-				return nf.CheckInput(p, nil, af)
-			}},
-		{"output", stack.NFOutput,
-			func(it *stack.IPTables, p *stack.PacketBuffer) bool { return it.CheckOutput(p, nil, "") },
-			func(nf *nftables.NFTables, p *stack.PacketBuffer, af stack.AddressFamily) bool {
-				return nf.CheckOutput(p, nil, 0, af)
-			}},
-		{"postrouting", stack.NFPostrouting,
-			func(it *stack.IPTables, p *stack.PacketBuffer) bool { return it.CheckPostrouting(p, nil, nil, "") },
-			func(nf *nftables.NFTables, p *stack.PacketBuffer, af stack.AddressFamily) bool {
-				return nf.CheckPostrouting(p, nil, 0, af)
-			}},
+// nla encodes one netlink attribute.
+func nla(typ uint16, payload []byte) []byte {
+	l := 4 + len(payload)
+	b := binary.NativeEndian.AppendUint16(nil, uint16(l))
+	b = binary.NativeEndian.AppendUint16(b, typ)
+	b = append(b, payload...)
+	for len(b)%4 != 0 {
+		b = append(b, 0)
 	}
-	for _, h := range hooks {
-		for _, v6 := range []bool{false, true} {
-			for _, proto := range []tcpip.TransportProtocolNumber{header.TCPProtocolNumber, header.UDPProtocolNumber} {
-				name := fmt.Sprintf("%s/v6=%t/proto=%d", h.name, v6, proto)
-				t.Run(name, func(t *testing.T) {
-					stk := stack.New(stack.Options{})
-					// Replacing any legacy table turns iptables on.
-					it := stk.IPTables()
-					for _, ipv6 := range []bool{false, true} {
-						it.ForceReplaceTable(stack.NATID, it.GetTable(stack.NATID, ipv6), ipv6)
-					}
+	return b
+}
 
-					nf := nftables.NewNFTables(stk, tcpip.NewStdClock(), rand.RNGFrom(rand.Reader))
-					tab, err := nf.AddTable(stack.Inet, "netavark", false)
-					if err != nil {
-						t.Fatalf("AddTable: %v", err)
-					}
-					prio, err := nftables.NewStandardPriority("filter", stack.Inet, h.hook)
-					if err != nil {
-						t.Fatalf("NewStandardPriority: %v", err)
-					}
-					info := &nftables.BaseChainInfo{BcType: nftables.BaseChainTypeNat, Hook: h.hook, Priority: prio}
-					if _, err := nf.AddChainToTable(tab, "nat", info, "", false, 0, nil, linux.NF_ACCEPT); err != nil {
-						t.Fatalf("AddChainToTable: %v", err)
-					}
+func be32(v uint32) []byte { return binary.BigEndian.AppendUint32(nil, v) }
 
-					af := stack.IP
-					if v6 {
-						af = stack.IP6
-					}
-					pkt := makeL4Packet(v6, proto)
-					defer pkt.DecRef()
-					defer func() {
-						if r := recover(); r != nil {
-							t.Fatalf("panic: %v", r)
+// addNATRule appends "<reg1> = addr; snat/dnat to reg1" to the chain.
+func addNATRule(t *testing.T, nf *nftables.NFTables, tab *nftables.Table, chain *nftables.Chain, v6 bool, dnat bool, addr []byte) {
+	t.Helper()
+	family := uint32(linux.NFPROTO_IPV4)
+	if v6 {
+		family = linux.NFPROTO_IPV6
+	}
+	natType := uint32(0)
+	if dnat {
+		natType = 1
+	}
+	data := nla(linux.NFTA_DATA_VALUE, addr)
+	imm := append(nla(linux.NFTA_IMMEDIATE_DREG, be32(linux.NFT_REG_1)), nla(linux.NFTA_IMMEDIATE_DATA, data)...)
+	nat := nla(linux.NFTA_NAT_TYPE, be32(natType))
+	nat = append(nat, nla(linux.NFTA_NAT_FAMILY, be32(family))...)
+	nat = append(nat, nla(linux.NFTA_NAT_REG_ADDR_MIN, be32(linux.NFT_REG_1))...)
+
+	rule := &nftables.Rule{}
+	for _, e := range []nftables.ExprInfo{
+		{ExprName: "immediate", ExprData: nlmsg.AttrsView(imm)},
+		{ExprName: "nat", ExprData: nlmsg.AttrsView(nat)},
+	} {
+		if err := rule.AddOpFromExprInfo(nf, tab, e); err != nil {
+			t.Fatalf("AddOpFromExprInfo(%s): %v", e.ExprName, err)
+		}
+	}
+	if err := chain.RegisterRule(rule, -1); err != nil {
+		t.Fatalf("RegisterRule: %v", err)
+	}
+}
+
+func runHook(hook stack.NFHook, it *stack.IPTables, nf *nftables.NFTables, pkt *stack.PacketBuffer, af stack.AddressFamily) (iptOK, nftOK bool) {
+	switch hook {
+	case stack.NFPrerouting:
+		return it.CheckPrerouting(pkt, nil, ""), nf.CheckPrerouting(pkt, nil, af)
+	case stack.NFInput:
+		return it.CheckInput(pkt, ""), nf.CheckInput(pkt, nil, af)
+	case stack.NFOutput:
+		return it.CheckOutput(pkt, nil, ""), nf.CheckOutput(pkt, nil, 0, af)
+	case stack.NFPostrouting:
+		return it.CheckPostrouting(pkt, nil, nil, ""), nf.CheckPostrouting(pkt, nil, 0, af)
+	}
+	panic("unexpected hook")
+}
+
+func addrs(pkt *stack.PacketBuffer, v6 bool) (src, dst tcpip.Address) {
+	if v6 {
+		h := header.IPv6(pkt.NetworkHeader().Slice())
+		return h.SourceAddress(), h.DestinationAddress()
+	}
+	h := header.IPv4(pkt.NetworkHeader().Slice())
+	return h.SourceAddress(), h.DestinationAddress()
+}
+
+// TestIPTablesThenNFTablesNAT drives packets through a stack whose legacy NAT
+// table was replaced (always ACCEPT, no NAT rule) and whose nftables has NAT
+// base chains, calling iptables then nftables at each hook as ipv4.go and
+// ipv6.go do. A packet must not be NATed twice (that used to panic with
+// "packet already had NAT"), and a real nftables NAT rule must not be shadowed
+// by the legacy table's no-op NAT.
+func TestIPTablesThenNFTablesNAT(t *testing.T) {
+	nftables.EnableNFTables()
+	pairs := []struct {
+		name          string
+		first, second stack.NFHook
+	}{
+		{"local-in", stack.NFPrerouting, stack.NFInput},
+		{"local-out", stack.NFOutput, stack.NFPostrouting},
+	}
+	for _, pair := range pairs {
+		// Where the rule lives: dnat at the first hook, snat at the second.
+		for _, mode := range []string{"empty", "dnat", "snat"} {
+			for _, v6 := range []bool{false, true} {
+				for _, proto := range []tcpip.TransportProtocolNumber{header.TCPProtocolNumber, header.UDPProtocolNumber} {
+					name := fmt.Sprintf("%s/%s/v6=%t/proto=%d", pair.name, mode, v6, proto)
+					t.Run(name, func(t *testing.T) {
+						stk := stack.New(stack.Options{})
+						// Replacing any legacy table turns iptables on.
+						it := stk.IPTables()
+						for _, ipv6 := range []bool{false, true} {
+							it.ForceReplaceTable(stack.NATID, it.GetTable(stack.NATID, ipv6), ipv6)
 						}
-					}()
-					if !h.ipt(it, pkt) {
-						t.Fatalf("iptables dropped the packet")
-					}
-					if !h.nft(nf, pkt, af) {
-						t.Fatalf("nftables dropped the packet")
-					}
-				})
+
+						nf := nftables.NewNFTables(stk, tcpip.NewStdClock(), rand.RNGFrom(rand.Reader))
+						tab, err := nf.AddTable(stack.Inet, "netavark", false)
+						if err != nil {
+							t.Fatalf("AddTable: %v", err)
+						}
+						var wantAddr tcpip.Address
+						rewrittenDst, rewrittenSrc := false, false
+						for _, hook := range []stack.NFHook{pair.first, pair.second} {
+							prio, err := nftables.NewStandardPriority("filter", stack.Inet, hook)
+							if err != nil {
+								t.Fatalf("NewStandardPriority: %v", err)
+							}
+							info := &nftables.BaseChainInfo{BcType: nftables.BaseChainTypeNat, Hook: hook, Priority: prio}
+							chain, err := nf.AddChainToTable(tab, fmt.Sprintf("nat%d", hook), info, "", false, 0, nil, linux.NF_ACCEPT)
+							if err != nil {
+								t.Fatalf("AddChainToTable: %v", err)
+							}
+							dnat := hook == pair.first
+							if mode == "empty" || (mode == "dnat") != dnat {
+								continue
+							}
+							if v6 {
+								wantAddr = tcpip.AddrFrom16([16]byte{0: 0xfd, 14: 0x99, 15: 0x99})
+							} else {
+								wantAddr = tcpip.AddrFrom4([4]byte{10, 9, 9, 9})
+							}
+							addNATRule(t, nf, tab, chain, v6, dnat, wantAddr.AsSlice())
+							rewrittenDst, rewrittenSrc = dnat, !dnat
+						}
+						stk.SetNFTables(nf)
+						stk.SetNFTablesConfigured(true)
+
+						af := stack.IP
+						if v6 {
+							af = stack.IP6
+						}
+						// Two packets of one flow: the second one finds the
+						// connection already bound.
+						for n := 1; n <= 2; n++ {
+							pkt := makeL4Packet(v6, proto)
+							origSrc, origDst := addrs(pkt, v6)
+							for _, hook := range []stack.NFHook{pair.first, pair.second} {
+								func() {
+									defer func() {
+										if r := recover(); r != nil {
+											t.Fatalf("packet %d hook %d: panic: %v", n, hook, r)
+										}
+									}()
+									if iptOK, nftOK := runHook(hook, it, nf, pkt, af); !iptOK || !nftOK {
+										t.Fatalf("packet %d hook %d: dropped (iptables ok=%t, nftables ok=%t)", n, hook, iptOK, nftOK)
+									}
+								}()
+							}
+							src, dst := addrs(pkt, v6)
+							wantSrc, wantDst := origSrc, origDst
+							if rewrittenDst {
+								wantDst = wantAddr
+							}
+							if rewrittenSrc {
+								wantSrc = wantAddr
+							}
+							if src != wantSrc || dst != wantDst {
+								t.Errorf("packet %d: src=%v dst=%v, want src=%v dst=%v", n, src, dst, wantSrc, wantDst)
+							}
+							pkt.DecRef()
+						}
+					})
+				}
 			}
 		}
 	}
