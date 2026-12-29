@@ -184,8 +184,11 @@ type addressSpace struct {
 	edges      map[uint64]edge
 	// %gs (ADR 0086), counters for the dump: sites met, trampolines made, sites left
 	// as they are, unrewritten executable memory found with %gs instructions.
-	gsSites, gsTramps, gsLeft, gsExec atomic.Uint64
-	gsWarned, gsExecWarned            atomic.Bool
+	gsSites, gsTramps, gsExec atomic.Uint64
+	gsLeft, gsLeftLogged      [gsLeftKinds]atomic.Uint64
+	gsExecWarned, tlsChecked  atomic.Bool
+	gsWrites, gsWriteNS       atomic.Uint64 // TebGS writes (syncGS) and the time they took
+	gsExecScans, gsExecNS     atomic.Uint64 // gsExecScan calls and the time they took
 	// What relocating the patch state must change (textreloc_windows.go).
 	absAt  []absRec
 	relAt  []relRec
@@ -1050,7 +1053,13 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 // of an address space, count the rest (ADR 0086). It runs when such memory is
 // mapped, only for executable mappings of that kind; it does not block.
 func (as *addressSpace) gsExecScan(lo, hi uint64, code []byte, kind string) {
+	t0 := qpc()
 	n := countGSInsns(code)
+	as.gsExecScans.Add(1)
+	as.gsExecNS.Add(uint64(qpc() - t0))
+	if profkeys.On {
+		profkeys.Count("winstub %gs scan of unrewritten executable memory: "+kind, qpc()-t0)
+	}
 	if n == 0 {
 		return
 	}

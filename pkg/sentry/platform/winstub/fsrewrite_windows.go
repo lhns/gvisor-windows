@@ -614,6 +614,46 @@ func (as *addressSpace) tebOf(t *thread) bool {
 	return true
 }
 
+// checkTLSSlots verifies that TlsSlots[1..3] of the stub (TebSave, TebFS, TebGS)
+// are not allocated by anything in the stub process: the PEB's TLS bitmap must not
+// have their bits set. Something that owned one would have its value overwritten by
+// the veneers, and the veneers would read its value as a base. The stub is a process
+// without a CRT, so nothing is expected to; a stub that fails the check does not
+// start (ADR 0086). A bitmap that cannot be read is logged and let pass.
+func (as *addressSpace) checkTLSSlots(t *thread) error {
+	if !as.tebOf(t) {
+		return nil
+	}
+	rd := func(a uint64, n int) []byte {
+		b, ok := as.readStub(a, n)
+		if !ok {
+			return nil
+		}
+		return b
+	}
+	peb := rd(t.teb+0x60, 8) // TEB.ProcessEnvironmentBlock
+	if peb == nil {
+		return nil
+	}
+	bm := rd(binary.LittleEndian.Uint64(peb)+0x78, 8) // PEB.TlsBitmap -> RTL_BITMAP
+	if bm == nil || binary.LittleEndian.Uint64(bm) == 0 {
+		debugf("TLS bitmap not readable; slots not checked")
+		return nil
+	}
+	hdr := rd(binary.LittleEndian.Uint64(bm), 16) // {SizeOfBitMap uint32, Buffer *uint32 at +8}
+	if hdr == nil {
+		return nil
+	}
+	buf := rd(binary.LittleEndian.Uint64(hdr[8:]), 4)
+	if buf == nil {
+		return nil
+	}
+	if bits := binary.LittleEndian.Uint32(buf); bits&0xE != 0 {
+		return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..3]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0xE)
+	}
+	return nil
+}
+
 // syncGS gives the stub thread the guest's %gs base (t.gsWant) in its TEB (TebGS)
 // if it holds another one; the veneers and trampolines of %gs sites read it there
 // (ADR 0086). The stub's return path never writes it, so a thread that never has a
@@ -627,7 +667,15 @@ func (as *addressSpace) syncGS(t *thread) bool {
 	}
 	v := t.gsWant
 	var n uintptr
-	if _, err := call(pWriteProcMem, as.h, uintptr(t.teb+uint64(stubasm.TebGS)), uintptr(unsafe.Pointer(&v)), 8, uintptr(unsafe.Pointer(&n))); err != nil {
+	t0 := qpc()
+	_, err := call(pWriteProcMem, as.h, uintptr(t.teb+uint64(stubasm.TebGS)), uintptr(unsafe.Pointer(&v)), 8, uintptr(unsafe.Pointer(&n)))
+	dt := qpc() - t0
+	as.gsWrites.Add(1)
+	as.gsWriteNS.Add(uint64(dt))
+	if profkeys.On {
+		profkeys.Count("winstub %gs base written to the stub thread's TEB", dt)
+	}
+	if err != nil {
 		return false
 	}
 	t.gsGiven = v

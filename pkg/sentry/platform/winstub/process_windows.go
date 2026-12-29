@@ -298,6 +298,12 @@ func (as *addressSpace) startThread(t *thread) error {
 		time.Sleep(time.Millisecond)
 	}
 	if atomic.LoadUint32(t.u32(stubasm.PgRunning)) != 0 {
+		if as.tlsChecked.CompareAndSwap(false, true) {
+			if err := as.checkTLSSlots(t); err != nil {
+				log.Print(err)
+				return err
+			}
+		}
 		return nil
 	}
 	as.nThreadReplaced.Add(1) // (counted in the dump: a thread that never started)

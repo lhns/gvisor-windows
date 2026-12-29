@@ -19,6 +19,7 @@ package winstub
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"hash/maphash"
 	"log"
 	"math"
@@ -277,6 +278,12 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if site.fs {
 			n = site.win[site.s].n
 		}
+		if !u.walked && site.fs && hasGSPrefix(code[site.off:site.off+n]) {
+			// A %gs site in lazy anonymous text is planned like any site of the page,
+			// which patchLazy plans before a single instruction of it runs: unlike a
+			// %fs one it cannot be left to fsFault (it would read the TEB silently).
+			continue
+		}
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || u.walked && inRuns(u.reach, site.off, site.off+n) {
 			continue
 		}
@@ -286,7 +293,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: no reached instruction covers it, or %%fs in anonymous text (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
-			as.gsLeftNote(base+uint64(site.off), "lazy text the flow of the code did not reach, or anonymous")
+			as.gsLeftNote(gsLeftWalk, base+uint64(site.off), "lazy file text the flow of the code did not reach")
 		}
 		if site.fs {
 			st.fsLeft++
@@ -325,7 +332,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: data-like bytes around it (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
-			as.gsLeftNote(base+uint64(site.off), "data-like bytes around it")
+			as.gsLeftNote(gsLeftData, base+uint64(site.off), "data-like bytes around it")
 		}
 		if site.fs {
 			st.fsLeft++
@@ -655,16 +662,32 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 	return true
 }
 
-// gsLeftNote counts a %gs instruction the patcher leaves as it is (data-like bytes,
-// lazy text the flow of the code did not reach, anonymous text) and logs the first
-// of an address space: if it runs it reads the stub thread's TEB, not the guest's
-// %gs base (ADR 0086).
-func (as *addressSpace) gsLeftNote(addr uint64, why string) {
-	as.gsLeft.Add(1)
+// The kinds of %gs instruction left as it is (gsLeftNote).
+const (
+	gsLeftData = iota // data-like bytes around it (dataAround)
+	gsLeftWalk        // lazy file text no reached instruction covers (ADR 0051)
+	gsLeftKinds
+)
+
+var gsLeftName = [gsLeftKinds]string{"data-like bytes around it", "lazy file text not reached by the walk"}
+
+// gsLeftNote counts a %gs instruction the patcher leaves as it is, by kind, and logs
+// the first gsLeftLog addresses of each kind per address space with the view they
+// are in: if one runs it reads the stub thread's TEB, not the guest's %gs base
+// (ADR 0086). (The platform is not told the mapping's file name; the view's range
+// and whether it is file text or anonymous say where.) The caller holds as.mu.
+func (as *addressSpace) gsLeftNote(kind int, addr uint64, why string) {
+	as.gsLeft[kind].Add(1)
 	if profkeys.On {
 		profkeys.Count("winstub %gs site: left as it is, "+why, 0)
 	}
-	if as.gsWarned.CompareAndSwap(false, true) {
-		log.Printf("winstub: %%gs instruction at %#x left unrewritten (%s); if it runs it reads the wrong base (stub pid %d; more are counted, not logged)", addr, why, as.wpid)
+	if n := as.gsLeftLogged[kind].Add(1); n <= gsLeftLog {
+		where := "no view"
+		if v := as.findView(addr); v != nil {
+			where = fmt.Sprintf("view %#x-%#x, file text: %v", v.lo, v.hi, v.walk != nil || as.textData[v.lo].anon == false)
+		}
+		log.Printf("winstub: %%gs instruction at %#x left unrewritten (%s; %s; stub pid %d, %d of %d logged)", addr, gsLeftName[kind], where, as.wpid, n, gsLeftLog)
 	}
 }
+
+const gsLeftLog = 20
