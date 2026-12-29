@@ -29,8 +29,10 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
-// makeL4Packet builds a checksummed TCP or UDP packet over IPv4 or IPv6.
-func makeL4Packet(v6 bool, proto tcpip.TransportProtocolNumber) *stack.PacketBuffer {
+// makeL4Packet builds a checksummed TCP or UDP packet over IPv4 or IPv6. The
+// reply of a forward packet with addresses fwdSrc and fwdDst has them swapped;
+// a forward packet passes the zero Address twice and gets default ones.
+func makeL4Packet(v6 bool, proto tcpip.TransportProtocolNumber, reply bool, fwdSrc, fwdDst tcpip.Address) *stack.PacketBuffer {
 	l4Len := header.UDPMinimumSize
 	if proto == header.TCPProtocolNumber {
 		l4Len = header.TCPMinimumSize
@@ -43,16 +45,24 @@ func makeL4Packet(v6 bool, proto tcpip.TransportProtocolNumber) *stack.PacketBuf
 		src = tcpip.AddrFrom16([16]byte{0: 0xfd, 15: 1})
 		dst = tcpip.AddrFrom16([16]byte{0: 0xfd, 15: 2})
 	}
+	sport, dport := uint16(1234), uint16(80)
+	if proto == header.UDPProtocolNumber {
+		dport = 53
+	}
+	if reply {
+		src, dst = fwdDst, fwdSrc
+		sport, dport = dport, sport
+	}
 	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{ReserveHeaderBytes: netLen + l4Len})
 	pkt.TransportProtocolNumber = proto
 	l4 := pkt.TransportHeader().Push(l4Len)
 	if proto == header.TCPProtocolNumber {
 		hdr := header.TCP(l4)
-		hdr.Encode(&header.TCPFields{SrcPort: 1234, DstPort: 80, SeqNum: 1, DataOffset: header.TCPMinimumSize, Flags: header.TCPFlagAck, WindowSize: 100})
+		hdr.Encode(&header.TCPFields{SrcPort: sport, DstPort: dport, SeqNum: 1, DataOffset: header.TCPMinimumSize, Flags: header.TCPFlagAck, WindowSize: 100})
 		hdr.SetChecksum(^hdr.CalculateChecksum(header.PseudoHeaderChecksum(proto, src, dst, uint16(l4Len))))
 	} else {
 		hdr := header.UDP(l4)
-		hdr.Encode(&header.UDPFields{SrcPort: 1234, DstPort: 53, Length: uint16(l4Len)})
+		hdr.Encode(&header.UDPFields{SrcPort: sport, DstPort: dport, Length: uint16(l4Len)})
 		hdr.SetChecksum(^hdr.CalculateChecksum(header.PseudoHeaderChecksum(proto, src, dst, uint16(l4Len))))
 	}
 	nh := pkt.NetworkHeader().Push(netLen)
@@ -279,9 +289,11 @@ func TestIPTablesThenNFTablesNAT(t *testing.T) {
 							}
 							// Two packets of one flow: the second one finds the
 							// connection already bound.
+							var fwdSrc, fwdDst, lastSrc, lastDst tcpip.Address
 							for n := 1; n <= 2; n++ {
-								pkt := makeL4Packet(v6, proto)
+								pkt := makeL4Packet(v6, proto, false, tcpip.Address{}, tcpip.Address{})
 								origSrc, origDst := addrs(pkt, v6)
+								fwdSrc, fwdDst = origSrc, origDst
 								for _, hook := range []stack.NFHook{pair.first, pair.second} {
 									func() {
 										defer func() {
@@ -308,8 +320,34 @@ func TestIPTablesThenNFTablesNAT(t *testing.T) {
 								if src != wantSrc || dst != wantDst {
 									t.Errorf("packet %d: src=%v dst=%v, want src=%v dst=%v", n, src, dst, wantSrc, wantDst)
 								}
+								lastSrc, lastDst = src, dst
 								pkt.DecRef()
 							}
+
+							// The reply comes back through the other pair of hooks
+							// and must be de-NATed to the original addresses.
+							replyHooks := []stack.NFHook{stack.NFPrerouting, stack.NFInput}
+							if pair.first == stack.NFPrerouting {
+								replyHooks = []stack.NFHook{stack.NFOutput, stack.NFPostrouting}
+							}
+							rpkt := makeL4Packet(v6, proto, true, lastSrc, lastDst)
+							for _, hook := range replyHooks {
+								func() {
+									defer func() {
+										if r := recover(); r != nil {
+											t.Fatalf("reply hook %d: panic: %v", hook, r)
+										}
+									}()
+									if iptOK, nftOK := runHook(hook, it, nf, rpkt, af); !iptOK || !nftOK {
+										t.Fatalf("reply hook %d: dropped (iptables ok=%t, nftables ok=%t)", hook, iptOK, nftOK)
+									}
+								}()
+							}
+							rsrc, rdst := addrs(rpkt, v6)
+							if rsrc != fwdDst || rdst != fwdSrc {
+								t.Errorf("reply: src=%v dst=%v, want src=%v dst=%v", rsrc, rdst, fwdDst, fwdSrc)
+							}
+							rpkt.DecRef()
 						})
 					}
 				}
