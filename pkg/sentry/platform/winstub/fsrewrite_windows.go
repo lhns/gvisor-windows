@@ -622,6 +622,7 @@ func (as *addressSpace) tebOf(t *thread) bool {
 // start (ADR 0086). A bitmap that cannot be read is logged and let pass.
 func (as *addressSpace) checkTLSSlots(t *thread) error {
 	if !as.tebOf(t) {
+		log.Printf("winstub: TLS slots not checked: no TEB address (stub pid %d)", as.wpid)
 		return nil
 	}
 	rd := func(a uint64, n int) []byte {
@@ -633,24 +634,23 @@ func (as *addressSpace) checkTLSSlots(t *thread) error {
 	}
 	peb := rd(t.teb+0x60, 8) // TEB.ProcessEnvironmentBlock
 	if peb == nil {
+		log.Printf("winstub: TLS slots not checked: TEB %#x not readable (stub pid %d)", t.teb, as.wpid)
 		return nil
 	}
 	bm := rd(binary.LittleEndian.Uint64(peb)+0x78, 8) // PEB.TlsBitmap -> RTL_BITMAP
 	if bm == nil || binary.LittleEndian.Uint64(bm) == 0 {
-		debugf("TLS bitmap not readable; slots not checked")
+		log.Printf("winstub: TLS slots not checked: TLS bitmap not readable (stub pid %d)", as.wpid)
 		return nil
 	}
 	hdr := rd(binary.LittleEndian.Uint64(bm), 16) // {SizeOfBitMap uint32, Buffer *uint32 at +8}
-	if hdr == nil {
+	if hdr == nil || rd(binary.LittleEndian.Uint64(hdr[8:]), 4) == nil {
+		log.Printf("winstub: TLS slots not checked: TLS bitmap buffer not readable (stub pid %d)", as.wpid)
 		return nil
 	}
 	buf := rd(binary.LittleEndian.Uint64(hdr[8:]), 4)
-	if buf == nil {
-		return nil
-	}
 	bits := binary.LittleEndian.Uint32(buf)
 	if bits&0x3E == 0 {
-		log.Printf("winstub: TLS slots 1..5 free (bitmap %#x)", bits)
+		log.Printf("winstub: TLS slots 1..5 free (bitmap %#x, stub pid %d)", bits, as.wpid)
 		return nil
 	}
 	return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)

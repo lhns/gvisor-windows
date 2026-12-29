@@ -179,19 +179,36 @@ if ($end -notin 'create failed', 'start failed') {
   if (-not (Test-Path "$out\state.txt")) { "end=$end seconds=$([int]($sw.Elapsed.TotalSeconds - $t0))" | Set-Content "$out\state.txt" }
 }
 
-# The winstub state (per address space: %fs/%gs sites, sites left by kind, exec scans, TebGS writes) before the kill.
+# Before the kill: the winstub state (DumpState: per live address space its %fs/%gs line) in winstub.stacks.txt, then
+# winstub.txt with the PROFSTATS counters of the whole sandbox (%gs sites, left sites by kind, exec scans, TebGS
+# writes: exited processes included). The sandbox's raw state.json first: a "running" there with the process
+# gone is a sandbox that died; "stopped" with an exit code is init that exited.
+Copy-Item "$state\$id\state.json" "$out\sandbox-state.json" -ErrorAction SilentlyContinue
+$spid = 0; try { $spid = [int](Get-Content -Raw "$state\$id\state.json" | ConvertFrom-Json).pid } catch {}
 if ((Get-Status) -eq 'running') {
   Say 'winstub state'
-  $m = Rs @('memdump', '-stacks', $id, "$out\winstub-state.txt") 180
-  Say "memdump rc=$($m.Rc) $("$($m.Err)".Trim())"
+  foreach ($ma in @(@('memdump', '-stacks', $id, "$out\winstub"), @('memdump', $id, "$out\winstub"))) {
+    $m = Rs $ma 180
+    Say "$($ma -join ' ') rc=$($m.Rc) $("$($m.Err)".Trim())"
+  }
 }
-# Stop it, keep the sandbox's own logs (GVISOR_PROFSTATS goes to its stderr).
+# Stop it, keep the sandbox's own logs (std log lines of the platform and GVISOR_PROFSTATS at its exit go to its
+# stderr). Copied once the sandbox process is gone: it holds them open for writing (a plain copy then fails).
 Say 'kill'
 $k = Rs @('kill', $id, 'KILL') 30
 for ($i = 0; $i -lt 30 -and (Get-Status) -in 'running', 'created'; $i++) { Start-Sleep -Seconds 2 }
-Copy-Item "$state\$id\stdout.log" "$out\sandbox-stdout.log" -ErrorAction SilentlyContinue
-Copy-Item "$state\$id\stderr.log" "$out\sandbox-stderr.log" -ErrorAction SilentlyContinue
-Copy-Item "$state\$id\state.json" "$out\sandbox-state.json" -ErrorAction SilentlyContinue
+$sp = if ($spid) { Get-Process -Id $spid -ErrorAction SilentlyContinue }
+if ($sp) { if (-not $sp.WaitForExit(30000)) { Say "sandbox pid $spid still running after 30 s" } }
+if ($spid) { Say "sandbox pid $spid gone: $(-not (Get-Process -Id $spid -ErrorAction SilentlyContinue))" }
+function Copy-Shared([string]$src, [string]$dst) {
+  try {
+    $in = [IO.File]::Open($src, 'Open', 'Read', 'ReadWrite,Delete')
+    try { $o = [IO.File]::Create($dst); try { $in.CopyTo($o) } finally { $o.Dispose() } } finally { $in.Dispose() }
+  } catch { Say "copy ${src}: $($_.Exception.Message)" }
+}
+Copy-Shared "$state\$id\stdout.log" "$out\sandbox-stdout.log"
+Copy-Shared "$state\$id\stderr.log" "$out\sandbox-stderr.log"
+Copy-Item "$state\$id\state.json" "$out\sandbox-state-end.json" -ErrorAction SilentlyContinue
 $d = Rs @('delete', '-f', $id) 60
 Say "kill rc=$($k.Rc), delete rc=$($d.Rc), $(Get-Status)"
 Get-Process runsc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

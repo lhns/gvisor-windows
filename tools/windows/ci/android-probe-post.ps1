@@ -39,6 +39,17 @@ $gsLeft = @($gs | Where-Object { $_ -match 'left unrewritten \(([^;]+); (view [^
   Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Count)x $($_.Name)" })
 $gsOther = @($gs | Where-Object { $_ -notmatch 'left unrewritten' } | Group-Object { $_ -replace '^.*?winstub: ', '' -replace '0x[0-9a-f]+', 'X' -replace '\d+', 'N' } | ForEach-Object { "$($_.Count)x $($_.Group[0] -replace '^.*?winstub: ', 'winstub: ')" })
 if (Test-Path $log) {
+  # The end of the debug log and its first fatal lines, before it goes (a sandbox that dies early: why).
+  $dt = [Collections.Generic.List[string]]::new()
+  try {
+    $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete')
+    try {
+      $n = [int][Math]::Min(64KB, $fs.Length); [void]$fs.Seek(-$n, 'End'); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n)
+      $dt.Add("-- debug.log: $($fs.Length) bytes; last lines:"); $dt.AddRange([string[]]@(([Text.Encoding]::UTF8.GetString($b) -split "`n") | Select-Object -Last 60))
+    } finally { $fs.Dispose() }
+  } catch { $dt.Add("debug.log: $($_.Exception.Message)") }
+  $dt.Add('-- debug.log: first panic/fatal lines'); $dt.AddRange([string[]]@(Select-String -Path $log -Pattern 'panic|fatal error|^F\d{4} |sentry exit|ExitStatus|exited with' | Select-Object -First 30 | ForEach-Object Line))
+  $dt | Set-Content "$Out\debug-tail.txt"
   Py @("$Probe\summary.py", 'runsc', $log, "$Out\inside") "$Out\summary.txt" 1200
   $raw = (Get-Item $log).Length
   $t = [Diagnostics.Stopwatch]::StartNew()
@@ -69,22 +80,38 @@ if (Test-Path "$Out\resources.csv") {
 if (Test-Path "$Out\bindprop.txt") { $s.Add('-- bindprop.txt'); $s.AddRange([string[]]@(Get-Content "$Out\bindprop.txt" -TotalCount 40)) }
 $s.Add("-- %gs/TLS log: $($gs.Count) lines; left sites logged, by kind and view:"); $s.AddRange([string[]]@($gsLeft | Select-Object -First 40))
 $s.Add('-- %gs/TLS log, other lines (grouped):'); $s.AddRange([string[]]@($gsOther | Select-Object -First 20))
-foreach ($wf in "$Out\winstub-state.txt", "$Out\debug\hang.txt") { if (Test-Path $wf) {
+# The winstub state: winstub.stacks.txt (memdump -stacks before the kill), else hang.txt (RUNSC_HANG_DUMP).
+$wf = @("$Out\winstub.stacks.txt", "$Out\debug\hang.txt" | Where-Object { Test-Path $_ }) | Select-Object -First 1
+if ($wf) {
   # One %gs line per live address space (dumpFSSites): sum every number column, print the lines with a left site.
   $ws = @(Select-String -Path $wf -Pattern '%gs: ' | ForEach-Object Line)
-  $s.Add("-- $(Split-Path -Leaf $wf)")
+  $s.Add("-- $(Split-Path -Leaf $wf): $($ws.Count) live address spaces with a %gs line ($(@(Select-String -Path $wf -Pattern '^uptime' | ForEach-Object Line) -join ' ')); sums:")
   $sum = $null
   foreach ($l in $ws) {
     $n = @([regex]::Matches($l, '\d+') | ForEach-Object { [long]$_.Value })
     if ($null -eq $sum) { $sum = $n; $tpl = $l } elseif ($n.Count -eq $sum.Count) { for ($i = 0; $i -lt $n.Count; $i++) { $sum[$i] += $n[$i] } }
   }
-  $s.Add("-- winstub-state.txt: $($ws.Count) live address spaces with a %gs line; sums:")
-  if ($null -ne $sum) { $i = 0; $s.Add([regex]::Replace($tpl.Trim(), '\d+', { param($m) $v = $sum[$script:i]; $script:i++; "$v" })) }
+  if ($null -ne $sum) { $script:i = 0; $s.Add([regex]::Replace($tpl.Trim(), '\d+', { param($m) $v = $sum[$script:i]; $script:i++; "$v" })) }
   $s.Add('   lines with a left site (first 20):')
-  $s.AddRange([string[]]@($ws | Where-Object { $_ -match 'left as they are: (\d+) data-like, (\d+) lazy file text not reached, (\d+) lazy anon' -and ([long]$Matches[1] + [long]$Matches[2] + [long]$Matches[3]) -gt 0 } | Select-Object -First 20))
+  $s.AddRange([string[]]@($ws | Where-Object { $_ -match 'left as they are: ([^;]+);' -and (@([regex]::Matches($Matches[1], '\d+') | ForEach-Object { [long]$_.Value }) | Measure-Object -Sum).Sum -gt 0 } | Select-Object -First 20))
+} else { $s.Add('-- no winstub state dump (winstub.stacks.txt, hang.txt)') }
+# The whole sandbox's %gs counters (PROFSTATS keys; exited processes included): from memdump before the kill
+# (winstub.txt) and from the sandbox's exit (its stderr).
+foreach ($pf in "$Out\winstub.txt", "$Out\sandbox-stderr.log") { if (Test-Path $pf) {
+  $s.Add("-- PROFSTATS %gs/TEB keys in $(Split-Path -Leaf $pf):"); $s.AddRange([string[]]@(Select-String -Path $pf -Pattern 'PROFSTATS key winstub (%gs|.*TEB)' | ForEach-Object Line))
 } }
+# The sandbox process: its raw state (before and after the kill) and its stderr/stdout (std log lines of the
+# platform, a Go panic, init's stdio).
+foreach ($f in 'sandbox-state.json', 'sandbox-state-end.json') { if (Test-Path "$Out\$f") { $s.Add("-- $f"); $s.Add(((Get-Content -Raw "$Out\$f") -replace '\s+', ' ')) } else { $s.Add("-- $f missing") } }
+foreach ($f in 'sandbox-stderr.log', 'sandbox-stdout.log') {
+  if (-not (Test-Path "$Out\$f")) { $s.Add("-- $f missing"); continue }
+  $all = @(Get-Content "$Out\$f")
+  $np = @($all | Where-Object { $_ -notmatch '^PROFSTATS ' })
+  $s.Add("-- ${f}: $((Get-Item "$Out\$f").Length) bytes, $($all.Count) lines, $(@($all | Where-Object { $_ -match 'winstub' }).Count) with winstub; first 20 and last 60 lines without PROFSTATS:")
+  $s.AddRange([string[]]@($np | Select-Object -First 20)); if ($np.Count -gt 20) { $s.Add('...'); $s.AddRange([string[]]@($np | Select-Object -Skip 20 | Select-Object -Last 60)) }
+}
+if (Test-Path "$Out\debug-tail.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-tail.txt")) }
 if (Test-Path "$Out\exec-anon-maps.txt") { $s.Add('-- exec-anon-maps.txt (first 60)'); $s.AddRange([string[]]@(Get-Content "$Out\exec-anon-maps.txt" -TotalCount 60)) }
-if (Test-Path "$Out\debug\hang.txt") { $s.Add('-- hang.txt'); $s.AddRange([string[]]@(Get-Content "$Out\debug\hang.txt" -TotalCount 15)) }
 if (Test-Path "$Out\debug-size.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-size.txt")) }
 $s.Add('```')
 $s | Write-Host
