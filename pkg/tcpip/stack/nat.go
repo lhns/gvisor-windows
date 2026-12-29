@@ -118,8 +118,12 @@ func handlePacket(pkt *PacketBuffer, opts *handlePacketOpts) bool {
 		dnat = true
 	}
 
+	// NAT binds once per packet and direction, as in Linux (nf_nat_inet_fn skips
+	// later NAT chains once the type is initialized). iptables and nftables can
+	// both run NAT at the same hook, so the second one finds the work done and
+	// must leave the packet alone.
 	if *natDone {
-		panic(fmt.Sprintf("packet already had NAT: %s performed; pkt=%#v", opts.natType, pkt))
+		return true
 	}
 
 	// TODO(gvisor.dev/issue/5748): TCP checksums on inbound packets should be
