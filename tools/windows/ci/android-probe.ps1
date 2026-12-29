@@ -6,10 +6,11 @@
   $Work\out; exit 0 unless the harness itself failed (a boot that stops is a finding).
 .PARAMETER Work   has rootfs.erofs and config.json (the capture of docker's spec, root.path = @ROOTFS@)
 .PARAMETER Probe  folder with inside.sh, stream.sh and winprobe-docker.sh
-.PARAMETER Trace  strace: --debug with --strace of android-probe.yml's syscalls; none: timing mode (no debug log)
+.PARAMETER Trace  strace: --debug with --strace of android-probe.yml's syscalls; debug: --debug without strace (the
+  platform's log lines); none: timing mode (no debug log)
 #>
 param([string]$Work = 'C:\ci\work', [Parameter(Mandatory)][string]$Leg, [int]$Minutes = 20,
-  [ValidateSet('strace', 'none')][string]$Trace = 'strace', [string]$Runsc = 'C:\ci\bin\runsc.exe',
+  [ValidateSet('strace', 'debug', 'none')][string]$Trace = 'strace', [string]$Runsc = 'C:\ci\bin\runsc.exe',
   [string]$Probe = 'C:\ci\bin\probe', [string]$BindProp = '0')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'leg.ps1')
@@ -46,7 +47,7 @@ function Get-Status { $r = Rs @('state', $id) 20; if ($r.Out -match '"status":\s
 $script:logOff = 0L; $script:logTail = [Collections.Generic.Queue[string]]::new(); $script:logPart = ''
 function Find-Reboot {
   $f = "$dbg\debug.log"
-  if ($Trace -ne 'strace' -or -not (Test-Path $f)) { return $null }
+  if ($Trace -eq 'none' -or -not (Test-Path $f)) { return $null }
   try {
     $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite,Delete')
     try {
@@ -103,11 +104,13 @@ $sampler = Start-Process -FilePath $pwsh -PassThru -NoNewWindow -ArgumentList @(
 # Flags.
 $flags = @("--root=$state", '--binder', '--ebpf', '--kernel-release=6.6.0', '--in-sandbox-cgroup=v2', '--net-raw', '--allow-suid', '--network=windows-nat')
 if ($Trace -eq 'strace') { $flags += '--debug', "--debug-log=$dbg\debug.log", '--strace', '--strace-log-size=512', "--strace-syscalls=$SC" }
+if ($Trace -eq 'debug') { $flags += '--debug', "--debug-log=$dbg\debug.log" }
 $flags | Set-Content "$out\runsc-flags.txt"
 
 # Diagnostics for the sandbox process only (create hands its environment to it): an exec client with
 # RUNSC_CPUPROFILE would truncate the profile, one with RUNSC_HANG_DUMP would dump.
 $env:GVISOR_PROFSTATS = '1'
+$env:RUNSC_MEM_DUMP = '1' # memdump -stacks before the kill (the winstub state)
 $env:RUNSC_HANG_DUMP = "$dbg\hang.txt:$([Math]::Max(60, $Minutes * 60 - 30))"
 if ($Trace -eq 'none') { $env:RUNSC_CPUPROFILE = "$dbg\cpu.pprof" }
 

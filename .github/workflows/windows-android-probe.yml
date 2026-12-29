@@ -6,7 +6,7 @@
 # tools/windows/ci/android-probe*.ps1 and winprobe-docker.sh (a `docker` for inside.sh).
 # Runs on dispatch, or on a push to android-* / probe-* whose head commit says
 #   [windows-android-probe legs=native trace=strace minutes=20 bindprop=0]
-# (every key optional; those are the push defaults; legs is a comma list, trace is strace or none,
+# (every key optional; those are the push defaults; legs is a comma list, trace is strace, debug or none,
 # none being the timing mode without debug log and strace). A dispatch needs the file on the default branch.
 # TODO: media.sh (scrcpy over adb TCP) and net.sh are on another branch; add them once merged.
 name: windows-android-probe
@@ -52,7 +52,7 @@ jobs:
             tag=$(printf '%s' "$MSG" | grep -o '\[windows-android-probe[^]]*\]' | head -1 | tr -d '[]')
             for kv in $tag; do case $kv in legs=*) legs=${kv#legs=};; trace=*) trace=${kv#trace=};; minutes=*) minutes=${kv#minutes=};; bindprop=*) bindprop=${kv#bindprop=};; esac; done
           fi
-          case $trace in strace|none) ;; *) echo "bad trace $trace"; exit 1;; esac
+          case $trace in strace|debug|none) ;; *) echo "bad trace $trace"; exit 1;; esac
           case $minutes in ''|*[!0-9]*) echo "bad minutes $minutes"; exit 1;; esac
           json=$(printf '%s\n' "$legs" | tr ',' '\n' | while read -r l; do
             case $l in native|rewrite|rewrite-fxsave) printf '"%s",' "$l";; '') ;; *) echo "bad leg $l" >&2; exit 1;; esac

@@ -69,9 +69,10 @@ if (Test-Path "$Out\resources.csv") {
 if (Test-Path "$Out\bindprop.txt") { $s.Add('-- bindprop.txt'); $s.AddRange([string[]]@(Get-Content "$Out\bindprop.txt" -TotalCount 40)) }
 $s.Add("-- %gs/TLS log: $($gs.Count) lines; left sites logged, by kind and view:"); $s.AddRange([string[]]@($gsLeft | Select-Object -First 40))
 $s.Add('-- %gs/TLS log, other lines (grouped):'); $s.AddRange([string[]]@($gsOther | Select-Object -First 20))
-if (Test-Path "$Out\winstub-state.txt") {
+foreach ($wf in "$Out\winstub-state.txt", "$Out\debug\hang.txt") { if (Test-Path $wf) {
   # One %gs line per live address space (dumpFSSites): sum every number column, print the lines with a left site.
-  $ws = @(Select-String -Path "$Out\winstub-state.txt" -Pattern '%gs: ' | ForEach-Object Line)
+  $ws = @(Select-String -Path $wf -Pattern '%gs: ' | ForEach-Object Line)
+  $s.Add("-- $(Split-Path -Leaf $wf)")
   $sum = $null
   foreach ($l in $ws) {
     $n = @([regex]::Matches($l, '\d+') | ForEach-Object { [long]$_.Value })
@@ -81,7 +82,7 @@ if (Test-Path "$Out\winstub-state.txt") {
   if ($null -ne $sum) { $i = 0; $s.Add([regex]::Replace($tpl.Trim(), '\d+', { param($m) $v = $sum[$script:i]; $script:i++; "$v" })) }
   $s.Add('   lines with a left site (first 20):')
   $s.AddRange([string[]]@($ws | Where-Object { $_ -match 'left as they are: (\d+) data-like, (\d+) lazy file text not reached, (\d+) lazy anon' -and ([long]$Matches[1] + [long]$Matches[2] + [long]$Matches[3]) -gt 0 } | Select-Object -First 20))
-}
+} }
 if (Test-Path "$Out\exec-anon-maps.txt") { $s.Add('-- exec-anon-maps.txt (first 60)'); $s.AddRange([string[]]@(Get-Content "$Out\exec-anon-maps.txt" -TotalCount 60)) }
 if (Test-Path "$Out\debug\hang.txt") { $s.Add('-- hang.txt'); $s.AddRange([string[]]@(Get-Content "$Out\debug\hang.txt" -TotalCount 15)) }
 if (Test-Path "$Out\debug-size.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-size.txt")) }
