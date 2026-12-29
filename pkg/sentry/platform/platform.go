@@ -476,6 +476,19 @@ type TextDataMapper interface {
 	MapFileText(addr hostarch.Addr, parts []TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src TextSource) error
 }
 
+// ModuleHasher is implemented by an AddressSpace that patches the code it maps
+// (gvisor-windows: winstub, ADR 0084). A BoringCrypto module (FIPS) hashes its own
+// text and read-only data when it loads and aborts if the HMAC differs from the
+// one its file holds. PatchedModuleHMAC reads the module's text at textAR as the
+// process runs it (its patched copy) and returns the module's HMAC-SHA256 as the
+// module computes it (a key of 64 zero bytes; the message is le64(len text) ||
+// text || le64(len rodata) || rodata, rodata being the file's read-only range, which
+// is not patched). orig is the HMAC of the module as the file has it: patched is
+// false if the text is that, and then nothing is to be changed.
+type ModuleHasher interface {
+	PatchedModuleHMAC(textAR hostarch.AddrRange, rodata []byte, orig [32]byte) (sum [32]byte, patched bool, err error)
+}
+
 // TextPart is a part of a text piece: the addresses AR hold the pages FR of File.
 type TextPart struct {
 	AR   hostarch.AddrRange

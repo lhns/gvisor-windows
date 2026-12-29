@@ -507,6 +507,25 @@ func (as *addressSpace) start() error {
 // is abandoned by kill after 10 s, with this goroutine.
 const debugWaitMs = 0xFFFFFFFF // INFINITE
 
+// debugJobPollMs: the debugger loop of a stub in a CPU job (a container with CPU
+// limits, cpujob_windows.go) still wakes every 100 ms. Without that, a
+// container's busy processes in a job stalled every other process's start:
+// oom cpu-shares-all, container B's start under A's 8 busy processes took 12 to
+// 25 s, and 0.6 to 2.2 s with these polls (gw 52552661120; polls of the stubs
+// outside a job did not help, 52552666283). Why the polls matter is open (node
+// platform-busy-guest-engine-share); the stubs in jobs are few, so idle stubs
+// still cost nothing. A stub that joins a job while its loop waits switches at
+// its next event.
+const debugJobPollMs = 100
+
+// debugWait is the timeout of the loop's next wait for an event.
+func (as *addressSpace) debugWait() uintptr {
+	if as.cpuJob.Load() != nil {
+		return debugJobPollMs
+	}
+	return debugWaitMs
+}
+
 func (as *addressSpace) debugLoop() {
 	runtime.LockOSThread() // never unlocked: the OS thread ends with the goroutine
 	defer close(as.loopDone)
@@ -520,7 +539,7 @@ func (as *addressSpace) debugLoop() {
 	seenBP := false
 	fails := 0 // consecutive ContinueDebugEvent failures
 	for {
-		if r, _, e := pWaitDebugEvent.Call(ev.base(), debugWaitMs); r == 0 {
+		if r, _, e := pWaitDebugEvent.Call(ev.base(), as.debugWait()); r == 0 {
 			if en, ok := e.(syscall.Errno); ok && (en == 121 || en == 0 || en == 258 || en == 1460) { // a timeout (ERROR_SEM_TIMEOUT), not expected without one
 				if as.released.Load() {
 					as.markDead()
