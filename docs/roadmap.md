@@ -214,11 +214,11 @@ flowchart TB
 | FS census guest cases miss sometimes | ⚠ open | The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg. |
 | Busy guests slow the engine | ⚠ open | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. |
 | Merge gate pgbench read-only check in rewrite mode varies | ⚠ open | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. |
-| Untimed debugger wait slows container start | ⚠ open | Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while guests keep every CPU busy takes 12 to 25 s instead of about 1.5 s: Sentry threads blocked in Windows waits hold Go's Ps, which only Go's sysmon thread takes back, and sysmon is starved by the busy guest threads; the 100 ms polls had hidden this. |
 | Engine died once in keyring test | ⚠ open | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. |
 | BoringCrypto self-check over patched code | ○ next | In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B). |
 | Guest ranges free for ART and ASAN | ⛔ blocked | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). |
 | Guest GS base spike | ○ next | Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086). |
+| Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -286,6 +286,7 @@ flowchart TB
 - `sentry-fdtable-exit-flush`: Exit skips file flush
 - `platform-boringcrypto-patched-hash`: BoringCrypto self-check over patched code
 - `platform-guest-gs-base`: Guest GS base spike
+- `platform-debug-poll-effect`: Why debugger polls help busy hosts
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -324,7 +325,7 @@ Generated on 2026-12-29.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 103 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 104 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -434,6 +435,7 @@ Generated on 2026-12-29.
 - `sentry-android-parity`: Linux parity fixes Android's init needs (✔ done · successful). Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc.
 - `platform-commit-edge-stuck-engine`: Engine stuck at the commit edge (✔ fixed). At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,400 engine processes on a 16 GB runner) the engine stopped answering for minutes and could stay stuck; the cause was every stub's debugger loop polling every 100 ms on a goroutine locked to its thread, which filled the Go scheduler's run queue. The loops now wait without a timeout.
 - `sentry-loop-ext4`: Loop devices and read-only ext4 (✔ done · successful). Loop block devices and a read-only ext4 driver in the Sentry, so Android's apexd can mount its APEX images and redroid runs unmodified.
+- `platform-kill-waits-for-exit`: Untimed debugger wait slows container start (✔ fixed). Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while another container's busy processes in a CPU job held every CPU took 12 to 25 s instead of about 1.5 s; the stubs in a CPU job now keep their 100 ms polls, which restores it (0.6 to 2.2 s), and idle stubs still cost nothing.
 
 </details>
 
@@ -657,7 +659,7 @@ Generated on 2026-12-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 119 nodes (92 done, 3 in progress, 10 next, 2 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 120 nodes (93 done, 2 in progress, 11 next, 2 blocked, 10 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 44 nodes (30 done, 3 in progress, 8 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)

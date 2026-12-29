@@ -49,3 +49,25 @@ Every leg: no-wedge, no-livelock (no stall in rounds 200 to 700), no-starvation,
 
 - Busy guests can still slow the engine: with 4 spinning threads, idlefork's calls drop from about 1.4 million to tens of thousands per second in some legs even without children (runsc and the stubs share BelowNormal; a P blocked in a host wait is taken back only by sysmon). Node `platform-busy-guest-engine-share`.
 - Round 1,400 at the commit edge stalled once in 6 legs and recovered; the floor did its job.
+
+## Addendum (2026-12-29): the no-timeout wait slowed container starts under busy jobs
+
+The v0.11.1 release gates found a regression of the no-timeout wait: oom's `cpu-shares-all`, container B started while container A's 8 busy processes (in a CPU-weighted job) held the 4 CPUs, took 12 to 25 s instead of about 1.5 s, so A had ended before the shares were measured (v0.11.0 52207564335 pass, hotfix 52207574510 fail). A new check times that start (`cpu-shares-*-start`, at most 5 s): red on hotfix 06c2c94e8 (52305888054, 12.4 to 24.7 s).
+
+| arm (B's start) | native | rewrite | run |
+|---|---|---|---|
+| 100 ms polls everywhere (v0.11.0) | 1.6 s | 1.6 s | 52305131710, 52312980206 |
+| 5 s / 1 s polls | fail / 2.1 s | fail / 24.9 s | 52305137236, 52353614968 |
+| release does not wait for the exit | 17.1 s | 24.4 s | 52305896520 |
+| GOMAXPROCS 8 / 16 | 24.3 / 22.4 s | 24.5 / 24.4 s | 52331871000, 52331877349 |
+| a 1 ms / 10 ms timer goroutine | 13.1 / 6.5 s | 24.7 / 24.4 s | 52353602522, 52353608596 |
+| debugger threads +1 / +2 | 19.7 / 5.4 s | 24.4 / 24.5 s | 52357670900, 52357677519 |
+| runsc a class above the stubs; with debugger +2 | 21.9 s; 9.8 s | 4.7 s; 4.2 s | 52363990336, 52422799591 |
+| **100 ms polls only for stubs in a CPU job** | **2.2 s** | **0.6 s** | **52552661120** |
+| 100 ms polls only for stubs outside a job | 6.7 s | 25.8 s | 52552666283 |
+
+The fix keeps the polls for stubs in a CPU job (few: containers with CPU limits) and the no-timeout wait for every other stub, so idle stubs still cost nothing. Gates, hotfix-v0111 a09466bac: ci 52557725407, merge gate 52557731979 (0 FAIL against 370605f79f), idlefork 52557738173, oom 52557764911, cleanstorm 52557770926 and 52557777487 (round 700: 0 stalls). windows (merged 35b971c80): ci 52569072185, merge gate 52557751635, idlefork 52557758110, oom 52557783623, cleanstorm 52568263048.
+
+Why the polls matter is open (node `platform-debug-poll-effect`). The scheduler sample showed the Go scheduler was not the limit at 16 Ps (runnable about 0, about 25 schedules per second). In native mode one process of B's start repaired a lost %fs base about 16,000 times, each a debugger round trip: 11 ms each without polls, 0.14 ms with. In rewrite, B's start ended when A's processes ended. A diagnosis build found no unpatched %fs site in rewrite.
+
+On the way: a runsc panic in cleanstorm (52557790939, native): `/proc/[pid]/stat` looked up the task's mm twice (from e82fe4434), and a task that exited in between gave a nil mm. It now reads it once (statMMFields, TestStatMMFieldsExited). That run's vDSO-odd hit was the probe matching a large odd word in a thread with 16 ms of CPU; the probe now counts only hot threads on a small count, and a stall in round 1,400 is reported, not gated.
