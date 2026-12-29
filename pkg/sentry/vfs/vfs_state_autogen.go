@@ -1610,6 +1610,7 @@ func (mnt *Mount) StateFields() []string {
 		"fs",
 		"root",
 		"ID",
+		"devName",
 		"flags",
 		"key",
 		"ns",
@@ -1641,23 +1642,24 @@ func (mnt *Mount) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(1, &mnt.fs)
 	stateSinkObject.Save(2, &mnt.root)
 	stateSinkObject.SaveUint64(3, &mnt.ID)
-	stateSinkObject.Save(4, &mnt.flags)
-	stateSinkObject.Save(6, &mnt.ns)
-	stateSinkObject.Save(7, &mnt.refs)
-	stateSinkObject.Save(8, &mnt.children)
-	stateSinkObject.SaveBool(9, &mnt.isShared)
-	stateSinkObject.Save(10, &mnt.sharedEntry)
-	stateSinkObject.Save(11, &mnt.followerList)
-	stateSinkObject.Save(12, &mnt.followerEntry)
-	stateSinkObject.Save(13, &mnt.leader)
-	stateSinkObject.SaveUint32(14, &mnt.groupID)
-	stateSinkObject.SaveBool(15, &mnt.umounted)
-	stateSinkObject.SaveBool(16, &mnt.locked)
-	stateSinkObject.SaveBool(17, &mnt.internal)
-	stateSinkObject.SaveBool(18, &mnt.landlockUnnameable)
-	stateSinkObject.Save(19, &mnt.lockedFlags)
-	stateSinkObject.Save(20, &mnt.writers)
-	stateSinkObject.SaveValue(5, keyValue)
+	stateSinkObject.SaveString(4, &mnt.devName)
+	stateSinkObject.Save(5, &mnt.flags)
+	stateSinkObject.Save(7, &mnt.ns)
+	stateSinkObject.Save(8, &mnt.refs)
+	stateSinkObject.Save(9, &mnt.children)
+	stateSinkObject.SaveBool(10, &mnt.isShared)
+	stateSinkObject.Save(11, &mnt.sharedEntry)
+	stateSinkObject.Save(12, &mnt.followerList)
+	stateSinkObject.Save(13, &mnt.followerEntry)
+	stateSinkObject.Save(14, &mnt.leader)
+	stateSinkObject.SaveUint32(15, &mnt.groupID)
+	stateSinkObject.SaveBool(16, &mnt.umounted)
+	stateSinkObject.SaveBool(17, &mnt.locked)
+	stateSinkObject.SaveBool(18, &mnt.internal)
+	stateSinkObject.SaveBool(19, &mnt.landlockUnnameable)
+	stateSinkObject.Save(20, &mnt.lockedFlags)
+	stateSinkObject.Save(21, &mnt.writers)
+	stateSinkObject.SaveValue(6, keyValue)
 }
 
 // +checklocksignore
@@ -1666,30 +1668,31 @@ func (mnt *Mount) StateLoad(ctx context.Context, stateSourceObject state.Source)
 	stateSourceObject.Load(1, &mnt.fs)
 	stateSourceObject.Load(2, &mnt.root)
 	stateSourceObject.LoadUint64(3, &mnt.ID)
-	stateSourceObject.Load(4, &mnt.flags)
-	stateSourceObject.Load(6, &mnt.ns)
-	stateSourceObject.Load(7, &mnt.refs)
-	stateSourceObject.Load(8, &mnt.children)
-	stateSourceObject.LoadBool(9, &mnt.isShared)
-	stateSourceObject.Load(10, &mnt.sharedEntry)
-	stateSourceObject.Load(11, &mnt.followerList)
-	stateSourceObject.Load(12, &mnt.followerEntry)
-	stateSourceObject.Load(13, &mnt.leader)
-	stateSourceObject.LoadUint32(14, &mnt.groupID)
-	stateSourceObject.LoadBool(15, &mnt.umounted)
-	stateSourceObject.LoadBool(16, &mnt.locked)
-	stateSourceObject.LoadBool(17, &mnt.internal)
-	stateSourceObject.LoadBool(18, &mnt.landlockUnnameable)
-	stateSourceObject.Load(19, &mnt.lockedFlags)
-	stateSourceObject.Load(20, &mnt.writers)
-	stateSourceObject.LoadValueTo(5, (*VirtualDentry)(nil), mnt)
+	stateSourceObject.LoadString(4, &mnt.devName)
+	stateSourceObject.Load(5, &mnt.flags)
+	stateSourceObject.Load(7, &mnt.ns)
+	stateSourceObject.Load(8, &mnt.refs)
+	stateSourceObject.Load(9, &mnt.children)
+	stateSourceObject.LoadBool(10, &mnt.isShared)
+	stateSourceObject.Load(11, &mnt.sharedEntry)
+	stateSourceObject.Load(12, &mnt.followerList)
+	stateSourceObject.Load(13, &mnt.followerEntry)
+	stateSourceObject.Load(14, &mnt.leader)
+	stateSourceObject.LoadUint32(15, &mnt.groupID)
+	stateSourceObject.LoadBool(16, &mnt.umounted)
+	stateSourceObject.LoadBool(17, &mnt.locked)
+	stateSourceObject.LoadBool(18, &mnt.internal)
+	stateSourceObject.LoadBool(19, &mnt.landlockUnnameable)
+	stateSourceObject.Load(20, &mnt.lockedFlags)
+	stateSourceObject.Load(21, &mnt.writers)
+	stateSourceObject.LoadValueTo(6, (*VirtualDentry)(nil), mnt)
 	stateSourceObject.AfterLoadTo(mnt)
 }
 
 // +checklocksignore
 func (mnt *Mount) StateLoadValue(ctx context.Context, stateSlot int, stateValue any) {
 	switch stateSlot {
-	case 5:
+	case 6:
 		mnt.loadKey(ctx, stateValue.(VirtualDentry))
 	}
 }

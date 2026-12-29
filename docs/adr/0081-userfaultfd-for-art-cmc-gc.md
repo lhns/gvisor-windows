@@ -57,3 +57,24 @@ MREMAP_DONTUNMAP when the reported release is < 5.7 (the 4.19.0 leg stays CC lik
 - Java processes use the system boot image and CMC as on a current kernel: boot and app start approach native.
 - mm gains a userfaultfd state on vmas; future mm changes must respect registered ranges (documented in mm).
 - Checkpoint: uffd fds are refused at checkpoint time until saved state is designed (as --binder and --ebpf are).
+
+## Implementation notes (2026-12-28, within the decision; main coordinator agreed)
+- UFFDIO_API advertises only UFFD_FEATURE_SIGBUS. API with features=0 succeeds (ART's feature probe requires it);
+  REGISTER on a context without SIGBUS fails with EINVAL, since the blocking event mode is not implemented.
+- MISSING registration only on private anonymous vmas for now (Linux 6.6 also allows shmem; ART's SIGBUS copy mode
+  does not use it). Shmem registration fails with EINVAL.
+- Affects every container: MADV_NOHUGEPAGE is a vma flag, and private anonymous memory in such a vma is allocated
+  page-exact instead of in hugepage-aligned chunks. ART touches the page after the range it is about to register;
+  the chunked allocation would fill pages that must stay missing with zeros. Own parity case; merge speed gate.
+- Affects every container: a SIGBUS from a fault (uffd, or a file mapping past EOF) carries si_code BUS_ADRERR as
+  on Linux (it kept the SIGSEGV code before). ART's handler checks it. Own parity case; merge speed gate.
+- Without MADV_NOHUGEPAGE a first touch still fills the hugepage-aligned neighbourhood within the vma, as a Linux
+  kernel with transparent hugepages "always" does; a page there registered later is then present, not missing.
+  Users that need exact missing pages (ART) madvise NOHUGEPAGE, so the parity cases do too.
+- An anonymous mmap of at most 2 MiB is still populated at mmap time (gVisor's eager path) while the process holds
+  no userfaultfd; a page there registered later (after a uffd is created) is then present, not missing. While any
+  uffd context of the mm is alive, mmap populates nothing, as on Linux. Cost for others: one atomic load per
+  small anonymous mmap.
+- Linux 6.6 behaviour kept where the brief guessed otherwise (native control): REGISTER does not reject holes (it
+  needs one vma in the range), UNREGISTER clears any context's registration, COPY/ZEROPAGE need a registered
+  destination of any context (find_dst_vma).

@@ -287,6 +287,12 @@ type SocketOptions struct {
 	// +checkatomic
 	mark atomicbitops.Uint32
 
+	// uid is the owner uid (Linux sk_uid) policy routing rules match on. 0 is
+	// root, also Linux's uid for kernel-generated packets.
+	//
+	// +checkatomic
+	uid atomicbitops.Uint32
+
 	mu sync.Mutex `state:"nosave"`
 
 	// linger determines the amount of time the socket should linger before
@@ -834,4 +840,14 @@ func (so *SocketOptions) GetMark() uint32 {
 // SetMark sets value for SO_MARK option.
 func (so *SocketOptions) SetMark(v uint32) {
 	so.mark.Store(v)
+}
+
+// GetUID gets the owner uid (sk_uid) of the socket.
+func (so *SocketOptions) GetUID() uint32 {
+	return so.uid.Load()
+}
+
+// SetUID sets the owner uid (sk_uid) of the socket.
+func (so *SocketOptions) SetUID(v uint32) {
+	so.uid.Store(v)
 }

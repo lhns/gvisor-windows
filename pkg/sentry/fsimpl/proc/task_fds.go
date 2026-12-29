@@ -401,6 +401,11 @@ func (d *fdInfoData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	mntID := file.Mount().ID
 	fmt.Fprintf(buf, "pos:\t%d\nflags:\t0%o\nmnt_id:\t%d\n", pos, flags, mntID)
 
+	// Files with extra fdinfo lines (dma-buf) write them, as show_fdinfo.
+	if w, ok := file.Impl().(interface{ FDInfo(*bytes.Buffer) }); ok {
+		w.FDInfo(buf)
+	}
+
 	if nspids, err := kernel.ObservedTIDsForPIDFD(file, d.task); err == nil {
 		fmt.Fprintf(buf, "Pid:\t%d\n", nspids[len(nspids)-1])
 		buf.WriteString("NSpid:")

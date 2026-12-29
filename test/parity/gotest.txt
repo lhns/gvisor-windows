@@ -18,3 +18,5 @@
 ./pkg/sentry/ebpfhooks
 ./pkg/sentry/fsimpl/cgroup2fs
 ./pkg/sentry/socket/netfilter
+./pkg/tcpip/stack/policytest
+./pkg/sentry/kernel

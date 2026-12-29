@@ -5,6 +5,7 @@ package sockfs
 import (
 	"context"
 
+	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/state"
 )
 
@@ -70,6 +71,7 @@ func (i *inode) StateFields() []string {
 		"InodeNotSymlink",
 		"InodeWatches",
 		"InodeFSOwned",
+		"owner",
 	}
 }
 
@@ -78,6 +80,8 @@ func (i *inode) beforeSave() {}
 // +checklocksignore
 func (i *inode) StateSave(stateSinkObject state.Sink) {
 	i.beforeSave()
+	ownerValue := i.saveOwner()
+	_ = (*vfs.FileDescription)(ownerValue)
 	stateSinkObject.Save(0, &i.InodeAnonymous)
 	stateSinkObject.Save(1, &i.InodeAttrs)
 	stateSinkObject.Save(2, &i.InodeNoopRefCount)
@@ -85,6 +89,7 @@ func (i *inode) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(4, &i.InodeNotSymlink)
 	stateSinkObject.Save(5, &i.InodeWatches)
 	stateSinkObject.Save(6, &i.InodeFSOwned)
+	stateSinkObject.SaveValue(7, ownerValue)
 }
 
 func (i *inode) afterLoad(context.Context) {}
@@ -98,6 +103,15 @@ func (i *inode) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(4, &i.InodeNotSymlink)
 	stateSourceObject.Load(5, &i.InodeWatches)
 	stateSourceObject.Load(6, &i.InodeFSOwned)
+	stateSourceObject.LoadValueTo(7, (**vfs.FileDescription)(nil), i)
+}
+
+// +checklocksignore
+func (i *inode) StateLoadValue(ctx context.Context, stateSlot int, stateValue any) {
+	switch stateSlot {
+	case 7:
+		i.loadOwner(ctx, stateValue.(*vfs.FileDescription))
+	}
 }
 
 func init() {

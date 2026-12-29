@@ -22,7 +22,6 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/ebpfhooks"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/bpffs"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/ebpffd"
-	"gvisor.dev/gvisor/pkg/sentry/fsimpl/sockfs"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netfilter"
@@ -46,10 +45,9 @@ func newSockBPF(t *kernel.Task, family int, skType linux.SockType, protocol int)
 }
 
 // attachSockBPF makes st the BPF state of the socket fd: SO_COOKIE reads it,
-// and fchown(2) on the socket updates its uid (sockfs_setattr).
+// and sock.setUID (fchown(2), accept) keeps its uid in step with sk_uid.
 func attachSockBPF(fd *vfs.FileDescription, st *ebpfhooks.SockState) {
 	fd.Impl().(*sock).bpf = st
-	sockfs.SetChownHook(fd.Dentry(), st.SetUID)
 }
 
 // acceptedSockBPF returns the state of the socket accepted as ep: the
