@@ -74,10 +74,10 @@ jobs:
           sort -o list.txt list.txt; wc -l list.txt
           grep -c -E '\.(oat|odex)$|/oat/' list.txt || true
           grep libart.so list.txt
-          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/gssize" -json "$GITHUB_WORKSPACE/out/static.json" -shapes 12 $(sort list.txt | tr '\n' ' ')) > out/static.txt 2> out/static.err || true
-          tail -c 3000 out/static.err || true
-          grep -E 'libart.so|^TOTAL' out/static.txt
-          { echo "## gs-size static"; grep -E 'libart.so|^TOTAL' out/static.txt; sed -n '/^far (7-byte/,$p' out/static.txt | head -80; } >> "$GITHUB_STEP_SUMMARY"
+          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/gssize" -json "$GITHUB_WORKSPACE/out/static.json" -shapes 12 $(sort list.txt | tr '\n' ' ')) > "$GITHUB_WORKSPACE"/out/static.txt 2> "$GITHUB_WORKSPACE"/out/static.err || true
+          tail -c 3000 "$GITHUB_WORKSPACE"/out/static.err || true
+          grep -E 'libart.so|^TOTAL' "$GITHUB_WORKSPACE"/out/static.txt
+          { echo "## gs-size static"; grep -E 'libart.so|^TOTAL' "$GITHUB_WORKSPACE"/out/static.txt; sed -n '/^far (7-byte/,$p' "$GITHUB_WORKSPACE"/out/static.txt | head -80; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
