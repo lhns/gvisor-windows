@@ -4320,7 +4320,7 @@
   folded: []
   overview: false
   plain: A platform that runs container code in a hardware-virtualized address space through Windows' hypervisor API, the only full security boundary on Windows.
-  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). 2026-12-08: stays parked (parity audit row 2: every NT system call stays reachable from a stub; a hypervisor platform is the only real boundary but is months of work and needs virtualization). 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: months of work and needs virtualization, which the project avoids by design.'
+  notes: 'Estimated at months; needs virtualization enabled, which this project avoids by design and hosted runners may lack. Docker VMM shows the approach on machines with virtualization. 2026-12-04: planned as an optional mode for machines with virtualization enabled, beside the existing modes: guest syscalls become VM exits, so nothing is patched and memory stays byte-exact (Docker VMM uses the same approach). 2026-12-08: stays parked (parity audit row 2: every NT system call stays reachable from a stub; a hypervisor platform is the only real boundary but is months of work and needs virtualization). 2026-12-10: Order (owner, 2026-12-10): parked in the post-v0.8.0 plan: months of work and needs virtualization, which the project avoids by design. 2026-12-29: also the optional fast path for Android''s guest %gs (ADR 0086 decision): where WHP is enabled the guest owns its segment bases, so neither the %gs rewrite nor JIT off is needed there; depends on nothing in M6.'
 - id: ops-pg-after-pull-reported
   title: First postgres start after a pull reported
   track: ops
@@ -6470,6 +6470,7 @@
   - platform-boringcrypto-patched-hash
   - platform-guest-layout-art-asan
   - platform-guest-gs-base
+  - platform-guest-gs-rewrite
   replaced_by: []
   lane: windows-ci
   start: 2026-12-28
@@ -6580,20 +6581,23 @@
   title: Guest GS base spike
   track: platform
   kind: experiment
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/52563134048
+  - https://github.com/lhns/gvisor-windows/actions/runs/52572042056
+  - https://github.com/lhns/gvisor-windows/actions/runs/52572513672
+  verdict_quote: 'RESULT admin    c          1    4000         0    4000       0'
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-29
+  end: 2026-12-29
   folded: []
   overview: false
   plain: Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086).
-  notes: 'ADR 0086 accepted by the owner 2026-12-29 (spike first). Counts: probe-gs-oat 52553113394 (capstone): 753,401 %gs instructions, 520k call *%gs:off, boot image 173,678; libart.so 1,558 in ELF code. Rewrite budget today: 9,824 pinned slots and 28.75 MiB of veneers per address space. 2026-12-29: Spike result (ADR 0086, merged with adr-m6-gsspike e521009de): Windows resets a user-written GS base to the TEB on every switch-out, so option 2 (the real GS base in native mode) is ruled out. Option 1 (rewrite %gs sites like %fs) is being sized against option 3 (a hypervisor platform) for the owner.'
+  notes: 'ADR 0086 accepted by the owner 2026-12-29 (spike first). Counts: probe-gs-oat 52553113394 (capstone): 753,401 %gs instructions, 520k call *%gs:off, boot image 173,678; libart.so 1,558 in ELF code. Rewrite budget today: 9,824 pinned slots and 28.75 MiB of veneers per address space. 2026-12-29: Spike result (ADR 0086, merged with adr-m6-gsspike e521009de): Windows resets a user-written GS base to the TEB on every switch-out, so option 2 (the real GS base in native mode) is ruled out. Option 1 (rewrite %gs sites like %fs) is being sized against option 3 (a hypervisor platform) for the owner. 2026-12-29: spike 52563134048: Windows resets a user GS base to the TEB on every switch-out (sleep 0 of 4,000 kept, debugger event 0 of 2,000), so the real GS base in native mode is out. Sizing (ADR 0086): 754,860 file-backed sites; veneers 4.0x on ART''s mix, 1.49x with in-place calls (gsbench2 52572042056); JIT code is never rewritten; JIT off costs no measurable boot or app start (probe-jitab 52572513672). Owner chose option 1b (rewrite + JIT off), the hypervisor later as a fast path.'
 
 - id: platform-debug-poll-effect
   title: Why debugger polls help busy hosts
@@ -6614,3 +6618,23 @@
   overview: false
   plain: 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown.
   notes: 'Leads (results 3zl addendum): in native mode a thread switch loses the guest''s %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job''s processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads.'
+- id: platform-guest-gs-rewrite
+  title: Guest %gs rewritten in file-backed code
+  track: platform
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-gs-base
+  - platform-kill-waits-for-exit
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows.
+  notes: 'ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable''s read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first.'

@@ -184,7 +184,7 @@ flowchart TB
 | `sentry-dma-heap` | dma-buf heaps in the Sentry | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-checkpoint-android-state` | Checkpoint of new Sentry state untested | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-android-boot-gap` | Android boots about 2x slower | defect | linux-ci | next | unrated |  |  | sentry-userfaultfd |  |  |  |  |
-| `sentry-android-windows-engine` | Android on the Windows engine | feature | windows-ci | in-progress | unrated | 2026-12-28 |  | sentry-binder, platform-boringcrypto-patched-hash, platform-guest-layout-art-asan, platform-guest-gs-base |  |  |  |  |
+| `sentry-android-windows-engine` | Android on the Windows engine | feature | windows-ci | in-progress | unrated | 2026-12-28 |  | sentry-binder, platform-boringcrypto-patched-hash, platform-guest-layout-art-asan, platform-guest-gs-base, platform-guest-gs-rewrite |  |  |  |  |
 | `sentry-fdtable-exit-flush` | Exit skips file flush | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node

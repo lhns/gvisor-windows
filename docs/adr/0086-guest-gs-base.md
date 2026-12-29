@@ -86,3 +86,75 @@ on managed code), to be put to the owner with option 3.
 - Unlike `%fs` in rewrite mode (base 0: a missed site faults and the debugger runs it, ADR 0076), a lost or unpatched
   `%gs` access reads the TEB, a valid mapped address: a missed site corrupts silently. Option 1 therefore has to
   cover every `%gs` site the guest runs, JIT code included, with no fallback kind; the sizing must show it does.
+
+## Sizing of the options (2026-12-29; for the owner's choice)
+Measured: probe-gs-size 52569468449 (dynamic) and 52570633238 (static), probe-gsbench 52571446242 and 52572042056
+(windows-latest, AMD EPYC 7763), probe-jitab 52572513672 (Linux native, redroid 15, 3 rounds per arm).
+- Sites: 754,860 in libart + 142 oat/odex; 98 (0.013%) get no window and 37 are not decoded (mostly data in oat
+  .text; 4 real `67 f0 65 48 8b 04` in libart): they need a trapping fallback (int3 at the site, run by the debugger,
+  50-130 us each; how often they run is not measured). Per process: zygote64 and apps 180,074 sites (9.3 MiB of
+  veneers), system_server 644,435 (33.8 MiB, over today's 28.75 MiB area); all 330 boot files sit at the same
+  address in every zygote child, so their veneers can be shared. First-map patch 0.10-0.31 s (zygote) and
+  0.36-1.07 s (system_server), once per engine with the text cache.
+- Veneer cost (ns per access, native -> veneer): load 0.11 -> 0.72, store 0.16 -> 0.67-0.87, suspend check 0.18 ->
+  0.73; `call *%gs:off` 1.3-1.6 -> 7.1-10.1 with today's push-ret veneer (return stack unbalanced) but 2.0-3.0 with
+  an in-place `nop; call *abs32` through a shared per-offset trampoline (return PC exact, as ART's stack maps need;
+  a real call inside a veneer would leave a return PC outside any method and break ART's stack walks). ART's mix
+  (69 call : 14 cmp : 13 load : 4 store, 13 other instructions per site): 4.0x with today's veneers, 1.49x with
+  in-place calls (2.5x without filler). In-place calls also need no veneer bytes (a slot and one trampoline per
+  distinct offset), which brings system_server well under the area.
+- JIT: ART's JIT code lives in shared memfd views the platform never rewrites (system_server: 2,716 %gs sites in
+  its JIT cache; Settings about 50 new sites per second at start); a missed %gs site reads the TEB silently.
+- JIT off (dalvik.vm.usejit=false, usejitprofiles=false through a bind-mounted copy of /system/build.prop, getprop
+  confirms): no %gs instruction in any executable non-file mapping of zygote64, system_server, Settings, Calendar
+  (JIT caches empty; SwiftShader's JIT code has none). Native cost, medians: boot 12.1 -> 11.3 s, Settings cold
+  259 -> 235 ms, second cold 395 -> 385 ms, warm 64 -> 63 ms, Calendar cold 431 -> 458 ms, warm 40 -> 41 ms.
+  Long-running and newly installed apps without AOT code are not measured (they stay interpreted; nterp's 189 %gs
+  sites and the 1,351 in art_quick_* trampolines are in libart, patchable).
+
+Options for the owner:
+- 1 (rewrite %gs sites, JIT on): not safe until JIT code can be patched (a new mechanism for shared executable
+  memory, beyond ADR 0059); not proposed now.
+- 1b (rewrite %gs sites in file-backed code, ART with JIT off): every executing %gs site is in patchable code.
+  Cost: managed code about 1.5x slower with in-place call sites (4x with today's veneer form), ~9-11 MiB of veneers
+  per process (shared for the boot image), 0.1-1.1 s first-map patching per engine, no measurable boot or app-start
+  cost from JIT off. Needs from podman-portable: the Android engine bind-mounts an edited copy of the image's
+  /system/build.prop (two properties) read-only into the container - a deliberate override of an Android setting,
+  to be documented in limits. Works in native and rewrite mode alike.
+- 3 (hypervisor platform, WHP): no per-site work and no guest-visible changes, but a new platform; the Windows
+  Hypervisor Platform feature must be enabled once by an administrator (optional feature, reboot), which breaks the
+  engine's no-admin install; and it is unavailable where nested virtualisation is (many cloud VMs and CI runners).
+  Whether a standard user may create WHP partitions once it is enabled is to be checked.
+
+## Decision (owner, 2026-12-29)
+- Now: option 1b. The platform rewrites every `%gs` site in file-backed guest code (ELF and AOT .oat/.odex), in
+  native and rewrite mode alike, and ART runs with JIT off.
+  - Loads, stores and arithmetic forms: veneers from the `%fs` machinery (ADR 0020/0025/0026) with the 0x65 prefix;
+    the guest's %gs base lives in a per-thread slot beside TebFS; ARCH_SET_GS (UserModifiedGS) writes that slot and
+    ARCH_GET_GS reads it.
+  - `call *%gs:off` (8 bytes): rewritten in place as a 1-byte nop then `call *abs32` (7 bytes) through a slot in the
+    low 2 GiB holding a shared per-offset trampoline, so the return PC is the original next instruction (ART's stack
+    maps) and the return stack stays balanced.
+  - Sites without a window and sites the decoder cannot read: an int3 at the site, run by the debugger (safe: it
+    traps); counted per site, so hot ones show.
+  - No silent misses: a %gs instruction in memory the platform does not rewrite (shared or writable-executable
+    memory, ADR 0059) is not allowed to run unnoticed; the platform counts and logs such pages (a %gs scan when they
+    become executable) so a guest that generates %gs code is visible.
+  - JIT off through podman-portable's Android option: it bind-mounts read-only an edited copy of the image's
+    /system/build.prop (dalvik.vm.usejit=false, dalvik.vm.usejitprofiles=false; the owner approves this override of
+    an Android setting with this decision). Documented in podman-portable's limits.
+- Later: option 3 as an optional fast path where the Windows Hypervisor Platform is available (roadmap node
+  platform-hypervisor-backend); it needs an administrator to enable WHP once, so it never replaces 1b.
+
+## Build plan (starts after the v0.11.1 winstub fix lands in windows)
+1. Guest tests first (windows-sentry-guests / windows-android parity cases, passing natively in linux-parity):
+   ARCH_SET_GS/GET_GS round trip; `%gs:` loads, stores, cmp and `call *%gs:off` from C (inline asm) across a context
+   switch, a signal and a fork; a return-PC check for the call form; one form with no window (int3 fallback).
+2. winstub: the scanner and planner learn 0x65 (shared code with %fs, one more segment); the in-place call form and
+   its trampolines; the int3 fallback; the per-thread slot; text-cache generation bump. Native and rewrite modes.
+3. Budgets: veneer area and slots sized from the per-process numbers above (system_server 644,435 sites), shared
+   veneers for the boot image (same address in every zygote child).
+4. podman-portable: the build.prop override in the Android option (a separate change in that repo, with its limits
+   line); the windows-android-probe passes it the same way.
+5. Gate: windows-android-probe in native and rewrite: zygote past Thread::InitCpu, system_server up, M5's gate
+   (boot_completed, am start Settings, screencap); cost against the Linux engine recorded.
