@@ -30,6 +30,10 @@ if (Test-Path "$Out\stream.txt") {
     foreach ($f in Get-ChildItem "$Out\inside-stream") { if (-not (Test-Path "$Out\inside\$($f.Name)")) { Copy-Item $f.FullName "$Out\inside\$($f.Name)" } }
   }
 }
+# %gs (ADR 0086): what the platform logged, from the sandbox's stderr and the debug log, before the log goes.
+$gsPat = 'winstub: (%gs|TLS)|TLS slots'
+$gs = @(foreach ($f in "$Out\sandbox-stderr.log", $log) { if (Test-Path $f) { Select-String -Path $f -Pattern $gsPat | Select-Object -First 80 | ForEach-Object Line } })
+$gs | Set-Content "$Out\gs-log.txt"
 if (Test-Path $log) {
   Py @("$Probe\summary.py", 'runsc', $log, "$Out\inside") "$Out\summary.txt" 1200
   $raw = (Get-Item $log).Length
@@ -58,6 +62,14 @@ if (Test-Path "$Out\resources.csv") {
     $s.Add("-- resources: $($rows.Count) samples, peak commit $(& $m 'commit_mb') MB (limit $($rows[0].commit_limit_mb) MB), min avail RAM $(($rows | ForEach-Object { [double]$_.avail_mb } | Measure-Object -Minimum).Minimum) MB, peak runsc tree private $(& $m 'tree_private_mb') MB, working set $(& $m 'tree_ws_mb') MB, cpu $(& $m 'tree_cpu_s') s")
   }
 }
+if (Test-Path "$Out\bindprop.txt") { $s.Add('-- bindprop.txt'); $s.AddRange([string[]]@(Get-Content "$Out\bindprop.txt" -TotalCount 40)) }
+$s.Add("-- gs-log.txt ($(@(Get-Content "$Out\gs-log.txt" -ErrorAction SilentlyContinue).Count) lines, first 40)"); $s.AddRange([string[]]@(Get-Content "$Out\gs-log.txt" -TotalCount 40 -ErrorAction SilentlyContinue))
+if (Test-Path "$Out\winstub-state.txt") {
+  # One %gs line per address space (dumpFSSites).
+  $ws = @(Select-String -Path "$Out\winstub-state.txt" -Pattern '%gs: ' | ForEach-Object Line)
+  $s.Add("-- winstub-state.txt: $($ws.Count) address spaces with a %gs line (first 60)"); $s.AddRange([string[]]@($ws | Select-Object -First 60))
+}
+if (Test-Path "$Out\exec-anon-maps.txt") { $s.Add('-- exec-anon-maps.txt (first 60)'); $s.AddRange([string[]]@(Get-Content "$Out\exec-anon-maps.txt" -TotalCount 60)) }
 if (Test-Path "$Out\debug\hang.txt") { $s.Add('-- hang.txt'); $s.AddRange([string[]]@(Get-Content "$Out\debug\hang.txt" -TotalCount 15)) }
 if (Test-Path "$Out\debug-size.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-size.txt")) }
 $s.Add('```')

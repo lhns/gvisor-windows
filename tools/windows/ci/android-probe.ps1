@@ -163,6 +163,9 @@ if ($end -notin 'create failed', 'start failed') {
     }
     $bp | Set-Content "$out\bindprop.txt"
   }
+  # Executable views without a file (where %gs sites are left as they are, ADR 0086) and the vDSO, per process.
+  $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'for m in /proc/[0-9]*/maps; do awk -v p="${m%/maps}" ''$2 ~ /x/ && ($6 == "" || $6 ~ /^\[/) { print p, $0 }'' $m; done 2>/dev/null | head -400') 60
+  @("rc=$($r.Rc)", "$($r.Out)".TrimEnd(), "$($r.Err)".TrimEnd()) | Set-Content "$out\exec-anon-maps.txt"
   Say 'dmesg'
   $null = Invoke-Timed $Runsc @("--root=$state", 'exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'dmesg 2>&1 || timeout 5 cat /dev/kmsg 2>&1') 60 "$out\dmesg.txt" "$out\dmesg.err"
 }
@@ -173,6 +176,12 @@ if ($end -notin 'create failed', 'start failed') {
   if (-not (Test-Path "$out\state.txt")) { "end=$end seconds=$([int]($sw.Elapsed.TotalSeconds - $t0))" | Set-Content "$out\state.txt" }
 }
 
+# The winstub state (per address space: %fs/%gs sites, sites left by kind, exec scans, TebGS writes) before the kill.
+if ((Get-Status) -eq 'running') {
+  Say 'winstub state'
+  $m = Rs @('memdump', '-stacks', $id, "$out\winstub-state.txt") 180
+  Say "memdump rc=$($m.Rc) $("$($m.Err)".Trim())"
+}
 # Stop it, keep the sandbox's own logs (GVISOR_PROFSTATS goes to its stderr).
 Say 'kill'
 $k = Rs @('kill', $id, 'KILL') 30
