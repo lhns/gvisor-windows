@@ -20,3 +20,4 @@
 ./pkg/sentry/socket/netfilter
 ./pkg/tcpip/stack/policytest
 ./pkg/sentry/kernel
+./pkg/sentry/fsimpl/proc
