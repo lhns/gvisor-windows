@@ -189,8 +189,29 @@ func (f *FDTable) forEach(ctx context.Context, fn func(fd int32, file *vfs.FileD
 
 // String is a stringer for FDTable.
 func (f *FDTable) String() string {
-	var buf strings.Builder
-	ctx := context.Background()
+	return f.DebugString(f.debugContext())
+}
+
+// DebugString formats f like String, with ctx for the file references it
+// drops.
+func (f *FDTable) DebugString(ctx context.Context) string {
+	return f.stringFiles(ctx, f.debugFiles(ctx))
+}
+
+// debugContext is the context String uses: its references may be the last
+// ones (another thread closed the fd meanwhile), and socket Release needs the
+// kernel (netstack and unix sockets call Kernel.DeleteSocket);
+// context.Background has none. Netlink sockets need a task: use DebugString.
+func (f *FDTable) debugContext() context.Context {
+	if f.k == nil {
+		return context.Background()
+	}
+	return f.k.SupervisorContext()
+}
+
+// debugFiles returns f's files by fd, with a reference on each for
+// stringFiles to drop.
+func (f *FDTable) debugFiles(ctx context.Context) map[int32]*vfs.FileDescription {
 	files := make(map[int32]*vfs.FileDescription)
 	f.mu.Lock()
 	// Can't release f.mu from defer, because vfsObj.PathnameWithDeleted
@@ -203,12 +224,20 @@ func (f *FDTable) String() string {
 		return true
 	})
 	f.mu.Unlock()
-	defer func() {
-		for _, f := range files {
-			f.DecRef(ctx)
-		}
-	}()
+	return files
+}
 
+// stringFiles formats files and drops their references.
+func (f *FDTable) stringFiles(ctx context.Context, files map[int32]*vfs.FileDescription) string {
+	// One deferred DecRef per file: if a Release panics (fmt recovers a
+	// String panic silently), the other files are still released instead of
+	// leaking, which would keep them open forever (a leaked binder fd keeps a
+	// dead process's services registered).
+	for _, file := range files {
+		defer file.DecRef(ctx)
+	}
+
+	var buf strings.Builder
 	for fd, file := range files {
 		vfsObj := file.Mount().Filesystem().VirtualFilesystem()
 		vd := file.VirtualDentry()
