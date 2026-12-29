@@ -6582,6 +6582,46 @@
   plain: winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
   notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once. 2026-12-29 owner amendment: placement by intersection, veneers to [0x7DBE0000, 0x7FFE0000) under KUSER (probe-lowmap 52603895604: nothing of Android there), part 3 dropped (btcrash 52586273497), ART CC out of scope (node platform-art-cc-windows); building on android-m6-layout.'
 
+- id: platform-gs-unanalysed-exec
+  title: '%gs sites in executable memory the Sentry did not analyse'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-gs-rewrite
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine rewrites %gs instructions only where it knows which bytes are code; a file mapping made executable later with mprotect, or a file the ELF analysis gives up on, is scanned whole, so data bytes there can be taken for %gs code and changed.
+  notes: 'From the ADR 0086 build (android-m6-gsrewrite 602a26707, vDSO fix): syscalls.go analyses text only when MMap asks for exec; elfdata returning nil leaves the whole view sure. Fix needs analysis at mprotect time or a "not analysed" signal to the platform (then judge with dataAround/leave and count). Not seen in Android (bionic maps segments with their final prot).'
+
+- id: platform-gs-left-log-view
+  title: 'Left %gs site log lines name no view'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-gs-rewrite
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: When the engine leaves a %gs instruction unrewritten it logs where, but the line always says "no view", so the log cannot tell which mapping the site is in.
+  notes: 'gsLeftNote calls findView at patch time, before the view is registered (worker finding on 602a26707). Fix: pass the view (or its range) from the patch call into gsLeftNote.'
+
 - id: platform-art-cc-windows
   title: ART's CC collector on the Windows engine
   track: platform
