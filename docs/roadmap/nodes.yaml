@@ -6539,20 +6539,23 @@
   title: BoringCrypto self-check over patched code
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/52556994216
+  - https://github.com/lhns/gvisor-windows/actions/runs/52556808325
+  - https://github.com/lhns/gvisor-windows/actions/runs/52366140461
+  verdict_quote: 'CASE rewrite          p/selfhash_bcm                          0.2s  pass'
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-29
+  end: 2026-12-29
   folded: []
   overview: false
   plain: In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B).
-  notes: ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module.
+  notes: 'ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module. 2026-12-29: built (android-m6-fipshash): red windows-android 52556994216 (rewrite, p/selfhash_bcm fail(1)), green windows-android 52556808325 (3 legs), windows-platform 52556814744, linux-parity 52556808623 (red 52557109442 passes natively and under runsc). Implementation notes in ADR 0084 (memo in memory, per-mapping idempotent fixup). Merges after the v0.11.1 winstub fix.'
 
 - id: platform-guest-layout-art-asan
   title: Guest ranges free for ART and ASAN
