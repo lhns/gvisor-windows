@@ -614,7 +614,7 @@ func (as *addressSpace) tebOf(t *thread) bool {
 	return true
 }
 
-// checkTLSSlots verifies that TlsSlots[1..3] of the stub (TebSave, TebFS, TebGS)
+// checkTLSSlots verifies that TlsSlots[1..5] of the stub (TebSave, TebFS, the callback's two, TebGS)
 // are not allocated by anything in the stub process: the PEB's TLS bitmap must not
 // have their bits set. Something that owned one would have its value overwritten by
 // the veneers, and the veneers would read its value as a base. The stub is a process
@@ -648,8 +648,8 @@ func (as *addressSpace) checkTLSSlots(t *thread) error {
 	if buf == nil {
 		return nil
 	}
-	if bits := binary.LittleEndian.Uint32(buf); bits&0xE != 0 {
-		return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..3]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0xE)
+	if bits := binary.LittleEndian.Uint32(buf); bits&0x3E != 0 {
+		return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)
 	}
 	return nil
 }

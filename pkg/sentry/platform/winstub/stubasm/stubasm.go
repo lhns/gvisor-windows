@@ -136,10 +136,10 @@ func LowGuest() {
 const (
 	TebSave uint32 = 0x1488
 	TebFS   uint32 = 0x1490
-	// TebGS (TlsSlots[3]) holds the guest's %gs base (ADR 0086): the Sentry writes it
+	// TebGS (TlsSlots[5]; slots 3 and 4 are the tripwire callback's) holds the guest's %gs base (ADR 0086): the Sentry writes it
 	// into the stub thread's TEB when it differs from what the thread holds; the
 	// stub's return path never touches it.
-	TebGS uint32 = 0x1498
+	TebGS uint32 = 0x14A8
 )
 
 // Per-thread page offsets (the first 4 KB of each thread region; the rest is the
