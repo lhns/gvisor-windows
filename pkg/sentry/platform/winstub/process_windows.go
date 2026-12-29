@@ -516,6 +516,18 @@ var prioSplit = func() bool {
 	return on
 }()
 
+// Experiment: WINSTUB_POLLJOB=1 polls every 100 ms only stubs in a CPU job
+// (containers with CPU limits), 2 only stubs outside one; others wait as debugWaitMs.
+var pollJob = envInt("WINSTUB_POLLJOB", 0)
+
+func (as *addressSpace) debugWait() uintptr {
+	inJob := as.cpuJob.Load() != nil
+	if pollJob == 1 && inJob || pollJob == 2 && !inJob {
+		return 100
+	}
+	return debugWaitMs
+}
+
 var debugWaitMs = uintptr(envInt("WINSTUB_DEBUGWAIT_MS", -1)) // experiment: -1 is INFINITE (A/B for the oom cpu-shares-all regression)
 
 func (as *addressSpace) debugLoop() {
@@ -537,7 +549,7 @@ func (as *addressSpace) debugLoop() {
 	seenBP := false
 	fails := 0 // consecutive ContinueDebugEvent failures
 	for {
-		if r, _, e := pWaitDebugEvent.Call(ev.base(), debugWaitMs); r == 0 {
+		if r, _, e := pWaitDebugEvent.Call(ev.base(), as.debugWait()); r == 0 {
 			if en, ok := e.(syscall.Errno); ok && (en == 121 || en == 0 || en == 258 || en == 1460) { // a timeout (ERROR_SEM_TIMEOUT), not expected without one
 				if as.released.Load() {
 					as.markDead()
