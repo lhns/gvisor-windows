@@ -125,3 +125,36 @@ Options for the owner:
   Hypervisor Platform feature must be enabled once by an administrator (optional feature, reboot), which breaks the
   engine's no-admin install; and it is unavailable where nested virtualisation is (many cloud VMs and CI runners).
   Whether a standard user may create WHP partitions once it is enabled is to be checked.
+
+## Decision (owner, 2026-12-29)
+- Now: option 1b. The platform rewrites every `%gs` site in file-backed guest code (ELF and AOT .oat/.odex), in
+  native and rewrite mode alike, and ART runs with JIT off.
+  - Loads, stores and arithmetic forms: veneers from the `%fs` machinery (ADR 0020/0025/0026) with the 0x65 prefix;
+    the guest's %gs base lives in a per-thread slot beside TebFS; ARCH_SET_GS (UserModifiedGS) writes that slot and
+    ARCH_GET_GS reads it.
+  - `call *%gs:off` (8 bytes): rewritten in place as a 1-byte nop then `call *abs32` (7 bytes) through a slot in the
+    low 2 GiB holding a shared per-offset trampoline, so the return PC is the original next instruction (ART's stack
+    maps) and the return stack stays balanced.
+  - Sites without a window and sites the decoder cannot read: an int3 at the site, run by the debugger (safe: it
+    traps); counted per site, so hot ones show.
+  - No silent misses: a %gs instruction in memory the platform does not rewrite (shared or writable-executable
+    memory, ADR 0059) is not allowed to run unnoticed; the platform counts and logs such pages (a %gs scan when they
+    become executable) so a guest that generates %gs code is visible.
+  - JIT off through podman-portable's Android option: it bind-mounts read-only an edited copy of the image's
+    /system/build.prop (dalvik.vm.usejit=false, dalvik.vm.usejitprofiles=false; the owner approves this override of
+    an Android setting with this decision). Documented in podman-portable's limits.
+- Later: option 3 as an optional fast path where the Windows Hypervisor Platform is available (roadmap node
+  platform-hypervisor-backend); it needs an administrator to enable WHP once, so it never replaces 1b.
+
+## Build plan (starts after the v0.11.1 winstub fix lands in windows)
+1. Guest tests first (windows-sentry-guests / windows-android parity cases, passing natively in linux-parity):
+   ARCH_SET_GS/GET_GS round trip; `%gs:` loads, stores, cmp and `call *%gs:off` from C (inline asm) across a context
+   switch, a signal and a fork; a return-PC check for the call form; one form with no window (int3 fallback).
+2. winstub: the scanner and planner learn 0x65 (shared code with %fs, one more segment); the in-place call form and
+   its trampolines; the int3 fallback; the per-thread slot; text-cache generation bump. Native and rewrite modes.
+3. Budgets: veneer area and slots sized from the per-process numbers above (system_server 644,435 sites), shared
+   veneers for the boot image (same address in every zygote child).
+4. podman-portable: the build.prop override in the Android option (a separate change in that repo, with its limits
+   line); the windows-android-probe passes it the same way.
+5. Gate: windows-android-probe in native and rewrite: zygote past Thread::InitCpu, system_server up, M5's gate
+   (boot_completed, am start Settings, screencap); cost against the Linux engine recorded.
