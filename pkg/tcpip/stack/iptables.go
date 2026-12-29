@@ -491,6 +491,10 @@ func (it *IPTables) CheckInput(pkt *PacketBuffer, inNicName string) bool {
 	}
 
 	if t := pkt.tuple; t != nil {
+		if it.nftNAT.Load() {
+			// nftables NATs and finalizes the connection after us.
+			return true
+		}
 		pkt.tuple = nil
 		return t.conn.finalize()
 	}
@@ -615,6 +619,10 @@ func (it *IPTables) CheckPostrouting(pkt *PacketBuffer, r *Route, addressEP Addr
 	}
 
 	if t := pkt.tuple; t != nil {
+		if it.nftNAT.Load() {
+			// nftables NATs and finalizes the connection after us.
+			return true
+		}
 		pkt.tuple = nil
 		return t.conn.finalize()
 	}
@@ -662,7 +670,11 @@ func (it *IPTables) checkNAT(table Table, hook Hook, pkt *PacketBuffer, r *Route
 	// Make sure the connection is NATed.
 	//
 	// If the packet was already NATed, the connection must be NATed.
-	if !natDone {
+	//
+	// If nftables NAT runs after us, it binds the real or no-op NAT instead, so
+	// an nftables NAT rule is not shadowed by our no-op (Linux: the first NAT
+	// chain that binds wins; the null binding only applies if none did).
+	if !natDone && !it.nftNAT.Load() {
 		IPTMaybePerformNoopNAT(pkt, hook, r, dnat)
 	}
 

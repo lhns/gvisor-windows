@@ -156,6 +156,11 @@ func (nf *NFTables) evaluateNAT(pkt *stack.PacketBuffer, route *stack.Route, out
 		log.Warningf("ConnTrack should be configured before NAT")
 		return nil
 	}
+	// iptables already bound NAT of this type to the packet (first chain wins,
+	// as in Linux): don't configure a second binding that is never applied.
+	if pkt.IsNATDone(stack.NfHookToNATType(hook)) {
+		return nil
+	}
 
 	err, natConfigured := nf.evaluateNATBaseChains(pkt, route, outNICID, hook, family, regs)
 	if err != nil {
@@ -856,6 +861,11 @@ func (nf *NFTables) Discard(published *NFTables) {
 // GetConnTrack returns the conntrack.
 func (nf *NFTables) GetConnTrack() *stack.ConnTrack {
 	return nf.connTrack
+}
+
+// NATEnabled implements stack.NFTablesInterface.
+func (nf *NFTables) NATEnabled() bool {
+	return IsNFTablesEnabled() && nf.natEnabled
 }
 
 // SetNATState sets the NAT state of the NFTables object.

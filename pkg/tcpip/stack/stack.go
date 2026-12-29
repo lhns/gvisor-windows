@@ -2743,6 +2743,17 @@ func (s *Stack) IPTables() *IPTables {
 // SetIPTables sets the stack's iptables.
 func (s *Stack) SetIPTables(tables *IPTables) {
 	s.tables = tables
+	s.refreshNFTNAT()
+}
+
+// refreshNFTNAT tells iptables whether nftables NAT will run, which is when the
+// nftables hooks are called and NAT is enabled in them.
+func (s *Stack) refreshNFTNAT() {
+	if s.tables == nil {
+		return
+	}
+	nft := s.NFTables()
+	s.tables.nftNAT.Store(nft != nil && s.IsNFTablesConfigured() && nft.NATEnabled())
 }
 
 // NFTables returns the stack's nftables.
@@ -2761,6 +2772,7 @@ func (s *Stack) SetNFTables(nft NFTablesInterface) {
 	} else {
 		s.nftables.Store(&nft)
 	}
+	s.refreshNFTNAT()
 }
 
 // LockNFTablesUpdate locks the stack's nftables update mutex for netlink batch modification.
@@ -2781,6 +2793,7 @@ func (s *Stack) IsNFTablesConfigured() bool {
 // SetNFTablesConfigured sets whether the stack has nftables configured.
 func (s *Stack) SetNFTablesConfigured(configured bool) {
 	s.nftablesConfigured.Store(configured)
+	s.refreshNFTNAT()
 }
 
 // ICMPLimit returns the maximum number of ICMP messages that can be sent
