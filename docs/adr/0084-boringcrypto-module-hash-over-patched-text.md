@@ -62,3 +62,17 @@
   the windows-android-probe rewrite leg past init.
 - Not covered: statically linked BoringCrypto without the bound symbols in .dynsym (none in redroid 15), and modules
   that re-run the check after a later re-patch of their text (BoringSSL checks once per process at load).
+
+## Implementation notes (2026-12-29)
+- Cache: the patched module's HMAC is memoised in runsc.exe's memory (the last 8 modules, keyed by their patched text
+  and rodata bytes; at most about 3 MB), not in the patched-text cache entry on disk. Every identical libcrypto copy
+  hits one entry, so an engine start hashes each distinct module once (one HMAC-SHA256 over about 350 KB, about 1-2
+  ms); a hit costs reading the module's text from the stub (ReadProcessMemory) and comparing it, about 0.1-0.3 ms.
+  Kept out of the on-disk format to leave textdisk's codec unchanged; no change visible to guests.
+- Once per mapping, not once per address space: the fixup runs each time the piece holding the module is mapped (in
+  practice once per process load of libcrypto; again only after a munmap and reload) and is idempotent (it skips the
+  write when the value is already there, e.g. in a forked child). A per-address-space flag would go stale after a
+  munmap and a new dlopen. Cost per run: the hit above plus a 32-byte read and, the first time, one copied page.
+- Where it runs: the platform maps the piece under mm.activeMu, so mapTextPieceLocked only queues the job; the queue
+  is drained by HandleUserFault and MMap after their locks are released, before the faulting thread returns to the
+  guest. For every other file the cost is one atomic load per page fault and per mmap.
