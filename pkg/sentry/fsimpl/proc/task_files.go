@@ -899,16 +899,12 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 
 	// Layout fields as in fs/proc/array.c:do_task_stat: only for a reader that
 	// may ptrace-read the task; startcode and endcode read 1 otherwise.
-	var layout mm.ImageLayout
-	var startCode, endCode uint64
-	if mm := getMM(s.task); mm != nil {
-		startCode, endCode = 1, 1
-		if kernel.ContextCanTrace(ctx, s.task, false) {
-			layout = mm.ImageLayout()
-			startCode, endCode = uint64(layout.StartCode), uint64(layout.EndCode)
-		}
-	}
-	fmt.Fprintf(buf, "%d %d %d 0 0 ", startCode, endCode, layout.StartStack /* startcode endcode startstack kstkesp kstkeip */)
+	// One getMM: the task can exit between two (a nil mm, runsc down in
+	// cleanstorm 52557790939).
+	m := getMM(s.task)
+	f := statMMFields(m, m != nil && kernel.ContextCanTrace(ctx, s.task, false))
+	layout := f.layout
+	fmt.Fprintf(buf, "%d %d %d 0 0 ", f.startCode, f.endCode, layout.StartStack /* startcode endcode startstack kstkesp kstkeip */)
 	fmt.Fprintf(buf, "0 0 0 0 0 " /* signal blocked sigignore sigcatch wchan */)
 	fmt.Fprintf(buf, "0 0 " /* nswap cnswap */)
 	terminationSignal := linux.Signal(0)
@@ -918,17 +914,36 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	fmt.Fprintf(buf, "%d ", terminationSignal)
 	fmt.Fprintf(buf, "0 0 0 " /* processor rt_priority policy */)
 	fmt.Fprintf(buf, "0 0 0 " /* delayacct_blkio_ticks guest_time cguest_time */)
-	var argStart, argEnd, envStart, envEnd hostarch.Addr
-	if layout.StartStack != 0 {
-		// Reaching here with a zero stack means unpermitted or no mm.
-		mm := getMM(s.task)
-		argStart, argEnd, envStart, envEnd = mm.ArgvStart(), mm.ArgvEnd(), mm.EnvvStart(), mm.EnvvEnd()
-	}
-	fmt.Fprintf(buf, "%d %d %d %d %d %d %d " /* start_data end_data start_brk arg_start arg_end env_start env_end */,
-		layout.StartData, layout.EndData, layout.StartBrk, argStart, argEnd, envStart, envEnd)
+	fmt.Fprintf(buf, "%d %d %d %d %d %d %d ", /* start_data end_data start_brk arg_start arg_end env_start env_end */
+		layout.StartData, layout.EndData, layout.StartBrk, f.argStart, f.argEnd, f.envStart, f.envEnd)
 	fmt.Fprintf(buf, "0\n" /* exit_code */)
 
 	return nil
+}
+
+// statFields are the memory layout fields of /proc/[pid]/stat.
+type statFields struct {
+	layout                             mm.ImageLayout
+	startCode, endCode                 uint64
+	argStart, argEnd, envStart, envEnd hostarch.Addr
+}
+
+// statMMFields returns the layout fields of /proc/[pid]/stat for the task's mm m
+// (nil once the task has exited), as fs/proc/array.c:do_task_stat does: only for a
+// reader that may ptrace-read the task (canTrace); startcode and endcode read 1
+// for another reader of a task with an mm.
+func statMMFields(m *mm.MemoryManager, canTrace bool) statFields {
+	var f statFields
+	if m == nil {
+		return f
+	}
+	f.startCode, f.endCode = 1, 1
+	if canTrace {
+		f.layout = m.ImageLayout()
+		f.startCode, f.endCode = uint64(f.layout.StartCode), uint64(f.layout.EndCode)
+		f.argStart, f.argEnd, f.envStart, f.envEnd = m.ArgvStart(), m.ArgvEnd(), m.EnvvStart(), m.EnvvEnd()
+	}
+	return f
 }
 
 // statmData implements vfs.DynamicBytesSource for /proc/[pid]/statm.

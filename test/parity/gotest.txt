@@ -21,3 +21,4 @@
 ./pkg/tcpip/stack/policytest
 ./pkg/sentry/kernel
 ./pkg/sentry/mm/elfdata
+./pkg/sentry/fsimpl/proc
