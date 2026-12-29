@@ -901,11 +901,15 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	// may ptrace-read the task; startcode and endcode read 1 otherwise.
 	var layout mm.ImageLayout
 	var startCode, endCode uint64
-	if mm := getMM(s.task); mm != nil {
+	var argStart, argEnd, envStart, envEnd hostarch.Addr
+	// One getMM: the task can exit between two (a nil mm, runsc down in
+	// cleanstorm 52557790939).
+	if m := getMM(s.task); m != nil {
 		startCode, endCode = 1, 1
 		if kernel.ContextCanTrace(ctx, s.task, false) {
-			layout = mm.ImageLayout()
+			layout = m.ImageLayout()
 			startCode, endCode = uint64(layout.StartCode), uint64(layout.EndCode)
+			argStart, argEnd, envStart, envEnd = m.ArgvStart(), m.ArgvEnd(), m.EnvvStart(), m.EnvvEnd()
 		}
 	}
 	fmt.Fprintf(buf, "%d %d %d 0 0 ", startCode, endCode, layout.StartStack /* startcode endcode startstack kstkesp kstkeip */)
@@ -918,13 +922,7 @@ func (s *taskStatData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	fmt.Fprintf(buf, "%d ", terminationSignal)
 	fmt.Fprintf(buf, "0 0 0 " /* processor rt_priority policy */)
 	fmt.Fprintf(buf, "0 0 0 " /* delayacct_blkio_ticks guest_time cguest_time */)
-	var argStart, argEnd, envStart, envEnd hostarch.Addr
-	if layout.StartStack != 0 {
-		// Reaching here with a zero stack means unpermitted or no mm.
-		mm := getMM(s.task)
-		argStart, argEnd, envStart, envEnd = mm.ArgvStart(), mm.ArgvEnd(), mm.EnvvStart(), mm.EnvvEnd()
-	}
-	fmt.Fprintf(buf, "%d %d %d %d %d %d %d " /* start_data end_data start_brk arg_start arg_end env_start env_end */,
+	fmt.Fprintf(buf, "%d %d %d %d %d %d %d ", /* start_data end_data start_brk arg_start arg_end env_start env_end */
 		layout.StartData, layout.EndData, layout.StartBrk, argStart, argEnd, envStart, envEnd)
 	fmt.Fprintf(buf, "0\n" /* exit_code */)
 
