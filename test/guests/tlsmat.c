@@ -90,7 +90,7 @@ static void *anon_thread(void *arg) {
 		 * least one of a few attempts, each with a fresh code page (a caught site stays rewritten, so rerunning
 		 * the same one would prove nothing). Without the census every attempt is wrong, as before. */
 		long bad = 0;
-		int att;
+		int att; /* (stderr is part of the checked output: no attempt counter) */
 		for (att = 1; att <= 8; att++) {
 			unsigned char *code = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 			memcpy(code, rd, sizeof rd);
@@ -107,7 +107,6 @@ static void *anon_thread(void *arg) {
 			munmap(code, 4096);
 			if (!bad) break;
 		}
-		fprintf(stderr, "tlsmat anon attempts: %d%s\n", att > 8 ? 8 : att, bad ? " (none caught)" : "");
 		printf("tlsmat anon %s\n", bad ? "wrong" : "ok");
 		return (void *)(bad ? 3L : 0L);
 	}
