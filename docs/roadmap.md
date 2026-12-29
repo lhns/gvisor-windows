@@ -214,7 +214,8 @@ flowchart TB
 | Busy guests slow the engine | ⚠ open | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. |
 | Merge gate pgbench read-only check in rewrite mode varies | ⚠ open | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. |
 | Engine died once in keyring test | ⚠ open | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. |
-| Guest ranges free for ART and ASAN | ⛔ blocked | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). |
+| Guest ranges free for ART and ASAN | ▶ in progress | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). |
+| ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
 | Guest %gs rewritten in file-backed code | ⛔ blocked | The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -293,6 +294,7 @@ flowchart TB
 - `sentry-binder`: Android binder in the Sentry
 - `sentry-ebpf`: Real eBPF in the Sentry
 - `sentry-android-windows-engine`: Android on the Windows engine
+- `platform-guest-layout-art-asan`: Guest ranges free for ART and ASAN
 <!-- END GENERATED: running -->
 
 ## Built, waiting
@@ -657,7 +659,7 @@ Generated on 2026-12-29.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 121 nodes (96 done, 2 in progress, 8 next, 3 blocked, 10 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 122 nodes (96 done, 3 in progress, 8 next, 2 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 44 nodes (30 done, 3 in progress, 8 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 14 nodes (9 done, 3 next, 2 blocked)

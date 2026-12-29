@@ -6566,7 +6566,7 @@
   title: Guest ranges free for ART and ASAN
   track: platform
   kind: feature
-  state: blocked
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6580,7 +6580,27 @@
   folded: []
   overview: false
   plain: winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
-  notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once.'
+  notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once. 2026-12-29 owner amendment: placement by intersection, veneers to [0x7DBE0000, 0x7FFE0000) under KUSER (probe-lowmap 52603895604: nothing of Android there), part 3 dropped (btcrash 52586273497), ART CC out of scope (node platform-art-cc-windows); building on android-m6-layout.'
+
+- id: platform-art-cc-windows
+  title: ART's CC collector on the Windows engine
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-layout-art-asan
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there.
+  notes: 'Out of scope for M6 (owner 2026-12-29, ADR 0085 amendment): redroid 15 runs CMC (ADR 0081). Would need the PIE load base (arch.PIELoadBase, rel32 reach of the stub area) out of [0x6000000, 0x46040000), a design of its own.'
 
 - id: platform-guest-gs-base
   title: Guest GS base spike
