@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/maphash"
+	"log"
 	"math"
 	"runtime/debug"
 	"slices"
@@ -35,17 +36,19 @@ import (
 
 // siteStats counts what the scanner found and did.
 type siteStats struct {
-	pairs    int // 0f 05 byte pairs in the scanned range
-	syscalls int // decoded SYSCALL instructions
-	imm      int // mov $imm32,%eax|%rax; syscall -> jmp *slot
-	reloc    int // any other site -> jump to a per-site veneer
-	ud2      int // left as ud2 (debugger path)
-	fs       int // %fs instructions rewritten into veneers
-	fsUD2    int // %fs instructions left as ud2 (the debugger runs them)
-	fsBad    int // %fs instructions in an encoding that cannot be rewritten
-	fsNative int // %fs instructions kept native: a lost base faults there (fsFaultsWithoutBase, fsRelaxedFaults, fsGotFaults)
-	fsLeft   int // %fs instructions left as they are: data-like bytes in code no FDE covers (looksLikeData)
-	sysLeft  int // syscall instructions left as they are, likewise
+	pairs     int // 0f 05 byte pairs in the scanned range
+	syscalls  int // decoded SYSCALL instructions
+	imm       int // mov $imm32,%eax|%rax; syscall -> jmp *slot
+	reloc     int // any other site -> jump to a per-site veneer
+	ud2       int // left as ud2 (debugger path)
+	fs        int // %fs instructions rewritten into veneers
+	fsUD2     int // %fs instructions left as ud2 (the debugger runs them)
+	fsBad     int // %fs instructions in an encoding that cannot be rewritten
+	fsNative  int // %fs instructions kept native: a lost base faults there (fsFaultsWithoutBase, fsRelaxedFaults, fsGotFaults)
+	gsInPlace int // %gs calls and jumps rewritten in place (a trampoline; ADR 0086)
+	gsUD2     int // %gs instructions left to the debugger (ud2)
+	fsLeft    int // %fs instructions left as they are: data-like bytes in code no FDE covers (looksLikeData)
+	sysLeft   int // syscall instructions left as they are, likewise
 }
 
 // claims records the byte ranges (offsets in the scanned code) patches have
@@ -282,6 +285,9 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		}
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: no reached instruction covers it, or %%fs in anonymous text (fs %v)", base+uint64(site.off), site.fs)
+		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
+			as.gsLeftNote(base+uint64(site.off), "lazy text the flow of the code did not reach, or anonymous")
+		}
 		if site.fs {
 			st.fsLeft++
 		} else {
@@ -318,6 +324,9 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		}
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: data-like bytes around it (fs %v)", base+uint64(site.off), site.fs)
+		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
+			as.gsLeftNote(base+uint64(site.off), "data-like bytes around it")
+		}
 		if site.fs {
 			st.fsLeft++
 		} else {
@@ -521,7 +530,7 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 				for k := ia; ok && k <= ib; k++ {
 					c := list[k].cls
 					if c == clsFS || c == clsFSBad {
-						if x := list[k]; !as.p.fsVeneers || !as.p.fsRewrite && fsFaultsWithoutBase(code[x.off:x.off+x.n]) {
+						if x := list[k]; !hasGSPrefix(code[x.off:x.off+x.n]) && (!as.p.fsVeneers || !as.p.fsRewrite && fsFaultsWithoutBase(code[x.off:x.off+x.n])) {
 							c = clsOK // natively an %fs instruction that cannot hit mapped memory is copied as it is
 						}
 					}
@@ -644,4 +653,18 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 	cl.add(list[bestA].off, list[bestA].off+bestL)
 	st.reloc++
 	return true
+}
+
+// gsLeftNote counts a %gs instruction the patcher leaves as it is (data-like bytes,
+// lazy text the flow of the code did not reach, anonymous text) and logs the first
+// of an address space: if it runs it reads the stub thread's TEB, not the guest's
+// %gs base (ADR 0086).
+func (as *addressSpace) gsLeftNote(addr uint64, why string) {
+	as.gsLeft.Add(1)
+	if profkeys.On {
+		profkeys.Count("winstub %gs site: left as it is, "+why, 0)
+	}
+	if as.gsWarned.CompareAndSwap(false, true) {
+		log.Printf("winstub: %%gs instruction at %#x left unrewritten (%s); if it runs it reads the wrong base (stub pid %d; more are counted, not logged)", addr, why, as.wpid)
+	}
 }

@@ -29,7 +29,6 @@ import (
 
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/context"
-	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -183,6 +182,10 @@ type addressSpace struct {
 	textData   map[uint64]textInfo // data and unsure ranges of the text piece mapped there, as offsets in it (textdata_windows.go)
 	privs      []*privSection
 	edges      map[uint64]edge
+	// %gs (ADR 0086), counters for the dump: sites met, trampolines made, sites left
+	// as they are, unrewritten executable memory found with %gs instructions.
+	gsSites, gsTramps, gsLeft, gsExec atomic.Uint64
+	gsWarned, gsExecWarned            atomic.Bool
 	// What relocating the patch state must change (textreloc_windows.go).
 	absAt  []absRec
 	relAt  []relRec
@@ -724,6 +727,7 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 		v := &view{lo: lo, hi: hi, sec: ps.h, prot: protR, priv: ps, lazy: lazy, walk: walk}
 		if raw {
 			v.prot, v.raw = prot, true
+			as.gsExecScan(lo, hi, content, "executable memory mapped unpatched")
 		}
 		if err := as.mapView(v); err != nil {
 			as.unrefPriv(ps)
@@ -743,6 +747,14 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	for _, sr := range srs {
 		va := lo + (sr.FileOffset - fr.Start)
 		v := &view{lo: va, hi: va + sr.Length, sec: uintptr(sr.Section), off: sr.SectionOffset, prot: prot}
+		if prot&protX != 0 && !lazy {
+			// Shared executable memory is never patched (ADR 0031, 0059): note any %gs code.
+			if bs, err := f.MapInternal(memmap.FileRange{Start: sr.FileOffset, End: sr.FileOffset + sr.Length}, hostarch.Read); err == nil {
+				for ; !bs.IsEmpty(); bs = bs.Tail() {
+					as.gsExecScan(va, va+sr.Length, bs.Head().ToSlice(), "shared executable memory (JIT)")
+				}
+			}
+		}
 		if lazy {
 			v.prot, v.lazy, v.walk = protR, true, walk
 		}
@@ -796,10 +808,12 @@ func (as *addressSpace) PreFork() {}
 // PostFork implements platform.AddressSpace.PostFork.
 func (as *addressSpace) PostFork() {}
 
-// UserModifiedGS implements platform.AddressSpace.UserModifiedGS. The trampoline
-// uses %gs for the thread environment block.
+// UserModifiedGS implements platform.AddressSpace.UserModifiedGS. The guest's %gs
+// base lives in the arch state like %fs's; the Sentry copies it into the stub
+// thread's TEB (TebGS) when it changes (syncGS) and the rewritten %gs instructions
+// read it there (ADR 0086). The hardware %gs stays the TEB.
 func (as *addressSpace) UserModifiedGS(ctx context.Context, mm platform.MemoryManager) error {
-	return linuxerr.EPERM
+	return nil
 }
 
 // Release implements platform.AddressSpace.Release: the stub is kept for the next
@@ -1028,4 +1042,23 @@ func (as *addressSpace) purgeSites(lo, hi uint64) bool {
 		return false
 	})
 	return n != len(as.restartAt)+len(as.ud2Sites)+len(as.fsUD2)+len(as.fsSplit)+len(as.tails)+len(as.heads)+len(as.textData)
+}
+
+// gsExecScan counts the %gs instructions in code that the platform does not
+// rewrite (shared or writable-executable memory, or mapped unpatched), where they
+// would read the stub thread's TEB instead of the guest's %gs base: log the first
+// of an address space, count the rest (ADR 0086). It runs when such memory is
+// mapped, only for executable mappings of that kind; it does not block.
+func (as *addressSpace) gsExecScan(lo, hi uint64, code []byte, kind string) {
+	n := countGSInsns(code)
+	if n == 0 {
+		return
+	}
+	as.gsExec.Add(uint64(n))
+	if profkeys.On {
+		profkeys.Count("winstub %gs instructions in unrewritten executable memory: "+kind, 0)
+	}
+	if as.gsExecWarned.CompareAndSwap(false, true) {
+		log.Printf("winstub: %d %%gs instructions in %s %#x-%#x are not rewritten and read the wrong base if they run (stub pid %d; later ones are counted, not logged)", n, kind, lo, hi, as.wpid)
+	}
 }

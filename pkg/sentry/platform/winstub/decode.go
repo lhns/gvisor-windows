@@ -247,7 +247,7 @@ func ripClass(in x86asm.Inst, x *ins) {
 
 // ---- %fs instructions ---------------------------------------------------------
 
-// fsMemOp reports whether in has a memory operand addressed through %fs (LEA and
+// fsMemOp reports whether in has a memory operand addressed through %fs or %gs (LEA and
 // NOP ignore the segment).
 func fsMemOp(in x86asm.Inst) bool {
 	if in.Op == x86asm.LEA || in.Op == x86asm.NOP {
@@ -256,12 +256,12 @@ func fsMemOp(in x86asm.Inst) bool {
 	// (the decoder does not always record the segment of a VEX-encoded operand)
 	pfx := false
 	for _, p := range in.Prefix {
-		if p == x86asm.PrefixFS || p == x86asm.PrefixFS|x86asm.PrefixImplicit {
+		if p == x86asm.PrefixFS || p == x86asm.PrefixFS|x86asm.PrefixImplicit || p == x86asm.PrefixGS || p == x86asm.PrefixGS|x86asm.PrefixImplicit {
 			pfx = true
 		}
 	}
 	for _, a := range in.Args {
-		if m, ok := a.(x86asm.Mem); ok && (m.Segment == x86asm.FS || pfx && m.Segment == 0) {
+		if m, ok := a.(x86asm.Mem); ok && (m.Segment == x86asm.FS || m.Segment == x86asm.GS || pfx && m.Segment == 0) {
 			return true
 		}
 	}
@@ -271,7 +271,7 @@ func fsMemOp(in x86asm.Inst) bool {
 // fsVexLen returns the length of the %fs-prefixed VEX instruction at the start
 // of b, or 0 if there is none (or it cannot be rewritten).
 func fsVexLen(b []byte) int {
-	if len(b) < 5 || b[0] != 0x64 || (b[1] != 0xC4 && b[1] != 0xC5) {
+	if len(b) < 5 || (b[0] != 0x64 && b[0] != 0x65) || (b[1] != 0xC4 && b[1] != 0xC5) {
 		return 0
 	}
 	r, ok := parseFS(b)
@@ -425,7 +425,7 @@ func rewritableFS(in x86asm.Inst, b []byte) bool {
 		if !isMem {
 			continue
 		}
-		if m.Segment != x86asm.FS || regNum(m.Base) != r.base || regNum(m.Index) != r.index || int32(m.Disp) != r.disp { // (the decoder zero-extends a disp32)
+		if m.Segment != x86asm.FS && !r.gs || m.Segment != x86asm.GS && r.gs || regNum(m.Base) != r.base || regNum(m.Index) != r.index || int32(m.Disp) != r.disp { // (the decoder zero-extends a disp32)
 			return false
 		}
 		if r.index >= 0 && int(m.Scale) != 1<<r.scale {
