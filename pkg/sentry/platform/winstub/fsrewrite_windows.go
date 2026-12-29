@@ -648,10 +648,12 @@ func (as *addressSpace) checkTLSSlots(t *thread) error {
 	if buf == nil {
 		return nil
 	}
-	if bits := binary.LittleEndian.Uint32(buf); bits&0x3E != 0 {
-		return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)
+	bits := binary.LittleEndian.Uint32(buf)
+	if bits&0x3E == 0 {
+		log.Printf("winstub: TLS slots 1..5 free (bitmap %#x)", bits)
+		return nil
 	}
-	return nil
+	return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)
 }
 
 // syncGS gives the stub thread the guest's %gs base (t.gsWant) in its TEB (TebGS)
@@ -737,7 +739,7 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 		return false
 	}
 	b, ok := as.readStub(rip, 15)
-	if !ok || !hasFSPrefix(b) {
+	if !ok || !hasFSOnlyPrefix(b) {
 		return false
 	}
 	n := insnLen(b)

@@ -72,12 +72,6 @@ static void *anon_thread(void *arg) {
 	(void)arg;
 	static const unsigned char rd[] = {0x64, 0x48, 0x8b, 0x07, 0xc3}; /* mov %fs:(%rdi),%rax; ret */
 	static const unsigned char wr[] = {0x64, 0x48, 0x89, 0x37, 0xc3}; /* mov %rsi,%fs:(%rdi); ret */
-	unsigned char *code = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	memcpy(code, rd, sizeof rd);
-	memcpy(code + 64, wr, sizeof wr);
-	mprotect(code, 4096, PROT_READ | PROT_EXEC);
-	long (*fsread)(long) = (long (*)(long))code;
-	void (*fswrite)(long, long) = (void (*)(long, long))(code + 64);
 	uintptr_t tp = (uintptr_t)__builtin_thread_pointer();
 	/* A block above tp whose offset, as a plain address, is mapped: the sentinel page. */
 	static const long ls[] = {0x10000000, 0x40000000, 0x100000000L, 0x400000000L, 0x1000000000L, 0x4000000000L};
@@ -91,11 +85,27 @@ static void *anon_thread(void *arg) {
 		if (b != MAP_FAILED && b != (void *)(blk & ~0xfffUL)) { munmap(b, 8192); b = MAP_FAILED; }
 		if (b == MAP_FAILED) { munmap(s, 8192); continue; }
 		volatile long *good = (long *)blk, *sentinel = (long *)off;
+		/* ADR 0076 documents a miss window: a poisoned %fs base can be lost on a Windows context switch (2 in
+		 * 539,520 in a run; TestFSPoisonCensus allows about 1 %). So the census must catch the access in at
+		 * least one of a few attempts, each with a fresh code page (a caught site stays rewritten, so rerunning
+		 * the same one would prove nothing). Without the census every attempt is wrong, as before. */
 		long bad = 0;
-		for (long i = 1; i <= 10000; i++) {
-			*sentinel = -1;
-			fswrite(off, i);
-			if (*good != i || *sentinel != -1 || fsread(off) != i) bad++;
+		int att; /* (stderr is part of the checked output: no attempt counter) */
+		for (att = 1; att <= 8; att++) {
+			unsigned char *code = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			memcpy(code, rd, sizeof rd);
+			memcpy(code + 64, wr, sizeof wr);
+			mprotect(code, 4096, PROT_READ | PROT_EXEC);
+			long (*fsread)(long) = (long (*)(long))code;
+			void (*fswrite)(long, long) = (void (*)(long, long))(code + 64);
+			bad = 0;
+			for (long i = 1; i <= 10000; i++) {
+				*sentinel = -1;
+				fswrite(off, i);
+				if (*good != i || *sentinel != -1 || fsread(off) != i) bad++;
+			}
+			munmap(code, 4096);
+			if (!bad) break;
 		}
 		printf("tlsmat anon %s\n", bad ? "wrong" : "ok");
 		return (void *)(bad ? 3L : 0L);

@@ -163,8 +163,8 @@ func (as *addressSpace) dumpFSSites(w io.Writer) {
 	sort.Slice(hs, func(i, j int) bool { return hs[i].n > hs[j].n })
 	fmt.Fprintf(w, "  veneers: big area %d of %d bytes, pinned slots %+v; %%fs low area used %d of %d bytes, tail pool %d bytes, %d ud2 sites; debugger runs by reason: %v\n",
 		as.gcur-stubasm.FSBig, stubasm.FSPin-stubasm.FSBig, as.pins, as.fcur-stubasm.FSVeneers, stubasm.FSVeneersSize, stubasm.VeneersShared-as.ftop, len(as.fsUD2), why)
-	fmt.Fprintf(w, "  %%gs: %d sites, %d trampolines, left as they are: %d data-like, %d lazy file text not reached; %d in unrewritten executable memory (%d scans, %d us); %d TebGS writes (%d us)\n",
-		as.gsSites.Load(), as.gsTramps.Load(), as.gsLeft[gsLeftData].Load(), as.gsLeft[gsLeftWalk].Load(), as.gsExec.Load(), as.gsExecScans.Load(), as.gsExecNS.Load()/1000, as.gsWrites.Load(), as.gsWriteNS.Load()/1000)
+	fmt.Fprintf(w, "  %%gs: %d sites, %d trampolines, left as they are: %d data-like, %d lazy file text not reached, %d lazy anonymous text; %d in unrewritten executable memory (%d scans, %d us); %d TebGS writes (%d us)\n",
+		as.gsSites.Load(), as.gsTramps.Load(), as.gsLeft[gsLeftData].Load(), as.gsLeft[gsLeftWalk].Load(), as.gsLeft[gsLeftAnon].Load(), as.gsExec.Load(), as.gsExecScans.Load(), as.gsExecNS.Load()/1000, as.gsWrites.Load(), as.gsWriteNS.Load()/1000)
 	for i := 0; i < len(hs) && i < 8; i++ {
 		fmt.Fprintf(w, "  hot %%fs site %#x: %d runs, %s, bytes % x\n", hs[i].a, hs[i].n, as.fsWhy[hs[i].a], as.fsUD2[hs[i].a])
 	}

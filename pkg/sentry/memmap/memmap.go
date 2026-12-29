@@ -325,6 +325,26 @@ type TextData struct {
 	// payload and a stub in one segment). The platform patches a page when it first
 	// runs, whole, and Ranges and FSUnsure are empty.
 	Lazy bool
+
+	// SelfHash, if not nil, is a BoringCrypto module in the file: it hashes its own
+	// patched text at load, so the hash it compares with is recomputed (ADR 0084).
+	SelfHash *SelfHash
+}
+
+// SelfHash locates a BoringCrypto module in an ELF file (ADR 0084), as Mappable
+// (file) offsets.
+type SelfHash struct {
+	// TextOff, TextLen: the module's code (BORINGSSL_bcm_text_start to _end).
+	TextOff, TextLen uint64
+	// RodataOff, RodataLen: the module's read-only data (BORINGSSL_bcm_rodata_*).
+	RodataOff, RodataLen uint64
+	// Rodata holds the bytes of that range as the file has them.
+	Rodata []byte
+	// HashOff: where the file holds the 32-byte HMAC of the module, in a
+	// read-only segment outside both ranges.
+	HashOff uint64
+	// Sum is what the file holds there: the HMAC of the module as the file has it.
+	Sum [32]byte
 }
 
 // ContentIdentity is implemented by a Mappable whose file-owned pages keep their

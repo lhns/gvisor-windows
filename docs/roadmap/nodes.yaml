@@ -6240,7 +6240,7 @@
   folded: []
   overview: false
   plain: Small Linux-parity fixes that redroid's init hits before binder (security.* xattrs on tmpfs, two sysctls, sysfs remount EBUSY, securebits lock bits, uevent netlink groups, PSI, /dev/hw_random, kmsg, memfd seals, reboot in a pid namespace), each tested natively and under runsc.
-  notes: 'ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0. 2026-12-26: Merged into windows (8947801ec9). Each fix had a failing-first linux-parity run (native pass, runsc GAP) then green: netlink 51980835578, kern 51980983493, vfs 51982172908, proc 51982002939. Probe with no stubs (51982919831): redroid 15 init reaches post-fs (flat APEXes) without a fatal path, 158 services; it waits for servicemanager. Known gaps: sysctl values per procfs mount, PSI full/cpu/io zero, 6.14 securebits rejected, netlink SO_SNDBUF not doubled. Rating proposed, not confirmed.'
+  notes: 'ADR 0077 milestone 0 (accepted 2026-12-26). Each fix replaces a CI-only probe stub of binder-census/test/binder-census/probe/patch.py. Harness: workflow linux-parity (test/parity, native control and tree runsc), branch android-m0. 2026-12-26: Merged into windows (8947801ec9). Each fix had a failing-first linux-parity run (native pass, runsc GAP) then green: netlink 51980835578, kern 51980983493, vfs 51982172908, proc 51982002939. Probe with no stubs (51982919831): redroid 15 init reaches post-fs (flat APEXes) without a fatal path, 158 services; it waits for servicemanager. Known gaps: sysctl values per procfs mount, PSI full/cpu/io zero, 6.14 securebits rejected, netlink SO_SNDBUF not doubled. Rating proposed, not confirmed. 2026-12-29: 2026-12-29: the /proc/[pid]/stat layout change (e82fe4434) could crash runsc with a nil mm when a task exited between two getMM calls (native cleanstorm 52557790939); fixed by statMMFields with TestStatMMFieldsExited in the jobpoll merge 35b971c80.'
 
 - id: sentry-loop-ext4
   title: Loop devices and read-only ext4
@@ -6306,20 +6306,22 @@
   title: FS census guest cases miss sometimes
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - windows-sentry-guests 52601070960
+  - ci 52602319673
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-29
+  end: 2026-12-29
   folded: []
   overview: false
   plain: The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg.
-  notes: 'Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0''s engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076''s documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise.'
+  notes: 'Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0''s engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076''s documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise. 2026-12-29: Fixed (merge census-miss-fix): test/guests/tlsmat.c''s anon census repeats the access up to 8 times and needs one caught, as TestFSPoisonCensus tolerates a rare miss. Flake rate: 2 failures in the ci runs scanned since 2026-12-20 before; 0 after in windows-sentry-guests 52593153851 and 52601070960 and ci 52602319673; merge gate 52602326538 0 FAIL.'
 
 - id: platform-busy-guest-engine-share
   title: Busy guests slow the engine
@@ -6542,20 +6544,23 @@
   title: BoringCrypto self-check over patched code
   track: platform
   kind: feature
-  state: next
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/52556994216
+  - https://github.com/lhns/gvisor-windows/actions/runs/52556808325
+  - https://github.com/lhns/gvisor-windows/actions/runs/52366140461
+  verdict_quote: 'CASE rewrite          p/selfhash_bcm                          0.2s  pass'
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-29
+  end: 2026-12-29
   folded: []
   overview: false
   plain: In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B).
-  notes: ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module.
+  notes: 'ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module. 2026-12-29: built (android-m6-fipshash): red windows-android 52556994216 (rewrite, p/selfhash_bcm fail(1)), green windows-android 52556808325 (3 legs), windows-platform 52556814744, linux-parity 52556808623 (red 52557109442 passes natively and under runsc). Implementation notes in ADR 0084 (memo in memory, per-mapping idempotent fixup). Merges after the v0.11.1 winstub fix.'
 
 - id: platform-guest-layout-art-asan
   title: Guest ranges free for ART and ASAN
