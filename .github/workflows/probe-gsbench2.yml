@@ -1,9 +1,9 @@
 # ADR 0086 microbenchmark (never merged): %gs veneers (the winstub planner's own) against native %gs accesses.
-name: probe-gsbench
+name: probe-gsbench2
 
 on:
   push:
-    branches: [probe-m6-gsbench]
+    branches: [probe-m6-gsbench2]
 
 jobs:
   gsbench:
@@ -45,9 +45,9 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Get-Content C:\ci\gsbench-out\results.txt | Where-Object { $_ -match '^(HOST|INFO|TABLE|SKIP|CRASH|KINDS)|MISMATCH|UNSTABLE' } | Tee-Object C:\ci\gsbench-out\table.txt
+          Get-Content C:\ci\gsbench-out\results.txt | Where-Object { $_ -match '^(HOST|INFO|CALLTABLE|TABLE|SKIP|CRASH|KINDS)|MISMATCH|UNSTABLE' } | Tee-Object C:\ci\gsbench-out\table.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gsbench-results
+          name: gsbench2-results
           path: C:\ci\gsbench-out\*.txt

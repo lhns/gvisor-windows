@@ -76,6 +76,7 @@ static int cmp_d(const void *a, const void *b) {
 typedef struct {
   uint8_t *region[3]; /* freed afterwards */
   uint8_t *blk;
+  int ncall;
   guest_fn fn;
   uint8_t *code;
 } env_t;
@@ -98,18 +99,51 @@ static void teb_fill(const scen_t *s, int kind, env_t *e) {
 
 static void teb_restore(void) { memcpy(teb() + TEB_TLS, g_saved, sizeof g_saved); }
 
-/* Builds the code of a variant (0 native, 1 near, 2 far); returns 0 and a reason when it cannot. */
+/* The call veneers of the second round. Both load the target through the TebSave slot (as the planner's
+ * veneer does) so no guest register is lost and nested veneers do not collide: the slot is read by the
+ * call/jmp before the callee runs.
+ * bal: ... call *%gs:save; jmp *ret (the callee sees a return address inside the veneer).
+ * inplace trampoline (shared per offset): ... jmp *%gs:save (the site is `call *slot; nop`). */
+static uint8_t *emit_call_veneer(uint8_t *d, uint32_t off, int bal, uint64_t ret) {
+  uint32_t sv = TEB_SAVE, fs = TEB_FS;
+  static const uint8_t h1[] = {0x65, 0x48, 0x89, 0x1c, 0x25}, h2[] = {0x65, 0x48, 0x8b, 0x1c, 0x25},
+                       h3[] = {0x48, 0x8b, 0x9b}, h4[] = {0x65, 0x48, 0x87, 0x1c, 0x25},
+                       cs[] = {0x65, 0xff, 0x14, 0x25}, js[] = {0x65, 0xff, 0x24, 0x25}, jr[] = {0xff, 0x25, 0, 0, 0, 0};
+#define PUT(a) do { memcpy(d, a, sizeof a); d += sizeof a; } while (0)
+#define PUT32(v) do { uint32_t t_ = (v); memcpy(d, &t_, 4); d += 4; } while (0)
+  PUT(h1); PUT32(sv);
+  PUT(h2); PUT32(fs);
+  PUT(h3); PUT32(off);
+  PUT(h4); PUT32(sv);
+  if (bal) {
+    PUT(cs); PUT32(sv);
+    PUT(jr); memcpy(d, &ret, 8); d += 8;
+  } else {
+    PUT(js); PUT32(sv);
+  }
+  return d;
+}
+
+/* Builds the code of a variant (0 native, 1 near, 2 far, 3 balanced call veneers, 4 in-place call through slots; 3 and 4 are the near
+ * variant with its `call *%gs:off` sites replaced); returns 0 and a reason when it cannot. */
 static int prepare(const scen_t *s, int kind, env_t *e, const char **why) {
   memset(e, 0, sizeof *e);
-  const variant_t *v = kind == 1 ? s->near_v : kind == 2 ? s->far_v : NULL;
+  const variant_t *v = kind == 2 ? s->far_v : kind ? s->near_v : NULL;
   if (v && v->bad) { *why = "sites without a window or veneer"; return 0; }
   uint8_t *code, *ven = NULL;
-  if (kind == 2) {
-    code = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    ven = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  if (kind == 2 || kind == 4) {
     uint8_t *slots = VirtualAlloc((void *)0x41cc0000, 0x40000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    e->region[2] = slots;
+    if (kind == 2) {
+      code = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+      ven = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+      e->region[0] = code; e->region[1] = ven;
+    } else {
+      code = VirtualAlloc(NULL, 0x400000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+      e->region[0] = code;
+      ven = code ? code + 0x200000 : NULL;
+    }
     if (!code || !ven || !slots) { *why = "allocation (pinned slot area at 0x41cc0000)"; return 0; }
-    e->region[0] = code; e->region[1] = ven; e->region[2] = slots;
   } else {
     code = VirtualAlloc(NULL, 0x400000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!code) { *why = "allocation"; return 0; }
@@ -127,7 +161,7 @@ static int prepare(const scen_t *s, int kind, env_t *e, const char **why) {
       uint8_t *w = code + p->w0;
       uint8_t *vn = ven + p->ven_off;
       memset(w, 0xcc, p->wlen);
-      if (kind == 1) {
+      if (kind != 2) {
         w[0] = 0xe9;
         *(int32_t *)(w + 1) = (int32_t)(vn - (w + 5));
       } else {
@@ -137,6 +171,39 @@ static int prepare(const scen_t *s, int kind, env_t *e, const char **why) {
         *(uint32_t *)(w + 3) = sa;
       }
     }
+  }
+  if (kind >= 3) {
+    uint8_t *extra = ven + ((v->ven_len + 15) & ~15u);
+    uint32_t nslot = 0, slot_off[64];
+    for (uint32_t i = 0; i < v->np; i++) {
+      const patch_t *p = &v->p[i];
+      const uint8_t *o = s->code + p->w0;
+      if (p->wlen != 8 || memcmp(o, "\x65\xff\x14\x25", 4)) continue;
+      uint32_t off = *(const uint32_t *)(o + 4);
+      uint8_t *w = code + p->w0;
+      e->ncall++;
+      if (kind == 3) {
+        uint8_t *vn = extra;
+        extra = emit_call_veneer(extra, off, 1, (uint64_t)(w + p->wlen));
+        extra = (uint8_t *)(((uintptr_t)extra + 15) & ~(uintptr_t)15);
+        w[0] = 0xe9;
+        *(int32_t *)(w + 1) = (int32_t)(vn - (w + 5));
+      } else {
+        uint32_t j;
+        for (j = 0; j < nslot && slot_off[j] != off; j++) {}
+        if (j == nslot) {
+          slot_off[nslot++] = off;
+          uint8_t *tr = extra;
+          extra = emit_call_veneer(extra, off, 0, 0);
+          extra = (uint8_t *)(((uintptr_t)extra + 15) & ~(uintptr_t)15);
+          *(uint64_t *)(uintptr_t)(SLOT_BASE + 8 * j) = (uint64_t)tr;
+        }
+        w[0] = 0xff; w[1] = 0x14; w[2] = 0x25;
+        *(uint32_t *)(w + 3) = SLOT_BASE + 8 * j;
+        w[7] = 0x90;
+      }
+    }
+    if (!e->ncall) { *why = ""; return 0; }
   }
   e->code = code;
   e->fn = (guest_fn)code;
@@ -149,14 +216,14 @@ static void release(env_t *e) {
   if (e->blk) VirtualFree(e->blk, 0, MEM_RELEASE);
 }
 
-static const char *kname[] = {"native", "near", "far"};
+static const char *kname[] = {"native", "near", "far", "bal", "inplace"};
 
 static void run_scen(const scen_t *s) {
-  double med[3] = {0, 0, 0}, mn[3] = {0, 0, 0};
+  double med[5] = {0}, mn[5] = {0};
   uint64_t ref = 0;
   LARGE_INTEGER qf;
   QueryPerformanceFrequency(&qf);
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < 5; k++) {
     env_t e;
     const char *why = "";
     const variant_t *v = k == 1 ? s->near_v : k == 2 ? s->far_v : NULL;
@@ -164,7 +231,7 @@ static void run_scen(const scen_t *s) {
       say("KINDS %s %s direct=%u window=%u pinned=%u none=%u veneer_bytes=%u\n", s->name, kname[k], v->kinds[0],
           v->kinds[1], v->kinds[2], v->kinds[3], v->ven_len);
     if (!prepare(s, k, &e, &why)) {
-      say("SKIP %s %s: %s\n", s->name, kname[k], why);
+      if (*why) say("SKIP %s %s: %s\n", s->name, kname[k], why);
       release(&e);
       continue;
     }
@@ -198,6 +265,9 @@ static void run_scen(const scen_t *s) {
         kname[k], (double)s->iters * s->ops_per_iter, ns[0], ns[RUNS / 2], mt[0], mt[RUNS / 2], (unsigned long long)ret,
         ret != ref ? " MISMATCH-WITH-NATIVE" : "", bad ? " UNSTABLE-RETURN" : "");
   }
+  if (med[3] > 0 || med[4] > 0)
+    say("CALLTABLE %s native=%.3f near=%.3f bal=%.3f inplace=%.3f | bal_vs_native=%.2f inplace_vs_native=%.2f bal_vs_near=%.2f inplace_vs_near=%.2f\n",
+        s->name, med[0], med[1], med[3], med[4], med[3] / med[0], med[4] / med[0], med[3] / med[1], med[4] / med[1]);
   say("TABLE %s native_med=%.3f near_med=%.3f far_med=%.3f near_x=%.2f far_x=%.2f | native_min=%.3f near_min=%.3f far_min=%.3f\n",
       s->name, med[0], med[1], med[2], med[0] > 0 ? med[1] / med[0] : 0, med[0] > 0 ? med[2] / med[0] : 0, mn[0],
       mn[1], mn[2]);
