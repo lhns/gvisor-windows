@@ -1,0 +1,66 @@
+# 0086. The guest's %gs base on the Windows engine
+
+- Status: Accepted (owner, 2026-12-29: the spike first, then the choice per mode)
+- Date: 2026-12-29
+- Relates to: ADR 0004 (FSGSBASE), ADR 0020 (rewrite `%fs` accesses), ADR 0059 (lazy anonymous text), ADR 0077
+  milestone 6; ADR 0084/0085 (the other two Android gaps of the Windows engine)
+
+## Context
+- ART on x86_64 keeps the current `art::Thread*` in the %gs base: Thread::InitCpu sets it with
+  arch_prctl(ARCH_SET_GS) and checks `%gs:self_offset == this`. Every runtime fast path and all compiled managed code
+  (AOT boot image, odex, JIT) read thread state through %gs (suspend checks, allocation, exception and card-table
+  slots).
+- winstub runs guests with %gs = the stub thread's Windows TEB: the trampoline and veneers use `%gs:` slots
+  (TebSave, TebFS, ADR 0020/0058), and `UserModifiedGS` returns EPERM. With ART's CMC collector (media-net probe
+  52355100940, native leg) zygote64 aborts: "thread_x86_64.cc:67 Check failed: self_check == this (self_check=0x0)",
+  then hangs in its abort path; system_server never starts. The Linux engine has no such limit.
+- Static count over redroid 15 (probe-gs-count 52422934465: 1,333 unique x86_64 ELFs): one ELF has %gs sites,
+  apex/com.android.art/lib64/libart.so, 1,558 sites (721 loads, 583 stores, 246 cmp/test/arithmetic, 8 other; top
+  offsets 0xd8 686, 0xa8 575, 0x24 178 - Thread fields). AOT code (probe-gs-oat 52553113394, capstone over the 142
+  .oat/.odex files; objdump printed none of them): 753,401 %gs instructions in 10.3 M decoded, about 73 per 1,000
+  instructions; 520,233 of them `call *%gs:off` (ART's entrypoints through the Thread), 107,955 cmp/test/arith (suspend
+  checks), 98,277 loads, 25,408 stores; the 17 boot-image .oat files alone 173,678 (boot-framework.oat 103,058,
+  boot.oat 47,256), every Java process maps them; the largest odex service-wifi 172,072, services.odex 52,795. Top
+  offsets 0x0, 0x4e8, 0x1d0, 0x90, 0x220 (Thread fields). JIT code is made at run time (out of static reach) and
+  has the same density.
+- How often: managed code checks a %gs slot at every method entry or loop back edge and allocation, so %gs accesses
+  run at instruction-stream rates; the debugger path (about 50-130 us each) is not an option for them.
+
+## Options
+1. **Rewrite %gs sites like %fs sites, in both modes.** The scanner and planner of ADR 0020 learn the 0x65 prefix:
+   a %gs instruction becomes a jump to a veneer that loads the guest's %gs base from a per-thread slot (beside
+   TebFS) and performs the access; ARCH_SET_GS (UserModifiedGS) stores into that slot instead of failing. Covers
+   ELF text (libart's 1,558), AOT code (oat/odex are ELF) and JIT code through the lazy anonymous-text path
+   (ADR 0059). Cost: a veneer round trip per %gs access (several instructions, a far jump for code above 4 GiB) in
+   ART's hottest paths, and scale: a Java process maps at least the boot image's 173,678 sites, system_server and
+   apps several hundred thousand with their odex, against today's budgets (ADR 0026: 9,824 pinned slots and 28.75
+   MiB of veneer area per address space; %fs sites are tens to low thousands per process) and patch time on every
+   first map (about 40-120 us per 4 KiB page scanned, ADR 0075: 6.3 MB of boot-framework.oat text alone); JIT code is patched after ART writes it (W^X flips: dual-mapped JIT code cache, both views).
+2. **Native mode: the guest gets the real %gs base.** The stub writes the guest's base with `wrgsbase` on every
+   entry to the guest and restores the TEB on every exit; the trampoline, veneers and any stub code stop using `%gs:`
+   for their own slots before the TEB is back (they would read per-thread storage another way). Needs Windows to keep
+   a user-written GS base across context switches and kernel entries of that thread; if the kernel reloads GS from
+   the TEB on a switch (as for a 64-bit process it may), the option fails. Rewrite mode (no FSGSBASE) still needs 1.
+3. **A hypervisor platform** (WHP): the guest owns all segment state. Out of scope here (owner, ADR on a platform
+   project).
+
+## Proposal
+- First a spike (CI only, windows-latest with FSGSBASE, tools/windows/gsspike, never in the engine): one Windows
+  thread runs a tight loop that writes a sentinel with `wrgsbase`, reads it with `rdgsbase` after (a) a yield
+  (SwitchToThread / NtYieldExecution), (b) a page fault, (c) a sleep and migration across CPUs, (d) a debug event
+  round trip (a second thread as debugger, as the stub runs), counting how often the value survives; plus the same in
+  a process under the stub's job and AppContainer token. Outcome decides whether option 2 is possible at all.
+- Then decide: option 2 for native mode if the spike passes (cheapest at run time, no per-site work). Option 1 at
+  ART's scale (hundreds of thousands of sites per process, JIT included) needs its own sizing before it is a plan:
+  veneer memory, slot budget and first-map patch time per process; if it does not fit, Android in rewrite mode
+  needs option 3 (owner). Both need a guest test first: a windows-sentry-guests case that sets
+  ARCH_SET_GS, reads `%gs:` from C (inline asm), from a JIT-like buffer it writes and executes, and across a fork and
+  a signal; it passes natively on Linux.
+- Measure the cost on an ART workload before choosing defaults: am start and boot time in the windows-android-probe
+  with each option.
+
+## Consequences
+- Without one of these, no Java process runs on the Windows engine (zygote aborts at Thread::InitCpu).
+- Option 1 adds a second segment to the rewrite machinery (scanner, planner, veneers, cache records) and puts
+  veneers on ART's hottest paths; option 2 touches the trampoline's entry and exit sequences, which every guest
+  syscall and fault crosses.
