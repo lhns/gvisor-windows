@@ -268,7 +268,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	// dataWindow bytes left is a cut side.
 	ownFixed := false
 	// Lazy file text: a site that no reached instruction covers is left as it is,
-	// and no window covers it. Lazy anonymous text: so is every %fs site (ADR 0053).
+	// and no window covers it. Lazy anonymous text: so is every %fs and %gs site (ADR 0053).
 	for i := 0; (u.walked || u.anon) && i < len(scan.sites); i++ {
 		site := &scan.sites[i]
 		if !u.walked && !site.fs {
@@ -277,12 +277,6 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		n := 2
 		if site.fs {
 			n = site.win[site.s].n
-		}
-		if !u.walked && site.fs && hasGSPrefix(code[site.off:site.off+n]) {
-			// A %gs site in lazy anonymous text is planned like any site of the page,
-			// which patchLazy plans before a single instruction of it runs: unlike a
-			// %fs one it cannot be left to fsFault (it would read the TEB silently).
-			continue
 		}
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || u.walked && inRuns(u.reach, site.off, site.off+n) {
 			continue
@@ -293,7 +287,13 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: no reached instruction covers it, or %%fs in anonymous text (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
-			as.gsLeftNote(gsLeftWalk, base+uint64(site.off), "lazy file text the flow of the code did not reach")
+			// (anonymous text may hold data, e.g. the vDSO's symbol tables: a 0x65 byte
+			// there decodes as a %gs instruction, and a rewrite would corrupt the data)
+			if u.walked {
+				as.gsLeftNote(gsLeftWalk, base+uint64(site.off), "lazy file text the flow of the code did not reach")
+			} else {
+				as.gsLeftNote(gsLeftAnon, base+uint64(site.off), "lazy anonymous text")
+			}
 		}
 		if site.fs {
 			st.fsLeft++
@@ -666,10 +666,11 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 const (
 	gsLeftData = iota // data-like bytes around it (dataAround)
 	gsLeftWalk        // lazy file text no reached instruction covers (ADR 0051)
+	gsLeftAnon        // lazy anonymous text (ADR 0053): it may hold data
 	gsLeftKinds
 )
 
-var gsLeftName = [gsLeftKinds]string{"data-like bytes around it", "lazy file text not reached by the walk"}
+var gsLeftName = [gsLeftKinds]string{"data-like bytes around it", "lazy file text not reached by the walk", "lazy anonymous text"}
 
 // gsLeftNote counts a %gs instruction the patcher leaves as it is, by kind, and logs
 // the first gsLeftLog addresses of each kind per address space with the view they
