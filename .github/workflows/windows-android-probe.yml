@@ -5,7 +5,7 @@
 # strace log and a resource sample every 10 s (resources.csv). Windows-only parts are in
 # tools/windows/ci/android-probe*.ps1 and winprobe-docker.sh (a `docker` for inside.sh).
 # Runs on dispatch, or on a push to android-* / probe-* whose head commit says
-#   [windows-android-probe legs=native trace=strace minutes=20]
+#   [windows-android-probe legs=native trace=strace minutes=20 bindprop=0]
 # (every key optional; those are the push defaults; legs is a comma list, trace is strace or none,
 # none being the timing mode without debug log and strace). A dispatch needs the file on the default branch.
 # TODO: media.sh (scrcpy over adb TCP) and net.sh are on another branch; add them once merged.
@@ -35,6 +35,7 @@ jobs:
       legs: ${{ steps.o.outputs.legs }}
       trace: ${{ steps.o.outputs.trace }}
       minutes: ${{ steps.o.outputs.minutes }}
+      bindprop: ${{ steps.o.outputs.bindprop }}
     steps:
       - id: o
         env:
@@ -44,12 +45,12 @@ jobs:
           IN_MIN: ${{ inputs.minutes }}
         run: |
           set -eu
-          legs=native; trace=strace; minutes=20
+          legs=native; trace=strace; minutes=20; bindprop=0
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             legs=${IN_LEGS:-native,rewrite,rewrite-fxsave}; trace=${IN_TRACE:-strace}; minutes=${IN_MIN:-20}
           else
             tag=$(printf '%s' "$MSG" | grep -o '\[windows-android-probe[^]]*\]' | head -1 | tr -d '[]')
-            for kv in $tag; do case $kv in legs=*) legs=${kv#legs=};; trace=*) trace=${kv#trace=};; minutes=*) minutes=${kv#minutes=};; esac; done
+            for kv in $tag; do case $kv in legs=*) legs=${kv#legs=};; trace=*) trace=${kv#trace=};; minutes=*) minutes=${kv#minutes=};; bindprop=*) bindprop=${kv#bindprop=};; esac; done
           fi
           case $trace in strace|none) ;; *) echo "bad trace $trace"; exit 1;; esac
           case $minutes in ''|*[!0-9]*) echo "bad minutes $minutes"; exit 1;; esac
@@ -57,7 +58,7 @@ jobs:
             case $l in native|rewrite|rewrite-fxsave) printf '"%s",' "$l";; '') ;; *) echo "bad leg $l" >&2; exit 1;; esac
           done)
           [ -n "$json" ] || { echo "no legs"; exit 1; }
-          echo "legs=[${json%,}]" >> "$GITHUB_OUTPUT"; echo "trace=$trace" >> "$GITHUB_OUTPUT"; echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
+          echo "legs=[${json%,}]" >> "$GITHUB_OUTPUT"; echo "trace=$trace" >> "$GITHUB_OUTPUT"; echo "minutes=$minutes" >> "$GITHUB_OUTPUT"; echo "bindprop=$bindprop" >> "$GITHUB_OUTPUT"
           echo "legs=[${json%,}] trace=$trace minutes=$minutes"
 
   # The root (docker export of the image as an erofs image) and docker's own OCI spec for
@@ -83,6 +84,10 @@ jobs:
           # are read by pkg/erofs/xattr.go and mkfs.erofs inlines them by default.
           t=$(date +%s); sudo mkfs.erofs out/rootfs.erofs R 2>&1 | tail -5
           echo "mkfs.erofs: $(( $(date +%s) - t )) s" | tee -a out/build.txt
+          # build.prop with the JIT off, for a read-only single-file bind mount over /system/build.prop (bindprop=1)
+          sed -e 's/^dalvik.vm.usejit=true$/dalvik.vm.usejit=false/' R/system/build.prop > out/build.prop.nojit
+          echo 'dalvik.vm.usejitprofiles=false' >> out/build.prop.nojit
+          diff R/system/build.prop out/build.prop.nojit | tee out/build.prop.diff || true
           sudo chown "$USER" out/rootfs.erofs; ls -l out/rootfs.erofs | tee -a out/build.txt
           # Does anything carry xattrs? docker export keeps only what docker's archiver reads (security.capability).
           sudo apt-get install -y -qq attr >/dev/null
@@ -140,7 +145,7 @@ jobs:
         shell: pwsh
         run: |
           $a = @('-NoProfile', '-File', 'C:\ci\bin\android-probe.ps1', '-Work', 'C:\ci\work', '-Leg', '${{ matrix.leg }}',
-            '-Minutes', '${{ needs.setup.outputs.minutes }}', '-Trace', '${{ needs.setup.outputs.trace }}')
+            '-Minutes', '${{ needs.setup.outputs.minutes }}', '-BindProp', '${{ needs.setup.outputs.bindprop }}', '-Trace', '${{ needs.setup.outputs.trace }}')
           & tools/windows/ci/run-as-standard-user.ps1 -Program (Get-Command pwsh).Source -Arguments $a `
             -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds (${{ needs.setup.outputs.minutes }} * 60 + 1200)
       - name: Post-process and summary

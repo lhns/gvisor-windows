@@ -10,7 +10,7 @@
 #>
 param([string]$Work = 'C:\ci\work', [Parameter(Mandatory)][string]$Leg, [int]$Minutes = 20,
   [ValidateSet('strace', 'none')][string]$Trace = 'strace', [string]$Runsc = 'C:\ci\bin\runsc.exe',
-  [string]$Probe = 'C:\ci\bin\probe')
+  [string]$Probe = 'C:\ci\bin\probe', [string]$BindProp = '0')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'leg.ps1')
 Set-Leg $Leg
@@ -28,6 +28,8 @@ function Fwd([string]$p) { $p -replace '\\', '/' }
 
 # Run a program with a time limit (the tree is killed on expiry: 124); output to files.
 function Invoke-Timed([string]$exe, [string[]]$a, [int]$secs, [string]$o, [string]$e) {
+  # (Start-Process joins an array unquoted: quote what has spaces or quotes)
+  $a = @($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
   $p = Start-Process -FilePath $exe -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e -RedirectStandardInput "$Work\empty"
   $null = $p.Handle # (or ExitCode stays empty)
   if (-not $p.WaitForExit($secs * 1000)) { $p.Kill($true); $p.WaitForExit(); return 124 }
@@ -77,7 +79,14 @@ $cs = Get-CimInstance Win32_ComputerSystem; $cpu = Get-CimInstance Win32_Process
 # The bundle: docker's spec with the erofs image as its root.
 $img = (Get-Item "$Work\rootfs.erofs").FullName
 $esc = ($img | ConvertTo-Json -Compress).Trim('"')
-(Get-Content -Raw "$Work\config.json").Replace('@ROOTFS@', $esc) | Set-Content -Encoding utf8NoBOM "$bundle\config.json"
+$cfg = (Get-Content -Raw "$Work\config.json").Replace('@ROOTFS@', $esc)
+if ($BindProp -eq '1') {
+  # A read-only bind mount of one host file over a file of the erofs root (JIT off through /system/build.prop).
+  $o = $cfg | ConvertFrom-Json -Depth 50
+  $o.mounts += [pscustomobject]@{ destination = '/system/build.prop'; type = 'bind'; source = "$Work\build.prop.nojit"; options = @('rbind', 'ro') }
+  $cfg = $o | ConvertTo-Json -Depth 50
+}
+$cfg | Set-Content -Encoding utf8NoBOM "$bundle\config.json"
 
 # The docker shim for inside.sh and stream.sh.
 Copy-Item "$Probe\winprobe-docker.sh" "$shim\docker"
@@ -144,6 +153,16 @@ if ($end -notin 'create failed', 'start failed') {
   Say 'inside.sh'
   $ib = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside")) 'inside-sh'
   if (-not $ib.WaitForExit(1500 * 1000)) { $ib.Kill($true); Say 'inside.sh timed out' }
+  # bindprop=1: did the single-file read-only bind mount arrive?
+  if ($BindProp -eq '1' -and $end -notin 'create failed', 'start failed') {
+    $bp = @("create.err: $((Get-Content -Raw "$out\create.err") -replace '\s+', ' ')")
+    foreach ($c in @('getprop dalvik.vm.usejit', 'getprop dalvik.vm.usejitprofiles', 'grep usejit /system/build.prop',
+        'echo x >> /system/build.prop; echo rc=$?', 'grep -c . /system/build.prop; ls -l /system/build.prop', 'grep -E " /system/build.prop " /proc/self/mountinfo')) {
+      $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $c) 60
+      $bp += "## $c (rc=$($r.Rc))", "$($r.Out)".TrimEnd(), "$($r.Err)".TrimEnd()
+    }
+    $bp | Set-Content "$out\bindprop.txt"
+  }
   Say 'dmesg'
   $null = Invoke-Timed $Runsc @("--root=$state", 'exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'dmesg 2>&1 || timeout 5 cat /dev/kmsg 2>&1') 60 "$out\dmesg.txt" "$out\dmesg.err"
 }
