@@ -6467,6 +6467,8 @@
   headline: ''
   depends_on:
   - sentry-binder
+  - platform-boringcrypto-patched-hash
+  - platform-guest-layout-art-asan
   replaced_by: []
   lane: windows-ci
   start: 2026-12-28
@@ -6532,3 +6534,42 @@
   overview: false
   plain: 'When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file''s flush; the Sentry''s fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file''s OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container.'
   notes: 'Found 2026-12-28 by the binder death-notification investigator (not the cause of the system_server restart flake). pkg/sentry/kernel/fd_table.go RemoveIf does fileUnlock + DecRef without OnClose; close(2), close_range and dup2 call it (sys_file.go). OnClose users: binder (flush wakes loopers; harmless at exit), fuse (FUSE_FLUSH), gofer regular/special files (host flush), mqfs (mq_notify removal). Probably inherited from upstream gVisor: check upstream first. Fix sketch: OnClose for each removed file in RemoveIf before the DecRef (Linux close_files / do_close_on_exec -> filp_close). Test: a parity case observing flush at exit and at execve (FUSE or mq_notify).'
+
+- id: platform-boringcrypto-patched-hash
+  title: BoringCrypto self-check over patched code
+  track: platform
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B).
+  notes: ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module.
+
+- id: platform-guest-layout-art-asan
+  title: Guest ranges free for ART and ASAN
+  track: platform
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-kill-waits-for-exit
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
+  notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once.'

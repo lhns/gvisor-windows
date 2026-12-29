@@ -125,6 +125,8 @@ flowchart TB
     platform_fs_census_guest_miss>"⚠ FS census guest<br/>cases miss sometimes"]
     platform_gate_pgbench_rewrite_variance>"⚠ Merge gate pgbench<br/>read-only check in<br/>rewrite mode varies"]
     platform_engine_death_keyring>"⚠ Engine died once in<br/>keyring test"]
+    platform_boringcrypto_patched_hash["○ BoringCrypto self-<br/>check over patched<br/>code"]
+    platform_guest_layout_art_asan["⛔ Guest ranges free<br/>for ART and ASAN"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -252,7 +254,10 @@ flowchart TB
     platform_upx_stub_block_headers ~~~ platform_fs_census_guest_miss
     platform_large_relocation_cost ~~~ platform_gate_pgbench_rewrite_variance
     platform_exec_never_returns_rare ~~~ platform_engine_death_keyring
-    platform_fs_census_guest_miss ~~~ platform_engine_death_keyring
+    platform_fs_census_guest_miss ~~~ platform_boringcrypto_patched_hash
+    platform_gate_pgbench_rewrite_variance ~~~ platform_guest_layout_art_asan
+    platform_engine_death_keyring ~~~ platform_guest_layout_art_asan
+    platform_boringcrypto_patched_hash ~~~ platform_guest_layout_art_asan
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -313,7 +318,8 @@ flowchart TB
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     platform_cheap_text_relocation --> platform_large_relocation_cost
-    linkStyle 128,129,164,175,182 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    platform_kill_waits_for_exit --> platform_guest_layout_art_asan
+    linkStyle 131,132,167,178,185 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -336,8 +342,8 @@ flowchart TB
     class platform_java_fix_decided,platform_appcontainer_stubs_default,platform_textcache_bound_decision decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback,platform_upx_stub_block_headers parked
     class platform_windows_security_boundary inprog
-    class platform_sentry_confinement,platform_stub_recycle_cost next
-    class platform_stub_recycle_per_container blocked
+    class platform_sentry_confinement,platform_stub_recycle_cost,platform_boringcrypto_patched_hash next
+    class platform_stub_recycle_per_container,platform_guest_layout_art_asan blocked
     class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_kill_waits_for_exit,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring finding
 ```
 <!-- END GENERATED: track-platform -->
@@ -463,6 +469,8 @@ flowchart TB
 | `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-kill-waits-for-exit` | Untimed debugger wait slows container start | defect | windows-ci | in-progress | unrated | 2026-12-28 |  |  |  |  |  |  |
 | `platform-engine-death-keyring` | Engine died once in keyring test | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | blocked | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
 
 ### Details per node
 
@@ -584,6 +592,8 @@ flowchart TB
 | `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies |  |  | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. | Runs: merge gate 52223021699 FAIL (rewrite 14170 vs 12340 tps, Xeon 8573C), 52209044612 PASS 1.085x, rerun 52230253727 PASS 1.006x, all android-batch-hooks-m5 (diff between them: eBPF hook install without network args, returns early without --ebpf). Not yet checked whether it predates v0.11.0's engine (370605f79f): look through older merge-gate runs. |  |  |  |  |
 | `platform-kill-waits-for-exit` | Untimed debugger wait slows container start |  |  | Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while guests keep every CPU busy takes 12 to 25 s instead of about 1.5 s: Sentry threads blocked in Windows waits hold Go's Ps, which only Go's sysmon thread takes back, and sysmon is starved by the busy guest threads; the 100 ms polls had hidden this. | v0.11.1 worker (oom native, container B starting while A's 8 busy processes hold 4 CPUs, build hotfix-5s 7bfcdcd2): no-timeout wait 52312973097 B start 16.8 s, 26-60 schedules/s, sched p99 84-235 ms; 100 ms polls 52312980206 B start 1.57 s, 117-433 schedules/s. hotfix-killasync b5b773b28 (kill without waiting for exit) is not the fix. Candidates: GOMAXPROCS above the CPU count (52326863857 at 8, 52326869523 at 16), or parking long waits on a thread-pool wait. Same mechanism as platform-busy-guest-engine-share. Suspected in the Android batches' rewrite-mode merge-gate reds (52223021699 pgbench -S 1.148x, 52304923683 python host overhead 1.576x, 52315092844 Check threads 1.257x) and one p/mm_madv_remove rewrite teardown stall (ci 52315087053): re-gate after the fix to tell. The id is kept for continuity with the v0.11.1 worker. 2026-12-28: The p/mm_madv_remove rewrite timeout (ci 52315087053) was a separate cause: runsc.exe deadlocked at exit in go-winio's pipe listener Close (fixed by android-winctl-close d7cafe305: red 52330442597, loop 201/201 52331142170). The v0.11.1 cause is now suspected to be an unpatched %fs site in ld.so's __tls_get_addr trapping per call in rewrite mode (diagnosis pending); relevant to the rewrite gate reds above. |  |  |  |  |
 | `platform-engine-death-keyring` | Engine died once in keyring test |  |  | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. | Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause. |  |  |  |  |
+| `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code |  |  | In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B). | ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module. |  |  |  |  |
+| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN |  |  | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). | ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable's isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows' loader finds the moved window at once. |  |  |  |  |
 
 ### Folded items per node
 
