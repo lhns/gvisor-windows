@@ -1,0 +1,49 @@
+# ADR 0086 spike (never merged): does a wrgsbase-written GS base survive Windows scheduling and kernel entries?
+name: probe-gsspike
+
+on:
+  push:
+    branches: [probe-m6-gsspike]
+
+jobs:
+  gsspike:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          $gcc = (Get-Command gcc -ErrorAction SilentlyContinue).Source
+          if (-not $gcc) { $gcc = 'C:\msys64\mingw64\bin\gcc.exe' }
+          Write-Host "compiler: $gcc"
+          & $gcc --version
+          New-Item -ItemType Directory -Force C:\ci\gsspike, C:\ci\gsspike-out | Out-Null
+          & $gcc -O2 -static -o C:\ci\gsspike\gsspike.exe tools\windows\gsspike\gsspike.c
+          if ($LASTEXITCODE) { throw "build failed" }
+      - name: Run as the runner user
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & C:\ci\gsspike\gsspike.exe drive C:\ci\gsspike-out\results-admin.txt admin
+          Write-Host "exit code $LASTEXITCODE"
+      - name: Run as a standard user
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & tools/windows/ci/run-as-standard-user.ps1 -Program C:\ci\gsspike\gsspike.exe `
+            -Arguments 'drive','C:\ci\gsspike-out\results-user.txt','user' `
+            -GrantPath C:\ci\gsspike -WritablePath C:\ci\gsspike-out -TimeoutSeconds 900
+      - name: Table
+        if: always()
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem C:\ci\gsspike-out\results-*.txt
+          $out = @('INFO/RESULT: user scen threads total survived teb other samples', 'scen: a yield, b page fault, c sleep+migration, d debugger ud2, e timer spin')
+          foreach ($x in $f) { $out += Get-Content $x }
+          $out | Tee-Object C:\ci\gsspike-out\table.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gsspike-results
+          path: C:\ci\gsspike-out\*.txt
