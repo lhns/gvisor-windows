@@ -41,6 +41,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/proc"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
+	"gvisor.dev/gvisor/pkg/sentry/mm"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/socket/hostinet"
@@ -904,6 +905,11 @@ func (l *Loader) save(o *controlapi.SaveOpts) error {
 		// Binder processes, nodes and receive buffers have no state code (ADR 0077).
 		saveOpts.Close()
 		err = fmt.Errorf("checkpoint is not supported with --binder")
+	}
+	if err == nil && mm.UffdCount() > 0 {
+		// userfaultfd contexts and registered vmas have no state code (ADR 0081).
+		saveOpts.Close()
+		err = fmt.Errorf("checkpoint is not supported while a userfaultfd exists")
 	}
 	if err != nil {
 		l.k.OnCheckpointAttempt(err)

@@ -6080,6 +6080,8 @@
   overview: false
   plain: 'At the host-commit edge (cleanstorm round 700: 700 execs whose cleanups fire together, about 1,400 engine processes on a 16 GB runner) the engine stopped answering for minutes and could stay stuck; the cause was every stub''s debugger loop polling every 100 ms on a goroutine locked to its thread, which filled the Go scheduler''s run queue. The loops now wait without a timeout.'
   notes: 'v0.10.0 gates (results 3zj): stuck in 3 of 11 round-700 legs on de51ae726f (158262008479 classed livelock, the gated red; 158329880559 and 158329900909 classed memory); at the stuck probe stubs about 4 cores, runsc about 0, no out-of-commit in the engine log, 0 hot threads on an odd vDSO count. Sentry stacks at the red leg''s stall: 1,734 runnable goroutines, 621 queued on the calibrated clock lock behind the updater: CPU-starved, cause not found. On earlier builds 16 round-700 stalls in 28 legs all answered again within 240 s, 12 with the containers gone; the commit-floor change (80a4f03e07, the engine no longer panics out of commit) may have turned restarts into stuck engines. Not in v0.9.0''s terms: v0.9.0 was red in 6 of 6 cleanstorm jobs. 2026-12-24: The commit-failure kill (with the guest process''s name and pid) and a memory-file extent the host cannot back now reach the engine log (branch commit-kill-log 06f4f10893): the Sentry''s warnings are not written there, so the three stuck legs of the v0.10.0 gates could not show whether a guest was killed for lack of commit. In those legs no API request reached Podman after the stall; the scheduler of later legs (edge-stuck-diag, schedtrace) is saturated at round 700 (4 Ps busy, 1,000 to 1,500 goroutines runnable, about 1,000 switches per second per P) but drains in the legs that keep their runner; no stuck leg kept its runner since. ci 51592733534, merge speed gate 51603257733 PASS. 2026-12-24: Handoff (2026-12-24): ADR 0074 (commit floor, Proposed; the owner chose to build it as written) is on branch adr-0074-commit-floor. Evidence: stuck legs of the v0.10.0 gates had no API request after the stall; their stack dumps show the clock updater waiting for its lock while 600+ readers queue, every goroutine runnable, no P running a goroutine (results 3zj; stacks in workloads 51232176506). Scheduler traces of later round-700 legs (podman-portable branch edge-stuck-diag: schedtrace, periodic stack dumps, a pusher that survives a lost runner) show 4 Ps busy and 1,000 to 1,500 goroutines runnable, draining in every leg that kept its runner; none stayed stuck with data in 4 legs (51425008164, 51452938363, 51478993603). A killed exec cleanup does not wedge the API (killcleanup 51633176269: 48 killed, info and exec 0.3 s). The engine log now names a guest killed for lack of commit (339846f02e, pinned). Open: why a stuck engine never drains once the stubs idle; the next stuck leg on a pin from 339846f02e on can be classified from its log. 2026-12-25: With the commit floor (ADR 0074, branch adr-0074-commit-floor) the round-700 stall still comes, and before the floor is first crossed in every leg (four cleanstorm runs, 12 legs): not caused by the floor; every engine answered again (recover probe 0.6 to 4.3 s), none died of errno 1455. Below the floor 8 to 472 podman cleanups per leg are killed after their 10 s wait, never conmon. One leg (51767407263 rewrite-fxsave) lost runsc to a nil dereference in the state dump that the edge-stuck-diag stack dumps request (winstub DumpState, address space without a first thread), fixed on the branch (efe0583320). 2026-12-25: The commit floor shipped (ADR 0074 Accepted, merged into windows): the engine no longer dies of errno 1455 at the edge; the cause of the round-700 stall is still open. 2026-12-26: v0.11.0 gates (results 3zk) on 370605f79f, with the commit floor: stuck in 1 of 9 round-700 legs (160553504531, rewrite, cleanstorm repeat 51928987964; classed memory+livelock-cpu at 97% commit, so no-livelock did not fail; stubs 3.85 cores, runsc 0.01, all BelowNormal; floor crossed only during the memdump; stacks-700.stacks.txt in the job artifact). The other 8: 7 stalled and answered again, 1 no stall; 0 deaths. 2026-12-27: 2026-12-27: Cause found and fixed (results 3zl): the stubs'' debugger loops polled WaitForDebugEvent every 100 ms on goroutines locked to their threads; at round 700 about 1,400 of them were runnable before any cleanup fired (1,413 of 1,422 runnable goroutines; 1,215 of 2,080 in v0.11.0''s stuck leg), and with guest threads spinning the handoffs starved runsc. The loops wait without a timeout (merged into windows; also hotfix-v0111 on 370605f79f for v0.11.1). idlefork gate red 52158729127, green 52162798338; cleanstorm round 700 stalled in 0 of 18 legs (52154339980, 52154351243, 52154359422, 52163077578, 52163063382, 52163071703; slowest info 1.15 s, commit peak about 10 GB); round 1,400 (info) stalled once in 6 legs on hotfix-v0111, classed memory, recovered; ci 52162802497, merge gate 52163094974 PASS; hotfix ci 52163083812, merge gate 52163088787 PASS against 370605f79f. Also fixed: DialUnix nil dereference after SIGTERM.'
+  qualified_by:
+  - platform-kill-waits-for-exit
 
 - id: ops-release-v0100-gates
   title: Release gates for v0.10.0
@@ -6323,7 +6325,7 @@
   title: Busy guests slow the engine
   track: platform
   kind: defect
-  state: next
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6332,7 +6334,7 @@
   - platform-commit-edge-stuck-engine
   replaced_by: []
   lane: windows-ci
-  start: ''
+  start: 2026-12-28
   end: ''
   folded: []
   overview: false
@@ -6414,6 +6416,84 @@
   overview: false
   plain: The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound.
   notes: 'Runs: merge gate 52223021699 FAIL (rewrite 14170 vs 12340 tps, Xeon 8573C), 52209044612 PASS 1.085x, rerun 52230253727 PASS 1.006x, all android-batch-hooks-m5 (diff between them: eBPF hook install without network args, returns early without --ebpf). Not yet checked whether it predates v0.11.0''s engine (370605f79f): look through older merge-gate runs.'
+
+- id: sentry-checkpoint-android-state
+  title: Checkpoint of new Sentry state untested
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Checkpoint and restore of the state added for Android (policy routing rules and tables in every netstack, the userfaultfd refusal, netlink socket fields, mm fields) has never run in CI, and several *_state_autogen.go files were edited by hand or are stale instead of generated by go_stateify.
+  notes: 'Known: netlink boolOpts/Socket.timestamp and mm.imageLayout missing from autogen (handoff of 2026-12-27); stack autogen for ADR 0082 regenerated in android-net (2b703ec3e). Checkpoint is refused with --binder/--ebpf and with uffd fds, but the routing state is in every container''s stack. Needed: a CI checkpoint/restore case (runsc checkpoint + restore of a container with non-default rules and tables, and one holding a uffd fd: refused), and autogen regenerated with upstream go_stateify, diff-checked in CI. 2026-12-28: bpf program IDs (android-defaultfix df0bc459e + 4982b4daf: every program has an ID and a refcounted lifetime, also without --ebpf; registry k.ProgRegistry()): after restore, programs keep saved IDs but are not in the fresh registry (registry, Program.reg, refs nosave): GET_FD_BY_ID gives ENOENT while PROG_QUERY reports them, and new loads restart IDs at 1, so IDs collide and crun''s update path can detach the wrong program. Fix: re-register restored programs or save the ID space.'
+
+- id: sentry-android-boot-gap
+  title: Android boots about 2x slower
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - sentry-userfaultfd
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: redroid 15 under runsc reaches boot_completed in about 25 s from init vs 10.7 s natively, and app start takes 670-940 ms vs 263 ms, even with ART's CMC collector and boot image; the biggest single part is first-boot dexopt, where dex2oat runs about 3x slower.
+  notes: 'Probe 52223013724 (no strace, after ADR 0081; artifacts in the media lead''s notes): init->boot_completed 25.0/22.4 s vs 10.7 s. Contributors (overlapping): UpdatePackagesIfNeeded +6.2/+5.7 s, dex2oat 11-13 runs wall 10.1/10.9 s vs 3.4 s, cpu ~3x, ~0.3-0.4 s fixed per process (inferred from the smallest run); zygote->system_server +3.3/+2.9 s; other system_server phases +0.6 to +1.4 s each; init->zygote +1.1/+0.85 s; sandbox create->init 2.65 s. Costs are defects: profile dex2oat under runsc next.'
+
+- id: sentry-android-windows-engine
+  title: Android on the Windows engine
+  track: sentry
+  kind: feature
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - sentry-binder
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-28
+  end: ''
+  folded: []
+  overview: false
+  plain: redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there.
+  notes: 'Part 1 done: all parity/binder/loop cases pass in the three Windows legs (windows-android, in ci since 5b4027100; eBPF hook cases since 977d95303). Part 2 (redroid boot) started 2026-12-28 as measurement: workflow windows-android-probe; winstub fixes wait for the v0.11.1 kill change (hotfix-killasync).'
+
+- id: platform-kill-waits-for-exit
+  title: Untimed debugger wait slows container start
+  track: platform
+  kind: defect
+  state: in-progress
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2026-12-28
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while guests keep every CPU busy takes 12 to 25 s instead of about 1.5 s: Sentry threads blocked in Windows waits hold Go''s Ps, which only Go''s sysmon thread takes back, and sysmon is starved by the busy guest threads; the 100 ms polls had hidden this.'
+  notes: 'v0.11.1 worker (oom native, container B starting while A''s 8 busy processes hold 4 CPUs, build hotfix-5s 7bfcdcd2): no-timeout wait 52312973097 B start 16.8 s, 26-60 schedules/s, sched p99 84-235 ms; 100 ms polls 52312980206 B start 1.57 s, 117-433 schedules/s. hotfix-killasync b5b773b28 (kill without waiting for exit) is not the fix. Candidates: GOMAXPROCS above the CPU count (52326863857 at 8, 52326869523 at 16), or parking long waits on a thread-pool wait. Same mechanism as platform-busy-guest-engine-share. Suspected in the Android batches'' rewrite-mode merge-gate reds (52223021699 pgbench -S 1.148x, 52304923683 python host overhead 1.576x, 52315092844 Check threads 1.257x) and one p/mm_madv_remove rewrite teardown stall (ci 52315087053): re-gate after the fix to tell. The id is kept for continuity with the v0.11.1 worker. 2026-12-28: The p/mm_madv_remove rewrite timeout (ci 52315087053) was a separate cause: runsc.exe deadlocked at exit in go-winio''s pipe listener Close (fixed by android-winctl-close d7cafe305: red 52330442597, loop 201/201 52331142170). The v0.11.1 cause is now suspected to be an unpatched %fs site in ld.so''s __tls_get_addr trapping per call in rewrite mode (diagnosis pending); relevant to the rewrite gate reds above.'
 
 - id: platform-engine-death-keyring
   title: Engine died once in keyring test

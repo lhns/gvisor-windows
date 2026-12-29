@@ -29,11 +29,17 @@ func (s *Stack) beforeSave() {
 	s.mu.Lock()
 	s.routeMu.RLock()
 	s.preservedRoutes = nil
-	for r := s.routeTable.Front(); r != nil; r = r.Next() {
-		if _, ok := s.preservedNICs[r.NIC]; ok {
-			rCopy := *r
-			rCopy.RouteEntry = tcpip.RouteEntry{}
-			s.preservedRoutes = append(s.preservedRoutes, rCopy)
+	for _, id := range s.tableIDsLocked() {
+		for r := s.routeListLocked(id, false).Front(); r != nil; r = r.Next() {
+			// Routes of non-main tables and NIC-less routes (reject, throw,
+			// blackhole) are not rebuilt from the network config, and the saved
+			// rules refer to their tables: keep them like the virtual NICs' routes.
+			_, preserved := s.preservedNICs[r.NIC]
+			if preserved || id != 0 || r.NIC == 0 {
+				rCopy := *r
+				rCopy.RouteEntry = tcpip.RouteEntry{}
+				s.preservedRoutes = append(s.preservedRoutes, rCopy)
+			}
 		}
 	}
 	s.routeMu.RUnlock()

@@ -129,6 +129,8 @@ gantt
     Fast length path in the scan :platform_fast_scan_decoder, 2026-12-18, 2026-12-21
     Engine stuck at the commit edge :platform_commit_edge_stuck_engine, 2026-12-27, 2026-12-27
     vDSO check misreads aliased raw clock :platform_vdso_raw_alias_test, 2026-12-24, 2026-12-24
+    Busy guests slow the engine :active, platform_busy_guest_engine_share, 2026-12-28, 2026-12-28
+    Untimed debugger wait slows container s… :active, platform_kill_waits_for_exit, 2026-12-28, 2026-12-28
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -165,6 +167,7 @@ gantt
     Linux parity fixes Android's init needs :sentry_android_parity, 2026-12-26, 2026-12-26
     Loop devices and read-only ext4 :sentry_loop_ext4, 2026-12-26, 2026-12-27
     Real eBPF in the Sentry :active, sentry_ebpf, 2026-12-26, 2026-12-28
+    Android on the Windows engine :active, sentry_android_windows_engine, 2026-12-28, 2026-12-28
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
@@ -305,5 +308,5 @@ gantt
     Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-fs-census-guest-miss`, `platform-busy-guest-engine-share`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-fdtable-exit-flush`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-fs-census-guest-miss`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-checkpoint-android-state`, `sentry-android-boot-gap`, `sentry-fdtable-exit-flush`, `fs-handle-release-on-oplock`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

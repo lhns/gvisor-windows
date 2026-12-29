@@ -1,0 +1,65 @@
+# ADR 0082 hot-path proof: route lookup cost on base vs head, same runner, interleaved.
+# Dispatch: `gh workflow run route-bench --ref <head-branch> [-f base=<sha>] [-f count=10]` (once on the default
+# branch); before that, a push to android-net whose head commit says [route-bench] runs it with the defaults.
+name: route-bench
+
+on:
+  push:
+    branches: [android-net]
+  workflow_dispatch:
+    inputs:
+      base: {description: "base commit to compare against", default: "82913f985"}
+      count: {description: "interleaved rounds", default: "10"}
+
+jobs:
+  bench:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-bench]') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: head, fetch-depth: 0}
+      - name: Check out base (a worktree, so short SHAs work)
+        run: git -C head worktree add "$GITHUB_WORKSPACE/base" "${{ inputs.base || '82913f985' }}"
+      - uses: actions/setup-go@v5
+        with: {go-version-file: head/go.mod, cache: false}
+      - name: Build both benchmark binaries
+        env: {CGO_ENABLED: "0"}
+        run: |
+          set -e
+          # The benchmark uses no new API, so head's copy also builds on base.
+          mkdir -p base/pkg/tcpip/stack/routebench
+          cp head/pkg/tcpip/stack/routebench/bench_test.go base/pkg/tcpip/stack/routebench/
+          (cd base && go test -c -o "$GITHUB_WORKSPACE/base.test" ./pkg/tcpip/stack/routebench)
+          (cd head && go test -c -o "$GITHUB_WORKSPACE/head.test" ./pkg/tcpip/stack/routebench)
+          if [ -d head/pkg/tcpip/stack/policytest ]; then
+            (cd head && go test -c -o "$GITHUB_WORKSPACE/policy.test" ./pkg/tcpip/stack/policytest)
+          fi
+      - name: Run interleaved
+        run: |
+          set -e
+          args="-test.run ^$ -test.bench . -test.benchmem -test.benchtime 1s -test.count=1"
+          : > base.txt; : > head.txt
+          for i in $(seq 1 "${{ inputs.count || '10' }}"); do
+            ./base.test $args | tee -a base.txt
+            ./head.test $args | tee -a head.txt
+          done
+          if [ -x policy.test ]; then ./policy.test $args | tee policy.txt; fi
+      - name: benchstat
+        run: |
+          set -e
+          go install golang.org/x/perf/cmd/benchstat@latest
+          "$(go env GOPATH)/bin/benchstat" base.txt head.txt | tee benchstat.txt
+          {
+            echo "### route-bench: base \`${{ inputs.base || '82913f985' }}\` vs head \`$(git -C head rev-parse --short HEAD)\`"
+            echo '```'; cat benchstat.txt; echo '```'
+            if [ -f policy.txt ]; then echo '### head only (policytest)'; echo '```'; cat policy.txt; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: route-bench
+          path: |
+            base.txt
+            head.txt
+            benchstat.txt
+            policy.txt
+          if-no-files-found: ignore
