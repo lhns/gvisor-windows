@@ -73,6 +73,7 @@ jobs:
           sleep 10
           bash $P/inside.sh rd out/inside
           bash $P/media.sh rd out/media out/inside
+          bash $P/restart.sh rd out/restart
           bash $P/verify.sh rd out/inside  # last: it toggles netd state
           sudo pkill -f 'dmesg -w' || true; cp /tmp/dmesg.txt out/dmesg.txt; docker rm -f rd >/dev/null
           python3 $P/summary.py native out/dmesg.txt out/inside > out/summary.txt 2>&1 || true
@@ -127,6 +128,7 @@ jobs:
           echo "end=${end:-timeout $M min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
           bash $P/inside.sh rd out/inside
           bash $P/media.sh rd out/media out/inside
+          bash $P/restart.sh rd out/restart
           bash $P/verify.sh rd out/inside  # last: it toggles netd state
           docker logs rd > out/docker-logs.txt 2>&1 || true
           docker rm -f rd >/dev/null || true; kill $ST 2>/dev/null || true
@@ -142,6 +144,7 @@ jobs:
             echo "### kernel ${{ matrix.kver }}: $(cat out/state.txt)"; echo '```'
             head -3 out/summary.txt; grep -m25 '^crash: ' out/summary.txt; cat out/inside/checks.txt; echo; head -5 out/compare.txt; cat out/media/gates.txt; echo "native: $(tr '\n' ' ' < native/media/gates.txt 2>/dev/null)"
             echo "verify (ADR 0079 M4):"; cat out/inside/verify.txt; echo "native verify:"; cat native/inside/verify.txt 2>/dev/null
+            cat out/restart/gates.txt; echo "native $(head -1 native/restart/gates.txt 2>/dev/null)"
             echo "native: $(cat native/state.txt 2>/dev/null)"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           head -c 20000 out/summary.txt; cat out/compare.txt
