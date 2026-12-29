@@ -1,6 +1,6 @@
 # 0086. The guest's %gs base on the Windows engine
 
-- Status: Proposed (2026-12-29)
+- Status: Accepted (owner, 2026-12-29: the spike first, then the choice per mode)
 - Date: 2026-12-29
 - Relates to: ADR 0004 (FSGSBASE), ADR 0020 (rewrite `%fs` accesses), ADR 0059 (lazy anonymous text), ADR 0077
   milestone 6; ADR 0084/0085 (the other two Android gaps of the Windows engine)
