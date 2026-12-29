@@ -1,0 +1,49 @@
+name: probe-gs-count
+# Measurement only: guest %gs sites in redroid 15 ELFs and AOT (.oat/.odex) code.
+on:
+  push:
+    branches: [probe-m6-fips]
+  workflow_dispatch:
+jobs:
+  count:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract redroid root and APEXes
+        run: |
+          set -x
+          sudo apt-get install -y -qq e2fsprogs xz-utils binutils unzip >/dev/null
+          docker pull redroid/redroid:15.0.0_64only-250627
+          id=$(docker create redroid/redroid:15.0.0_64only-250627)
+          mkdir -p "$RUNNER_TEMP/root" "$RUNNER_TEMP/apex"
+          docker export "$id" | sudo tar -x -C "$RUNNER_TEMP/root" --exclude='./dev/*' 2>&1 | tail -5 || true
+          sudo chown -R "$USER" "$RUNNER_TEMP/root" || true
+          df -h "$RUNNER_TEMP" | tail -1
+          cd "$RUNNER_TEMP"
+          ls -la root/system/apex | head -80 || true
+          for a in root/system/apex/*.apex root/system/apex/*.capex; do
+            [ -f "$a" ] || continue
+            n=$(basename "$a"); n=${n%.*}
+            w=$(mktemp -d)
+            unzip -q -o "$a" -d "$w" || continue
+            if [ -f "$w/original_apex" ]; then mkdir "$w/o"; unzip -q -o "$w/original_apex" -d "$w/o"; w="$w/o"; fi
+            [ -f "$w/apex_payload.img" ] || { echo "no payload in $a"; continue; }
+            mkdir -p "apex/$n"
+            # rdump needs an existing destination directory
+            debugfs -R "rdump / apex/$n" "$w/apex_payload.img" 2>&1 | tail -2 || true
+            rm -rf "$w"
+          done
+          du -sh root apex
+      - name: Count
+        run: |
+          mkdir -p out
+          cp tools/gscount.py "$RUNNER_TEMP/gscount.py"
+          python3 -I "$RUNNER_TEMP/gscount.py" "$RUNNER_TEMP" out
+          head -c 60000 out/report.md
+          { echo "## gs-count"; head -c 100000 out/report.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gs-count
+          path: out/

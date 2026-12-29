@@ -2,8 +2,6 @@ name: probe-fips-uprobe
 # A: dynamic execution counts of %fs sites in libcrypto copies during a native redroid boot (uprobes).
 # B: static feasibility of fixing up BoringCrypto's integrity hash. Measurement only.
 on:
-  push:
-    branches: [probe-m6-fips]
   workflow_dispatch:
 jobs:
   static:
