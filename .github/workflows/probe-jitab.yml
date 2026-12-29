@@ -1,0 +1,46 @@
+# ADR 0086 option 1b probe: redroid 15 natively with and without ART's JIT (cost),
+# non-file executable mappings and %gs sites, and %gs use in libart's interpreter.
+name: probe-jitab
+on:
+  push:
+    branches: ['probe-m6-jitab']
+defaults:
+  run:
+    shell: bash
+env:
+  IMG: redroid/redroid:15.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+  APATH: /product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
+  P: test/android-probe
+jobs:
+  ab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: test}
+      - name: Setup
+        run: |
+          mkdir -p out; sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r | tee out/uname.txt; docker pull -q "$IMG"
+          for m in ip_tables ip6_tables iptable_filter iptable_nat iptable_mangle iptable_raw ip6table_filter ip6table_nat ip6table_mangle ip6table_raw xt_bpf nf_reject_ipv4 nf_reject_ipv6 ipt_REJECT ip6t_REJECT xt_owner xt_mark xt_connmark xt_comment xt_state xt_quota; do sudo modprobe $m 2>/dev/null || echo "no $m"; done > out/modules.txt
+          python3 -m venv /tmp/v && /tmp/v/bin/pip -q install capstone pyelftools
+          sudo apt-get -qq install -y bc >/dev/null 2>&1 || true
+      - name: Rounds (alternating arms)
+        run: |
+          for r in 1 2 3; do for a in jit nojit; do
+            echo "== $a round $r"; PATH=/tmp/v/bin:$PATH sudo -E env PATH=/tmp/v/bin:$PATH bash $P/jitab.sh $a $r out || true
+            tail -n 40 out/results.txt | tail -n 3
+          done; done
+      - name: Summary
+        run: |
+          sudo chown -R "$USER" out
+          { echo '### results'; python3 $P/jitab_sum.py out/results.txt; echo; echo '### props'; for a in jit nojit; do echo "$a:"; cat out/$a-1/props.txt; cat out/$a-1/app2.txt; done; } | tee -a "$GITHUB_STEP_SUMMARY" out/summary.md
+          for a in jit nojit; do echo "### maps $a"; cut -c1-260 out/maps-$a.txt; done | tee -a out/summary.md | head -200
+          for a in jit nojit; do /tmp/v/bin/python $P/libart_gs.py out/libart-$a.so out/libart-gs-$a.txt >/dev/null 2>&1 || echo "libart_gs $a failed"; done
+          cmp out/libart-jit.so out/libart-nojit.so && echo "libart identical in both arms"
+          head -c 5000 out/libart-gs-nojit.txt | tee -a out/summary.md
+          rm -f out/libart-*.so out/*/docker-logs.txt.bak
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: probe-jitab, path: out}
