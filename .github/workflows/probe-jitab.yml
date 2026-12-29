@@ -4,6 +4,7 @@ name: probe-jitab
 on:
   push:
     branches: ['probe-m6-jitab']
+    paths-ignore: ['.github/workflows/probe-btcrash.yml', 'test/android-probe/btcrash.sh']
 defaults:
   run:
     shell: bash
