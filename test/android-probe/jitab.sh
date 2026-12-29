@@ -3,12 +3,13 @@
 # usage: jitab.sh ARM(jit|nojit) ROUND OUTDIR   (env: IMG RDARGS APATH)
 # Appends "arm round metric value" lines to OUTDIR/results.txt. Never fails.
 arm=$1 round=$2 out=$3; mkdir -p "$out"; r="$out/results.txt"; L="$out/$arm-$round"; mkdir -p "$L"
-EXTRA=""; [ "$arm" = nojit ] && EXTRA="dalvik.vm.usejit=false dalvik.vm.usejitprofiles=false"
+# nojit: the prop file that defines dalvik.vm.usejit, edited, bind-mounted read-only (NOJIT_PROP=host:container)
+EXTRA=""; [ "$arm" = nojit ] && EXTRA="-v $NOJIT_PROP:ro"
 dx() { timeout "${2:-60}" docker exec -e PATH=$APATH rd /system/bin/sh -c "$1" 2>&1; }
 res() { echo "$arm $round $1 $2" >> "$r"; }
 docker rm -f rd >/dev/null 2>&1
 t0=$(date +%s.%N)
-docker run -d --name rd --privileged "$IMG" $RDARGS $EXTRA >/dev/null
+docker run -d --name rd --privileged $EXTRA "$IMG" $RDARGS >/dev/null
 booted=""
 for i in $(seq 1 300); do
   [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }

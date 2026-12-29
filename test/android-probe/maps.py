@@ -5,15 +5,30 @@
 import subprocess, sys, re
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 arm, outf, pkgs = sys.argv[1], sys.argv[2], sys.argv[3:]
-top = subprocess.run(['docker', 'top', 'rd', '-eo', 'pid,args'], capture_output=True, text=True).stdout.splitlines()[1:]
+init = int(subprocess.run(['docker', 'inspect', '-f', '{{.State.Pid}}', 'rd'], capture_output=True, text=True).stdout.strip() or 0)
+import os
+ppid, argv0, comm = {}, {}, {}
+for d in os.listdir('/proc'):
+    if not d.isdigit(): continue
+    try:
+        st = open(f'/proc/{d}/stat').read()
+        ppid[int(d)] = int(st[st.rindex(')') + 2:].split()[1])
+        comm[int(d)] = st[st.index('(') + 1:st.rindex(')')]
+        argv0[int(d)] = open(f'/proc/{d}/cmdline', 'rb').read().split(b'\0')[0].decode(errors='replace')
+    except Exception: pass
+desc = {init} if init in ppid else set()
+ch = True
+while ch:
+    ch = False
+    for p, q in ppid.items():
+        if q in desc and p not in desc: desc.add(p); ch = True
+print(f'container init pid={init}, {len(desc)} descendant processes', flush=True)
+for p in sorted(desc): print(f'  seen {p} comm={comm[p]} argv0={argv0[p]}', flush=True)
 targets = []
-for l in top:
-    pid, _, args = l.strip().partition(' ')
-    a = args.split(' ')[0] if args else ''
+for p in sorted(desc):
     for key in ['zygote64', 'system_server'] + pkgs:
-        if a == key or a.endswith('/' + key) or (key in pkgs and a == key):
-            targets.append((int(pid), key))
-            break
+        if os.path.basename(argv0[p]) == key or comm[p] == key[-15:] or comm[p] == key[:15]:
+            targets.append((p, key)); break
 md = Cs(CS_ARCH_X86, CS_MODE_64); md.skipdata = True
 def count(buf):
     n = 0

@@ -25,11 +25,19 @@ jobs:
           uname -r | tee out/uname.txt; docker pull -q "$IMG"
           for m in ip_tables ip6_tables iptable_filter iptable_nat iptable_mangle iptable_raw ip6table_filter ip6table_nat ip6table_mangle ip6table_raw xt_bpf nf_reject_ipv4 nf_reject_ipv6 ipt_REJECT ip6t_REJECT xt_owner xt_mark xt_connmark xt_comment xt_state xt_quota; do sudo modprobe $m 2>/dev/null || echo "no $m"; done > out/modules.txt
           python3 -m venv /tmp/v && /tmp/v/bin/pip -q install capstone pyelftools
+          # find which prop file defines dalvik.vm.usejit; nojit arm bind-mounts an edited copy of it
+          mkdir -p root && docker create --name ex "$IMG" >/dev/null && docker export ex | tar -x -C root --wildcards '*.prop' '*/build.prop' 2>/dev/null || true; docker rm ex >/dev/null
+          grep -rn 'dalvik.vm.usejit' root --include='*.prop' | tee out/usejit-defs.txt
+          F=$(grep -rl '^dalvik.vm.usejit=' root --include='*.prop' | head -1); echo "defining file: $F" | tee -a out/usejit-defs.txt
+          sed -e 's/^dalvik.vm.usejit=.*/dalvik.vm.usejit=false/' -e '/^dalvik.vm.usejitprofiles=/d' "$F" > /tmp/nojit.prop
+          echo 'dalvik.vm.usejitprofiles=false' >> /tmp/nojit.prop
+          diff "$F" /tmp/nojit.prop | tee -a out/usejit-defs.txt || true
+          echo "NOJIT_PROP=/tmp/nojit.prop:/${F#root/}" >> "$GITHUB_ENV"
           sudo apt-get -qq install -y bc >/dev/null 2>&1 || true
       - name: Rounds (alternating arms)
         run: |
           for r in 1 2 3; do for a in jit nojit; do
-            echo "== $a round $r"; PATH=/tmp/v/bin:$PATH sudo -E env PATH=/tmp/v/bin:$PATH bash $P/jitab.sh $a $r out || true
+            echo "== $a round $r"; PATH=/tmp/v/bin:$PATH sudo -E env NOJIT_PROP=$NOJIT_PROP PATH=/tmp/v/bin:$PATH bash $P/jitab.sh $a $r out || true
             tail -n 40 out/results.txt | tail -n 3
           done; done
       - name: Summary
