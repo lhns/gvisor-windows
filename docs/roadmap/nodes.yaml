@@ -6306,20 +6306,22 @@
   title: FS census guest cases miss sometimes
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - windows-sentry-guests 52601070960
+  - ci 52602319673
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2026-12-29
+  end: 2026-12-29
   folded: []
   overview: false
   plain: The sentry-guests cases tlsmat_<libc>_anon_census, which expect the FS poison census to catch an unrewritten %fs access, sometimes print 'tlsmat anon wrong' and fail the guest job in a rewrite leg.
-  notes: 'Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0''s engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076''s documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise.'
+  notes: 'Seen in ci 51653891434 (2026-12-24, branch adr-0074-commit-floor, before v0.11.0''s engine 370605f79f: tlsmat_fedora_anon_census) and ci 52155999064 attempt 1 (2026-12-27, branch android-ebpf-v4: tlsmat_fedora_anon_census and tlsmat_musl_anon_census in the same leg, after FS CANARY census lines). Scan of ci runs since 2026-12-20: these two only. Fits ADR 0076''s documented census miss window (a poisoned base lost on a Windows context switch, 2 in 539,520 in windows-platform 51838015014), but the guest case allows no miss while TestFSPoisonCensus allows 1 %. Fixed when: the guest case is made robust to a single miss (e.g. repeat the access and require one trap) or the miss is explained otherwise. 2026-12-29: Fixed (merge census-miss-fix): test/guests/tlsmat.c''s anon census repeats the access up to 8 times and needs one caught, as TestFSPoisonCensus tolerates a rare miss. Flake rate: 2 failures in the ci runs scanned since 2026-12-20 before; 0 after in windows-sentry-guests 52593153851 and 52601070960 and ci 52602319673; merge gate 52602326538 0 FAIL.'
 
 - id: platform-busy-guest-engine-share
   title: Busy guests slow the engine
