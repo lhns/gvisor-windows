@@ -125,7 +125,7 @@ flowchart TB
     platform_fs_census_guest_miss>"⚠ FS census guest<br/>cases miss sometimes"]
     platform_gate_pgbench_rewrite_variance>"⚠ Merge gate pgbench<br/>read-only check in<br/>rewrite mode varies"]
     platform_engine_death_keyring>"⚠ Engine died once in<br/>keyring test"]
-    platform_boringcrypto_patched_hash["⛔ BoringCrypto self-<br/>check over patched<br/>code"]
+    platform_boringcrypto_patched_hash["○ BoringCrypto self-<br/>check over patched<br/>code"]
     platform_guest_layout_art_asan["⛔ Guest ranges free<br/>for ART and ASAN"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
@@ -342,8 +342,8 @@ flowchart TB
     class platform_java_fix_decided,platform_appcontainer_stubs_default,platform_textcache_bound_decision decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback,platform_upx_stub_block_headers parked
     class platform_windows_security_boundary inprog
-    class platform_sentry_confinement,platform_stub_recycle_cost next
-    class platform_stub_recycle_per_container,platform_boringcrypto_patched_hash,platform_guest_layout_art_asan blocked
+    class platform_sentry_confinement,platform_stub_recycle_cost,platform_boringcrypto_patched_hash next
+    class platform_stub_recycle_per_container,platform_guest_layout_art_asan blocked
     class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_kill_waits_for_exit,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_fs_census_guest_miss,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring finding
 ```
 <!-- END GENERATED: track-platform -->
@@ -469,8 +469,8 @@ flowchart TB
 | `platform-gate-pgbench-rewrite-variance` | Merge gate pgbench read-only check in rewrite mode varies | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-kill-waits-for-exit` | Untimed debugger wait slows container start | defect | windows-ci | in-progress | unrated | 2026-12-28 |  |  |  |  |  |  |
 | `platform-engine-death-keyring` | Engine died once in keyring test | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
-| `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | feature | windows-ci | blocked | unrated |  |  | sentry-android-windows-engine |  |  |  |  |
-| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | blocked | unrated |  |  | sentry-android-windows-engine, platform-kill-waits-for-exit |  |  |  |  |
+| `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | feature | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | blocked | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
 
 ### Details per node
 
