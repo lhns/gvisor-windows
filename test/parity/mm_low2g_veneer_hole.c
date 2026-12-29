@@ -4,6 +4,7 @@
 // in that range (ADR 0085). Linux: a free MAP_FIXED_NOREPLACE range is taken.
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -21,9 +22,12 @@ int main(void) {
   char line[512];
   while (fgets(line, sizeof line, f)) {
     unsigned long a, b;
-    if (sscanf(line, "%lx-%lx", &a, &b) == 2 && a < hi && b > lo) {
+    // Only the program's own brk heap may be there (Linux randomises brk up to
+    // ~1 GiB above the image): skip then. Anything else, such as an engine's
+    // reserved hole, is what the case is about.
+    if (sscanf(line, "%lx-%lx", &a, &b) == 2 && a < hi && b > lo && strstr(line, "[heap]")) {
       fclose(f);
-      SKIP("a mapping %lx-%lx intersects the range natively", a, b);
+      SKIP("the brk heap %lx-%lx intersects the range", a, b);
     }
   }
   fclose(f);
