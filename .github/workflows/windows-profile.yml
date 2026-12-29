@@ -1146,7 +1146,7 @@ jobs:
           $rc = 0   # (each session's exit code counts, not only the last one's)
           foreach ($r in ('${{ inputs.appstart_runs }}' -split ',' | Where-Object { $_ })) {
             $kind, $mode, $label, $extra = $r -split ':', 4
-            if (($kind -replace 'healthtrace', 'health') -ne '${{ matrix.kind }}') { continue }
+            if (($kind -replace 'healthtrace|busystart', 'health') -ne '${{ matrix.kind }}') { continue }
             if (-not $label) { $label = "$kind-$mode" }
             $label, $sha = $label -split '@', 2
             $bin = if ($sha) { "C:\ci\refs\$sha\runsc.exe" } else { '' }
