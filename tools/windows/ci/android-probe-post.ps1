@@ -32,8 +32,12 @@ if (Test-Path "$Out\stream.txt") {
 }
 # %gs (ADR 0086): what the platform logged, from the sandbox's stderr and the debug log, before the log goes.
 $gsPat = 'winstub: (%gs|TLS)|TLS slots'
-$gs = @(foreach ($f in "$Out\sandbox-stderr.log", $log) { if (Test-Path $f) { Select-String -Path $f -Pattern $gsPat | Select-Object -First 80 | ForEach-Object Line } })
+$gs = @(foreach ($f in "$Out\sandbox-stderr.log", $log) { if (Test-Path $f) { Select-String -Path $f -Pattern $gsPat | ForEach-Object Line } })
 $gs | Set-Content "$Out\gs-log.txt"
+# Left %gs sites by kind and view (each address space logs its first 20 per kind, so no line of a kind means 0).
+$gsLeft = @($gs | Where-Object { $_ -match 'left unrewritten \(([^;]+); (view [^;]+|no view)' } | ForEach-Object { "$($Matches[1]) | $($Matches[2])" } |
+  Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Count)x $($_.Name)" })
+$gsOther = @($gs | Where-Object { $_ -notmatch 'left unrewritten' } | Group-Object { $_ -replace '^.*?winstub: ', '' -replace '0x[0-9a-f]+', 'X' -replace '\d+', 'N' } | ForEach-Object { "$($_.Count)x $($_.Group[0] -replace '^.*?winstub: ', 'winstub: ')" })
 if (Test-Path $log) {
   Py @("$Probe\summary.py", 'runsc', $log, "$Out\inside") "$Out\summary.txt" 1200
   $raw = (Get-Item $log).Length
@@ -63,11 +67,20 @@ if (Test-Path "$Out\resources.csv") {
   }
 }
 if (Test-Path "$Out\bindprop.txt") { $s.Add('-- bindprop.txt'); $s.AddRange([string[]]@(Get-Content "$Out\bindprop.txt" -TotalCount 40)) }
-$s.Add("-- gs-log.txt ($(@(Get-Content "$Out\gs-log.txt" -ErrorAction SilentlyContinue).Count) lines, first 40)"); $s.AddRange([string[]]@(Get-Content "$Out\gs-log.txt" -TotalCount 40 -ErrorAction SilentlyContinue))
+$s.Add("-- %gs/TLS log: $($gs.Count) lines; left sites logged, by kind and view:"); $s.AddRange([string[]]@($gsLeft | Select-Object -First 40))
+$s.Add('-- %gs/TLS log, other lines (grouped):'); $s.AddRange([string[]]@($gsOther | Select-Object -First 20))
 if (Test-Path "$Out\winstub-state.txt") {
-  # One %gs line per address space (dumpFSSites).
+  # One %gs line per live address space (dumpFSSites): sum every number column, print the lines with a left site.
   $ws = @(Select-String -Path "$Out\winstub-state.txt" -Pattern '%gs: ' | ForEach-Object Line)
-  $s.Add("-- winstub-state.txt: $($ws.Count) address spaces with a %gs line (first 60)"); $s.AddRange([string[]]@($ws | Select-Object -First 60))
+  $sum = $null
+  foreach ($l in $ws) {
+    $n = @([regex]::Matches($l, '\d+') | ForEach-Object { [long]$_.Value })
+    if ($null -eq $sum) { $sum = $n; $tpl = $l } elseif ($n.Count -eq $sum.Count) { for ($i = 0; $i -lt $n.Count; $i++) { $sum[$i] += $n[$i] } }
+  }
+  $s.Add("-- winstub-state.txt: $($ws.Count) live address spaces with a %gs line; sums:")
+  if ($null -ne $sum) { $i = 0; $s.Add([regex]::Replace($tpl.Trim(), '\d+', { param($m) $v = $sum[$script:i]; $script:i++; "$v" })) }
+  $s.Add('   lines with a left site (first 20):')
+  $s.AddRange([string[]]@($ws | Where-Object { $_ -match 'left as they are: (\d+) data-like, (\d+) lazy file text not reached, (\d+) lazy anon' -and ([long]$Matches[1] + [long]$Matches[2] + [long]$Matches[3]) -gt 0 } | Select-Object -First 20))
 }
 if (Test-Path "$Out\exec-anon-maps.txt") { $s.Add('-- exec-anon-maps.txt (first 60)'); $s.AddRange([string[]]@(Get-Content "$Out\exec-anon-maps.txt" -TotalCount 60)) }
 if (Test-Path "$Out\debug\hang.txt") { $s.Add('-- hang.txt'); $s.AddRange([string[]]@(Get-Content "$Out\debug\hang.txt" -TotalCount 15)) }

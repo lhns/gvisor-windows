@@ -164,7 +164,7 @@ if ($end -notin 'create failed', 'start failed') {
     $bp | Set-Content "$out\bindprop.txt"
   }
   # Executable views without a file (where %gs sites are left as they are, ADR 0086) and the vDSO, per process.
-  $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'for m in /proc/[0-9]*/maps; do awk -v p="${m%/maps}" ''$2 ~ /x/ && ($6 == "" || $6 ~ /^\[/) { print p, $0 }'' $m; done 2>/dev/null | head -400') 60
+  $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'for m in /proc/[0-9]*/maps; do awk -v p=$m ''$2 ~ /x/ && (NF < 6 || $6 ~ /^\[/) { print p, $0 }'' $m; done 2>/dev/null | head -400') 60
   @("rc=$($r.Rc)", "$($r.Out)".TrimEnd(), "$($r.Err)".TrimEnd()) | Set-Content "$out\exec-anon-maps.txt"
   Say 'dmesg'
   $null = Invoke-Timed $Runsc @("--root=$state", 'exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'dmesg 2>&1 || timeout 5 cat /dev/kmsg 2>&1') 60 "$out\dmesg.txt" "$out\dmesg.err"
