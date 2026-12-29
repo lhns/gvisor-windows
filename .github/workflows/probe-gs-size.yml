@@ -1,0 +1,127 @@
+name: probe-gs-size
+# Measurement only (ADR 0086 option 1 sizing): the winstub window planner with the
+# %gs prefix over redroid 15's libart and AOT code (static), and per process in a
+# natively booted redroid: mapped files, addresses, JIT code cache.
+on:
+  push:
+    branches: [probe-m6-fips]
+  workflow_dispatch:
+env:
+  IMG: redroid/redroid:15.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+  APATH: /product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
+defaults:
+  run:
+    shell: bash
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build gssize and self-check
+        run: |
+          set -x
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/gssize" ./tools/windows/gssize
+          mkdir -p out
+          # 4 %gs sites (mov, call, mov through a register, cmp) and one %fs site that must not count
+          printf '\x65\x48\x8b\x04\x25\xd8\x00\x00\x00\x65\xff\x14\x25\xe0\x01\x00\x00\x48\x89\xf8\x65\x8b\x00\x90\x65\x83\x3c\x25\x20\x00\x00\x00\x00\x64\x48\x8b\x04\x25\x28\x00\x00\x00\xc3' > "$RUNNER_TEMP/self.bin"
+          "$RUNNER_TEMP/gssize" -raw "$RUNNER_TEMP/self.bin" | tee out/selfcheck.txt
+          grep -q 'TOTAL.* sites=4 ' out/selfcheck.txt || echo "SELFCHECK MISMATCH"
+      - name: Extract redroid root and APEXes
+        run: |
+          set -x
+          sudo apt-get install -y -qq e2fsprogs xz-utils binutils unzip >/dev/null
+          docker pull redroid/redroid:15.0.0_64only-250627
+          id=$(docker create redroid/redroid:15.0.0_64only-250627)
+          mkdir -p "$RUNNER_TEMP/root" "$RUNNER_TEMP/apex"
+          docker export "$id" | sudo tar -x -C "$RUNNER_TEMP/root" --exclude='./dev/*' 2>&1 | tail -5 || true
+          sudo chown -R "$USER" "$RUNNER_TEMP/root" || true
+          df -h "$RUNNER_TEMP" | tail -1
+          cd "$RUNNER_TEMP"
+          ls -la root/system/apex | head -80 || true
+          for a in root/system/apex/*.apex root/system/apex/*.capex; do
+            [ -f "$a" ] || continue
+            n=$(basename "$a"); n=${n%.*}
+            w=$(mktemp -d)
+            unzip -q -o "$a" -d "$w" || continue
+            if [ -f "$w/original_apex" ]; then mkdir "$w/o"; unzip -q -o "$w/original_apex" -d "$w/o"; w="$w/o"; fi
+            [ -f "$w/apex_payload.img" ] || { echo "no payload in $a"; continue; }
+            mkdir -p "apex/$n"
+            # rdump needs an existing destination directory
+            debugfs -R "rdump / apex/$n" "$w/apex_payload.img" 2>&1 | tail -2 || true
+            rm -rf "$w"
+          done
+          du -sh root apex
+      - name: Size
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY' > list.txt
+          import os
+          for base in ("root", "apex"):
+              for dp, dn, fn in os.walk(base):
+                  for f in fn:
+                      p = os.path.join(dp, f)
+                      if os.path.islink(p) or not os.path.isfile(p): continue
+                      if not (f.endswith((".oat", ".odex")) or "/oat/" in p or f == "libart.so"): continue
+                      try:
+                          h = open(p, "rb").read(20)
+                      except Exception: continue
+                      if h[:4] == b"\x7fELF" and h[18:20] == b"\x3e\x00": print(p)
+          PY
+          sort -o list.txt list.txt; wc -l list.txt
+          grep -c -E '\.(oat|odex)$|/oat/' list.txt || true
+          grep libart.so list.txt
+          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/gssize" -json "$GITHUB_WORKSPACE/out/static.json" -shapes 12 $(sort list.txt | tr '\n' ' ')) > out/static.txt 2> out/static.err || true
+          tail -c 3000 out/static.err || true
+          grep -E 'libart.so|^TOTAL' out/static.txt
+          { echo "## gs-size static"; grep -E 'libart.so|^TOTAL' out/static.txt; sed -n '/^far (7-byte/,$p' out/static.txt | head -80; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gs-size-static
+          path: out/
+
+  dynamic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build gssize, install capstone
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/gssize" ./tools/windows/gssize
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q capstone
+          mkdir -p out "$RUNNER_TEMP/gs"
+      - name: Boot redroid natively
+        run: |
+          sudo bash test/binder/setup-binder.sh > out/setup-binder.txt 2>&1
+          uname -r | tee out/uname.txt; docker pull -q "$IMG"
+          t0=$(date +%s); end=""
+          docker run -d --name rd --privileged "$IMG" $RDARGS
+          for i in $(seq 1 60); do
+            docker inspect -f '{{.State.Running}}' rd | grep -q true || { end="container exited"; break; }
+            [ "$(docker exec -e PATH=$APATH rd /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { end=BOOTED; break; }
+            sleep 5
+          done
+          echo "end=${end:-timeout 5 min} seconds=$(( $(date +%s) - t0 ))" | tee out/state.txt
+          [ "$end" = BOOTED ]
+      - name: Snapshot A (at boot_completed)
+        run: sudo "$RUNNER_TEMP/venv/bin/python" -I tools/gssize/gsdyn.py A "$PWD/out" "$RUNNER_TEMP/gssize" "$RUNNER_TEMP/gs"
+      - name: Start Settings, snapshot B (10 s later)
+        run: |
+          docker exec -e PATH=$APATH rd /system/bin/sh -c 'date +%s.%N; am start -W -n com.android.settings/.Settings 2>&1; date +%s.%N' | tee out/am-start.txt
+          sleep 10
+          sudo "$RUNNER_TEMP/venv/bin/python" -I tools/gssize/gsdyn.py B "$PWD/out" "$RUNNER_TEMP/gssize" "$RUNNER_TEMP/gs"
+          { echo "## gs-size dynamic B"; head -c 60000 out/report-B.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop
+        if: always()
+        run: docker rm -f rd >/dev/null 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gs-size-dynamic
+          path: out/

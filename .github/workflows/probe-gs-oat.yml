@@ -1,8 +1,6 @@
 name: probe-gs-oat
 # Measurement only: guest %gs sites in redroid 15 ELFs and AOT (.oat/.odex) code.
 on:
-  push:
-    branches: [probe-m6-fips]
   workflow_dispatch:
 jobs:
   count:
