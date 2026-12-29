@@ -17,6 +17,7 @@
 package winstub
 
 import (
+	"fmt"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -214,6 +215,7 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	}
 	*t.u64(stubasm.PgRIP) = rip
 	*t.u64(stubasm.PgFS) = r.Fs_base
+	t.gsWant = r.Gs_base
 	*t.u64(stubasm.PgFSCPU) = as.fsCPUBase(t, r.Fs_base)
 	if profkeys.On {
 		t.evMark.Store(as.nEvents.Load())
@@ -225,6 +227,9 @@ func (c *winContext) resume(t *thread, ac *arch.Context64) error {
 	*t.u32(stubasm.PgMode) = mode
 	if !t.started {
 		return as.startThread(t)
+	}
+	if t.gsWant != t.gsGiven && !as.syncGS(t) {
+		return fmt.Errorf("winstub: cannot set the guest %%gs base of thread %d", t.idx)
 	}
 	as.drSyncParked(t) // (a thread of another owner or before a change of the breakpoints)
 	t.mu.Lock()

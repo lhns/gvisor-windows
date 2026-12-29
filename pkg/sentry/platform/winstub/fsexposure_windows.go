@@ -69,7 +69,7 @@ func fsForm(b []byte) string {
 // bytes for code the patcher does not rewrite.
 func (as *addressSpace) fsExposure(event string, rip uint64) {
 	b, ok := as.readStub(rip, 15)
-	if !ok || !hasFSPrefix(b) {
+	if !ok || !hasFSOnlyPrefix(b) {
 		profkeys.Count("winstub %fs exposure: "+event+", not an %fs instruction", 0)
 		return
 	}

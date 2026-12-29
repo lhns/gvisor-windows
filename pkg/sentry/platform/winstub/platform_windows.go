@@ -181,7 +181,7 @@ func New(opts platform.Options) (*Platform, error) {
 		maxTokens: int32(envInt("WINSTUB_TOKENS", max(1, runtime.NumCPU()/2))),
 		xmask:     xmask,
 		fsRewrite: rewrite,
-		fsVeneers: rewrite || envOn("WINSTUB_FSVENEERS", true), // =0: native sites only, as before ADR 0058
+		fsVeneers: true, // (always: %gs sites are rewritten in both modes, ADR 0086; WINSTUB_FSVENEERS=0 is gone)
 		fpSize:    int(fpSize),
 		stubPath:  stubPath,
 		image:     stubasm.Image(rewrite, fxsave, poison),

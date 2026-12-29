@@ -23,6 +23,7 @@ import (
 	"log"
 	"math/bits"
 	"sort"
+	"strconv"
 	"sync/atomic"
 	"unsafe"
 
@@ -58,14 +59,29 @@ type fsKey struct {
 func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *claims, st *siteStats, unsure bool, pads []padRun) {
 	win, tgt := site.win[:site.n], site.tgt[:site.n]
 	x := win[site.s]
+	// A %gs site is never left as it is: the hardware %gs is the TEB, a mapped
+	// address, so a missed one corrupts silently (ADR 0086). It gets a window, the
+	// in-place call form, or ud2 for the debugger.
+	gs := hasGSPrefix(code[x.off : x.off+x.n])
+	why := "start of a range"
+	badGS := false
 	if x.cls != clsFS {
-		st.fsBad++
-		debugf("unsupported %%fs instruction at %#x", base+uint64(x.off))
-		if profkeys.On {
-			profkeys.Count("winstub %fs site: left as it is, encoding not rewritable, "+fsForm(code[x.off:x.off+x.n]), 0)
-			profkeys.Count(fmt.Sprintf("winstub %%fs site: left as it is, encoding not rewritable: % x", code[x.off:x.off+x.n]), 0)
+		if !gs {
+			st.fsBad++
+			debugf("unsupported %%fs instruction at %#x", base+uint64(x.off))
+			if profkeys.On {
+				profkeys.Count("winstub %fs site: left as it is, encoding not rewritable, "+fsForm(code[x.off:x.off+x.n]), 0)
+				profkeys.Count(fmt.Sprintf("winstub %%fs site: left as it is, encoding not rewritable: % x", code[x.off:x.off+x.n]), 0)
+			}
+			return
 		}
-		return
+		why, badGS = "encoding not rewritable", true
+	}
+	if gs {
+		as.gsSites.Add(1)
+		if profkeys.On {
+			profkeys.Count("winstub %gs site", 0)
+		}
 	}
 	// A jump rel32 reaches the veneer area from code below about 2 GiB; anything
 	// else jumps through a pointer stored at the veneer (7 bytes).
@@ -78,12 +94,26 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	if rel > -(1<<31)+(1<<20) && rel < (1<<31)-(1<<20) {
 		lens = []int{5, 7} // (7 if the veneer ends up out of rel32 reach after all)
 	}
-	why := "start of a range"
 	switch {
 	case fsForceUD2:
 		why = "WINSTUB_FSUD2"
-	case !unsure:
+	case !unsure && !badGS:
 		free := func(lo, hi int) bool { return !cl.taken(lo, hi) }
+		if gs {
+			if off, ok := gsInPlace(code[x.off : x.off+x.n]); ok && free(x.off, x.off+x.n) {
+				if slot := as.gsTrampSlot(off); slot != 0 && slot < 1<<31 {
+					copy(code[x.off:], gsInPlaceBytes(code[x.off:x.off+x.n], uint32(slot)))
+					cl.add(x.off, x.off+x.n)
+					st.fs++
+					st.gsInPlace++
+					if profkeys.On {
+						profkeys.Count("winstub %gs site: in-place call or jmp through a trampoline", 0)
+					}
+					return
+				}
+				why = "no room for the trampoline"
+			}
+		}
 		for _, minLen := range lens {
 			a, b, ok := planFSWindow(win, tgt, site.s, minLen, free)
 			var pins uint8
@@ -161,6 +191,12 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	}
 	if profkeys.On {
 		profkeys.Count("winstub %fs site: debugger, "+why, 0)
+		if gs {
+			profkeys.Count("winstub %gs site: debugger, "+why, 0)
+		}
+	}
+	if gs {
+		st.gsUD2++
 	}
 	if cl.taken(x.off, x.off+x.n) {
 		st.fsBad++
@@ -177,6 +213,69 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 	cl.add(x.off, x.off+x.n)
 	st.fsUD2++
 	debugf("%%fs ud2 site %#x", base+uint64(x.off))
+}
+
+// gsTrampKey is the key under which the trampoline of offset off is remembered in
+// fsWhy (so that the text cache's deltas carry it): an address in the free gap
+// of the stub area between its code and the syscall veneers, never a guest one.
+func gsTrampKey(off int32) uint64 { return stubasm.StubCode + stubasm.StubCodeSize + uint64(off) }
+
+// gsTrampSlot returns the address of the slot that holds the trampoline of offset
+// off (gsTramp), made on first use: one per distinct offset in an address space,
+// shared by every call or jmp site of it. 0 if the veneer area is full. The caller
+// holds as.mu.
+func (as *addressSpace) gsTrampSlot(off int32) uint64 {
+	key := gsTrampKey(off)
+	if v, ok := as.fsWhy[key]; ok {
+		if slot, err := strconv.ParseUint(v, 16, 64); err == nil {
+			return slot
+		}
+	}
+	const vlen = (8 + gsTrampLen + 7) &^ 7
+	va := as.fsAlloc(vlen)
+	if va == 0 {
+		return 0
+	}
+	entry := va + 8
+	as.fsPut(va, binary.LittleEndian.AppendUint64(nil, entry))
+	as.fsPut(entry, gsTramp(off))
+	as.fsWhy[key] = strconv.FormatUint(va, 16)
+	as.jot(mFSWhy, key)
+	vi := &fsVenInfo{lo: entry, hi: entry + gsTrampLen, v: &fsVeneer{gsTramp: true, gsOff: off}}
+	i := sort.Search(len(as.fsVen), func(i int) bool { return as.fsVen[i].lo > vi.lo })
+	as.fsVen = append(as.fsVen, nil)
+	copy(as.fsVen[i+1:], as.fsVen[i:])
+	as.fsVen[i] = vi
+	if as.jr != nil {
+		as.jr.fsVen = append(as.jr.fsVen, vi)
+	}
+	as.gsTramps.Add(1)
+	return va
+}
+
+// gsTrampFix moves a thread stopped inside a trampoline out of it: the rest of
+// the trampoline is done for it, so it is reported at the target of the call or
+// jmp (a call's return address is on the stack already) with rbx the guest's. If
+// the guest's base cannot be read there (the call would have faulted), it is
+// reported at the trampoline's start, which a fault there tells the guest.
+func (as *addressSpace) gsTrampFix(t *thread, info *fsVenInfo, rip uint64) uint64 {
+	off := uint32(rip - info.lo)
+	if off >= gsTrampLoad && off < gsTrampLen {
+		if v, ok := as.readTebSlot(t, stubasm.TebSave); ok && off < gsTrampJmp {
+			*t.reg(3) = v
+		}
+	}
+	if off >= gsTrampJmp {
+		if v, ok := as.readTebSlot(t, stubasm.TebSave); ok {
+			return v
+		}
+		return rip
+	}
+	b, ok := as.readStub(t.gsGiven+uint64(int64(info.v.gsOff)), 8)
+	if !ok {
+		return info.lo
+	}
+	return binary.LittleEndian.Uint64(b)
 }
 
 // fsWindow builds the veneer of the window win[a..b] and replaces the window by
@@ -434,6 +533,9 @@ func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool, 
 // would run the jump's bytes. Every other inner instruction start lies in the
 // int3 filler (windowResume).
 func (info *fsVenInfo) inJump(rip uint64) bool {
+	if info.v.gsTramp {
+		return false
+	}
 	r, _, _, _ := info.unwind(rip)
 	return r > info.w0 && r < info.w0+info.jlen
 }
@@ -448,6 +550,9 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 	info := as.fsLocate(t, rip)
 	if info == nil {
 		return rip, false
+	}
+	if info.v.gsTramp {
+		return as.gsTrampFix(t, info, rip), true
 	}
 	n := as.nFSFix.Add(1)
 	newRip, r1, restore, rspAdj := info.unwind(rip)
@@ -486,19 +591,97 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 
 // readTebSlot reads a qword of the stub thread's TEB.
 func (as *addressSpace) readTebSlot(t *thread, off uint32) (uint64, bool) {
-	if t.teb == 0 {
-		var tbi [6]uintptr // ExitStatus, TebBaseAddress, ClientId (2), AffinityMask, Priority|BasePriority
-		var n uint32
-		if r, _, _ := pNtQueryInformationThread.Call(t.hThread, 0, uintptr(unsafe.Pointer(&tbi[0])), unsafe.Sizeof(tbi), uintptr(unsafe.Pointer(&n))); r != 0 {
-			return 0, false
-		}
-		t.teb = uint64(tbi[1])
+	if !as.tebOf(t) {
+		return 0, false
 	}
 	b, ok := as.readStub(t.teb+uint64(off), 8)
 	if !ok {
 		return 0, false
 	}
 	return binary.LittleEndian.Uint64(b), true
+}
+
+// tebOf finds the address of the stub thread's TEB (t.teb).
+func (as *addressSpace) tebOf(t *thread) bool {
+	if t.teb == 0 {
+		var tbi [6]uintptr // ExitStatus, TebBaseAddress, ClientId (2), AffinityMask, Priority|BasePriority
+		var n uint32
+		if r, _, _ := pNtQueryInformationThread.Call(t.hThread, 0, uintptr(unsafe.Pointer(&tbi[0])), unsafe.Sizeof(tbi), uintptr(unsafe.Pointer(&n))); r != 0 {
+			return false
+		}
+		t.teb = uint64(tbi[1])
+	}
+	return true
+}
+
+// checkTLSSlots verifies that TlsSlots[1..5] of the stub (TebSave, TebFS, the callback's two, TebGS)
+// are not allocated by anything in the stub process: the PEB's TLS bitmap must not
+// have their bits set. Something that owned one would have its value overwritten by
+// the veneers, and the veneers would read its value as a base. The stub is a process
+// without a CRT, so nothing is expected to; a stub that fails the check does not
+// start (ADR 0086). A bitmap that cannot be read is logged and let pass.
+func (as *addressSpace) checkTLSSlots(t *thread) error {
+	if !as.tebOf(t) {
+		return nil
+	}
+	rd := func(a uint64, n int) []byte {
+		b, ok := as.readStub(a, n)
+		if !ok {
+			return nil
+		}
+		return b
+	}
+	peb := rd(t.teb+0x60, 8) // TEB.ProcessEnvironmentBlock
+	if peb == nil {
+		return nil
+	}
+	bm := rd(binary.LittleEndian.Uint64(peb)+0x78, 8) // PEB.TlsBitmap -> RTL_BITMAP
+	if bm == nil || binary.LittleEndian.Uint64(bm) == 0 {
+		debugf("TLS bitmap not readable; slots not checked")
+		return nil
+	}
+	hdr := rd(binary.LittleEndian.Uint64(bm), 16) // {SizeOfBitMap uint32, Buffer *uint32 at +8}
+	if hdr == nil {
+		return nil
+	}
+	buf := rd(binary.LittleEndian.Uint64(hdr[8:]), 4)
+	if buf == nil {
+		return nil
+	}
+	bits := binary.LittleEndian.Uint32(buf)
+	if bits&0x3E == 0 {
+		log.Printf("winstub: TLS slots 1..5 free (bitmap %#x)", bits)
+		return nil
+	}
+	return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)
+}
+
+// syncGS gives the stub thread the guest's %gs base (t.gsWant) in its TEB (TebGS)
+// if it holds another one; the veneers and trampolines of %gs sites read it there
+// (ADR 0086). The stub's return path never writes it, so a thread that never has a
+// %gs base costs nothing. The thread is waiting for its reply, or not started.
+func (as *addressSpace) syncGS(t *thread) bool {
+	if t.gsWant == t.gsGiven {
+		return true
+	}
+	if !as.tebOf(t) {
+		return false
+	}
+	v := t.gsWant
+	var n uintptr
+	t0 := qpc()
+	_, err := call(pWriteProcMem, as.h, uintptr(t.teb+uint64(stubasm.TebGS)), uintptr(unsafe.Pointer(&v)), 8, uintptr(unsafe.Pointer(&n)))
+	dt := qpc() - t0
+	as.gsWrites.Add(1)
+	as.gsWriteNS.Add(uint64(dt))
+	if profkeys.On {
+		profkeys.Count("winstub %gs base written to the stub thread's TEB", dt)
+	}
+	if err != nil {
+		return false
+	}
+	t.gsGiven = v
+	return true
 }
 
 // fsRunInline runs the %fs instruction orig at rip, which was left as ud2, in a
@@ -556,7 +739,7 @@ func (as *addressSpace) fsFault(t *thread, ctx *ctxBuf, rip uint64) bool {
 		return false
 	}
 	b, ok := as.readStub(rip, 15)
-	if !ok || !hasFSPrefix(b) {
+	if !ok || !hasFSOnlyPrefix(b) {
 		return false
 	}
 	n := insnLen(b)

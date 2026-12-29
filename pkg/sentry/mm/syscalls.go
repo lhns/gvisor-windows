@@ -75,6 +75,7 @@ func (mm *MemoryManager) HandleUserFault(ctx context.Context, addr hostarch.Addr
 	// Map the faulted page into the active AddressSpace.
 	err = mm.mapASLocked(ctx, pseg, ar, memmap.PlatformEffectDefault)
 	mm.activeMu.RUnlock()
+	mm.fixSelfHashes(ctx)
 	return err
 }
 
@@ -195,6 +196,8 @@ func (mm *MemoryManager) MMap(ctx context.Context, opts memmap.MMapOpts) (hostar
 		mm.mappingMu.Unlock()
 	}
 
+	mm.fixSelfHashes(ctx)
+	mm.fixPendingSelfHashes(ctx)
 	return ar.Start, nil
 }
 

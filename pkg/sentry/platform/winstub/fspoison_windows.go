@@ -78,7 +78,7 @@ func (as *addressSpace) fsSampleFault(t *thread, ctx *ctxBuf, rip, addr uint64) 
 		return false
 	}
 	b, ok := as.readStub(rip, 15)
-	if !ok || !hasFSPrefix(b) {
+	if !ok || !hasFSOnlyPrefix(b) {
 		return false
 	}
 	if n := insnLen(b); n > 0 {
@@ -154,7 +154,7 @@ func (as *addressSpace) fsOddBase(ctx *ctxBuf, rip, addr, base uint64) {
 		return // (a non-canonical address: #GP reports no address)
 	}
 	b, ok := as.readStub(rip, 15)
-	if !ok || !hasFSPrefix(b) {
+	if !ok || !hasFSOnlyPrefix(b) {
 		return
 	}
 	x, ok := fsBare(ctx, b)

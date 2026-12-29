@@ -36,28 +36,32 @@ type fsRaw struct {
 	base, index int    // register numbers, -1 for none
 	disp        int32
 	tail        []byte // bytes after the displacement (immediates)
+	gs          bool   // the override is %gs (ADR 0086), not %fs
 }
 
-// parseFS takes apart a legacy-prefixed instruction with one %fs override and a
+// parseFS takes apart a legacy-prefixed instruction with one %fs or %gs override and a
 // register-based memory operand. Everything else (VEX/EVEX, string operations,
 // moffs forms, rip-relative operands, address-size overrides) is not supported.
 func parseFS(b []byte) (r fsRaw, ok bool) {
 	i := 0
-	sawFS := false
+	sawFS, sawGS := false, false
 loop:
 	for ; i < len(b); i++ {
 		switch b[i] {
 		case 0x64:
 			sawFS = true
+		case 0x65:
+			sawGS = true
 		case 0x66, 0xF0, 0xF2, 0xF3:
 			r.pre = append(r.pre, b[i])
 		default:
 			break loop // includes 0x67 and the other segment prefixes
 		}
 	}
-	if !sawFS || i >= len(b) {
-		return r, false
+	if sawFS == sawGS || i >= len(b) {
+		return r, false // (none, or both)
 	}
+	r.gs = sawGS
 	if b[i]&0xF0 == 0x40 {
 		r.rex = b[i]
 		i++
@@ -177,7 +181,7 @@ loop:
 // faults there and repairFS reloads it.
 func fsFaultsWithoutBase(b []byte) bool {
 	r, ok := parseFS(b)
-	return ok && r.base < 0 && r.index < 0 && r.disp < 0x10000
+	return ok && !r.gs && r.base < 0 && r.index < 0 && r.disp < 0x10000
 }
 
 // fsRelaxedFaults reports whether the %fs access b, right after prev and not a branch
@@ -186,7 +190,7 @@ func fsFaultsWithoutBase(b []byte) bool {
 // initial-exec TLS access. The bare address imm32+disp is then known.
 func fsRelaxedFaults(prev, b []byte) bool {
 	r, ok := parseFS(b)
-	if !ok || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
+	if !ok || r.gs || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
 		return false
 	}
 	if int(prev[2]&7)|int(prev[0]&1)<<3 != r.base {
@@ -212,7 +216,7 @@ func fsGotFaults(win []ins, tgt []bool, s int, b []byte, isSlot func(off int64) 
 		return false
 	}
 	r, ok := parseFS(b)
-	if !ok || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
+	if !ok || r.gs || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
 		return false
 	}
 	return isSlot(int64(x.off) + int64(prev.ripDisp))
@@ -622,6 +626,9 @@ type fsVeneer struct {
 	takenO int64
 	branch byte   // 2 call, 4 jmp, 0 neither (fsRaw.branch)
 	jmpAt  uint32 // branch: code offset of the final jmp (after the push of a call)
+	// A %gs trampoline (gsTramp, ADR 0086) of the offset gsOff: the rest of the fields are unused.
+	gsTramp bool
+	gsOff   int32
 }
 
 // buildFSVeneer builds the veneer for the window list[a..b] of code, which is
@@ -694,7 +701,11 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	v.bnd = append(v.bnd, fsBound{uint32(len(c)), v.fsO, s > a && rollsBack(list, a, s)})
 	c = append(c, gsMov(false, r1, stubasm.TebSave)...)
 	v.saved = uint32(len(c))
-	c = append(c, gsMov(true, r1, stubasm.TebFS)...)
+	if raw.gs {
+		c = append(c, gsMov(true, r1, stubasm.TebGS)...)
+	} else {
+		c = append(c, gsMov(true, r1, stubasm.TebFS)...)
+	}
 	if raw.base >= 0 {
 		// lea (%r1,%base),%r1; rsp cannot be an index, so it becomes the base.
 		sb, si := r1, raw.base
@@ -751,4 +762,72 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	}
 	v.code = c
 	return v, true
+}
+
+// ---- %gs: calls and jumps through the Thread (ADR 0086) -----------------------------
+
+// hasGSPrefix reports whether the instruction at the start of b has a %gs segment
+// prefix among its legacy prefixes.
+func hasGSPrefix(b []byte) bool {
+	for i := 0; i < len(b) && i < 14; i++ {
+		switch c := b[i]; {
+		case c == 0x65:
+			return true
+		case c == 0x66 || c == 0x67 || c == 0xF0 || c == 0xF2 || c == 0xF3 || c == 0x2E || c == 0x36 || c == 0x3E || c == 0x26 || c == 0x64 || c >= 0x40 && c <= 0x4F:
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// gsTrampMax bounds the offsets that get an in-place call: ART's Thread fields and
+// entrypoints, a few thousand bytes (one trampoline and slot of 8+48 bytes each).
+const gsTrampMax = 0x8000
+
+// gsInPlace recognises `call *%gs:disp32` (65 ff 14 25 d32) and `jmp *%gs:disp32`
+// (65 ff 24 25 d32), 8 bytes, and returns the displacement. Only 8-aligned offsets
+// in [0, gsTrampMax) take the in-place form (each distinct one costs a trampoline).
+func gsInPlace(b []byte) (off int32, ok bool) {
+	if len(b) != 8 || b[0] != 0x65 || b[1] != 0xFF || (b[2] != 0x14 && b[2] != 0x24) || b[3] != 0x25 {
+		return 0, false
+	}
+	off = int32(binary.LittleEndian.Uint32(b[4:]))
+	return off, off >= 0 && off < gsTrampMax && off&7 == 0
+}
+
+// gsInPlaceBytes is the 8 bytes that replace a call or jmp of gsInPlace: a nop
+// first, so that the return address a call pushes is the original next
+// instruction (ART's stack maps match exact return PCs), then `call|jmp *slot`.
+func gsInPlaceBytes(orig []byte, slot uint32) []byte {
+	b := []byte{0x90, 0xFF, orig[2], 0x25}
+	return binary.LittleEndian.AppendUint32(b, slot)
+}
+
+// Offsets in a trampoline of the instructions a thread can be stopped at.
+const (
+	gsTrampLoad = 9  // mov %gs:TebGS,%rbx: rbx is in the save slot
+	gsTrampJmp  = 34 // jmp *%gs:save: the target is in the save slot
+	gsTrampLen  = 42
+)
+
+// gsTramp is the shared trampoline of one offset: it loads the target the Thread
+// holds at off from the guest's %gs base and jumps to it with every register as
+// the guest had it (rbx is saved in the TEB meanwhile). A call has pushed its
+// return address already; a jmp has none to push.
+//
+//	mov %rbx,%gs:TebSave
+//	mov %gs:TebGS,%rbx
+//	mov off(%rbx),%rbx
+//	xchg %rbx,%gs:TebSave
+//	jmp *%gs:TebSave
+func gsTramp(off int32) []byte {
+	c := gsMov(false, 3, stubasm.TebSave)
+	c = append(c, gsMov(true, 3, stubasm.TebGS)...)
+	c = append(c, 0x48, 0x8B, 0x9B)
+	c = binary.LittleEndian.AppendUint32(c, uint32(off))
+	c = append(c, 0x65, 0x48, 0x87, 0x1C, 0x25)
+	c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
+	c = append(c, 0x65, 0xFF, 0x24, 0x25)
+	return binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
 }

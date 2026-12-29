@@ -279,6 +279,8 @@ func putFSVeneer(e *enc, v *fsVeneer) {
 	e.iv(v.takenO)
 	e.u8(v.branch)
 	e.uv(uint64(v.jmpAt))
+	e.bl(v.gsTramp)
+	e.iv(int64(v.gsOff))
 }
 
 func getFSVeneer(d *dec) *fsVeneer {
@@ -305,6 +307,8 @@ func getFSVeneer(d *dec) *fsVeneer {
 	v.takenO = d.iv()
 	v.branch = d.u8()
 	v.jmpAt = uint32(d.uv())
+	v.gsTramp = d.bl()
+	v.gsOff = int32(d.iv())
 	return v
 }
 
