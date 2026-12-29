@@ -9,13 +9,15 @@
 #  -Kind health: an alpine container with a healthcheck and no timer. -N each of podman version, inspect, exec true and
 #    healthcheck run through the API; then in the engine (runsc exec, timed in the guest with $EPOCHREALTIME) the probe
 #    of podman-portable's healthcheck loop (podman inspect + podman healthcheck run) and its parts, with the events.
+#  -Kind busystart: -N rounds of a container B started (`podman run -d`) and `podman run --rm` and `podman exec` timed, first with no
+#    other container, then while container A runs 8 busy processes with no CPU flags (no CPU job; gw:platform-kill-waits-for-exit).
 #  -Kind healthtrace: the in-guest probe 3 times under runsc --strace (execve, exit_group, wait4, syncs), debug logs on.
 # Readiness is polled from a sidecar alpine container in the app's network namespace (the harness publishes no ports);
 # it prints its date when the app first answers. Times: run_to_up = from the host's `podman run -d` to that answer,
 # start_to_up = from the container's StartedAt.
 # Lines "APPSTART <label> <name> <values>" go to -Out\appstart-<label>.txt; memdumps to -Out\as-<label>-<nn>-<step>.txt.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
-  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace')][string]$Kind, [Parameter(Mandatory)][string]$Out,
+  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace', 'busystart')][string]$Kind, [Parameter(Mandatory)][string]$Out,
   [string]$Label = '', [string]$Extra = '', [int]$N = 3, [string]$RunscExe = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
@@ -202,6 +204,25 @@ switch ($Kind) {
     }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
+  }
+  'busystart' {
+    if (-not (Pull $alpine)) { break }
+    P run --rm $alpine true 2>&1 | Out-Null   # (warm-up: the first run patches the binaries)
+    $spin = 'for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done; wait'
+    function T([scriptblock]$b) { $s = Now; & $b 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" } }
+    foreach ($phase in 'idle', 'busy') {
+      $tb = @(); $tr = @(); $te = @()
+      for ($i = 1; $i -le $N; $i++) {
+        P rm -f -t 0 busya busyb 2>&1 | Out-Null
+        if ($phase -eq 'busy') { P run -d --name busya $alpine sh -c $spin 2>&1 | Out-Null; Start-Sleep 6 }
+        $tb += T { P run -d --name busyb $alpine sleep 600 }
+        $tr += T { P run --rm $alpine true }
+        $te += T { P exec busyb true }
+        P rm -f -t 0 busya busyb 2>&1 | Out-Null
+      }
+      Emit "${phase}_start_b_s" ($tb -join ' '); Emit "${phase}_run_rm_s" ($tr -join ' '); Emit "${phase}_exec_s" ($te -join ' ')
+    }
+    Dump 'busystart'
   }
   { $_ -in 'health', 'healthtrace' } {
     if (-not (Pull $alpine)) { break }
