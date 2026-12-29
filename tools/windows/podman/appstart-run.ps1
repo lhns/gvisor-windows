@@ -209,18 +209,32 @@ switch ($Kind) {
     if (-not (Pull $alpine)) { break }
     P run --rm $alpine true 2>&1 | Out-Null   # (warm-up: the first run patches the binaries)
     $spin = 'for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done; wait'
-    function T([scriptblock]$b) { $s = Now; & $b 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" } }
+    # Each podman call has a time limit (BUSYSTART_TIMEOUT s, default 240): a call over it is killed, emitted as timeout,
+    # and the engine is probed with `podman info` (60 s limit) before the phase moves on.
+    $lim = if ($env:BUSYSTART_TIMEOUT) { [int]$env:BUSYSTART_TIMEOUT } else { 240 }
+    function TP([int]$secs, [string[]]$a) {
+      $psi = [Diagnostics.ProcessStartInfo]::new($podman); foreach ($x in @('--url', $script:url) + $a) { $psi.ArgumentList.Add($x) }
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
+      $s = Now; $pr = [Diagnostics.Process]::Start($psi); $null = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
+      if (-not $pr.WaitForExit($secs * 1000)) { try { $pr.Kill($true) } catch {}; return 'timeout' }
+      if ($pr.ExitCode -eq 0) { F ((Now) - $s) } else { "fail(rc $($pr.ExitCode))" }
+    }
     foreach ($phase in 'idle', 'busy') {
-      $tb = @(); $tr = @(); $te = @()
       for ($i = 1; $i -le $N; $i++) {
-        P rm -f -t 0 busya busyb 2>&1 | Out-Null
-        if ($phase -eq 'busy') { P run -d --name busya $alpine sh -c $spin 2>&1 | Out-Null; Start-Sleep 6 }
-        $tb += T { P run -d --name busyb $alpine sleep 600 }
-        $tr += T { P run --rm $alpine true }
-        $te += T { P exec busyb true }
-        P rm -f -t 0 busya busyb 2>&1 | Out-Null
+        TP 60 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+        if ($phase -eq 'busy') { $a = TP $lim @('run', '-d', '--name', 'busya', $alpine, 'sh', '-c', $spin); Emit "${phase}_start_a_s_$i" $a; Start-Sleep 6 }
+        $t = [ordered]@{}
+        $t['start_b'] = TP $lim @('run', '-d', '--name', 'busyb', $alpine, 'sleep', '600')
+        if ($t['start_b'] -ne 'timeout') { $t['run_rm'] = TP $lim @('run', '--rm', $alpine, 'true') }
+        if ($t['start_b'] -ne 'timeout' -and $t['run_rm'] -ne 'timeout') { $t['exec'] = TP $lim @('exec', 'busyb', 'true') }
+        foreach ($k in $t.Keys) { Emit "${phase}_${k}_s_$i" $t[$k] }
+        if ($t.Values -contains 'timeout') {
+          Emit "${phase}_info_after_timeout_s_$i" (TP 60 @('info'))
+          TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+          break
+        }
+        TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
       }
-      Emit "${phase}_start_b_s" ($tb -join ' '); Emit "${phase}_run_rm_s" ($tr -join ' '); Emit "${phase}_exec_s" ($te -join ' ')
     }
     Dump 'busystart'
   }
