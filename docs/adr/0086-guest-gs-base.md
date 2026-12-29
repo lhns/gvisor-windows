@@ -83,3 +83,6 @@ is not possible. Choice: option 1 (rewrite %gs sites) for both modes, or option 
 needs its sizing first (per-process veneer memory and slots for the boot image's 173,678 sites, shared veneers for
 code mapped at the same address in zygote's children, first-map patch time, JIT patching rate, and the veneer cost
 on managed code), to be put to the owner with option 3.
+- Unlike `%fs` in rewrite mode (base 0: a missed site faults and the debugger runs it, ADR 0076), a lost or unpatched
+  `%gs` access reads the TEB, a valid mapped address: a missed site corrupts silently. Option 1 therefore has to
+  cover every `%gs` site the guest runs, JIT code included, with no fallback kind; the sizing must show it does.
