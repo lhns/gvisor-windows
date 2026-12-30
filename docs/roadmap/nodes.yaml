@@ -6745,3 +6745,43 @@
   overview: false
   plain: The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run.
   notes: 'Found by the double-NAT fix worker (2026-12-30), which put its tests in pkg/tcpip/tests/nat instead. Fix: port nftables_test.go to the netip types and add the package to gotest.txt.'
+
+- id: net-netstack-hardening
+  title: Guest-reachable netstack panics become drops
+  track: net
+  kind: feature
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - sentry-android-hostnet-engine-death
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
+  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Upstream 325c756d1, 65029521d, f7a72b9a8 first. CI test jobs fail on nonzero /netstack/defects counters. Read ebpf_sock.go, winnat/tcp.go, veth, tcp/accept.go for implicit sites.'
+
+- id: net-netstack-fuzz
+  title: Fuzz the netstack rule paths
+  track: net
+  kind: feature
+  state: blocked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-netstack-hardening
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see.
+  notes: 'Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build.'

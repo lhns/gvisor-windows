@@ -1,6 +1,6 @@
 # 0087. Netstack: guest-reachable panics become drops or refusals
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-30)
 - Date: 2026-12-30
 - Relates to: ADR 0082 (policy routing, which made one site reachable), ADR 0079 (eBPF defects: the precedent);
   branch android-fix-double-nat (the trigger's own fix, built before this ADR)
@@ -116,10 +116,8 @@
 - Behaviour visible to guests moves toward Linux: forwarded packets to prohibit/unreachable routes get ICMP errors,
   vmap goto cycles and misplaced xt NAT targets are refused, and tun devices cannot join a bridge.
 - R1 and R3 are unchanged upstream. Per fork policy, we file no upstream PRs.
-- Open for the owner:
-  1. Convert the 25 I-distant sites (recommended above), or limit the work to R and confirmed U?
-  2. Fuzzing: add fuzz targets to find implicit sites that the grep cannot see. Candidates: the iptables
-     `SetEntries` blob, nftables batch-then-evaluate, and route/rule netlink. Some fork-only code was not read for
-     implicit sites (ebpf_sock.go, winnat/tcp.go, veth, tcp/accept.go). In this ADR, or as a separate roadmap node?
-  3. Should CI (unit and parity runs) fail on any nonzero `/netstack/defects/*` counter, so that drops do not hide
-     netstack bugs in tests?
+- Owner (2026-12-30), on the open points:
+  1. The 25 I-distant sites are converted too (drop or refuse plus count).
+  2. Fuzz targets are a separate roadmap node (net-netstack-fuzz). This build reads the fork-only files not yet
+     audited for implicit sites: ebpf_sock.go, winnat/tcp.go, veth, tcp/accept.go.
+  3. CI test jobs (Go unit tests and parity runs) fail on any nonzero `/netstack/defects/*` counter.
