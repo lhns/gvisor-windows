@@ -70,3 +70,12 @@
   crash-looping); the PEB block at 0x80000000 stays inside ASAN's shadow, so ASAN builds still fail there.
 - The planned red case `mmap(0x6000000, 0x40040000)` is wrong on Linux too (kernel 7.0 randomises brk up to ~1 GiB,
   0x0c32c000 seen: the hint is not free natively, probe-lowmap job hint). The red case is the moved hole instead.
+
+## Amendment (2026-12-30, owner via main): part 2 dropped, part 1 only
+- Moving WinWindow to 0x1100_0000_0000 widened the stub's creation-time reserve to ~17 TiB: a new address space cost
+  ~22 ms (windows-platform 52632187348, android-m6-layout 39d660071) instead of ~4.5-5.4 ms (52628057167, the
+  gsrewrite head; part 1 alone, WinWindow back at 0x2_0000_0000: ~4.7-5.3 ms, 52634723402), as ADR 0043 measured for
+  reserves of that size. That is a 4-5x stub-start cost on every Windows container.
+- Part 2 gains nothing without part 3: the PEB block at 0x80000000 keeps ASAN's shadow range taken. WinWindow stays
+  at 0x2_0000_0000; ASAN builds keep failing on the Windows engine (the redroid BT sim HAL; Android boots without it).
+- Built: part 1 only (veneers at [0x7DBE0000, 0x7FFE0000), android-m6-layout).
