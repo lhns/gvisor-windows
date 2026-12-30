@@ -69,6 +69,50 @@ function Start-Bash([string[]]$a, [string]$name) {
   Start-Process -FilePath $bash -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput "$out\$name.out" -RedirectStandardError "$out\$name.err" -RedirectStandardInput "$Work\empty"
 }
 
+# Probe (probe-m6-boot): where the boot stalls. At each mark: guest per-process CPU (pid ticks state threads
+# starttime comm, 100 Hz ticks), the runsc tree's host CPU per process, and the boot timeline from logcat.
+$ProcSh = 'cat /proc/[0-9]*/stat 2>/dev/null | awk ''{c=$0; sub(/^[0-9]+ \(/, e, c); i=match(c, /\) [A-Za-z] /); comm=substr(c, 1, i-1); n=split(substr(c, i+2), f); print $1, f[12]+f[13], f[1], f[18], f[20], comm}'' | sort -k2,2nr'
+$BootPat = 'boot_progress|Entered the Android system server|SystemServiceManager: Starting phase|BootAnimation|bootanim|am_proc_start|ActivityManager: Start proc|FATAL EXCEPTION|Blocked in|Watchdog|ANR in|has died|Zygote *: |SystemServer: |wm_boot|am_crash|am_anr|sysui_|Exit zygote|onBootPhase|PackageManager: |dex2oat'
+$LcSh = "logcat -d -b all -v monotonic > /data/local/tmp/lc.txt 2>&1; L=/data/local/tmp/lc.txt; echo logcat lines `$(wc -l < `$L), first: `$(head -1 `$L | cut -c1-120); grep -E '$BootPat' `$L | grep -v SystemServerTiming | cut -c1-200 > /data/local/tmp/lcb.txt; echo matched `$(wc -l < /data/local/tmp/lcb.txt); head -45 /data/local/tmp/lcb.txt; echo ...; tail -45 /data/local/tmp/lcb.txt; echo -- slowest SystemServerTiming; grep 'took to complete' `$L | awk -F'took to complete: ' '{print `$2+0, `$1}' | sort -nr | head -12 | cut -c1-170; echo -- last SystemServerTiming; grep SystemServerTiming `$L | tail -8 | cut -c1-200"
+function Get-TreeCpu {
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
+  $ids = [Collections.Generic.HashSet[int]]::new()
+  foreach ($r in $all) { if ($r.Name -eq 'runsc.exe') { [void]$ids.Add([int]$r.ProcessId) } }
+  do { $n = $ids.Count; foreach ($r in $all) { if ($ids.Contains([int]$r.ParentProcessId)) { [void]$ids.Add([int]$r.ProcessId) } } } while ($ids.Count -ne $n)
+  $ps = @(Get-Process -Id @($ids) -ErrorAction SilentlyContinue | ForEach-Object { try { [pscustomobject]@{ P = $_.Id; N = $_.ProcessName; C = $_.TotalProcessorTime.TotalSeconds; U = $_.UserProcessorTime.TotalSeconds; K = $_.PrivilegedProcessorTime.TotalSeconds; T = $_.Threads.Count } } catch {} })
+  "host runsc tree: $($ps.Count) processes, cpu $([int]($ps | Measure-Object C -Sum).Sum) s (user $([int]($ps | Measure-Object U -Sum).Sum), kernel $([int]($ps | Measure-Object K -Sum).Sum)); top 8 (pid name cpu user kernel threads):"
+  $ps | Sort-Object C -Descending | Select-Object -First 8 | ForEach-Object { '  {0} {1} {2:F1} {3:F1} {4:F1} {5}' -f $_.P, $_.N, $_.C, $_.U, $_.K, $_.T }
+}
+function Invoke-Mark([string]$name, [switch]$Deep) {
+  Say "mark $name"
+  $m = [Collections.Generic.List[string]]::new()
+  $m.Add("== mark $name at $([int]($sw.Elapsed.TotalSeconds - $t0)) s"); $m.AddRange([string[]]@(Get-TreeCpu))
+  $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $ProcSh) 90
+  "$($r.Out)" | Set-Content "$out\procs-$name.txt"
+  $m.Add("-- guest processes (rc=$($r.Rc), $(@("$($r.Out)" -split "`n" | Where-Object { $_ }).Count)): pid ticks state threads starttime comm, top 15"); $m.AddRange([string[]]@(("$($r.Out)" -split "`n") | Where-Object { $_ } | Select-Object -First 15))
+  if ($Deep) {
+    # Threads of the two hottest processes and of system_server, and their stacks (debuggerd -b).
+    $rows = @(("$($r.Out)" -split "`n") | Where-Object { $_ -match '^\d+ ' } | ForEach-Object { $f = $_ -split ' ', 6; [pscustomobject]@{ P = $f[0]; C = $f[5].Trim() } })
+    $pids = @($rows | Select-Object -First 2 | ForEach-Object P) + @($rows | Where-Object { $_.C -eq 'system_server' } | ForEach-Object P) | Select-Object -Unique
+    foreach ($p in $pids) {
+      $tsh = "cd /proc/$p/task && for t in *; do s=; w=; y=; read -r s < `$t/stat; read -r w < `$t/wchan; read -r y < `$t/syscall; echo `$s\|`$w\|`$y; done 2>/dev/null | awk -F'|' '{c=`$1; sub(/^[0-9]+ \(/, e, c); i=match(c, /\) [A-Za-z] /); comm=substr(c, 1, i-1); n=split(substr(c, i+2), f, / /); split(`$3, y, / /); split(`$1, g, / /); print g[1], f[12]+f[13], f[1], comm, `$2, y[1]}' | sort -k2,2nr | head -25"
+      $t = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $tsh) 90
+      $m.Add("-- threads of $p (rc=$($t.Rc)): tid ticks state comm wchan syscall#"); $m.AddRange([string[]]@(("$($t.Out)" -split "`n") | Where-Object { $_ } | Select-Object -First 25))
+      $d = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', "timeout 90 debuggerd -b $p 2>&1") 120
+      "$($d.Out)`n$($d.Err)" | Set-Content "$out\debuggerd-$name-$p.txt"
+      $dl = @("$($d.Out)" -split "`n")
+      $m.Add("-- debuggerd -b $p (rc=$($d.Rc), $($dl.Count) lines): thread headers (first 40), then main's first 25 lines")
+      $m.AddRange([string[]]@($dl | Where-Object { $_ -match 'prio=|sysTid=' } | Select-Object -First 40 | ForEach-Object { $_.Substring(0, [Math]::Min(150, $_.Length)) }))
+      $i = [Array]::FindIndex([string[]]$dl, [Predicate[string]] { param($x) $x -match '^"main" ' })
+      if ($i -ge 0) { $m.AddRange([string[]]@($dl[$i..([Math]::Min($dl.Count - 1, $i + 24))] | ForEach-Object { $_.Substring(0, [Math]::Min(150, $_.Length)) })) }
+      if ($dl.Count -lt 5) { $m.Add("err: $("$($d.Err)".Trim())") }
+    }
+  }
+  $l = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $LcSh) 120
+  $m.Add("-- logcat boot timeline (rc=$($l.Rc))"); $m.AddRange([string[]]@(("$($l.Out)" -split "`n") | Where-Object { $_ }))
+  $m | Set-Content "$out\mark-$name.txt"
+}
+
 # What this runner is.
 $cs = Get-CimInstance Win32_ComputerSystem; $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 @("cpu: $($cpu.Name)", "logical CPUs: $($cs.NumberOfLogicalProcessors)", ('RAM: {0:F1} GiB' -f ($cs.TotalPhysicalMemory / 1GB)),
@@ -131,6 +175,7 @@ if ($rc -eq 0) {
 if (-not $end) {
   $stream = Start-Bash @((Fwd "$Probe\stream.sh"), $id, (Fwd "$out\stream.txt")) 'stream-sh'
   $mid = $false; $last = 0; $deadline = $t0 + $Minutes * 60
+  $marks = [Collections.Generic.Queue[int]]::new(); foreach ($mk in 5, 10, 15) { if ($mk -lt $Minutes) { $marks.Enqueue($mk) } }
   while ($true) {
     $now = $sw.Elapsed.TotalSeconds
     if ($now -ge $deadline) { $end = "timeout $Minutes min"; break }
@@ -143,6 +188,9 @@ if (-not $end) {
       $mid = $true; Say 'tombstones, mid-run'
       $null = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside-mid"), 'tombs') 'inside-mid'
     }
+    if ($marks.Count -and $now - $t0 -ge $marks.Peek() * 60) {
+      $mk = $marks.Dequeue(); try { Invoke-Mark "$($mk)min" -Deep:($mk -ge 10) } catch { Say "mark $mk failed: $($_.Exception.Message)" }
+    }
     if ($now - $last -ge 60) { $last = $now; Say "waiting: $($r.Rc) '$("$($r.Out)".Trim())' $("$($r.Err)".Trim())" }
     Start-Sleep -Seconds 5
   }
@@ -152,6 +200,7 @@ $secs = [int]($sw.Elapsed.TotalSeconds - $t0)
 
 # Captures (inside.sh as android-probe runs it), then dmesg.
 if ($end -notin 'create failed', 'start failed') {
+  if ((Get-Status) -eq 'running') { try { Invoke-Mark 'end' } catch { Say "mark end failed: $($_.Exception.Message)" } }
   if ($end -eq 'BOOTED') { Start-Sleep -Seconds 10 }
   Say 'inside.sh'
   $ib = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside")) 'inside-sh'
@@ -191,6 +240,35 @@ if ((Get-Status) -eq 'running') {
     $m = Rs $ma 180
     Say "$($ma -join ' ') rc=$($m.Rc) $("$($m.Err)".Trim())"
   }
+  # Probe: the hottest %fs/%gs debugger sites (PROFSTATS "winstub hotrip"), resolved against every guest process's
+  # executable file mappings, with the file's own bytes around each (24 before, 40 from the site).
+  try {
+    $hot = @(); if (Test-Path "$out\winstub.txt") { $hot = @(Select-String -Path "$out\winstub.txt" -Pattern '^PROFSTATS key winstub hotrip (\w+) 0x([0-9a-f]+) (.*?) \| ([0-9a-f ]+?)\s+(\d+)\s+[\d.]+ ms' | ForEach-Object {
+      $g = $_.Matches[0].Groups; [pscustomobject]@{ Seg = $g[1].Value; Rip = [Convert]::ToUInt64($g[2].Value, 16); Why = $g[3].Value; B = $g[4].Value; N = [long]$g[5].Value } } |
+      Sort-Object N -Descending | Select-Object -First 60) }
+    $mp = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', 'grep -H '' r-xp '' /proc/[0-9]*/maps 2>/dev/null') 120
+    "$($mp.Out)" | Set-Content "$out\exec-maps.txt"
+    $ents = @(("$($mp.Out)" -split "`n") | ForEach-Object { if ($_ -match '^/proc/(\d+)/maps:([0-9a-f]+)-([0-9a-f]+) \S+ ([0-9a-f]+) \S+ \d+\s+(\S.*)$') {
+      [pscustomobject]@{ P = $Matches[1]; Lo = [Convert]::ToUInt64($Matches[2], 16); Hi = [Convert]::ToUInt64($Matches[3], 16); Off = [Convert]::ToUInt64($Matches[4], 16); F = $Matches[5].Trim() } } })
+    $res = [Collections.Generic.List[string]]::new(); $cmd = [Collections.Generic.List[string]]::new()
+    $res.Add("hot %fs/%gs debugger sites (memdump snapshot; $($hot.Count) shown, $($ents.Count) exec mappings): runs seg rip why | insn | file+offset [procs mapping it, distinct files]")
+    $k = 0
+    foreach ($h in $hot) {
+      $in = @($ents | Where-Object { $h.Rip -ge $_.Lo -and $h.Rip -lt $_.Hi })
+      $loc = '?'
+      if ($in.Count) {
+        $e = $in[0]; $fo = $h.Rip - $e.Lo + $e.Off
+        $loc = '{0}+{1:x} [{2} procs, {3} files]' -f $e.F, $fo, $in.Count, @($in | ForEach-Object F | Select-Object -Unique).Count
+        if ($k -lt 40) { $cmd.Add("echo '#$k $($e.F)+$('{0:x}' -f $fo)'; xxd -p -s $([Math]::Max(0, [long]$fo - 24)) -l 64 '$($e.F)' | tr -d '\n'; echo") }
+      }
+      $res.Add(('#{0} {1} {2} {3:x} {4} | {5} | {6}' -f $k, $h.N, $h.Seg, $h.Rip, $h.Why, $h.B, $loc)); $k++
+    }
+    if ($cmd.Count) {
+      $xb = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', ($cmd -join '; ')) 180
+      $res.Add("-- file bytes from offset-24, 64 bytes (rc=$($xb.Rc)):"); $res.AddRange([string[]]@(("$($xb.Out)" -split "`n") | Where-Object { $_ }))
+    }
+    $res | Set-Content "$out\hotsites.txt"
+  } catch { Say "hot sites: $($_.Exception.Message)" }
 }
 # Stop it, keep the sandbox's own logs (std log lines of the platform and GVISOR_PROFSTATS at its exit go to its
 # stderr). Copied once the sandbox process is gone: it holds them open for writing (a plain copy then fails).

@@ -449,6 +449,12 @@ func (as *addressSpace) fsUD2At(a uint64) []byte {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
 			profkeys.Count("winstub %fs debugger run: wait for the address space lock", qpc()-t0)
 			profkeys.Count(fmt.Sprintf("winstub %%fs debugger run at page offset %#x, % x", a&0xfff, b), 0)
+			// (probe only: the hot list by guest address, sandbox-wide; resolved against the guest's maps)
+			seg := "fs"
+			if hasGSPrefix(b) {
+				seg = "gs"
+			}
+			profkeys.Count(fmt.Sprintf("winstub hotrip %s %#x %s | % x", seg, a, as.fsWhy[a], b), 0)
 			if as.fsHits[a] == 50 {
 				// (the page offset and the bytes around find the site in the file)
 				ctx, _ := as.readStub(a-16, 48)

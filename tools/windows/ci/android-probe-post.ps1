@@ -111,6 +111,39 @@ foreach ($f in 'sandbox-stderr.log', 'sandbox-stdout.log') {
   $s.AddRange([string[]]@($np | Select-Object -First 20)); if ($np.Count -gt 20) { $s.Add('...'); $s.AddRange([string[]]@($np | Select-Object -Skip 20 | Select-Object -Last 60)) }
 }
 if (Test-Path "$Out\debug-tail.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-tail.txt")) }
+# Probe (probe-m6-boot): the boot stall. Boot timestamps from init, the marks (guest CPU, threads, stacks, logcat
+# timeline), guest CPU per interval, debug events by class and time, the hot debugger sites.
+if (Test-Path "$Out\inside\getprop.txt") { $s.Add('-- ro.boottime.* (ns since boot) and boot props'); $s.AddRange([string[]]@(Select-String -Path "$Out\inside\getprop.txt" -Pattern 'ro\.boottime\.|sys\.boot|bootanim|init\.svc\.(zygote|system|bootanim|surfaceflinger)' | ForEach-Object Line | Select-Object -First 60)) }
+$prev = $null; $prevName = ''
+foreach ($mk in '5min', '10min', '15min', 'end') {
+  $f = "$Out\procs-$mk.txt"; if (-not (Test-Path $f)) { continue }
+  $cur = @{}; foreach ($l in Get-Content $f) { $x = $l -split ' ', 6; if ($x.Count -eq 6 -and $x[0] -match '^\d+$') { $cur[$x[0]] = [pscustomobject]@{ T = [long]$x[1]; St = $x[2]; Th = $x[3]; S0 = $x[4]; C = $x[5] } } }
+  if ($prev) {
+    $d = @(foreach ($k in $cur.Keys) { $p0 = $prev[$k]; $b = if ($p0 -and $p0.S0 -eq $cur[$k].S0) { $p0.T } else { 0 }; [pscustomobject]@{ P = $k; D = $cur[$k].T - $b; E = $cur[$k] } })
+    $tot = ($d | Measure-Object D -Sum).Sum
+    $s.Add("-- guest CPU $prevName -> ${mk}: $([Math]::Round($tot / 100, 1)) s in all ($($cur.Count) processes); top 12: pid cpu_s state threads comm")
+    $s.AddRange([string[]]@($d | Sort-Object D -Descending | Select-Object -First 12 | ForEach-Object { '  {0} {1:F1} {2} {3} {4}' -f $_.P, ($_.D / 100), $_.E.St, $_.E.Th, $_.E.C }))
+  }
+  $prev = $cur; $prevName = $mk
+}
+foreach ($mk in '5min', '10min', '15min', 'end') { if (Test-Path "$Out\mark-$mk.txt") { $s.AddRange([string[]]@(Get-Content "$Out\mark-$mk.txt" | ForEach-Object { $_.Substring(0, [Math]::Min(220, $_.Length)) })) } }
+foreach ($pf in "$Out\winstub.txt", "$Out\sandbox-stderr.log") { if (Test-Path $pf) {
+  $ks = @(Select-String -Path $pf -Pattern '^PROFSTATS key (.*?)\s+(\d+)\s+([\d.]+) ms' | ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ K = $g[1].Value.Trim(); N = [long]$g[2].Value; Ms = [double]$g[3].Value } })
+  $ev = @($ks | Where-Object { $_.K -like 'winstub event: *' })
+  $s.Add("-- $(Split-Path -Leaf $pf): debug events by class (count, ms in the Sentry's debug loop): $(($ev | Measure-Object N -Sum).Sum) events, $([int](($ev | Measure-Object Ms -Sum).Sum)) ms")
+  $s.AddRange([string[]]@($ev | Sort-Object Ms -Descending | Select-Object -First 25 | ForEach-Object { '  {0,10} {1,10:F1} ms  {2}' -f $_.N, $_.Ms, $_.K }))
+  $s.Add('   %fs/%gs debugger runs by reason, and other big counters (top 25 by count, without per-site keys):')
+  $s.AddRange([string[]]@($ks | Where-Object { $_.K -notmatch 'hotrip|at page offset|^winstub event: |encoding not rewritable: ' } | Sort-Object N -Descending | Select-Object -First 25 | ForEach-Object { '  {0,10} {1,10:F1} ms  {2}' -f $_.N, $_.Ms, $_.K }))
+  $hr = @($ks | Where-Object { $_.K -like 'winstub hotrip *' })
+  $s.Add("   hot debugger sites: $($hr.Count) distinct, $(($hr | Measure-Object N -Sum).Sum) runs ($(($hr | Where-Object { $_.K -like 'winstub hotrip gs*' } | Measure-Object N -Sum).Sum) %gs); top 15:")
+  $s.AddRange([string[]]@($hr | Sort-Object N -Descending | Select-Object -First 15 | ForEach-Object { '  {0,9} {1}' -f $_.N, ($_.K -replace '^winstub hotrip ', '') }))
+} }
+if (Test-Path "$Out\hotsites.txt") { $s.Add('-- hotsites.txt'); $s.AddRange([string[]]@(Get-Content "$Out\hotsites.txt" | ForEach-Object { $_.Substring(0, [Math]::Min(260, $_.Length)) })) }
+$pp = "$Out\debug\cpu.pprof"
+if ((Test-Path $pp) -and (Get-Item $pp).Length -gt 0 -and (Get-Command go -ErrorAction SilentlyContinue)) {
+  $s.Add("-- Sentry CPU profile ($((Get-Item $pp).Length) bytes): pprof -top")
+  $s.AddRange([string[]]@(& go tool pprof -top -nodecount=30 C:\ci\bin\runsc.exe $pp 2>&1 | Select-Object -First 40 | ForEach-Object { "$_" }))
+} else { $s.Add("-- Sentry CPU profile: $(if (Test-Path $pp) { "$((Get-Item $pp).Length) bytes" } else { 'missing' }), go: $([bool](Get-Command go -ErrorAction SilentlyContinue))") }
 if (Test-Path "$Out\exec-anon-maps.txt") { $s.Add('-- exec-anon-maps.txt (first 60)'); $s.AddRange([string[]]@(Get-Content "$Out\exec-anon-maps.txt" -TotalCount 60)) }
 if (Test-Path "$Out\debug-size.txt") { $s.AddRange([string[]]@(Get-Content "$Out\debug-size.txt")) }
 $s.Add('```')
