@@ -119,6 +119,8 @@ flowchart TB
     platform_fs_census_guest_miss>"✔ FS census guest<br/>cases miss sometimes"]
     platform_boringcrypto_patched_hash["✔ BoringCrypto self-<br/>check over patched<br/>code"]
     platform_guest_gs_base[/"✔ Guest GS base spike"/]
+    platform_guest_layout_art_asan["✔ Guest ranges free<br/>for ART and ASAN"]
+    platform_guest_gs_rewrite["✔ Guest %gs rewritten<br/>in file-backed code"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -127,12 +129,10 @@ flowchart TB
     platform_exec_never_returns_rare>"⚠ Rare exec that never<br/>returns"]
     platform_gate_pgbench_rewrite_variance>"⚠ Merge gate pgbench<br/>read-only check in<br/>rewrite mode varies"]
     platform_engine_death_keyring>"⚠ Engine died once in<br/>keyring test"]
-    platform_guest_layout_art_asan["▶ Guest ranges free<br/>for ART and ASAN"]
-    platform_art_cc_windows["⏸ ART's CC collector<br/>on the Windows engine"]
-    platform_debug_poll_effect>"⚠ Why debugger polls<br/>help busy hosts"]
-    platform_guest_gs_rewrite["⛔ Guest %gs rewritten<br/>in file-backed code"]
     platform_gs_unanalysed_exec>"⚠ %gs sites in<br/>executable memory the<br/>Sentry did not analyse"]
     platform_gs_left_log_view>"⚠ Left %gs site log<br/>lines name no view"]
+    platform_art_cc_windows["⏸ ART's CC collector<br/>on the Windows engine"]
+    platform_debug_poll_effect>"⚠ Why debugger polls<br/>help busy hosts"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -254,22 +254,22 @@ flowchart TB
     platform_commit_edge_stuck_engine ~~~ platform_fs_census_guest_miss
     platform_busy_guest_engine_share ~~~ platform_boringcrypto_patched_hash
     platform_kill_waits_for_exit ~~~ platform_guest_gs_base
-    platform_fs_census_guest_miss ~~~ platform_64k_mapping_conflicts
-    platform_boringcrypto_patched_hash ~~~ platform_hardware_acceleration
-    platform_guest_gs_base ~~~ platform_binary_translation_fallback
+    platform_fs_census_guest_miss ~~~ platform_guest_layout_art_asan
+    platform_boringcrypto_patched_hash ~~~ platform_guest_gs_rewrite
+    platform_guest_gs_base ~~~ platform_64k_mapping_conflicts
+    platform_guest_layout_art_asan ~~~ platform_hardware_acceleration
+    platform_guest_gs_rewrite ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_large_relocation_cost
     platform_binary_translation_fallback ~~~ platform_exec_never_returns_rare
     platform_upx_stub_block_headers ~~~ platform_gate_pgbench_rewrite_variance
     platform_large_relocation_cost ~~~ platform_engine_death_keyring
-    platform_exec_never_returns_rare ~~~ platform_guest_layout_art_asan
-    platform_gate_pgbench_rewrite_variance ~~~ platform_guest_layout_art_asan
+    platform_exec_never_returns_rare ~~~ platform_gs_unanalysed_exec
+    platform_gate_pgbench_rewrite_variance ~~~ platform_gs_left_log_view
     platform_engine_death_keyring ~~~ platform_art_cc_windows
-    platform_guest_layout_art_asan ~~~ platform_debug_poll_effect
-    platform_guest_layout_art_asan ~~~ platform_guest_gs_rewrite
-    platform_art_cc_windows ~~~ platform_gs_unanalysed_exec
-    platform_debug_poll_effect ~~~ platform_gs_left_log_view
-    platform_guest_gs_rewrite ~~~ platform_gs_left_log_view
+    platform_gs_unanalysed_exec ~~~ platform_debug_poll_effect
+    platform_gs_left_log_view ~~~ platform_debug_poll_effect
+    platform_art_cc_windows ~~~ platform_debug_poll_effect
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -326,17 +326,17 @@ flowchart TB
     platform_stub_commit_per_process --> platform_commit_edge_stuck_engine
     platform_commit_edge_stuck_engine -.-> platform_kill_waits_for_exit
     platform_commit_edge_stuck_engine --> platform_busy_guest_engine_share
+    platform_kill_waits_for_exit --> platform_guest_layout_art_asan
+    platform_guest_gs_base --> platform_guest_gs_rewrite
+    platform_kill_waits_for_exit --> platform_guest_gs_rewrite
     platform_winstub --> platform_hardware_acceleration
     platform_debug_event_cost --> platform_binary_translation_fallback
     platform_upx_anon_rx_segv --> platform_upx_stub_block_headers
     platform_cheap_text_relocation --> platform_large_relocation_cost
-    platform_kill_waits_for_exit --> platform_guest_layout_art_asan
-    platform_guest_layout_art_asan --> platform_art_cc_windows
-    platform_kill_waits_for_exit --> platform_debug_poll_effect
-    platform_guest_gs_base --> platform_guest_gs_rewrite
-    platform_kill_waits_for_exit --> platform_guest_gs_rewrite
     platform_guest_gs_rewrite --> platform_gs_unanalysed_exec
     platform_guest_gs_rewrite --> platform_gs_left_log_view
+    platform_guest_layout_art_asan --> platform_art_cc_windows
+    platform_kill_waits_for_exit --> platform_debug_poll_effect
     linkStyle 137,138,173,184,191 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
@@ -355,14 +355,14 @@ flowchart TB
     class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_stub_blocked_by_defender,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment,platform_memory_release_test_flaky,platform_fs_return_window_flaky,platform_upx_tool_missed_syscall,platform_fxsave_avx_state_lost,platform_native_fs_base_lost_silent,platform_native_fs_near_veneers,platform_java_threads_since_v080,platform_lazy_piece_ends,platform_stub_spin_under_exec_load,platform_stub_commit_per_process,platform_vdso_reader_bound,platform_fs_unrewritten_sites_silent,platform_vdso_raw_alias_test,platform_commit_edge_stuck_engine,platform_kill_waits_for_exit,platform_fs_census_guest_miss,platform_boringcrypto_patched_hash,platform_guest_gs_base succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode,platform_textcache_bound mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
-    class platform_fs_base_repair,platform_textcache_default_256,platform_patch_cache_disk,platform_fast_scan_decoder unrated
+    class platform_fs_base_repair,platform_textcache_default_256,platform_patch_cache_disk,platform_fast_scan_decoder,platform_guest_layout_art_asan,platform_guest_gs_rewrite unrated
     class platform_fast_process_start,platform_recycle_stubs,platform_wx_single_view,platform_java_within_10x vsucc
     class platform_java_fix_decided,platform_appcontainer_stubs_default,platform_textcache_bound_decision decided
     class platform_engine_start_patch_cache,platform_hypervisor_backend,platform_fused_relocation,platform_kernel_driver_mode,platform_pico_provider,platform_java_hang_once,platform_64k_mapping_conflicts,platform_hardware_acceleration,platform_binary_translation_fallback,platform_upx_stub_block_headers,platform_art_cc_windows parked
-    class platform_windows_security_boundary,platform_guest_layout_art_asan inprog
+    class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
-    class platform_stub_recycle_per_container,platform_guest_gs_rewrite blocked
-    class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring,platform_debug_poll_effect,platform_gs_unanalysed_exec,platform_gs_left_log_view finding
+    class platform_stub_recycle_per_container blocked
+    class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring,platform_gs_unanalysed_exec,platform_gs_left_log_view,platform_debug_poll_effect finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -488,13 +488,13 @@ flowchart TB
 | `platform-kill-waits-for-exit` | Untimed debugger wait slows container start | defect | windows-ci | done | unrated | 2026-12-28 | 2026-12-29 |  |  |  |  | docs/results/3zl-round-700-stall.md |
 | `platform-engine-death-keyring` | Engine died once in keyring test | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | feature | windows-ci | done | successful | 2026-12-29 | 2026-12-29 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/52556994216; https://github.com/lhns/gvisor-windows/actions/runs/52556808325; https://github.com/lhns/gvisor-windows/actions/runs/52366140461 |
-| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | in-progress | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
+| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN | feature | windows-ci | done | unrated | 2026-12-30 | 2026-12-30 | platform-kill-waits-for-exit |  |  |  | windows-profile 52666827348 |
 | `platform-gs-unanalysed-exec` | %gs sites in executable memory the Sentry did not analyse | defect | windows-ci | next | unrated |  |  | platform-guest-gs-rewrite |  |  |  |  |
 | `platform-gs-left-log-view` | Left %gs site log lines name no view | defect | windows-ci | next | unrated |  |  | platform-guest-gs-rewrite |  |  |  |  |
 | `platform-art-cc-windows` | ART's CC collector on the Windows engine | feature | windows-ci | parked | unrated |  |  | platform-guest-layout-art-asan |  |  |  |  |
 | `platform-guest-gs-base` | Guest GS base spike | experiment | windows-ci | done | successful | 2026-12-29 | 2026-12-29 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/52563134048; https://github.com/lhns/gvisor-windows/actions/runs/52572042056; https://github.com/lhns/gvisor-windows/actions/runs/52572513672 |
 | `platform-debug-poll-effect` | Why debugger polls help busy hosts | defect | windows-ci | next | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
-| `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code | feature | windows-ci | blocked | unrated |  |  | platform-guest-gs-base, platform-kill-waits-for-exit |  |  |  |  |
+| `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code | feature | windows-ci | done | unrated | 2026-12-30 | 2026-12-30 | platform-guest-gs-base, platform-kill-waits-for-exit |  |  |  | windows-profile 52666827348; windows-android-probe 52633950228 |
 
 ### Details per node
 
@@ -617,13 +617,13 @@ flowchart TB
 | `platform-kill-waits-for-exit` | Untimed debugger wait slows container start |  |  | Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while another container's busy processes in a CPU job held every CPU took 12 to 25 s instead of about 1.5 s; the stubs in a CPU job now keep their 100 ms polls, which restores it (0.6 to 2.2 s), and idle stubs still cost nothing. | v0.11.1 worker (oom native, container B starting while A's 8 busy processes hold 4 CPUs, build hotfix-5s 7bfcdcd2): no-timeout wait 52312973097 B start 16.8 s, 26-60 schedules/s, sched p99 84-235 ms; 100 ms polls 52312980206 B start 1.57 s, 117-433 schedules/s. hotfix-killasync b5b773b28 (kill without waiting for exit) is not the fix. Candidates: GOMAXPROCS above the CPU count (52326863857 at 8, 52326869523 at 16), or parking long waits on a thread-pool wait. Same mechanism as platform-busy-guest-engine-share. Suspected in the Android batches' rewrite-mode merge-gate reds (52223021699 pgbench -S 1.148x, 52304923683 python host overhead 1.576x, 52315092844 Check threads 1.257x) and one p/mm_madv_remove rewrite teardown stall (ci 52315087053): re-gate after the fix to tell. The id is kept for continuity with the v0.11.1 worker. 2026-12-28: The p/mm_madv_remove rewrite timeout (ci 52315087053) was a separate cause: runsc.exe deadlocked at exit in go-winio's pipe listener Close (fixed by android-winctl-close d7cafe305: red 52330442597, loop 201/201 52331142170). The v0.11.1 cause is now suspected to be an unpatched %fs site in ld.so's __tls_get_addr trapping per call in rewrite mode (diagnosis pending); relevant to the rewrite gate reds above. 2026-12-29: 2026-12-29: Fixed by job-only polls (merged into windows 35b971c80; hotfix-v0111 a09466bac for v0.11.1): oom cpu-shares-all-start, B's start under A's 8 busy processes, 0.61 s rewrite / 2.16 s native with polls only for stubs in a CPU job (52552661120); polls only outside a job 6.7 / 25.8 s (52552666283). Ruled out with numbers (all B start, no-timeout build): release waiting for the exit (killasync, no slow exits logged), GOMAXPROCS 8 and 16 (22 to 25 s; 16 Ps left runnable ~0, so not the Go scheduler), a 1 ms / 10 ms timer goroutine (native 13 / 6.5 s, rewrite 24.5 s), debugger threads +1 / +2 (native 19.7 / 5.4 s, rewrite 24.5 s), runsc one class above the stubs (rewrite 4.7 s, native 21.9 s), both (native 9.8 s); the %fs diagnosis found no unpatched site in rewrite. Gates on hotfix-v0111: ci 52557725407, merge gate 52557731979 0 FAIL vs 370605f79f, idlefork 52557738173, oom 52557764911 (start gate red on 06c2c94e8 52305888054), cleanstorm 52557770926 52557777487 (round 700 0 stalls). On windows: ci 52569072185, merge gate 52557751635, idlefork 52557758110, oom 52557783623, cleanstorm 52568263048. Also fixed on the way: /proc/[pid]/stat nil-mm panic (e82fe4434; d12824166, statMMFields test). Why the polls matter is open: platform-debug-poll-effect. |  |  |  |  |
 | `platform-engine-death-keyring` | Engine died once in keyring test |  |  | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. | Once: pp diag run 52312911459 on b76e1c4 (exec 217 of keyring-no-quota). Not seen in pp ci 52307762999, 52317582258, A/B 52322460359 (whole limits-linux, both sides up), isolated keyring A/B 52319903403 (0 of 4 rounds each side); about 27 green limits-linux runs in the v0.11 era. Next: limits-linux keeps the engine instance logs in its artifact so the next death shows its cause. |  |  |  |  |
 | `platform-boringcrypto-patched-hash` | BoringCrypto self-check over patched code | CASE rewrite p/selfhash_bcm 0.2s pass |  | In rewrite mode the engine patches guest code, which breaks BoringSSL's FIPS self-check (an HMAC over its own code); the engine recomputes the expected value over the patched code and writes it into the process's private copy, so Android's crypto starts (ADR 0084, option B). | ADR 0084 accepted by the owner 2026-12-29 (option B). Detection per ELF in pkg/sentry/mm/elfdata (BORINGSSL_bcm_* symbols, one HMAC match in read-only segments); fixup through the ptrace POKEDATA copy-on-write path; nothing changes without patches inside the module. 2026-12-29: built (android-m6-fipshash): red windows-android 52556994216 (rewrite, p/selfhash_bcm fail(1)), green windows-android 52556808325 (3 legs), windows-platform 52556814744, linux-parity 52556808623 (red 52557109442 passes natively and under runsc). Implementation notes in ADR 0084 (memo in memory, per-mapping idempotent fixup). Merges after the v0.11.1 winstub fix. |  |  |  |  |
-| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN |  |  | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). | ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable's isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows' loader finds the moved window at once. 2026-12-29 owner amendment: placement by intersection, veneers to [0x7DBE0000, 0x7FFE0000) under KUSER (probe-lowmap 52603895604: nothing of Android there), part 3 dropped (btcrash 52586273497), ART CC out of scope (node platform-art-cc-windows); building on android-m6-layout. 2026-12-30: part 2 (WinWindow move) dropped, it cost ~22 ms per stub start vs ~5 ms (52632187348 vs 52634723402); part 1 only. |  |  |  |  |
+| `platform-guest-layout-art-asan` | Guest ranges free for ART and ASAN |  |  | winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085). | ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable's isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows' loader finds the moved window at once. 2026-12-29 owner amendment: placement by intersection, veneers to [0x7DBE0000, 0x7FFE0000) under KUSER (probe-lowmap 52603895604: nothing of Android there), part 3 dropped (btcrash 52586273497), ART CC out of scope (node platform-art-cc-windows); building on android-m6-layout. 2026-12-30: part 2 (WinWindow move) dropped, it cost ~22 ms per stub start vs ~5 ms (52632187348 vs 52634723402); part 1 only. 2026-12-30: Part 1 merged (android-m6-layout a4f211d54): FSBig [0x7DFE0000,0x7FFE0000) and VeneersShared2 [0x7DBE0000,0x7DFE0000) above Android's low maps (probe-lowmap 52603895604); stub start 3.0-4.0 ms. Part 2 dropped (ADR 0085 amendment 2026-12-30), part 3 and CC out of scope. Changes every Windows container's layout: podman-portable's full checks run before any pin. |  |  |  |  |
 | `platform-gs-unanalysed-exec` | %gs sites in executable memory the Sentry did not analyse |  |  | The engine rewrites %gs instructions only where it knows which bytes are code; a file mapping made executable later with mprotect, or a file the ELF analysis gives up on, is scanned whole, so data bytes there can be taken for %gs code and changed. | From the ADR 0086 build (android-m6-gsrewrite 602a26707, vDSO fix): syscalls.go analyses text only when MMap asks for exec; elfdata returning nil leaves the whole view sure. Fix needs analysis at mprotect time or a "not analysed" signal to the platform (then judge with dataAround/leave and count). Not seen in Android (bionic maps segments with their final prot). |  |  |  |  |
 | `platform-gs-left-log-view` | Left %gs site log lines name no view |  |  | When the engine leaves a %gs instruction unrewritten it logs where, but the line always says "no view", so the log cannot tell which mapping the site is in. | gsLeftNote calls findView at patch time, before the view is registered (worker finding on 602a26707). Fix: pass the view (or its range) from the patch call into gsLeftNote. |  |  |  |  |
 | `platform-art-cc-windows` | ART's CC collector on the Windows engine |  |  | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. | Out of scope for M6 (owner 2026-12-29, ADR 0085 amendment): redroid 15 runs CMC (ADR 0081). Would need the PIE load base (arch.PIELoadBase, rel32 reach of the stub area) out of [0x6000000, 0x46040000), a design of its own. |  |  |  |  |
 | `platform-guest-gs-base` | Guest GS base spike | RESULT admin c 1 4000 0 4000 0 |  | Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086). | ADR 0086 accepted by the owner 2026-12-29 (spike first). Counts: probe-gs-oat 52553113394 (capstone): 753,401 %gs instructions, 520k call *%gs:off, boot image 173,678; libart.so 1,558 in ELF code. Rewrite budget today: 9,824 pinned slots and 28.75 MiB of veneers per address space. 2026-12-29: Spike result (ADR 0086, merged with adr-m6-gsspike e521009de): Windows resets a user-written GS base to the TEB on every switch-out, so option 2 (the real GS base in native mode) is ruled out. Option 1 (rewrite %gs sites like %fs) is being sized against option 3 (a hypervisor platform) for the owner. 2026-12-29: spike 52563134048: Windows resets a user GS base to the TEB on every switch-out (sleep 0 of 4,000 kept, debugger event 0 of 2,000), so the real GS base in native mode is out. Sizing (ADR 0086): 754,860 file-backed sites; veneers 4.0x on ART's mix, 1.49x with in-place calls (gsbench2 52572042056); JIT code is never rewritten; JIT off costs no measurable boot or app start (probe-jitab 52572513672). Owner chose option 1b (rewrite + JIT off), the hypervisor later as a fast path. |  |  |  |  |
 | `platform-debug-poll-effect` | Why debugger polls help busy hosts |  |  | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. | Leads (results 3zl addendum): in native mode a thread switch loses the guest's %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job's processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads. |  |  |  |  |
-| `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code |  |  | The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows. | ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable's read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first. |  |  |  |  |
+| `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code |  |  | The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows. | ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable's read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first. 2026-12-30: Merged (android-m6-layout a4f211d54): file-backed %gs sites rewritten (ADR 0086 option 1b), vDSO data ranges passed to the loader, TebGS in TlsSlots[5]. Probe 52633950228: 0 left sites in every kind incl. swiftshader_jit, TLS slots free in every stub. Gates on a4f211d54: merge gate 52666827348 0 FAIL, linux-parity 52666816069, linux-binder 52666816143; stub start 3.0-4.0 ms. Open cost: ~59% of sites (~31k) still go through the debugger at 50-130 us each (no 7-byte window, not rewritable). |  |  |  |  |
 
 ### Folded items per node
 

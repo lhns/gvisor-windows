@@ -44,6 +44,7 @@ flowchart TB
     sentry_loop_ext4["✔ Loop devices and<br/>read-only ext4"]
     sentry_ebpf["▶ Real eBPF in the<br/>Sentry"]
     sentry_binder["▶ Android binder in<br/>the Sentry"]
+    sentry_android_windows_engine["▶ Android on the<br/>Windows engine"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_ebpf_tc_attach["⛔ Real eBPF traffic-<br/>control attach"]
     sentry_userfaultfd["○ userfaultfd and<br/>MREMAP_DONTUNMAP in<br/>the Sentry"]
@@ -52,7 +53,6 @@ flowchart TB
     sentry_checkpoint_android_state>"⚠ Checkpoint of new<br/>Sentry state untested"]
     sentry_android_boot_gap>"⚠ Android boots about<br/>2x slower"]
     sentry_fdtable_exit_flush>"⚠ Exit skips file<br/>flush"]
-    sentry_android_windows_engine["▶ Android on the<br/>Windows engine"]
     sentry_android_hostnet_engine_death>"⚠ Double NAT panics<br/>the Sentry"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
@@ -90,15 +90,16 @@ flowchart TB
     sentry_android_parity ~~~ sentry_ebpf
     sentry_loop_ext4 ~~~ sentry_ebpf
     sentry_ebpf ~~~ sentry_binder
-    sentry_ebpf ~~~ sentry_event_loop_iocp
-    sentry_ebpf ~~~ sentry_ebpf_tc_attach
-    sentry_binder ~~~ sentry_userfaultfd
+    sentry_binder ~~~ sentry_android_windows_engine
+    sentry_binder ~~~ sentry_event_loop_iocp
+    sentry_binder ~~~ sentry_ebpf_tc_attach
+    sentry_android_windows_engine ~~~ sentry_userfaultfd
     sentry_event_loop_iocp ~~~ sentry_policy_routing
     sentry_ebpf_tc_attach ~~~ sentry_dma_heap
     sentry_userfaultfd ~~~ sentry_checkpoint_android_state
     sentry_policy_routing ~~~ sentry_android_boot_gap
     sentry_dma_heap ~~~ sentry_fdtable_exit_flush
-    sentry_checkpoint_android_state ~~~ sentry_android_windows_engine
+    sentry_checkpoint_android_state ~~~ sentry_android_hostnet_engine_death
     sentry_android_boot_gap ~~~ sentry_android_hostnet_engine_death
     sentry_fdtable_exit_flush ~~~ sentry_android_hostnet_engine_death
     sentry_unix_shim --> sentry_windows_build
@@ -109,10 +110,10 @@ flowchart TB
     sentry_android_parity --> sentry_binder
     sentry_loop_ext4 --> sentry_binder
     sentry_ebpf --> sentry_binder
+    sentry_binder --> sentry_android_windows_engine
     sentry_windows_build --> sentry_event_loop_iocp
     sentry_ebpf --> sentry_ebpf_tc_attach
     sentry_userfaultfd --> sentry_android_boot_gap
-    sentry_binder --> sentry_android_windows_engine
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
