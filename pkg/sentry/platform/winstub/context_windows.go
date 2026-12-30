@@ -303,7 +303,14 @@ func (c *winContext) wait(t *thread) (request, error) {
 			continue
 		}
 		slept = true
+		var de *demoteEntry
+		if d := as.p.demote; d != nil {
+			de = d.register(t.hThread, as.dead.Load)
+		}
 		pWaitSingle.Call(t.evReq, infinite)
+		if de != nil {
+			as.p.demote.unregister(de) // (restores the priority before the Sentry resumes the thread)
+		}
 		atomic.StoreUint32(sleep, 0)
 	}
 	t.mu.Lock()

@@ -50,6 +50,7 @@ func unregisterAS(as *addressSpace) {
 func DumpState(w io.Writer) {
 	liveMu.Lock()
 	defer liveMu.Unlock()
+	fmt.Fprintf(w, "winstub: priority demotions %d, restores %d, failures %d\n", demoteStats.demotions.Load(), demoteStats.restores.Load(), demoteStats.failures.Load())
 	// First what needs no lock of the address space: a hang may hold one.
 	for as := range live {
 		fmt.Fprintf(w, "winstub: address space pid %d dead=%v debug events %d, last: %v\n", as.wpid, as.dead.Load(), as.nEvents.Load(), as.lastEvent.Load())
