@@ -57,6 +57,7 @@ var (
 	pWaitSingle               = k32.NewProc("WaitForSingleObject")
 	pDuplicateHandle          = k32.NewProc("DuplicateHandle")
 	pReadProcMem              = k32.NewProc("ReadProcessMemory")
+	pWriteProcMem             = k32.NewProc("WriteProcessMemory")
 	pNtSetEvent               = ntd.NewProc("NtSetEvent")
 	pNtWaitSingle             = ntd.NewProc("NtWaitForSingleObject")
 	pNtQueryInformationThread = ntd.NewProc("NtQueryInformationThread")

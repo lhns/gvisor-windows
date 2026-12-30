@@ -19,6 +19,7 @@ import (
 	"debug/elf"
 	"fmt"
 	"io"
+	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi"
 	"gvisor.dev/gvisor/pkg/context"
@@ -317,6 +318,7 @@ func loadVDSO(ctx context.Context, m *mm.MemoryManager, v *VDSO, bin loadedELF) 
 		Private:         true,
 		Perms:           hostarch.Read,
 		MaxPerms:        hostarch.AnyAccess,
+		TextData:        vdsoTextData(), // gvisor-windows (ADR 0029, 0086)
 	})
 	if err != nil {
 		ctx.Infof("Unable to map VDSO: %v", err)
@@ -378,6 +380,23 @@ func loadVDSO(ctx context.Context, m *mm.MemoryManager, v *VDSO, bin loadedELF) 
 
 	return vdsoAddr, nil
 }
+
+// vdsoTextData returns the data in the vDSO's executable segment (its headers,
+// symbol and string tables), for a platform that patches the code it maps
+// (gvisor-windows, ADR 0029). The vDSO is an ELF image but not a file, so MMap does
+// not find them; without them a 0x65 byte of .dynstr ("__vdso_time\0" ends in
+// 65 00 5f 5f) decodes as a %gs instruction and its rewrite (ADR 0086) corrupted
+// the symbol names.
+func vdsoTextData() *memmap.TextData {
+	if !mm.TextDataHints {
+		return nil
+	}
+	return vdsoTextDataOnce()
+}
+
+var vdsoTextDataOnce = sync.OnceValue(func() *memmap.TextData {
+	return mm.ELFTextData(bytes.NewReader(vdsodata.Binary), int64(len(vdsodata.Binary)))
+})
 
 // Release drops references on mappings held by v.
 func (v *VDSO) Release(ctx context.Context) {
