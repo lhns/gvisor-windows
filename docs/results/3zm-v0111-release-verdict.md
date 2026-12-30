@@ -1,13 +1,14 @@
 # 3zm: v0.11.1 release verdict
 
-Verdict: AB_PENDING
+Verdict: every gate green on the first attempt after the start regression was fixed; round 700 stalled in 0 of 3 legs (v0.11.0: 8 of 9); a busy container without a CPU limit starves the engine (starts about 20 s native, 80 s rewrite; v0.11.0 hung over 1 h in rewrite).
 
 Details:
 - **The fix:** v0.11.1 is v0.11.0 plus the fix of 3zl. The stubs' debugger loops wait without a timeout; stubs in a CPU job keep their 100 ms polls.
 - **The release gates (second round, on 3ef4b4f):** every gate is green on the first attempt. No gated check went from pass to fail against v0.11.0.
 - **cleanstorm:** round 700, now a gate, stalled in 0 of 3 legs; round 1,400 stalled in 0 of 3 legs too.
 - **The first round failed and was fixed first:** the first candidate (8cbfc90, hotfix 06c2c94e84) made a container start about 2x slower while another container's busy processes held the CPUs. oom cpu-shares-all failed 3 of 3, with an A/B against v0.11.0's engine. The owner chose to fix it first.
-- **Default containers:** AB_DETAILS
+- **Default containers (no CPU flags):** a container that keeps every CPU busy starves the engine on both builds (A/B below, windows-profile 52601217278). On v0.11.0 the rewrite modes did not answer within an hour. On v0.11.1 they answer in 72 to 91 s, but native is about 1.4x slower than on v0.11.0 (start of another container 19 to 23 s against 14 to 17 s).
+- **Owner decision 2026-12-30:** release v0.11.1 now, fix the starvation next.
 
 App check on the owner's PC (rewrite-fxsave, the only fxsave coverage; 2026-12-29, candidate exe from ci 52585339330; sandbox appcontainer): PASS on every APP TIME row, no Defender detection.
 - Healthcheck 33 s and healthcheck burst 114 s, against 87 s and 171 s on v0.11.0.
@@ -20,7 +21,7 @@ Builds: the gates ran on podman-portable `release-v0111` 3ef4b4f5dc, pinning gvi
 - the oom start gate (`cpu-shares-*-start`, at most 5 s);
 - docs/limits.md.
 
-A docs-only commit on top (c87a995, `docs/limits.md`) states the round-1,400 stall below the commit edge (below).
+Two docs-only commits on top, c87a995 and ca269a5, touch `docs/limits.md` only (`git diff --stat 3ef4b4f..ca269a5`). They state the round-1,400 stall below the commit edge, add the busy-container starvation and drop the closed healthcheck entry. The tag sits on ca269a5.
 
 **FP mode in CI:** the runners' OS enables XSAVE, so every leg labelled rewrite-fxsave ran xsave (ADR 0056); only the app check covers fxsave.
 
@@ -35,7 +36,7 @@ A docs-only commit on top (c87a995, `docs/limits.md`) states the round-1,400 sta
 
 ## Known issues (remaining)
 
-- **Busy guests still slow the engine** (gw:platform-busy-guest-engine-share): with guest threads spinning on every CPU, the Sentry's answers can be up to 100-fold slower in some runs (idlefork).
+- **A busy container without a CPU limit starves the engine** (gw:platform-busy-guest-engine-share; the A/B above). While a container's processes keep every CPU busy, the engine gets almost no CPU. Starting another container takes about 20 s in native mode and about 80 s in the rewrite modes, and `podman exec` takes 10 to 30 s. v0.11.0 was worse in the rewrite modes, with no answer within an hour. Workaround: give busy containers `--cpus` (for example `--cpus 3` on a 4-CPU machine). The owner's decision of 2026-12-30: release, and fix this next.
 - **Round 1,400 at the host-commit edge** (about 1,400 busy execs, about 2,600 engine processes, 16 GB machine): reported, not gated.
   - On the released build, 0 of 3 legs stalled.
   - On the first hotfix build, 1 leg of the gate run stalled at 82% of the commit limit (27.6 of 33.8 GB, so not only at the edge) and recovered.
@@ -58,12 +59,12 @@ A docs-only commit on top (c87a995, `docs/limits.md`) states the round-1,400 sta
 | podman-portable (3ef4b4f, pin a09466bac9) | ci, 3 modes + Linux, version v0.11.1-ci (upgrade test ran) | 52585339330 | pass |
 | | workloads all, 3 modes (cleanstorm with round 700 gated, netloop, oom with the start gate) | 52585358322 | pass, 45 jobs |
 | | workloads hard (native, rewrite, rewrite-fxsave, stock) | 52585364143 | pass, 79 jobs |
-| | workloads hard, Linux engine (exe of 52585339330) | 52624496468 | HARDLINUX_PENDING |
+| | workloads hard, Linux engine (exe of 52585339330) | 52624496468 | pass, 20 jobs |
 | | workloads-agent-workspace | 52585370095 | pass, 29 jobs |
 | | isolation-probes | 52585351029 | pass |
 | gvisor-windows (hotfix-v0111 a09466bac9) | ci, merge speed gate against 370605f79f, idlefork, oom, cleanstorm (the hotfix's own gates) | 52557725407, 52557731979, 52557738173, 52557764911, 52557770926, 52557777487 | pass |
 | | release speed gate and stress, 60 min, native and rewrite, tripwire on and off | 52585331287 | pass: 0 FAIL; 197, 203, 206 and 210 runs, 0 hangs, 0 engine-start failures |
-| | default containers (no CPU flags), start under a busy container, both engines on one runner | 52601217278 | AB_PENDING |
+| | default containers (no CPU flags), start under a busy container, both engines on one runner | 52601217278 | cancelled at the job's 3 h limit after two v0.11.0 sessions hung (below); rerun with per-call limits 52634601713 |
 
 ### oom: container start under a busy container (the first round's regression)
 
@@ -93,7 +94,30 @@ Every check of every job by mode, ungated (info) checks included, against v0.11.
   - hard: 348 checks, identical.
   - agent-workspace: 135, identical.
   - isolation table: identical row by row.
-  - hard Linux: HARDLINUX_PENDING.
+  - hard Linux: 86 checks, identical.
+
+### Default containers: start under a busy container without CPU flags (A/B, one runner)
+
+windows-profile 52601217278, branch diag-busystart (appstart kind `busystart`, tooling only on hotfix-v0111):
+- Container A runs 8 busy shell loops with no `--cpus` or `--cpu-shares`, so it is in no CPU job.
+- After 6 s, three things are timed: `podman run -d` of container B, `podman run --rm alpine true`, and `podman exec B true`.
+- Each session runs 3 rounds idle (no A), then 3 rounds busy.
+- v0.11.0's engine is runsc built from 370605f79f. The order alternated between the engines on one runner.
+
+| mode, engine | idle: start B | busy: start B | busy: run --rm | busy: exec |
+|---|---|---|---|---|
+| native, v0.11.0 (2 sessions) | 0.39 to 0.77 s | 14.4 to 17.0 s | 19.6 to 24.5 s | 6.1 to 8.6 s |
+| native, v0.11.1 (2 sessions) | 0.37 to 6.0 s | 18.9 to 23.3 s | 30.0 to 57.3 s | 9.3 to 14.4 s |
+| rewrite, v0.11.0 | 0.46 to 0.94 s | **no answer within 3,600 s** (session limit) | | |
+| rewrite, v0.11.1 | 0.48 to 0.69 s | 72 to 82 s | 114 to 118 s | 26 to 29 s |
+| rewrite-fxsave, v0.11.0 | 0.38 to 1.43 s | **no answer within 3,600 s** | | |
+| rewrite-fxsave, v0.11.1 | 0.42 to 0.81 s | 74 to 91 s | 119 to 140 s | 26 to 29 s |
+
+- In the v0.11.0 rewrite session, runsc used 0.00 to 0.01 cores for the whole hour while the stubs used 3.95 (the CPU sampler). The engine was starved, not dead.
+- On v0.11.1, runsc also ran at about 0.01 to 0.02 cores, but its calls came back.
+- The job hit its 3 h limit in the 11th session (rewrite, v0.11.1, after its idle phase).
+- This is gw:platform-busy-guest-engine-share, now measured on containers without CPU flags. Containers with a CPU limit keep the 100 ms polls; oom's start rows put container B's start there at 0.4 to 2.8 s.
+- The rerun with a 240 s limit per call is 52634601713. Its result goes into that node.
 
 ## Speed (CI)
 
@@ -146,5 +170,5 @@ The ratios moved with the runners, as in 3zk. The same-runner merge gate of the 
 
 ## Open
 
-- Busy guests slowing the engine (gw:platform-busy-guest-engine-share).
+- **The busy-container starvation** (gw:platform-busy-guest-engine-share): top priority after this release.
 - The remaining issues as in 3zk: the rare exec hang, the API hang after cp, ClickHouse's self-check and its Linux test gap, the compose output cut, the slowdowns against Linux.
