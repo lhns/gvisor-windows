@@ -245,6 +245,8 @@ flowchart TB
 | Warn about an ignored -p address | ○ next | When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only. |
 | Let containers reach host localhost? | ○ next | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. |
 | nftables tests don't compile | ⚠ open | The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run. |
+| Guest-reachable netstack panics become drops | ○ next | Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087). |
+| Fuzz the netstack rule paths | ⛔ blocked | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
@@ -269,6 +271,7 @@ flowchart TB
 - `platform-engine-death-keyring`: Engine died once in keyring test
 - `sentry-android-hostnet-engine-death`: Double NAT panics the Sentry
 - `net-nftables-tests-build`: nftables tests don't compile
+- `net-netstack-hardening`: Guest-reachable netstack panics become drops
 
 **windows-ci**
 
@@ -327,7 +330,7 @@ Generated on 2026-12-30.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Dec 2026</b>: 109 done, 2 abandoned</summary>
+<details><summary><b>Dec 2026</b>: 110 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
 - `fs-host-handle-cache`: Reuse host file handles (✔ done · unrated). Writes, syncs and reads of a host-folder file reuse a parked Windows handle from the file's second use on, instead of opening and closing the file each time; idle handles close after about a second, and on delete or rename.
@@ -443,6 +446,7 @@ Generated on 2026-12-30.
 - `platform-kill-waits-for-exit`: Untimed debugger wait slows container start (✔ fixed). Since the debugger loops wait without a timeout (merged after v0.11.0), starting a container while another container's busy processes in a CPU job held every CPU took 12 to 25 s instead of about 1.5 s; the stubs in a CPU job now keep their 100 ms polls, which restores it (0.6 to 2.2 s), and idle stubs still cost nothing.
 - `platform-guest-gs-rewrite`: Guest %gs rewritten in file-backed code (✔ done · unrated). The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows.
 - `platform-guest-layout-art-asan`: Guest ranges free for ART and ASAN (✔ done · unrated). winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
+- `sentry-android-nested-gaps`: Android nested in the pp engine (✔ done · unrated). Redroid as a Podman container inside podman-portable's Linux engine (the product topology) instead of the sandbox's root container: what differs from bare runsc.
 
 </details>
 
@@ -667,9 +671,9 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 124 nodes (98 done, 2 in progress, 10 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 45 nodes (30 done, 3 in progress, 9 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 46 nodes (31 done, 3 in progress, 9 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 15 nodes (9 done, 4 next, 2 blocked)
+- [net - network](roadmap/tracks/net.md): 17 nodes (9 done, 5 next, 3 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 43 nodes (41 done, 2 next)

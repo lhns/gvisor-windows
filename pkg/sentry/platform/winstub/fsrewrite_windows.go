@@ -886,6 +886,7 @@ func (as *addressSpace) fsGet(va uint64, n int) []byte {
 //   - both offsets: the row FSPin+0xcc00 (32 slots of 8 bytes);
 //   - offset 5: the rest of FSPin's first 64 KiB;
 //   - offset 4: the rows 0xcc00 of the 64 KiB blocks above it (49 blocks, 0x7fcd..0x7ffd).
+//
 // 9,760 slots in all (ADR 0026 had 9,824 at 0x41cc0000).
 type fsPins struct{ n4, n5, n45 int }
 
