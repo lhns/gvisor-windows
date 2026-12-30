@@ -195,7 +195,12 @@ func (nf *NFTables) getExtraEvaluators(family stack.AddressFamily, hook stack.NF
 			handle: func() *syserr.AnnotatedError {
 				switch hook {
 				case stack.NFPrerouting, stack.NFOutput:
-					nf.connTrack.GetConnAndUpdatePkt(pkt, hook == stack.NFOutput /* skipChecksumValidation */)
+					// Reuse the connection iptables already looked up: one
+					// connection serves both, as in Linux, so replies are
+					// de-NATed whichever subsystem bound the NAT.
+					if !pkt.IsConnTrackConfigured() {
+						nf.connTrack.GetConnAndUpdatePkt(pkt, hook == stack.NFOutput /* skipChecksumValidation */)
+					}
 				case stack.NFInput, stack.NFPostrouting:
 					if !pkt.FinalizeConnTrack() {
 						return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, fmt.Sprintf("failed to finalize connTrack for packet: %v", pkt))
