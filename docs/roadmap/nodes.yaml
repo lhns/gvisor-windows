@@ -6723,3 +6723,22 @@
   overview: false
   plain: When a network stack has both legacy iptables rules and an nftables NAT chain, a locally sent packet goes through both NAT paths and the second one panics the Sentry, which ends the whole engine. Any container with NET_ADMIN on the engine's own network (for example --network host) can cause it once netavark has set up a bridge; Android's netd did.
   notes: 'Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run''s engine logs and runsc boot log for what died first and why. 2026-12-30: Cause (diagnosis of 52631982588 boot log): panic ''packet already had NAT: DNAT performed'' at pkg/tcpip/stack/nat.go:122 from a TCP keepalive of Podman''s own registry connection: ipv4.go:598 IPTables().CheckOutput runs no-op NAT once any legacy table is replaced (sets dnatDone), then ipv4.go:605 nft.CheckOutput applies NAT again because netavark''s inet netavark NAT chains exist. Same double path at Postrouting, Prerouting, Input (v4, likely v6). Linux binds NAT once per conn (nf_nat_initialized). Not Android-specific: affects the default pp engine. Fix: NAT idempotent across iptables and nftables, all hooks, v4+v6; red test first.'
+
+- id: net-nftables-tests-build
+  title: nftables tests don't compile
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run.
+  notes: 'Found by the double-NAT fix worker (2026-12-30), which put its tests in pkg/tcpip/tests/nat instead. Fix: port nftables_test.go to the netip types and add the package to gotest.txt.'
