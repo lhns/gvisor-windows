@@ -126,17 +126,27 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 			return td
 		}
 	}
-	data, unsure, lazy := elfdata.Analyze(fdReader{ctx, fd}, int64(size))
-	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
-	if !lazy {
-		td.TLSSlots = elfdata.TLSSlots(fdReader{ctx, fd}, int64(size))
-		td.SelfHash = selfHashOf(fdReader{ctx, fd}, int64(size))
-	}
-	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && td.SelfHash == nil && !lazy {
-		td = nil
-	}
+	td := ELFTextData(fdReader{ctx, fd}, int64(size))
 	if cacheable {
 		storeTextData(key, td)
+	}
+	return td
+}
+
+// ELFTextData returns the text data of the ELF image r, or nil if there is nothing
+// to report. MMap finds it for files; an ELF image that is not a file (the vDSO)
+// passes it in memmap.MMapOpts.TextData, or its headers, symbol and string tables are
+// scanned as code: their 0x65 bytes decode as %gs instructions, and a rewrite of
+// them corrupts the tables (ADR 0086).
+func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
+	data, unsure, lazy := elfdata.Analyze(r, size)
+	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
+	if !lazy {
+		td.TLSSlots = elfdata.TLSSlots(r, size)
+		td.SelfHash = selfHashOf(r, size)
+	}
+	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && td.SelfHash == nil && !lazy {
+		return nil
 	}
 	return td
 }

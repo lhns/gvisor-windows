@@ -346,7 +346,7 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 		}
 	}
 	if r.pairs == 0 && (len(code) == 0 || code[len(code)-1] != 0x0F) &&
-		(wantFS == fsNone || bytes.IndexByte(code, 0x64) < 0) {
+		(wantFS == fsNone || bytes.IndexByte(code, 0x64) < 0 && bytes.IndexByte(code, 0x65) < 0) {
 		// (No %fs prefix byte means no %fs instruction. This skips little whole
 		// text, measured none of a library, but lazily patched pages, 5-19%.)
 		r.end15 = from
@@ -459,17 +459,42 @@ func splitFSAt(code []byte, pos int) int {
 	return -1
 }
 
-// hasFSPrefix reports whether the instruction at the start of b has an %fs
+// hasFSPrefix reports whether the instruction at the start of b has an %fs or %gs
 // segment prefix among its legacy prefixes.
 func hasFSPrefix(b []byte) bool {
 	for i := 0; i < len(b) && i < 14; i++ {
 		switch c := b[i]; {
-		case c == 0x64:
+		case c == 0x64 || c == 0x65:
 			return true
-		case c == 0x66 || c == 0x67 || c == 0xF0 || c == 0xF2 || c == 0xF3 || c == 0x2E || c == 0x36 || c == 0x3E || c == 0x26 || c == 0x65 || c >= 0x40 && c <= 0x4F:
+		case c == 0x66 || c == 0x67 || c == 0xF0 || c == 0xF2 || c == 0xF3 || c == 0x2E || c == 0x36 || c == 0x3E || c == 0x26 || c >= 0x40 && c <= 0x4F:
 		default:
 			return false
 		}
 	}
 	return false
+}
+
+// hasFSOnlyPrefix is hasFSPrefix without the %gs ones: the %fs-base repair and census
+// code (native mode, ADR 0058, 0075) must not take a %gs access for a lost %fs base.
+func hasFSOnlyPrefix(b []byte) bool { return hasFSPrefix(b) && !hasGSPrefix(b) }
+
+// countGSInsns counts the %gs-prefixed instructions with a memory operand that
+// start in b: a byte prefilter for 0x65, then the decoder at each candidate. b is
+// not decoded from an instruction boundary, so the count is approximate (a 0x65 in
+// an immediate or in data may count); the caller only reports it (ADR 0086).
+func countGSInsns(b []byte) int {
+	n := 0
+	for i := 0; i < len(b); i++ {
+		j := bytes.IndexByte(b[i:], 0x65)
+		if j < 0 {
+			break
+		}
+		i += j
+		x, _, ok := step(b[i:min(len(b), i+16)], 0)
+		if ok && (x.cls == clsFS || x.cls == clsFSBad) && hasGSPrefix(b[i:i+x.n]) {
+			n++
+			i += x.n - 1
+		}
+	}
+	return n
 }
