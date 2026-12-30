@@ -411,6 +411,20 @@ func (it *IPTables) shouldSkipOrPopulateTables(tables []checkTable, pkt *PacketB
 	return false
 }
 
+// finalizeBoundBeforeNFT confirms our connection when we bound a real NAT to it
+// and nftables, which runs next, replaces pkt.tuple with its own connection.
+// Nobody else would insert ours, and replies would not be de-NATed. (When we
+// bound nothing, nftables binds and finalizes its own.)
+func (it *IPTables) finalizeBoundBeforeNFT(pkt *PacketBuffer) bool {
+	if !it.nftNAT.Load() {
+		return true
+	}
+	if t := pkt.tuple; t != nil && t.conn != nil && (t.conn.IsNATApplied(DNAT) || t.conn.IsNATApplied(SNAT)) {
+		return t.conn.finalize()
+	}
+	return true
+}
+
 // CheckPrerouting performs the prerouting hook on the packet.
 //
 // Returns true iff the packet may continue traversing the stack; the packet
@@ -450,7 +464,7 @@ func (it *IPTables) CheckPrerouting(pkt *PacketBuffer, addressEP AddressableEndp
 		}
 	}
 
-	return true
+	return it.finalizeBoundBeforeNFT(pkt)
 }
 
 // CheckInput performs the input hook on the packet.
@@ -582,7 +596,7 @@ func (it *IPTables) CheckOutput(pkt *PacketBuffer, r *Route, outNicName string) 
 		}
 	}
 
-	return true
+	return it.finalizeBoundBeforeNFT(pkt)
 }
 
 // CheckPostrouting performs the postrouting hook on the packet.
