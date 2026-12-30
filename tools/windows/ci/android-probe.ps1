@@ -74,6 +74,7 @@ function Start-Bash([string[]]$a, [string]$name) {
 $ProcSh = 'cat /proc/[0-9]*/stat 2>/dev/null | awk ''{c=$0; sub(/^[0-9]+ \(/, e, c); i=match(c, /\) [A-Za-z] /); comm=substr(c, 1, i-1); n=split(substr(c, i+2), f); print $1, f[12]+f[13], f[1], f[18], f[20], comm}'' | sort -k2,2nr'
 $BootPat = 'boot_progress|Entered the Android system server|SystemServiceManager: Starting phase|BootAnimation|bootanim|am_proc_start|ActivityManager: Start proc|FATAL EXCEPTION|Blocked in|Watchdog|ANR in|has died|Zygote *: |SystemServer: |wm_boot|am_crash|am_anr|sysui_|Exit zygote|onBootPhase|PackageManager: |dex2oat'
 $LcSh = "logcat -d -b all -v monotonic > /data/local/tmp/lc.txt 2>&1; L=/data/local/tmp/lc.txt; echo logcat lines `$(wc -l < `$L), first: `$(head -1 `$L | cut -c1-120); grep -E '$BootPat' `$L | grep -v SystemServerTiming | cut -c1-200 > /data/local/tmp/lcb.txt; echo matched `$(wc -l < /data/local/tmp/lcb.txt); head -45 /data/local/tmp/lcb.txt; echo ...; tail -45 /data/local/tmp/lcb.txt; echo -- slowest SystemServerTiming; grep 'took to complete' `$L | awk -F'took to complete: ' '{print `$2+0, `$1}' | sort -nr | head -12 | cut -c1-170; echo -- last SystemServerTiming; grep SystemServerTiming `$L | tail -8 | cut -c1-200"
+$Lc2Sh = "L=/data/local/tmp/lc.txt; echo -- top tags; awk '{print `$4, `$5}' `$L | sort | uniq -c | sort -nr | head -15; echo -- F/E tags; awk '`$4 == ""F"" || `$4 == ""E"" {print `$4, `$5}' `$L | sort | uniq -c | sort -nr | head -12; echo -- F lines; awk '`$4 == ""F""' `$L | head -25; echo -- runtime lines; grep -E 'AndroidRuntime|Zygote|zygote|app_process|thread_x86_64|Check failed|art     : |libc    : ' `$L | head -40; echo ...; grep -E 'AndroidRuntime|Zygote|zygote|app_process|thread_x86_64|Check failed' `$L | tail -20; echo -- crash buffer; logcat -d -b crash -v monotonic | head -60; echo -- tombstones; ls -l /data/tombstones /data/anr 2>&1 | head -20; echo -- dmesg; dmesg 2>/dev/null | grep -iE 'zygote|system_server|exited|killed|crash|critical|restart' | tail -40"
 function Get-TreeCpu {
   $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
   $ids = [Collections.Generic.HashSet[int]]::new()
@@ -90,26 +91,29 @@ function Invoke-Mark([string]$name, [switch]$Deep) {
   $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $ProcSh) 90
   "$($r.Out)" | Set-Content "$out\procs-$name.txt"
   $m.Add("-- guest processes (rc=$($r.Rc), $(@("$($r.Out)" -split "`n" | Where-Object { $_ }).Count)): pid ticks state threads starttime comm, top 15"); $m.AddRange([string[]]@(("$($r.Out)" -split "`n") | Where-Object { $_ } | Select-Object -First 15))
-  if ($Deep) {
-    # Threads of the two hottest processes and of system_server, and their stacks (debuggerd -b).
-    $rows = @(("$($r.Out)" -split "`n") | Where-Object { $_ -match '^\d+ ' } | ForEach-Object { $f = $_ -split ' ', 6; [pscustomobject]@{ P = $f[0]; C = $f[5].Trim() } })
-    $pids = @($rows | Select-Object -First 2 | ForEach-Object P) + @($rows | Where-Object { $_.C -eq 'system_server' } | ForEach-Object P) | Select-Object -Unique
-    foreach ($p in $pids) {
-      $tsh = "cd /proc/$p/task && for t in *; do s=; w=; y=; read -r s < `$t/stat; read -r w < `$t/wchan; read -r y < `$t/syscall; echo `$s\|`$w\|`$y; done 2>/dev/null | awk -F'|' '{c=`$1; sub(/^[0-9]+ \(/, e, c); i=match(c, /\) [A-Za-z] /); comm=substr(c, 1, i-1); n=split(substr(c, i+2), f, / /); split(`$3, y, / /); split(`$1, g, / /); print g[1], f[12]+f[13], f[1], comm, `$2, y[1]}' | sort -k2,2nr | head -25"
-      $t = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $tsh) 90
-      $m.Add("-- threads of $p (rc=$($t.Rc)): tid ticks state comm wchan syscall#"); $m.AddRange([string[]]@(("$($t.Out)" -split "`n") | Where-Object { $_ } | Select-Object -First 25))
-      $d = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', "timeout 90 debuggerd -b $p 2>&1") 120
-      "$($d.Out)`n$($d.Err)" | Set-Content "$out\debuggerd-$name-$p.txt"
-      $dl = @("$($d.Out)" -split "`n")
-      $m.Add("-- debuggerd -b $p (rc=$($d.Rc), $($dl.Count) lines): thread headers (first 40), then main's first 25 lines")
-      $m.AddRange([string[]]@($dl | Where-Object { $_ -match 'prio=|sysTid=' } | Select-Object -First 40 | ForEach-Object { $_.Substring(0, [Math]::Min(150, $_.Length)) }))
-      $i = [Array]::FindIndex([string[]]$dl, [Predicate[string]] { param($x) $x -match '^"main" ' })
-      if ($i -ge 0) { $m.AddRange([string[]]@($dl[$i..([Math]::Min($dl.Count - 1, $i + 24))] | ForEach-Object { $_.Substring(0, [Math]::Min(150, $_.Length)) })) }
-      if ($dl.Count -lt 5) { $m.Add("err: $("$($d.Err)".Trim())") }
-    }
+  # Focus: zygote, system_server (and with -Deep the two hottest): status, fds, threads, debuggerd -b, own logcat.
+  $rows = @(("$($r.Out)" -split "`n") | Where-Object { $_ -match '^\d+ ' } | ForEach-Object { $f = $_ -split ' ', 6; [pscustomobject]@{ P = $f[0]; C = $f[5].Trim() } })
+  $pids = @($rows | Where-Object { $_.C -match '^(zygote|zygote64|system_server|main|app_process)' } | ForEach-Object P)
+  if ($Deep) { $pids += @($rows | Select-Object -First 2 | ForEach-Object P) }
+  foreach ($p in @($pids | Select-Object -Unique)) {
+    $tsh = "grep -E '^(Name|State|Tgid|PPid|Threads|SigPnd|ShdPnd|SigBlk|SigIgn|SigCgt|voluntary)' /proc/$p/status | tr '\t' ' ' | tr '\n' ';'; echo; echo cmdline: `$(tr '\0' ' ' < /proc/$p/cmdline); echo fds: `$(ls -l /proc/$p/fd 2>/dev/null | awk '{print `$NF}' | sort | uniq -c | sort -nr | head -12 | tr '\n' ';'); cd /proc/$p/task && for t in *; do s=; w=; y=; read -r s < `$t/stat; read -r w < `$t/wchan; read -r y < `$t/syscall; echo `$s\|`$w\|`$y; done 2>/dev/null | awk -F'|' '{c=`$1; sub(/^[0-9]+ \(/, e, c); i=match(c, /\) [A-Za-z] /); comm=substr(c, 1, i-1); n=split(substr(c, i+2), f, / /); split(`$3, y, / /); split(`$1, g, / /); print g[1], f[12]+f[13], f[1], comm, `$2, y[1]}' | sort -k2,2nr | head -20"
+    $t = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $tsh) 90
+    $m.Add("-- process $p (rc=$($t.Rc)): status; cmdline; fds; threads (tid ticks state comm wchan syscall#)"); $m.AddRange([string[]]@(("$($t.Out)" -split "`n") | Where-Object { $_ } | Select-Object -First 24 | ForEach-Object { $_.Substring(0, [Math]::Min(400, $_.Length)) }))
+    $d = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', "timeout 60 debuggerd -b $p 2>&1") 90
+    "$($d.Out)`n$($d.Err)" | Set-Content "$out\debuggerd-$name-$p.txt"
+    $dl = @(("$($d.Out)" -split "`n") | Where-Object { $_ -and $_ -notmatch '^\s*$' })
+    $m.Add("-- debuggerd -b $p (rc=$($d.Rc), $($dl.Count) lines; first 70, frames cut to 160)")
+    $m.AddRange([string[]]@($dl | Select-Object -First 70 | ForEach-Object { $_.Substring(0, [Math]::Min(160, $_.Length)) }))
+    if ($dl.Count -lt 3) { $m.Add("err: $("$($d.Err)".Trim())") }
+    $lp = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', "logcat -d -b all -v monotonic --pid=$p | tail -40 | cut -c1-220") 60
+    $m.Add("-- logcat of pid $p (last 40)"); $m.AddRange([string[]]@(("$($lp.Out)" -split "`n") | Where-Object { $_ }))
   }
   $l = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $LcSh) 120
   $m.Add("-- logcat boot timeline (rc=$($l.Rc))"); $m.AddRange([string[]]@(("$($l.Out)" -split "`n") | Where-Object { $_ }))
+  if ($name -in '5min', 'end') {
+    $x = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $Lc2Sh) 120
+    $m.Add("-- logcat: tags, F lines, crash buffer, zygote/runtime lines; dmesg init lines (rc=$($x.Rc))"); $m.AddRange([string[]]@(("$($x.Out)" -split "`n") | Where-Object { $_ } | ForEach-Object { $_.Substring(0, [Math]::Min(220, $_.Length)) }))
+  }
   $m | Set-Content "$out\mark-$name.txt"
 }
 
@@ -173,7 +177,7 @@ if ($rc -eq 0) {
 } else { $end = 'create failed' }
 
 if (-not $end) {
-  $stream = Start-Bash @((Fwd "$Probe\stream.sh"), $id, (Fwd "$out\stream.txt")) 'stream-sh'
+  # (probe-m6-boot: no stream.sh: its exec every second, service list and lshal were most of the guest's load)
   $mid = $false; $last = 0; $deadline = $t0 + $Minutes * 60
   $marks = [Collections.Generic.Queue[int]]::new(); foreach ($mk in 5, 10, 15) { if ($mk -lt $Minutes) { $marks.Enqueue($mk) } }
   while ($true) {

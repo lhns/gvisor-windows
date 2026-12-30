@@ -193,6 +193,7 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		profkeys.Count("winstub %fs site: debugger, "+why, 0)
 		if gs {
 			profkeys.Count("winstub %gs site: debugger, "+why, 0)
+			profkeys.Count("winstub gsform "+why+" | "+insnForm(code[x.off:x.off+x.n]), 0)
 		}
 	}
 	if gs {
@@ -995,4 +996,24 @@ func (as *addressSpace) fsPinCommit(lo, hi uint64) bool {
 		return false
 	}
 	return true
+}
+
+// insnForm is the instruction's prefixes, opcode and ModRM in hex, without
+// displacement or immediate (probe only: groups %gs sites by encoding form).
+func insnForm(b []byte) string {
+	i := 0
+	for i < len(b) && (b[i] == 0x65 || b[i] == 0x64 || b[i] == 0x66 || b[i] == 0x67 || b[i] == 0xf0 || b[i] == 0xf2 || b[i] == 0xf3 || b[i]&0xf0 == 0x40) {
+		i++
+	}
+	if i < len(b) && b[i] == 0x0f {
+		i++
+		if i < len(b) && (b[i] == 0x38 || b[i] == 0x3a) {
+			i++
+		}
+	}
+	i += 2 // opcode, ModRM
+	if i > len(b) {
+		i = len(b)
+	}
+	return fmt.Sprintf("% x", b[:i])
 }
