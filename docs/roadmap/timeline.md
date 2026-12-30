@@ -173,6 +173,7 @@ gantt
     Loop devices and read-only ext4 :sentry_loop_ext4, 2026-12-26, 2026-12-27
     Real eBPF in the Sentry :active, sentry_ebpf, 2026-12-26, 2026-12-30
     Android on the Windows engine :active, sentry_android_windows_engine, 2026-12-28, 2026-12-30
+    Android nested in the pp engine :sentry_android_nested_gaps, 2026-12-29, 2026-12-30
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26

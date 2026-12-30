@@ -6785,3 +6785,24 @@
   overview: false
   plain: Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see.
   notes: 'Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build.'
+
+- id: sentry-android-nested-gaps
+  title: Android nested in the pp engine
+  track: sentry
+  kind: experiment
+  state: done
+  outcome: unrated
+  evidence:
+  - pp 52740409361
+  - pp 52628493683
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: 2026-12-29
+  end: 2026-12-30
+  folded: []
+  overview: false
+  plain: 'Redroid as a Podman container inside podman-portable''s Linux engine (the product topology) instead of the sandbox''s root container: what differs from bare runsc.'
+  notes: 'pp branch probe-android-topology (never merges), runs 52602385479, 52624579767, 52628493683, 52631982588, 52634458905, 52740409361 vs android-probe 52602031475. Boots (38-45 s vs 49 s) once /dev/mapper/control and loop0..63 exist (engine spec lists 6 devices); Settings, restart, APEXes pass; netavark bridge networking works, all 6 verify checks pass. Gaps: --network host -> double-NAT panic (sentry-android-hostnet-engine-death); adb over the published port stays offline (scrcpy 0 frames; pp port-forward path); accounting stats_map 0 0 nested (not investigated); probe samples net state once right after boot_completed and races the network (probe timing: poll first). Feeds pp ADR 0025 (android instance).'
