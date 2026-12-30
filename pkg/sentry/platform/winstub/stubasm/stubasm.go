@@ -83,13 +83,18 @@ const (
 
 	// Rewrite mode: the %fs veneers have a large area of their own, committed
 	// as it fills, inside the guest range (reserved against the guest in the
-	// memory manager). It is within rel32 reach of code loaded below about
-	// 3 GiB (executables load at 0x1000_0000 and up, see arch.PIELoadBase).
-	FSBig      uint64 = 0x4000_0000
+	// memory manager). It tops out at KUSER_SHARED_DATA (0x7FFE0000) so that it is
+	// below 2 GiB (`jmp *abs32` reaches it) and within rel32 reach of code at 0x200000
+	// and of PIEs at [0x1000_0000, 0x3000_0000) (arch.PIELoadBase). It keeps clear of
+	// everything Android maps: ART's heaps end at 0x77AE5000 and ASAN's low shadow starts
+	// at 0x7FFF7000 (ADR 0085, measured natively: nothing in [0x7DBE0000, 0x7FFE0000)).
+	// The low 4 GiB below it stay free for MAP_32BIT: [0x4000_0000, 0x7DBE0000).
+	FSBig      uint64 = 0x7DFE_0000
 	FSBigSize  uint64 = 32 << 20
 	FSBigChunk uint64 = 64 << 10
 	// The top of it holds pinned slots (ADR 0026), the rest is allocated upwards.
-	FSPin uint64 = 0x41CC_0000
+	// Bytes 1 and 2 of a slot address are 0xcc at the pinned offsets: 9,760 slots.
+	FSPin uint64 = 0x7FCC_0000
 
 	// The overflow of the shared veneers (ADR 0073): when [VeneersShared,
 	// FSVeneers) is full, shared veneers go here, at addresses chosen platform-wide
@@ -97,7 +102,7 @@ const (
 	// inside the guest range (reserved against the guest in the memory manager) just
 	// below FSBig: every text that reaches the low area with a rel32 reaches it, and
 	// no text out of reach of the low area reaches it.
-	VeneersShared2     uint64 = 0x3FC0_0000
+	VeneersShared2     uint64 = 0x7DBE_0000
 	VeneersShared2Size uint64 = 4 << 20
 
 	AreaLo uint64 = TrapPtrs // the low stub area is one section of [AreaLo, AreaHi)

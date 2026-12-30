@@ -881,11 +881,12 @@ func (as *addressSpace) fsGet(va uint64, n int) []byte {
 // fsPins counts the pinned slots in use (ADR 0026), by kind. A pinned slot's
 // address has 0xcc in the bytes that land at the pinned offsets of the jump
 // `ff 24 25 <slot>`: byte 1 at offset 4, byte 2 at offset 5. They are at the top
-// of the big area ([FSPin, FSBig+FSBigSize), FSPin = 0x41cc0000, so byte 2 is
+// of the big area ([FSPin, FSBig+FSBigSize), FSPin = 0x7fcc0000, so byte 2 is
 // 0xcc in its first 64 KiB):
 //   - both offsets: the row FSPin+0xcc00 (32 slots of 8 bytes);
 //   - offset 5: the rest of FSPin's first 64 KiB;
-//   - offset 4: the rows 0xcc00 of the 64 KiB blocks above it.
+//   - offset 4: the rows 0xcc00 of the 64 KiB blocks above it (49 blocks, 0x7fcd..0x7ffd).
+// 9,760 slots in all (ADR 0026 had 9,824 at 0x41cc0000).
 type fsPins struct{ n4, n5, n45 int }
 
 const (

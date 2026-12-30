@@ -582,7 +582,7 @@ func TestPinAddr(t *testing.T) {
 	for _, k := range []struct {
 		pins uint8
 		n    int
-	}{{pinAt4 | pinAt5, pinRowSize}, {pinAt5, pinBlock/8 - pinRowSize}, {pinAt4, (0x100 - 0xCD) * pinRowSize}} {
+	}{{pinAt4 | pinAt5, pinRowSize}, {pinAt5, pinBlock/8 - pinRowSize}, {pinAt4, (0xFE - 0xCD) * pinRowSize}} {
 		for i := 0; ; i++ {
 			a, ok := pinAddr(k.pins, i)
 			if !ok {
@@ -715,20 +715,20 @@ func TestFSPinnedExhausted(t *testing.T) {
 	}
 	mm := h.newMM()
 	as := mm.as.(*addressSpace)
-	_, okCap := pinAddr(pinAt4, (0x100-0xCD)*pinRowSize-1)
+	_, okCap := pinAddr(pinAt4, (0xFE-0xCD)*pinRowSize-1)
 	as.mu.Lock()
-	as.pins.n4 = (0x100 - 0xCD) * pinRowSize // all offset-4 slots taken
+	as.pins.n4 = (0xFE - 0xCD) * pinRowSize // all offset-4 slots taken
 	as.mu.Unlock()
 	code, start, fsInsn, _ := pinnedGuest(base)
 	h.mapAt(mm, base, h.pages(code, 1), rx)
 	as.mu.Lock()
 	why, n4, used := as.fsWhy[fsInsn], as.pins.n4, as.pins.used()
 	as.mu.Unlock()
-	if !okCap || why != "pinned slots used up" || n4 != (0x100-0xCD)*pinRowSize {
+	if !okCap || why != "pinned slots used up" || n4 != (0xFE-0xCD)*pinRowSize {
 		t.Fatalf("site %#x: why %q, offset-4 slots %d; want the debugger for pinned slots used up", fsInsn, why, n4)
 	}
-	if len(used) != 0x100-0xCD {
-		t.Errorf("the slots in use cover %d ranges, want one per row (%d)", len(used), 0x100-0xCD)
+	if len(used) != 0xFE-0xCD {
+		t.Errorf("the slots in use cover %d ranges, want one per row (%d)", len(used), 0xFE-0xCD)
 	}
 	runPinnedGuest(t, h, mm, start)
 }

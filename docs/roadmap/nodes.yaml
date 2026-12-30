@@ -6566,21 +6566,82 @@
   title: Guest ranges free for ART and ASAN
   track: platform
   kind: feature
-  state: blocked
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - windows-profile 52666827348
   verdict_quote: ''
   headline: ''
   depends_on:
   - platform-kill-waits-for-exit
   replaced_by: []
   lane: windows-ci
+  start: 2026-12-30
+  end: 2026-12-30
+  folded: []
+  overview: false
+  plain: winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
+  notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once. 2026-12-29 owner amendment: placement by intersection, veneers to [0x7DBE0000, 0x7FFE0000) under KUSER (probe-lowmap 52603895604: nothing of Android there), part 3 dropped (btcrash 52586273497), ART CC out of scope (node platform-art-cc-windows); building on android-m6-layout. 2026-12-30: part 2 (WinWindow move) dropped, it cost ~22 ms per stub start vs ~5 ms (52632187348 vs 52634723402); part 1 only. 2026-12-30: Part 1 merged (android-m6-layout a4f211d54): FSBig [0x7DFE0000,0x7FFE0000) and VeneersShared2 [0x7DBE0000,0x7DFE0000) above Android''s low maps (probe-lowmap 52603895604); stub start 3.0-4.0 ms. Part 2 dropped (ADR 0085 amendment 2026-12-30), part 3 and CC out of scope. Changes every Windows container''s layout: podman-portable''s full checks run before any pin.'
+
+- id: platform-gs-unanalysed-exec
+  title: '%gs sites in executable memory the Sentry did not analyse'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-gs-rewrite
+  replaced_by: []
+  lane: windows-ci
   start: ''
   end: ''
   folded: []
   overview: false
-  plain: winstub's reserved guest holes (veneer areas, the Windows loader window, the stub's first PEB/TEB/stack block) move out of the address ranges ART and ASAN need, so Android's runtime and ASAN builds can map there (ADR 0085).
-  notes: 'ADR 0085 accepted by the owner 2026-12-29. Building waits for the v0.11.1 winstub fix; it changes every Windows container, so podman-portable''s isolation probes, all workloads and hard apps run row by row before any pin moves. Checks first: Android maps nothing in [0x1000000, 0x3400000) on the Linux control; non-PIE 0x400000 + brk still fit; Windows'' loader finds the moved window at once.'
+  plain: The engine rewrites %gs instructions only where it knows which bytes are code; a file mapping made executable later with mprotect, or a file the ELF analysis gives up on, is scanned whole, so data bytes there can be taken for %gs code and changed.
+  notes: 'From the ADR 0086 build (android-m6-gsrewrite 602a26707, vDSO fix): syscalls.go analyses text only when MMap asks for exec; elfdata returning nil leaves the whole view sure. Fix needs analysis at mprotect time or a "not analysed" signal to the platform (then judge with dataAround/leave and count). Not seen in Android (bionic maps segments with their final prot).'
+
+- id: platform-gs-left-log-view
+  title: 'Left %gs site log lines name no view'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-gs-rewrite
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: When the engine leaves a %gs instruction unrewritten it logs where, but the line always says "no view", so the log cannot tell which mapping the site is in.
+  notes: 'gsLeftNote calls findView at patch time, before the view is registered (worker finding on 602a26707). Fix: pass the view (or its range) from the patch call into gsLeftNote.'
+
+- id: platform-art-cc-windows
+  title: ART's CC collector on the Windows engine
+  track: platform
+  kind: feature
+  state: parked
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-layout-art-asan
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there.
+  notes: 'Out of scope for M6 (owner 2026-12-29, ADR 0085 amendment): redroid 15 runs CMC (ADR 0081). Would need the PIE load base (arch.PIELoadBase, rel32 reach of the stub area) out of [0x6000000, 0x46040000), a design of its own.'
 
 - id: platform-guest-gs-base
   title: Guest GS base spike
@@ -6627,9 +6688,11 @@
   title: Guest %gs rewritten in file-backed code
   track: platform
   kind: feature
-  state: blocked
+  state: done
   outcome: unrated
-  evidence: []
+  evidence:
+  - windows-profile 52666827348
+  - windows-android-probe 52633950228
   verdict_quote: ''
   headline: ''
   depends_on:
@@ -6637,9 +6700,48 @@
   - platform-kill-waits-for-exit
   replaced_by: []
   lane: windows-ci
+  start: 2026-12-30
+  end: 2026-12-30
+  folded: []
+  overview: false
+  plain: The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows.
+  notes: 'ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable''s read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first. 2026-12-30: Merged (android-m6-layout a4f211d54): file-backed %gs sites rewritten (ADR 0086 option 1b), vDSO data ranges passed to the loader, TebGS in TlsSlots[5]. Probe 52633950228: 0 left sites in every kind incl. swiftshader_jit, TLS slots free in every stub. Gates on a4f211d54: merge gate 52666827348 0 FAIL, linux-parity 52666816069, linux-binder 52666816143; stub start 3.0-4.0 ms. Open cost: ~59% of sites (~31k) still go through the debugger at 50-130 us each (no 7-byte window, not rewritable).'
+
+- id: sentry-android-hostnet-engine-death
+  title: Double NAT panics the Sentry
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pp run 52631982588
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
   start: ''
   end: ''
   folded: []
   overview: false
-  plain: The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows.
-  notes: 'ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable''s read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first.'
+  plain: When a network stack has both legacy iptables rules and an nftables NAT chain, a locally sent packet goes through both NAT paths and the second one panics the Sentry, which ends the whole engine. Any container with NET_ADMIN on the engine's own network (for example --network host) can cause it once netavark has set up a bridge; Android's netd did.
+  notes: 'Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run''s engine logs and runsc boot log for what died first and why. 2026-12-30: Cause (diagnosis of 52631982588 boot log): panic ''packet already had NAT: DNAT performed'' at pkg/tcpip/stack/nat.go:122 from a TCP keepalive of Podman''s own registry connection: ipv4.go:598 IPTables().CheckOutput runs no-op NAT once any legacy table is replaced (sets dnatDone), then ipv4.go:605 nft.CheckOutput applies NAT again because netavark''s inet netavark NAT chains exist. Same double path at Postrouting, Prerouting, Input (v4, likely v6). Linux binds NAT once per conn (nf_nat_initialized). Not Android-specific: affects the default pp engine. Fix: NAT idempotent across iptables and nftables, all hooks, v4+v6; red test first.'
+
+- id: net-nftables-tests-build
+  title: nftables tests don't compile
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run.
+  notes: 'Found by the double-NAT fix worker (2026-12-30), which put its tests in pkg/tcpip/tests/nat instead. Fix: port nftables_test.go to the netip types and add the package to gotest.txt.'
