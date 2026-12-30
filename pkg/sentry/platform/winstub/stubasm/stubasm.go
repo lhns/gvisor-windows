@@ -50,7 +50,7 @@ const (
 	// range reserved it searches for ~200 ms before falling back. A free window
 	// (also a hole in the guest range, reserved in the memory manager) fixes it:
 	// 4 MiB is the least that works, thread stacks and TEBs need room later.
-	WinWindow     uint64 = 0x1100_0000_0000 // above ASAN's shadow end (0x10007fff8000), below CtlBase (ADR 0085)
+	WinWindow     uint64 = 0x2_0000_0000
 	WinWindowSize uint64 = 64 << 20
 
 	GuestMax uint64 = CtlBase // first address the guest may not use
