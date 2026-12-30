@@ -233,20 +233,96 @@ switch ($Kind) {
       if (-not $pr.WaitForExit($secs * 1000)) { try { $pr.Kill($true) } catch {}; return 'timeout' }
       if ($pr.ExitCode -eq 0) { F ((Now) - $s) } else { "fail(rc $($pr.ExitCode))" }
     }
-    foreach ($phase in 'idle', 'busy') {
-      for ($i = 1; $i -le $N; $i++) {
+    # BUSYSTART_ARMS=a/b/c (default base) and BUSYSTART_N (busy rounds, default -N): diagnosis arms, one busy round each per round
+    # (arms: base plain; acpus/acpusm1 A with --cpus n / n-1; ashares A --cpu-shares 1024; bshares B --cpu-shares 1024;
+    # runscup runsc one priority class up; adown A's hot stubs one class down; aaff A's hot stubs off CPU 0). Non-base arms emit
+    # <arm>_busy_* rows; busysample.ps1 samples the threads of runsc, A's hot stubs and the other stubs during each busy round.
+    $arms = @($(if ($env:BUSYSTART_ARMS) { $env:BUSYSTART_ARMS } else { 'base' }) -split '/' | Where-Object { $_ })
+    $nb = if ($env:BUSYSTART_N) { [int]$env:BUSYSTART_N } else { $N }
+    $ncpu = [Environment]::ProcessorCount
+    $pwshExe = (Get-Process -Id $PID).Path
+    $stepUp = @{ Idle = 'BelowNormal'; BelowNormal = 'Normal'; Normal = 'AboveNormal'; AboveNormal = 'High' }
+    $stepDown = @{ Normal = 'BelowNormal'; AboveNormal = 'Normal'; BelowNormal = 'Idle'; High = 'AboveNormal' }
+    # The winstub processes using more than 0.3 s CPU in one second (A's busy loops).
+    function Get-HotStubs {
+      $a = @{}; foreach ($p in @(Get-Process -Name 'winstub-*' -ErrorAction SilentlyContinue)) { try { $a[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch {} }
+      Start-Sleep 1
+      @($a.Keys | Where-Object { try { (Get-Process -Id $_ -ErrorAction Stop).TotalProcessorTime.TotalSeconds - $a[$_] -gt 0.3 } catch { $false } })
+    }
+    # Applies $f to each process id; returns 'ok' or the first error with the count that worked (the stubs run in an AppContainer: opening may fail).
+    function Apply-Procs($ids, [scriptblock]$f) {
+      $ok = 0; $err = $null
+      foreach ($id in $ids) { try { & $f (Get-Process -Id $id -ErrorAction Stop); $ok++ } catch { if (-not $err) { $err = "$($_.Exception.Message)" -replace '\s+', ' ' } } }
+      if (-not @($ids).Count) { 'err(no processes)' } elseif ($err) { "err($ok/$(@($ids).Count) ok: $err)" } else { 'ok' }
+    }
+    function Start-Dumps([string]$flag) {
+      Start-ThreadJob -ArgumentList $runsc, $Out, $Label, $flag -ScriptBlock {
+        param($rs, $o, $l, $flag)
+        $t0 = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($at in 5, 12) {
+          while ($t0.Elapsed.TotalSeconds -lt $at -and -not (Test-Path $flag)) { Start-Sleep -Milliseconds 200 }
+          if (Test-Path $flag) { return }   # (start_b is done: nothing to catch)
+          $p = Start-Process $rs -ArgumentList 'memdump', '-stacks', 'podman-ci', "$o\as-$l-stall-${at}s" -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch {} }
+        }
+      }
+    }
+    $probed = $false
+    for ($i = 1; $i -le $N; $i++) {   # idle: B plain
+      TP 60 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+      $t = [ordered]@{}
+      $t['start_b'] = TP $lim @('run', '-d', '--name', 'busyb', $alpine, 'sleep', '600')
+      if ($t['start_b'] -ne 'timeout') { $t['run_rm'] = TP $lim @('run', '--rm', $alpine, 'true') }
+      if ($t['start_b'] -ne 'timeout' -and $t['run_rm'] -ne 'timeout') { $t['exec'] = TP $lim @('exec', 'busyb', 'true') }
+      foreach ($k in $t.Keys) { Emit "idle_${k}_s_$i" $t[$k] }
+      if ($t.Values -contains 'timeout') { Emit "idle_info_after_timeout_s_$i" (TP 60 @('info')); TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null; break }
+      TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+    }
+    for ($i = 1; $i -le $nb; $i++) {
+      foreach ($arm in $arms) {
+        $pre = if ($arm -eq 'base') { '' } else { "${arm}_" }
         TP 60 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
-        if ($phase -eq 'busy') { $a = TP $lim @('run', '-d', '--name', 'busya', $alpine, 'sh', '-c', $spin); Emit "${phase}_start_a_s_$i" $a; Start-Sleep 6; if ($i -eq 1) { PrioProbe '' } }
+        $aFlags = switch ($arm) { 'acpus' { @('--cpus', "$ncpu") } 'acpusm1' { @('--cpus', "$($ncpu - 1)") } 'ashares' { @('--cpu-shares', '1024') } default { @() } }
+        $bFlags = if ($arm -eq 'bshares') { @('--cpu-shares', '1024') } else { @() }
+        $a = TP $lim (@('run', '-d', '--name', 'busya') + $aFlags + @($alpine, 'sh', '-c', $spin))
+        Emit "${pre}busy_start_a_s_$i" $a
+        if ($a -eq 'timeout') { Emit "${pre}busy_info_after_timeout_s_$i" (TP 60 @('info')); TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null; continue }
+        Start-Sleep 6
+        if (-not $probed) { PrioProbe ''; $probed = $true }
+        $hot = @(Get-HotStubs)
+        Emit "${arm}_hot_stubs_$i" $hot.Count
+        $undo = $null
+        switch ($arm) {
+          'runscup' {
+            $old = @{}
+            $r = Apply-Procs @((Get-Process runsc -ErrorAction SilentlyContinue).Id) { param($p) $c = "$($p.PriorityClass)"; $old[$p.Id] = $c; if ($stepUp[$c]) { $p.PriorityClass = $stepUp[$c] } }
+            $undo = { foreach ($id in $old.Keys) { try { (Get-Process -Id $id -ErrorAction Stop).PriorityClass = $old[$id] } catch {} } }
+            Emit "${arm}_action_$i" $r
+          }
+          'adown' { Emit "${arm}_action_$i" (Apply-Procs $hot { param($p) $c = "$($p.PriorityClass)"; if ($stepDown[$c]) { $p.PriorityClass = $stepDown[$c] } }) }
+          'aaff' { $mask = ([int64]1 -shl [math]::Min($ncpu, 62)) - 1 -bxor 1; Emit "${arm}_action_$i" (Apply-Procs $hot { param($p) $p.ProcessorAffinity = [IntPtr]$mask }) }
+        }
+        $tag = "$arm-$i"; $stop = "$Out\busysample-$tag.stop"; Remove-Item $stop -ErrorAction SilentlyContinue
+        $hp = if ($hot.Count) { $hot -join ',' } else { 'none' }
+        $sp = $null
+        try {
+          $sp = Start-Process $pwshExe -ArgumentList '-NoProfile', '-File', "$PSScriptRoot\busysample.ps1", '-Out', $Out, '-Tag', $tag, '-ResFile', $res, '-HotPids', $hp, '-StopFile', $stop, '-MaxSeconds', '150' -PassThru -WindowStyle Hidden
+          $sp.PriorityClass = 'High'
+        } catch { Write-Host "sampler: $_" }   # (so it is not starved; this script stays Normal for podman's children)
+        $flag = "$Out\busystartb-$tag.done"; Remove-Item $flag -ErrorAction SilentlyContinue
+        $dj = if ($arm -eq 'base' -and $i -eq 1) { Start-Dumps $flag }
         $t = [ordered]@{}
-        $t['start_b'] = TP $lim @('run', '-d', '--name', 'busyb', $alpine, 'sleep', '600')
+        $t['start_b'] = TP $lim (@('run', '-d', '--name', 'busyb') + $bFlags + @($alpine, 'sleep', '600'))
+        'done' | Set-Content $flag
         if ($t['start_b'] -ne 'timeout') { $t['run_rm'] = TP $lim @('run', '--rm', $alpine, 'true') }
         if ($t['start_b'] -ne 'timeout' -and $t['run_rm'] -ne 'timeout') { $t['exec'] = TP $lim @('exec', 'busyb', 'true') }
-        foreach ($k in $t.Keys) { Emit "${phase}_${k}_s_$i" $t[$k] }
-        if ($t.Values -contains 'timeout') {
-          Emit "${phase}_info_after_timeout_s_$i" (TP 60 @('info'))
-          TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
-          break
-        }
+        'stop' | Set-Content $stop
+        if ($sp -and -not $sp.WaitForExit(20000)) { try { $sp.Kill() } catch {} }
+        if ($dj) { $null = Wait-Job $dj -Timeout 70; Remove-Job $dj -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $res) { Get-Content $res | Where-Object { $_ -like "SAMPLE $tag *" } | ForEach-Object { Write-Host $_ } }
+        if ($undo) { & $undo }
+        foreach ($k in $t.Keys) { Emit "${pre}busy_${k}_s_$i" $t[$k] }
+        if ($t.Values -contains 'timeout') { Emit "${pre}busy_info_after_timeout_s_$i" (TP 60 @('info')) }
         TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
       }
     }
