@@ -996,6 +996,9 @@ func (as *addressSpace) fsBaseLost(ctx *ctxBuf, rip, addr, fsBase uint64) (lost,
 	if r.index >= 0 {
 		x += *ctx.u64(ctxRegsOff + uintptr(8*r.index)) << r.scale
 	}
+	if r.addr32 {
+		x = uint64(uint32(x))
+	}
 	switch addr {
 	case x:
 		return true, true

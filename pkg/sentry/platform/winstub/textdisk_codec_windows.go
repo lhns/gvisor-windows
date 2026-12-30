@@ -265,6 +265,8 @@ func putFSVeneer(e *enc, v *fsVeneer) {
 		e.bl(b.roll)
 	}
 	e.iv(int64(v.r1))
+	e.iv(int64(v.r2))
+	e.bl(v.two)
 	e.uv(uint64(v.saved))
 	e.uv(uint64(v.restore))
 	e.uv(uint64(v.rlen))
@@ -295,6 +297,8 @@ func getFSVeneer(d *dec) *fsVeneer {
 		}
 	}
 	v.r1 = int(d.iv())
+	v.r2 = int(d.iv())
+	v.two = d.bl()
 	v.saved, v.restore, v.rlen = uint32(d.uv()), uint32(d.uv()), uint32(d.uv())
 	v.fsO, v.afterO, v.winLen = uint32(d.uv()), uint32(d.uv()), uint32(d.uv())
 	if n := d.count(1); n > 0 {
