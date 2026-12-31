@@ -67,6 +67,57 @@ type DefectStats struct {
 	// than the connection. Linux rejects it at rule install; the packet is
 	// dropped here.
 	NATAddressFamily Defect `defect:"nat_address_family"`
+
+	// PacketMMapVersion: a packet-mmap endpoint has a TPACKET version other
+	// than V1 or V2 (setsockopt(PACKET_VERSION) validates it). Init refuses with
+	// EINVAL; marshalFrameHeader leaves the frame header unwritten.
+	PacketMMapVersion Defect `defect:"packetmmap_version"`
+
+	// RejectWith: a REJECT target carries a reject type the protocol does not
+	// know (the iptables parsers map only known types). No packet is sent.
+	RejectWith Defect `defect:"reject_with"`
+
+	// NFTBitwiseOp, NFTByteorderOp, NFTCmpOp, NFTMetaKey, NFTRangeOp and
+	// NFTRouteKey: String of an nftables operator or key the parsers never
+	// build. The text says "invalid".
+	NFTBitwiseOp   Defect `defect:"nft_bitwise_op"`
+	NFTByteorderOp Defect `defect:"nft_byteorder_op"`
+	NFTCmpOp       Defect `defect:"nft_cmp_op"`
+	NFTMetaKey     Defect `defect:"nft_meta_key"`
+	NFTRangeOp     Defect `defect:"nft_range_op"`
+	NFTRouteKey    Defect `defect:"nft_route_key"`
+
+	// NFTHookVerdict: hook evaluation ended in a verdict that is not accept,
+	// drop, continue or return. The packet is dropped.
+	NFTHookVerdict Defect `defect:"nft_hook_verdict"`
+
+	// NFTFamily: an nftables table has an address family the netlink parser
+	// never creates. Dumps report NFPROTO_UNSPEC.
+	NFTFamily Defect `defect:"nft_family"`
+
+	// NFTChainType: a base chain has a type the netlink parser never creates.
+	// Its name reads "invalid".
+	NFTChainType Defect `defect:"nft_chain_type"`
+
+	// NFTPriorityName: the name of a non-standard priority was asked for. The
+	// empty string is returned.
+	NFTPriorityName Defect `defect:"nft_priority_name"`
+
+	// IPTNATHook: iptables NAT or nftables NAT ran at the forward hook or at an
+	// unknown hook. The packet is marked for the drop (Linux: not reachable).
+	IPTNATHook Defect `defect:"nat_hook"`
+
+	// IPTVerdict: an iptables target, underflow or chain returned a verdict the
+	// traversal does not know. The packet is dropped.
+	IPTVerdict Defect `defect:"ipt_verdict"`
+
+	// IPTTargetProtocol: a NAT target ran on a packet of another network
+	// protocol than the one it was installed for. The packet is dropped.
+	IPTTargetProtocol Defect `defect:"ipt_target_protocol"`
+
+	// IPTFilterAddr: an IPHeaderFilter has an address that is neither IPv4 nor
+	// IPv6. The protocol is reported as 0, which no packet matches.
+	IPTFilterAddr Defect `defect:"ipt_filter_addr"`
 }
 
 // Defects holds the netstack's defect counters.

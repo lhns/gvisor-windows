@@ -362,7 +362,10 @@ func (fl IPHeaderFilter) NetworkProtocol() tcpip.NetworkProtocolNumber {
 	case header.IPv6AddressSizeBits:
 		return header.IPv6ProtocolNumber
 	}
-	panic(fmt.Sprintf("invalid address in IPHeaderFilter: %s", fl.Src))
+	// The parsers build filters with IPv4 or IPv6 addresses. Protocol 0 matches
+	// no packet, and the targets built from it drop.
+	tcpip.Defects.IPTFilterAddr.Hit("IPHeaderFilter address %s", fl.Src)
+	return 0
 }
 
 // filterAddress returns whether addr matches the filter.

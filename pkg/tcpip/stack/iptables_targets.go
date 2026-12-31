@@ -226,9 +226,8 @@ type DNATTarget struct {
 func (rt *DNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if rt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"DNATTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			rt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("DNATTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, rt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {
@@ -263,9 +262,8 @@ type RedirectTarget struct {
 func (rt *RedirectTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if rt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"RedirectTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			rt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("RedirectTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, rt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	// Change the address to loopback (127.0.0.1 or ::1) in Output and to
@@ -383,9 +381,8 @@ func natAction(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdent
 func (st *SNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, _ AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if st.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"SNATTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			st.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("SNATTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, st.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {
@@ -417,9 +414,8 @@ type MasqueradeTarget struct {
 func (mt *MasqueradeTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if mt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"MasqueradeTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			mt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("MasqueradeTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, mt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {

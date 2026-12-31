@@ -253,8 +253,6 @@ func IPTHandlePacket(pkt *PacketBuffer, hook Hook, r *Route) bool {
 		opts.updatePseudoHeader = true
 		opts.natType = DNAT
 	case Input:
-	case Forward:
-		panic("should not handle packet in the forwarding hook")
 	case Output:
 		opts.natType = DNAT
 		fallthrough
@@ -266,7 +264,11 @@ func IPTHandlePacket(pkt *PacketBuffer, hook Hook, r *Route) bool {
 			opts.updatePseudoHeader = true
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized hook = %d", hook))
+		// Forward or unknown: the callers pass only the NAT hooks. Mark the
+		// packet like a NATRebind so the caller drops it.
+		pkt.natRebind = true
+		tcpip.Defects.IPTNATHook.Hit("IPTHandlePacket at hook %d", hook)
+		return true
 	}
 
 	return handlePacket(pkt, &opts)
@@ -486,8 +488,6 @@ func NFTApplyNAT(pkt *PacketBuffer, hook NFHook, rt *Route) bool {
 		opts.updatePseudoHeader = true
 		opts.natType = DNAT
 	case NFInput:
-	case NFForward:
-		panic("should not handle packet in the forwarding hook")
 	case NFOutput:
 		opts.natType = DNAT
 		fallthrough
@@ -499,7 +499,10 @@ func NFTApplyNAT(pkt *PacketBuffer, hook NFHook, rt *Route) bool {
 			opts.updatePseudoHeader = true
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized hook = %d", hook))
+		// Forward or unknown, as in IPTHandlePacket.
+		pkt.natRebind = true
+		tcpip.Defects.IPTNATHook.Hit("NFTApplyNAT at hook %d", hook)
+		return true
 	}
 
 	return handlePacket(pkt, &opts)

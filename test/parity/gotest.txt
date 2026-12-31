@@ -28,3 +28,4 @@
 ./pkg/sentry/loader
 ./pkg/tcpip/nftables
 ./pkg/tcpip/tests/defects
+./pkg/sentry/socket/netstack/packetmmap

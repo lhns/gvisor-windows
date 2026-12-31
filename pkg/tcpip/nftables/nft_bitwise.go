@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netlink/nlmsg"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
 // bitwiseOp is the bitwise operator for a bitwise operation.
@@ -44,7 +45,8 @@ func (bop bitwiseOp) String() string {
 	if str, ok := bitwiseOpStrings[bop]; ok {
 		return str
 	}
-	panic(fmt.Sprintf("invalid bitwise operator: %d", int(bop)))
+	tcpip.Defects.NFTBitwiseOp.Hit("bitwise operator %d", int(bop))
+	return fmt.Sprintf("invalid bitwise operator: %d", int(bop))
 }
 
 // bitwise is an operation that performs bitwise math operations over data in
