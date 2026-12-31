@@ -153,8 +153,8 @@ type PacketBuffer struct {
 	dnatDone bool
 
 	// natRebind is set when NAT reached a packet that already had it in this
-	// direction (a defect, tcpip.Defects.NATRebind); the caller must drop the
-	// packet. Not copied by Clone: a clone is a different packet.
+	// direction or at a hook it does not run at (defects, tcpip.Defects.NATRebind
+	// and IPTNATHook); the caller must drop the packet. Not copied by Clone: a clone is a different packet.
 	natRebind bool `state:"nosave"`
 
 	// PktType indicates the SockAddrLink.PacketType of the packet as defined in

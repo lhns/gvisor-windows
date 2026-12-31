@@ -344,7 +344,9 @@ func (nf *NFTables) EvaluateHook(family stack.AddressFamily, hook stack.NFHook, 
 		return Verdict{Code: VC(linux.NF_ACCEPT)}, nil
 	}
 
-	panic(fmt.Sprintf("unexpected verdict from hook evaluation: %s", VerdictCodeToString(regs.Verdict().Code)))
+	// A rule left a verdict that only the netlink parsers could rule out: drop.
+	tcpip.Defects.NFTHookVerdict.Hit("verdict %s", VerdictCodeToString(regs.Verdict().Code))
+	return Verdict{Code: VC(linux.NF_DROP)}, nil
 }
 
 // evaluateFromRule is a helper function for Chain.evaluate that evaluates the

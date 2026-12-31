@@ -104,7 +104,8 @@ func AfProtocol(f stack.AddressFamily) uint8 {
 	if protocol, ok := addressFamilyProtocols[f]; ok {
 		return protocol
 	}
-	panic(fmt.Sprintf("invalid address family: %d", int(f)))
+	tcpip.Defects.NFTFamily.Hit("address family %d", int(f))
+	return linux.NFPROTO_UNSPEC
 }
 
 // validateAddressFamily ensures the family address is valid (within bounds).
@@ -523,7 +524,8 @@ func (bcType BaseChainType) String() string {
 	if bcTypeString, ok := baseChainTypeStrings[bcType]; ok {
 		return bcTypeString
 	}
-	panic(fmt.Sprintf("invalid base chain type: %d", int(bcType)))
+	tcpip.Defects.NFTChainType.Hit("base chain type %d", int(bcType))
+	return fmt.Sprintf("invalid base chain type: %d", int(bcType))
 }
 
 // supportedAFsForBaseChainTypes maps each base chain type to its supported
@@ -620,10 +622,11 @@ func (p Priority) GetValue() int {
 }
 
 // GetStandardPriorityName returns the standard priority name for the Priority
-// object. It panics if the priority is not a standard priority name.
+// object. It returns "" if the priority is not a standard priority name.
 func (p Priority) GetStandardPriorityName() string {
 	if !p.IsStandardPriority() {
-		panic("priority is not a standard priority")
+		tcpip.Defects.NFTPriorityName.Hit("priority %d has no standard name", p.value)
+		return ""
 	}
 	return p.standardPriorityName
 }

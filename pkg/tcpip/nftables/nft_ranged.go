@@ -22,6 +22,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
 // ranged is an operation that checks whether the data in a register is between
@@ -57,7 +58,8 @@ func (rop rngOp) String() string {
 	if ropStr, ok := rngOpStrings[rop]; ok {
 		return ropStr
 	}
-	panic(fmt.Sprintf("invalid range operator: %d", int(rop)))
+	tcpip.Defects.NFTRangeOp.Hit("range operator %d", int(rop))
+	return fmt.Sprintf("invalid range operator: %d", int(rop))
 }
 
 // validateRangeOp ensures the range operator is valid.
