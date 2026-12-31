@@ -12,13 +12,15 @@
 #  -Kind busystart: -N rounds of a container B started (`podman run -d`) and `podman run --rm` and `podman exec` timed, first with no
 #    other container, then while container A runs 8 busy processes with no CPU flags. Gate (windows-profile.yml): the median busy
 #    start_b must be <= max(2 x idle median, 1 s), no timeout (gw:platform-busy-guest-engine-share, pp:engine-win-busy-container-starves-engine).
+#  -Kind busyfair: what stub demotion (WINSTUB_DEMOTE_MS) could break: two busy containers' CPU split, pgbench next to a busy container,
+#    a guest lock held by a starved thread (tools/windows/bench/lockhold). Rows fair_*, pg_*, lock_*; no gate.
 #  -Kind healthtrace: the in-guest probe 3 times under runsc --strace (execve, exit_group, wait4, syncs), debug logs on.
 # Readiness is polled from a sidecar alpine container in the app's network namespace (the harness publishes no ports);
 # it prints its date when the app first answers. Times: run_to_up = from the host's `podman run -d` to that answer,
 # start_to_up = from the container's StartedAt.
 # Lines "APPSTART <label> <name> <values>" go to -Out\appstart-<label>.txt; memdumps to -Out\as-<label>-<nn>-<step>.txt.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
-  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace', 'busystart')][string]$Kind, [Parameter(Mandatory)][string]$Out,
+  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace', 'busystart', 'busyfair')][string]$Kind, [Parameter(Mandatory)][string]$Out,
   [string]$Label = '', [string]$Extra = '', [int]$N = 3, [string]$RunscExe = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
@@ -36,7 +38,7 @@ function F($x) { ([double]$x).ToString('F3', $inv) }
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
 Set-Leg $Mode
 $env:RUNSC_MEM_DUMP = '1'
-if ($Kind -ne 'busystart') { $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof" }   # (busystart: the product-like engine)
+if ($Kind -notin 'busystart', 'busyfair') { $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof" }   # (busystart: the product-like engine)
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 # APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
@@ -327,6 +329,137 @@ switch ($Kind) {
       }
     }
     Dump 'busystart'
+  }
+  'busyfair' {
+    # What the engine's demotion of a long-running stub (WINSTUB_DEMOTE_MS) could break: 1. two busy containers must still share
+    # the CPU about evenly; 2. pgbench next to a busy container; 3. a guest lock held by a thread that a busy neighbour starves
+    # (tools/windows/bench/lockhold). Rows: fair_*, pg_*, lock_*, fair_done. Host CPU of a set of stubs = sum of
+    # TotalProcessorTime over the window (a pid that vanishes counts up to its last read).
+    if (-not (Pull $alpine)) { break }
+    P run --rm $alpine true 2>&1 | Out-Null   # (warm-up: the first run patches the binaries)
+    $spin = 'for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done; wait'
+    $lim = if ($env:BUSYSTART_TIMEOUT) { [int]$env:BUSYSTART_TIMEOUT } else { 120 }
+    $pgImg = 'docker.io/library/postgres:16'   # (the apps benches' image)
+    # A podman call as a process: PStart, then PWait (limit in s; $tick runs about every second while it runs).
+    # PWait returns rc (or 'timeout'), the stdout and stderr text and the seconds.
+    function PStart([string[]]$a) {
+      $psi = [Diagnostics.ProcessStartInfo]::new($podman); foreach ($x in @('--url', $script:url) + $a) { $psi.ArgumentList.Add($x) }
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
+      $s = Now; $pr = [Diagnostics.Process]::Start($psi)
+      @{ pr = $pr; so = $pr.StandardOutput.ReadToEndAsync(); se = $pr.StandardError.ReadToEndAsync(); s = $s }
+    }
+    function PWait($h, [int]$secs, [scriptblock]$tick) {
+      $end = (Now) + $secs
+      while (-not $h.pr.WaitForExit(1000)) {
+        if ($tick) { & $tick }
+        if ((Now) -gt $end) { try { $h.pr.Kill($true) } catch {}; return @{ rc = 'timeout'; out = ''; secs = (Now) - $h.s } }
+      }
+      if ($tick) { & $tick }
+      $h.pr.WaitForExit()
+      @{ rc = $h.pr.ExitCode; out = ($h.so.Result + "`n" + $h.se.Result); secs = (Now) - $h.s }
+    }
+    function TPO([int]$secs, [string[]]$a, [scriptblock]$tick) { PWait (PStart $a) $secs $tick }
+    function RmAll { TPO 120 @('rm', '-f', '-t', '0', 'fa1', 'fa2', 'fpg', 'fbusy') | Out-Null }
+    function Get-HotStubs {
+      $a = @{}; foreach ($p in @(Get-Process -Name 'winstub-*' -ErrorAction SilentlyContinue)) { try { $a[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch {} }
+      Start-Sleep 1
+      @($a.Keys | Where-Object { try { (Get-Process -Id $_ -ErrorAction Stop).TotalProcessorTime.TotalSeconds - $a[$_] -gt 0.3 } catch { $false } })
+    }
+    # CPU of a pid set over a window: Watch reads the first values, Tick the later ones (the last read of a vanished pid stays), Cpu the sum.
+    function Watch($pids) { $first = @{}; foreach ($id in $pids) { try { $first[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} }; @{ first = $first; last = $first.Clone() } }
+    function Tick($w) { foreach ($id in @($w.first.Keys)) { try { $w.last[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} } }
+    function Cpu($w) { $t = 0.0; foreach ($id in $w.first.Keys) { $t += $w.last[$id] - $w.first[$id] }; $t }
+    function StartBusy([string]$name) {
+      $r = TPO $lim @('run', '-d', '--name', $name, $alpine, 'sh', '-c', $spin)
+      if ($r.rc -ne 0) { Emit "fair_start_${name}_fail" "$($r.rc) $("$($r.out)" -replace '\s+', ' ')" | Out-Null; return $null }
+      Start-Sleep 4
+      return ,@(Get-HotStubs)   # (the comma keeps an empty set from becoming $null)
+    }
+    function PgTps($r) {
+      if ($r.rc -ne 0) { return $(if ($r.rc -eq 'timeout') { 'timeout' } else { "fail(rc $($r.rc) $("$($r.out)".Trim() -replace '\s+', ' '))" }) }
+      $l = @("$($r.out)" -split "`n" | Where-Object { $_ -match '^tps = ' })
+      $m = @($l | Where-Object { $_ -match 'excluding|without initial' }) + $l
+      if ($m.Count -and $m[0] -match 'tps = ([\d.]+)') { $Matches[1] } else { 'fail(no tps line)' }
+    }
+
+    # 1. Two busy containers split the CPU (the hot set of A2 = hot stubs that are not A1's).
+    RmAll
+    $h1 = StartBusy 'fa1'
+    if ($null -ne $h1) {
+      $h2 = StartBusy 'fa2'
+      if ($null -ne $h2) {
+        $h2 = @($h2 | Where-Object { $h1 -notcontains $_ })
+        Emit 'fair_a1_hot_stubs' $h1.Count; Emit 'fair_a2_hot_stubs' $h2.Count
+        $w1 = Watch $h1; $w2 = Watch $h2; $t0 = Now
+        while ((Now) - $t0 -lt 30) { Start-Sleep 1; Tick $w1; Tick $w2 }
+        Tick $w1; Tick $w2
+        $c1 = Cpu $w1; $c2 = Cpu $w2; $mx = [math]::Max($c1, $c2)
+        Emit 'fair_a1_cpu_s' (F $c1); Emit 'fair_a2_cpu_s' (F $c2)
+        Emit 'fair_ratio' $(if ($mx -gt 0) { F ([math]::Min($c1, $c2) / $mx) } else { 'n/a' })
+        Emit 'fair_window_s' (F ((Now) - $t0))
+      }
+    }
+    RmAll
+
+    # 2. A busy container next to pgbench (pg stays up for 3).
+    $pgOk = $false
+    if (Pull $pgImg) {
+      $t0 = Now
+      $r = TPO $lim @('run', '-d', '--name', 'fpg', '-e', 'POSTGRES_PASSWORD=pw', $pgImg)
+      if ($r.rc -ne 0) { Emit 'pg_start_fail' "$($r.rc) $("$($r.out)" -replace '\s+', ' ')" }
+      else {
+        # (TCP: the entrypoint's temporary server during initdb listens on the socket only)
+        while ((Now) - $t0 -lt 300) { if ((TPO 30 @('exec', 'fpg', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres')).rc -eq 0) { $pgOk = $true; break }; Start-Sleep 2 }
+        Emit 'pg_ready_s' $(if ($pgOk) { F ((Now) - $t0) } else { 'timeout' })
+      }
+    }
+    if ($pgOk) {
+      $r = TPO 300 @('exec', 'fpg', 'pgbench', '-i', '-s', '10', '-U', 'postgres', 'postgres')
+      $pgOk = $r.rc -eq 0; Emit 'pg_init_s' $(if ($pgOk) { F $r.secs } else { "fail(rc $($r.rc))" })
+    }
+    if ($pgOk) {
+      $bench = @('exec', 'fpg', 'pgbench', '-S', '-c', '4', '-j', '4', '-T', '30', '-U', 'postgres', 'postgres')
+      for ($i = 1; $i -le 2; $i++) {
+        Emit "pg_alone_tps_$i" (PgTps (TPO 120 $bench))
+        $hot = StartBusy 'fbusy'
+        if ($null -ne $hot) {
+          $w = Watch $hot
+          $r = TPO 120 $bench { Tick $w }
+          Emit "pg_busy_tps_$i" (PgTps $r); Emit "pg_busy_a_cpu_s_$i" (F (Cpu $w)); Emit "pg_busy_window_s_$i" (F $r.secs)
+        }
+        TPO 120 @('rm', '-f', '-t', '0', 'fbusy') | Out-Null
+      }
+    }
+
+    # 3. Priority inversion through a guest lock (lockhold: C:\ci\tools\lockhold, built by the job). The iteration count n found
+    # alone is passed to the loaded runs, so every case burns the same CPU in the lock.
+    $script:lhN = ''
+    function LockRun([string]$case, [scriptblock]$tick) {
+      $cmd = 'cp /lh/lockhold /tmp/lh && chmod +x /tmp/lh && /tmp/lh 10 ' + $script:lhN
+      $r = TPO $lim @('run', '--rm', '-v', 'C:\ci\tools\lockhold:/lh:ro', $alpine, 'sh', '-c', $cmd) $tick
+      $m = [regex]::Match("$($r.out)", 'lockhold cs_ms p50=(\S+) p90=(\S+) max=(\S+) wait_ms p50=(\S+) p90=(\S+) max=(\S+) rounds=(\d+)')
+      if ($r.out -match 'calib n=(\d+)' -and -not $script:lhN) { $script:lhN = $Matches[1] }
+      if (-not $m.Success) { Emit "lock_${case}_fail" $(if ($r.rc -eq 'timeout') { 'timeout' } else { "rc $($r.rc) $("$($r.out)".Trim() -replace '\s+', ' ')" }); return }
+      $n = 'cs_p50_ms', 'cs_p90_ms', 'cs_max_ms', 'wait_p50_ms', 'wait_p90_ms', 'wait_max_ms', 'rounds'
+      for ($k = 0; $k -lt $n.Count; $k++) { Emit "lock_${case}_$($n[$k])" $m.Groups[$k + 1].Value }
+      Emit "lock_${case}_calib_n" $script:lhN
+    }
+    LockRun 'alone' $null
+    $hot = StartBusy 'fbusy'
+    if ($null -ne $hot) { LockRun 'busy' $null }
+    TPO 120 @('rm', '-f', '-t', '0', 'fbusy') | Out-Null
+    if ($pgOk) {
+      $hot = StartBusy 'fbusy'
+      if ($null -ne $hot) {
+        $bg = PStart @('exec', 'fpg', 'pgbench', '-S', '-c', '4', '-j', '4', '-T', '20', '-U', 'postgres', 'postgres')
+        Start-Sleep 3
+        LockRun 'busypg' $null
+        Emit 'lock_busypg_pgbench_tps' (PgTps (PWait $bg 120 $null))
+      }
+    } else { Emit 'lock_busypg_fail' 'no postgres' }
+    RmAll
+    Emit 'fair_done' 1
+    Dump 'busyfair'
   }
   { $_ -in 'health', 'healthtrace' } {
     if (-not (Pull $alpine)) { break }
