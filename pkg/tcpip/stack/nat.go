@@ -428,7 +428,9 @@ func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrI
 	if dnat {
 		natType = DNAT
 	}
-	return cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress)
+	// Drop only if nothing was bound (nf_nat_setup_info failing): a port
+	// search that ran out still binds the last port tried, as before.
+	return cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress) || cn.IsNATConfigured(natType)
 }
 
 // IPTMaybePerformNoopNAT can apply NAT or configure a no-op NAT.
