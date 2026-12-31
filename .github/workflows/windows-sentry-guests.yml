@@ -468,7 +468,7 @@ jobs:
               $o = & ./sentryguest.exe -sysmounts "-tar=nonpie/root.tar" "-timeout=300s" @($c.a) 2>&1 | Out-String
               $code = $LASTEXITCODE
               Remove-Item Env:GVISOR_PROFSTATS
-              $gl = @($o -split "`n" | Where-Object { $_ -match 'PROFSTATS key winstub (gsud2|gsloc|%gs site)|gsud2 sample' } | ForEach-Object { $_.Trim() -replace '^PROFSTATS key winstub ', '' -replace '^.*?winstub: gsud2 sample ', 'sample ' })
+              $gl = @($o -split "`n" | Where-Object { $_ -match 'PROFSTATS key winstub (gsud2|gsloc|gsrun|%gs site|%fs debugger run: |event: ud2)|gsud2 sample' } | ForEach-Object { $_.Trim() -replace '^PROFSTATS key winstub ', '' -replace '^.*?winstub: gsud2 sample ', 'sample ' })
               "GSDATA $leg $($c.n): $($gl.Count) lines" | Tee-Object -Append -FilePath nonpie.txt
               $gl | Select-Object -First 120 | ForEach-Object { "GSDATA $leg $($c.n) $_" } | Tee-Object -Append -FilePath nonpie.txt
               $o | Tee-Object -Append -FilePath guests-nonpie.txt
