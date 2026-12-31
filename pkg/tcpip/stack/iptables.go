@@ -643,7 +643,8 @@ func checkNAT(it *IPTables, table Table, hook Hook, pkt *PacketBuffer, r *Route,
 func (it *IPTables) checkNAT(table Table, hook Hook, pkt *PacketBuffer, r *Route, addressEP AddressableEndpoint, inNicName, outNicName string) bool {
 	t := pkt.tuple
 	if t != nil && IPTHandlePacket(pkt, hook, r) {
-		return true
+		// A NATRebind defect marks the packet: drop it.
+		return !pkt.natRebind
 	}
 
 	if !it.check(table, hook, pkt, r, addressEP, inNicName, outNicName) {
@@ -652,6 +653,11 @@ func (it *IPTables) checkNAT(table Table, hook Hook, pkt *PacketBuffer, r *Route
 
 	if t == nil {
 		return true
+	}
+	// The rules' NAT targets run handlePacket in a deferred call that discards
+	// its result, so a NATRebind defect shows only in the mark.
+	if pkt.natRebind {
+		return false
 	}
 
 	dnat, natDone := func() (bool, bool) {

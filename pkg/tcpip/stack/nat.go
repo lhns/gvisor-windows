@@ -119,11 +119,13 @@ func handlePacket(pkt *PacketBuffer, opts *handlePacketOpts) bool {
 	}
 
 	// NAT binds once per packet and direction, as in Linux (nf_nat_inet_fn skips
-	// later NAT chains once the type is initialized). iptables and nftables can
-	// both run NAT at the same hook, so the second one finds the work done and
-	// must leave the packet alone. A repeated call is tolerated, not fatal: the
-	// guest can trigger it, so a panic would end the whole engine.
+	// later NAT chains once the type is initialized), and iptables runs first
+	// and nftables skips a packet that is done, so a packet that is done here is
+	// a composition bug. Linux's nf_nat_setup_info does WARN_ON and NF_DROP:
+	// mark the packet and let the caller drop it. A panic would end the engine.
 	if *natDone {
+		pkt.natRebind = true
+		tcpip.Defects.NATRebind.Hit("NAT type %d on a packet that already had it", opts.natType)
 		return true
 	}
 

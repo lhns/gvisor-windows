@@ -173,6 +173,11 @@ func (nf *NFTables) evaluateNAT(pkt *stack.PacketBuffer, route *stack.Route, out
 	// Apply NAT to the packet;
 	// i.e. rewrite the packet headers and update the conntrack state.
 	_ = stack.NFTApplyNAT(pkt, hook, route)
+	if pkt.NATRebound() {
+		// A NATRebind defect (counted in handlePacket): Linux drops.
+		regs.verdict.Code = VC(linux.NF_DROP)
+		return nil
+	}
 	regs.verdict.Code = VC(linux.NF_ACCEPT)
 	return nil
 }
