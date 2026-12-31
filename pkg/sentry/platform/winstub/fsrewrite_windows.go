@@ -24,6 +24,7 @@ import (
 	"math/bits"
 	"sort"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -81,6 +82,7 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		as.gsSites.Add(1)
 		if profkeys.On {
 			profkeys.Count("winstub %gs site", 0)
+			profkeys.Count("winstub gsloc "+as.probeWhere(base+uint64(x.off)), 0)
 		}
 	}
 	// A jump rel32 reaches the veneer area from code below about 2 GiB; anything
@@ -194,6 +196,7 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		if gs {
 			profkeys.Count("winstub %gs site: debugger, "+why, 0)
 			profkeys.Count("winstub gsform "+why+" | "+insnForm(code[x.off:x.off+x.n]), 0)
+			as.probeGSUD2(code, base, x.off, x.n, why, unsure)
 		}
 	}
 	if gs {
@@ -1027,4 +1030,54 @@ func insnForm(b []byte) string {
 		i = len(b)
 	}
 	return fmt.Sprintf("% x", b[:i])
+}
+
+// (probe only) probeWhere names the file and section of the guest address a in the
+// MapFile call being patched: "<file> <section>", "<file> -" or "? -".
+func (as *addressSpace) probeWhere(a uint64) string {
+	name, sec, _ := as.probeLoc(a)
+	return name + " " + sec
+}
+
+func (as *addressSpace) probeLoc(a uint64) (name, sec string, off uint64) {
+	td := as.probeSrc.Probe
+	if td == nil || a < as.probeAddr {
+		return "?", "-", 0
+	}
+	off = as.probeSrc.ProbeOff + (a - as.probeAddr)
+	sec = "-"
+	for _, s := range td.ProbeSecs {
+		if off >= s.Off && off < s.Off+s.Size {
+			sec = s.Name
+			if !s.Exec {
+				sec += "(noexec)"
+			}
+			break
+		}
+	}
+	return td.ProbeName, sec, off
+}
+
+var probeSamples = struct {
+	sync.Mutex
+	n map[string]int
+}{n: map[string]int{}}
+
+// probeGSUD2 counts a %gs site written as ud2 by file, section and reason, and logs
+// the first 3 per file and section with 16 bytes of context on each side.
+func (as *addressSpace) probeGSUD2(code []byte, base uint64, at, n int, why string, unsure bool) {
+	name, sec, off := as.probeLoc(base + uint64(at))
+	k := fmt.Sprintf("%s %s | %s", name, sec, why)
+	if unsure {
+		k += " (piece start)"
+	}
+	profkeys.Count("winstub gsud2 "+k, 0)
+	probeSamples.Lock()
+	c := probeSamples.n[name+" "+sec]
+	probeSamples.n[name+" "+sec] = c + 1
+	probeSamples.Unlock()
+	if c < 3 {
+		lo, hi := max(0, at-16), min(len(code), at+n+16)
+		log.Printf("winstub: gsud2 sample %s+%#x %s, %s: % x [% x] % x", name, off, sec, why, code[lo:at], code[at:at+n], code[at+n:hi])
+	}
 }

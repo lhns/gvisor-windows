@@ -133,10 +133,16 @@ foreach ($pf in "$Out\winstub.txt", "$Out\sandbox-stderr.log") { if (Test-Path $
   $s.Add("-- $(Split-Path -Leaf $pf): debug events by class (count, ms in the Sentry's debug loop): $(($ev | Measure-Object N -Sum).Sum) events, $([int](($ev | Measure-Object Ms -Sum).Sum)) ms")
   $s.AddRange([string[]]@($ev | Sort-Object Ms -Descending | Select-Object -First 25 | ForEach-Object { '  {0,10} {1,10:F1} ms  {2}' -f $_.N, $_.Ms, $_.K }))
   $s.Add('   %fs/%gs debugger runs by reason, and other big counters (top 25 by count, without per-site keys):')
-  $s.AddRange([string[]]@($ks | Where-Object { $_.K -notmatch 'hotrip|gsform|at page offset|^winstub event: |encoding not rewritable: ' } | Sort-Object N -Descending | Select-Object -First 25 | ForEach-Object { '  {0,10} {1,10:F1} ms  {2}' -f $_.N, $_.Ms, $_.K }))
+  $s.AddRange([string[]]@($ks | Where-Object { $_.K -notmatch 'hotrip|gsform|gsud2|gsloc|at page offset|^winstub event: |encoding not rewritable: ' } | Sort-Object N -Descending | Select-Object -First 25 | ForEach-Object { '  {0,10} {1,10:F1} ms  {2}' -f $_.N, $_.Ms, $_.K }))
   $gf = @($ks | Where-Object { $_.K -like 'winstub gsform *' })
   $s.Add("   %gs sites planned to the debugger by reason | form (prefixes opcode modrm): $($gf.Count) forms, top 25:")
   $s.AddRange([string[]]@($gf | Sort-Object N -Descending | Select-Object -First 25 | ForEach-Object { '  {0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsform ', '') }))
+  $gu = @($ks | Where-Object { $_.K -like 'winstub gsud2 *' })
+  $s.Add("   ud2 over %gs sites by file | section | reason: $($gu.Count) keys, $(($gu | Measure-Object N -Sum).Sum) sites; top 40:")
+  $s.AddRange([string[]]@($gu | Sort-Object N -Descending | Select-Object -First 40 | ForEach-Object { '  {0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsud2 ', '') }))
+  $gc = @($ks | Where-Object { $_.K -like 'winstub gsloc *' })
+  $s.Add("   all %gs sites by file and section: $($gc.Count) keys; top 25:")
+  $s.AddRange([string[]]@($gc | Sort-Object N -Descending | Select-Object -First 25 | ForEach-Object { '  {0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsloc ', '') }))
   $hr = @($ks | Where-Object { $_.K -like 'winstub hotrip *' })
   $s.Add("   hot debugger sites: $($hr.Count) distinct, $(($hr | Measure-Object N -Sum).Sum) runs ($(($hr | Where-Object { $_.K -like 'winstub hotrip gs*' } | Measure-Object N -Sum).Sum) %gs); top 15:")
   $s.AddRange([string[]]@($hr | Sort-Object N -Descending | Select-Object -First 15 | ForEach-Object { '  {0,9} {1}' -f $_.N, ($_.K -replace '^winstub hotrip ', '') }))
@@ -146,6 +152,7 @@ foreach ($td in "$Out\inside-mid\tombstones", "$Out\inside\tombstones") { if (Te
   $s.Add("-- $td`: $($tf.Count) files: $(($tf | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')")
   foreach ($f in ($tf | Select-Object -First 6)) { $s.Add("  # $($f.Name)"); $s.AddRange([string[]]@(Select-String -Path $f.FullName -Pattern 'Cmdline:|pid: |signal |Abort message|Cause:|^\s+#0[0-9] |^"main"|^  at ' | Select-Object -First 22 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) })) }
 } }
+if (Test-Path "$Out\sandbox-stderr.log") { $s.Add('-- gsud2 samples (file+offset section, reason: 16 bytes [site] 16 bytes), first 60'); $s.AddRange([string[]]@(Select-String -Path "$Out\sandbox-stderr.log" -Pattern 'gsud2 sample' | Select-Object -First 60 | ForEach-Object { $_.Line -replace '^.*?winstub: gsud2 sample ', '' })) }
 if (Test-Path "$Out\hotsites.txt") { $s.Add('-- hotsites.txt'); $s.AddRange([string[]]@(Get-Content "$Out\hotsites.txt" | ForEach-Object { $_.Substring(0, [Math]::Min(260, $_.Length)) })) }
 $pp = "$Out\debug\cpu.pprof"
 if ((Test-Path $pp) -and (Get-Item $pp).Length -gt 0 -and (Get-Command go -ErrorAction SilentlyContinue)) {

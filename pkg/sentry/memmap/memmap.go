@@ -312,6 +312,11 @@ const (
 type TextData struct {
 	Ranges []MappableRange
 
+	// ProbeName, ProbeSecs (probe only, GVISOR_PROFSTATS): the file's name and its
+	// allocated sections (name, file offset, size, executable), to place %gs sites.
+	ProbeName string
+	ProbeSecs []ProbeSection
+
 	// FSUnsure lists the code bytes that the file's unwind information (its FDEs)
 	// does not cover: constant tables, say. An %fs instruction there is left alone.
 	FSUnsure []MappableRange
@@ -731,4 +736,11 @@ func (MappableNoHugepages) MayUseHugepages() bool {
 // String implements fmt.Stringer.String.
 func (fr FileRange) String() string {
 	return fmt.Sprintf("[%#x, %#x)", fr.Start, fr.End)
+}
+
+// ProbeSection is an allocated section of a file (probe only).
+type ProbeSection struct {
+	Name      string
+	Off, Size uint64
+	Exec      bool
 }
