@@ -2,7 +2,9 @@
 // (ADR 0086) treats 0x65 + a memory-operand-looking tail as a %gs instruction
 // and writes ud2 over data like "ec\0", "e\0\0", "e.c", "en". Natively and
 // under Linux runsc nothing rewrites guest code, so all variants pass there.
+#define _GNU_SOURCE
 #include <fcntl.h>
+#include <link.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -68,6 +70,58 @@ __asm__(
 extern void gs_fn_section(void);
 extern const char gs_sec[], gs_sec_end[];
 
+// 4. claude's two shapes (/bin/claude .text, inside a function): 4 bytes after
+// `jmp *(%rsi,%rax,8)` and after `jmp rel8`, then the code the jumps go to. The
+// asm sits in a C function body, so the function's FDE covers the bytes.
+extern const char gs_cl1[], gs_cl2[];
+static const char want_cl1[] = {0x65, 0x00, 0x00, 0x00, 0x4d, 0x01, 0xe8};
+static const char want_cl2[] = {0x65, 0x01, 0x00, 0x00, 0x45, 0x0f, 0xb7, 0xd2};
+
+__attribute__((noinline, noclone)) static long gs_fn_claude(long v) {
+  register long r13 __asm__("r13") = v;
+  register long r8 __asm__("r8") = 0;
+  __asm__ volatile(
+      "lea 9f(%%rip),%%rsi\n"
+      "xor %%eax,%%eax\n"
+      "jmp *(%%rsi,%%rax,8)\n"  // ff 24 c6
+      ".globl gs_cl1\n"
+      "gs_cl1: .byte 0x65,0x00,0x00,0x00\n"
+      "1: add %%r13,%%r8\n"  // 4d 01 e8
+      "jmp 2f\n"              // eb 04
+      ".globl gs_cl2\n"
+      "gs_cl2: .byte 0x65,0x01,0x00,0x00\n"
+      "2: movzwl %%r10w,%%r10d\n"  // 45 0f b7 d2
+      ".pushsection .data.rel.ro,\"aw\",@progbits\n"
+      ".balign 8\n"
+      "9: .quad 1b\n"
+      ".popsection\n"
+      : "+r"(r8)
+      : "r"(r13)
+      : "rax", "rsi", "r10", "cc", "memory");
+  return r8;
+}
+
+// Diagnostics (printed only): whether the file has PT_GNU_EH_FRAME and which
+// FDE, if any, covers each variant's bytes.
+struct gs_eh_bases {
+  void *tbase, *dbase, *func;
+};
+extern const void* _Unwind_Find_FDE(void* pc, struct gs_eh_bases* bases);
+
+static int gs_hdr_cb(struct dl_phdr_info* info, size_t size, void* data) {
+  (void)size;
+  for (int i = 0; i < info->dlpi_phnum; i++) {
+    if (info->dlpi_phdr[i].p_type == PT_GNU_EH_FRAME) *(int*)data = 1;
+  }
+  return 1;  // (the executable only)
+}
+
+static void gs_fde(const char* name, const void* p) {
+  struct gs_eh_bases b = {0};
+  const void* f = _Unwind_Find_FDE((void*)p, &b);
+  printf("diag: %s %p: fde %s, function start %p\n", name, p, f ? "yes" : "no", b.func);
+}
+
 static void compare(const char* name, const char* got, const char* exp,
                     size_t n) {
   for (size_t i = 0; i < n; i++) {
@@ -113,6 +167,18 @@ int main(void) {
     close(fd);
     unlink(path);
   }
+
+  // Variant 4.
+  CHECK(gs_fn_claude(42) == 42, "claude-shape code did not run as written");
+  compare("claude-jmp-table", gs_cl1, want_cl1, sizeof(want_cl1));
+  compare("claude-jmp-rel8", gs_cl2, want_cl2, sizeof(want_cl2));
+
+  int hdr = 0;
+  dl_iterate_phdr(gs_hdr_cb, &hdr);
+  printf("diag: PT_GNU_EH_FRAME %d\n", hdr);
+  gs_fde("inline-in-fde", gs_inline_data + 100);
+  gs_fde("section-text-gsdata", gs_sec + 100);
+  gs_fde("claude-jmp-table", gs_cl1);
 
   if (!parity_failed) printf("ok\n");
   PARITY_DONE();
