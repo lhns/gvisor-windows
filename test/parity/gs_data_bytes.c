@@ -10,12 +10,15 @@
 
 #include "parity.h"
 
-// Strings with 'e' followed by the bytes that decode as a modrm/sib/disp.
+// Strings with 'e' followed by the bytes that decode as a modrm/sib/disp. No
+// absolute form (`e\x8b\x04\x25` + disp32 = mov %gs:disp32): ART reaches its
+// Thread that way, and winstub rewrites it even after an unreached jump (ADR 0086
+// amendment, clause 4), so data holding one is out of the rule's reach.
 #define GS_STRINGS                                                         \
   "file.c\0en\0spec\0e\0\0ec\0value\0e.c\0see\0\0ee\0" "name\0e\0\0\0"     \
   "nec\0eec\0e\x05\0\0\0\0e\x25\0\0\0\0e\x04\x25\0\0\0\0encoding\0"        \
   "/etc/passwd\0release\0e\0e\0e\0\0\0\0e.c\0e.cc\0.text.e\0en_US.UTF-8\0" \
-  "device\0e\x8b\x04\x25\0\0\0\0e\x48\x8b\0\0e\x0f\0\0pe\0\0ce\0\0"
+  "device\0e\x48\x8b\0\0e\x0f\0\0pe\0\0ce\0\0"
 
 static const char want[] = GS_STRINGS;  // .rodata copy
 
@@ -33,7 +36,7 @@ __asm__(
     "  .ascii \"name\\0e\\0\\0\\0\"\n"
     "  .ascii \"nec\\0eec\\0e\\005\\0\\0\\0\\0e\\045\\0\\0\\0\\0e\\004\\045\\0\\0\\0\\0encoding\\0\"\n"
     "  .ascii \"/etc/passwd\\0release\\0e\\0e\\0e\\0\\0\\0\\0e.c\\0e.cc\\0.text.e\\0en_US.UTF-8\\0\"\n"
-    "  .ascii \"device\\0e\\213\\004\\045\\0\\0\\0\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
+    "  .ascii \"device\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
     "  .byte 0\n"
     ".globl gs_inline_end\n"
     "gs_inline_end:\n"
@@ -61,7 +64,7 @@ __asm__(
     "  .ascii \"name\\0e\\0\\0\\0\"\n"
     "  .ascii \"nec\\0eec\\0e\\005\\0\\0\\0\\0e\\045\\0\\0\\0\\0e\\004\\045\\0\\0\\0\\0encoding\\0\"\n"
     "  .ascii \"/etc/passwd\\0release\\0e\\0e\\0e\\0\\0\\0\\0e.c\\0e.cc\\0.text.e\\0en_US.UTF-8\\0\"\n"
-    "  .ascii \"device\\0e\\213\\004\\045\\0\\0\\0\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
+    "  .ascii \"device\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
     "  .byte 0\n"
     ".globl gs_sec_end\n"
     "gs_sec_end:\n"
