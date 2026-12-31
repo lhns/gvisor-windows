@@ -152,6 +152,9 @@ func (t *Task) executeSyscall(sysno uintptr, args arch.SyscallArguments) (rval u
 			// Use the missing function if not found.
 			rval, err = t.SyscallTable().Missing(t, sysno, args)
 		}
+		if ProfStats { // (probe only)
+			t.probeSyscall(sysno, args, rval, err)
+		}
 		if region != nil {
 			region.End()
 		}

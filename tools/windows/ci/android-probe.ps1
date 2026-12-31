@@ -129,10 +129,12 @@ $cs = Get-CimInstance Win32_ComputerSystem; $cpu = Get-CimInstance Win32_Process
 $img = (Get-Item "$Work\rootfs.erofs").FullName
 $esc = ($img | ConvertTo-Json -Compress).Trim('"')
 $cfg = (Get-Content -Raw "$Work\config.json").Replace('@ROOTFS@', $esc)
-if ($BindProp -eq '1') {
+if ($BindProp -in '1', '2') {
   # A read-only bind mount of one host file over a file of the erofs root (JIT off through /system/build.prop).
   $o = $cfg | ConvertFrom-Json -Depth 50
   $o.mounts += [pscustomobject]@{ destination = '/system/build.prop'; type = 'bind'; source = "$Work\build.prop.nojit"; options = @('rbind', 'ro') }
+  # bindprop=2 (probe): ART's CMC (userfaultfd) GC off through /product/etc/build.prop.
+  if ($BindProp -eq '2') { $o.mounts += [pscustomobject]@{ destination = '/product/etc/build.prop'; type = 'bind'; source = "$Work\product.build.prop.nocmc"; options = @('rbind', 'ro') } }
   $cfg = $o | ConvertTo-Json -Depth 50
 }
 $cfg | Set-Content -Encoding utf8NoBOM "$bundle\config.json"
@@ -210,10 +212,10 @@ if ($end -notin 'create failed', 'start failed') {
   $ib = Start-Bash @((Fwd "$Probe\inside.sh"), $id, (Fwd "$out\inside")) 'inside-sh'
   if (-not $ib.WaitForExit(1500 * 1000)) { $ib.Kill($true); Say 'inside.sh timed out' }
   # bindprop=1: did the single-file read-only bind mount arrive?
-  if ($BindProp -eq '1' -and $end -notin 'create failed', 'start failed') {
+  if ($BindProp -in '1', '2' -and $end -notin 'create failed', 'start failed') {
     $bp = @("create.err: $((Get-Content -Raw "$out\create.err") -replace '\s+', ' ')")
     foreach ($c in @('getprop dalvik.vm.usejit', 'getprop dalvik.vm.usejitprofiles', 'grep usejit /system/build.prop',
-        'echo x >> /system/build.prop; echo rc=$?', 'grep -c . /system/build.prop; ls -l /system/build.prop', 'grep -E " /system/build.prop " /proc/self/mountinfo')) {
+        'echo x >> /system/build.prop; echo rc=$?', 'grep -c . /system/build.prop; ls -l /system/build.prop', 'grep -E " /system/build.prop " /proc/self/mountinfo', 'getprop ro.dalvik.vm.enable_uffd_gc; grep -s enable_uffd_gc /system/build.prop /product/etc/build.prop /vendor/build.prop /system_ext/etc/build.prop /odm/etc/build.prop; ls -l /product/etc/build.prop; grep -c . /product/etc/build.prop')) {
       $r = Rs @('exec', '-env', "PATH=$APATH", $id, '/system/bin/sh', '-c', $c) 60
       $bp += "## $c (rc=$($r.Rc))", "$($r.Out)".TrimEnd(), "$($r.Err)".TrimEnd()
     }

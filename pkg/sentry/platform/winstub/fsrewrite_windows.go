@@ -1108,6 +1108,45 @@ func (as *addressSpace) probeNullCall(t *thread, ctx *ctxBuf, rip uint64) {
 	code, _ := as.readStub(ret-16, 24)
 	teb, tok := as.readTebSlot(t, stubasm.TebGS)
 	log.Printf("winstub: nullcall rip %#x ret %#x bytes before|after: % x | gs: teb %#x (%v) given %#x want %#x; tramps %d", rip, ret, code, teb, tok, t.gsGiven, t.gsWant, as.gsTramps.Load())
+	// The stub's view of the memory at %rdi (the ArtMethod whose entry point was
+	// called), to compare with the Sentry's ("sentry: nullcall" lines).
+	var regs [16]uint64
+	for i := range regs {
+		regs[i] = *ctx.u64(0x78 + uintptr(8*i))
+	}
+	log.Printf("winstub: nullcall regs rax %#x rcx %#x rdx %#x rbx %#x rsp %#x rbp %#x rsi %#x rdi %#x r8 %#x r9 %#x r10 %#x r11 %#x r12 %#x r13 %#x r14 %#x r15 %#x", regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7], regs[8], regs[9], regs[10], regs[11], regs[12], regs[13], regs[14], regs[15])
+	rdi := regs[7]
+	if b, ok := as.readStub(rdi-0x40, 0x100); ok {
+		log.Printf("winstub: nullcall stub bytes at rdi %#x-0x40: % x", rdi, b)
+	} else {
+		log.Printf("winstub: nullcall stub bytes at rdi %#x-0x40: unreadable", rdi)
+	}
+	if b, ok := as.readStub(regs[12], 16); ok {
+		log.Printf("winstub: nullcall stub bytes at r12 %#x: % x", regs[12], b)
+	}
+	pg := rdi &^ 0xfff
+	if b, ok := as.readStub(pg, 4096); ok {
+		nz := 0
+		for _, c := range b {
+			if c != 0 {
+				nz++
+			}
+		}
+		log.Printf("winstub: nullcall stub page %#x: %d nonzero bytes", pg, nz)
+	} else {
+		log.Printf("winstub: nullcall stub page %#x: unreadable", pg)
+	}
+	as.mu.Lock()
+	if v := as.findView(rdi); v != nil {
+		pd := "nil"
+		if v.priv != nil {
+			pd = fmt.Sprintf("{id %d shared %v kind %v src %d delta %#x size %#x}", v.priv.id, v.priv.shared, v.priv.kind, v.priv.srcID, v.priv.srcDelta, v.priv.size)
+		}
+		log.Printf("winstub: nullcall view at rdi: %#x-%#x sec %#x off %#x prot %#x priv %s sys %v lazy %v raw %v walk %v", v.lo, v.hi, v.sec, v.off, v.prot, pd, v.sys, v.lazy, v.raw, v.walk != nil)
+	} else {
+		log.Printf("winstub: nullcall view at rdi: none")
+	}
+	as.mu.Unlock()
 	if len(code) == 24 && code[8] == 0x90 && code[9] == 0xFF && code[10] == 0x14 && code[11] == 0x25 {
 		slot := uint64(binary.LittleEndian.Uint32(code[12:16]))
 		sv, sok := as.readStub(slot, 8)

@@ -89,6 +89,9 @@ type MemoryManager struct {
 	// mappings, so that missing pages stay missing as on Linux.
 	uffds atomicbitops.Int32 `state:"nosave"`
 
+	// (probe only, never merged) the last memory syscalls (probe.go).
+	probeOps *probeRing `state:"nosave"`
+
 	// selfHash is the bookkeeping of the BoringCrypto module hash fixups (ADR
 	// 0084, selfhash.go).
 	selfHash selfHashState `state:"nosave"`

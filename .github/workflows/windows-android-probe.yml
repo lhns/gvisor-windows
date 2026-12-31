@@ -88,6 +88,12 @@ jobs:
           sudo cat R/system/build.prop | sed -e 's/^dalvik.vm.usejit=true$/dalvik.vm.usejit=false/' > out/build.prop.nojit
           echo 'dalvik.vm.usejitprofiles=false' >> out/build.prop.nojit
           sudo cat R/system/build.prop | diff - out/build.prop.nojit | tee out/build.prop.diff || true
+          # (probe, bindprop=2) /product/etc/build.prop with ART's CMC (userfaultfd) GC off
+          pb=R/product/etc/build.prop; sudo test -f $pb || pb=R/system/product/etc/build.prop
+          sudo cat $pb | sed -e '/^ro.dalvik.vm.enable_uffd_gc=/d' > out/product.build.prop.nocmc
+          echo 'ro.dalvik.vm.enable_uffd_gc=false' >> out/product.build.prop.nocmc
+          sudo grep -rs enable_uffd_gc R/system/build.prop R/product/etc R/system/product/etc R/vendor/build.prop R/system_ext/etc || true
+          sudo cat $pb | diff - out/product.build.prop.nocmc || true
           sudo chown "$USER" out/rootfs.erofs; ls -l out/rootfs.erofs | tee -a out/build.txt
           # Does anything carry xattrs? docker export keeps only what docker's archiver reads (security.capability).
           sudo apt-get install -y -qq attr >/dev/null
