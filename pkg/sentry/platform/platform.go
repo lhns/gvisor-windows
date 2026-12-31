@@ -503,6 +503,10 @@ type TextSource struct {
 	ID  uint64
 	Gen func() (uint64, bool)
 	Off uint64
+	// Probe, ProbeOff (probe only): the text data of the file (with its name and
+	// sections) and the file offset of the first byte, whatever ID is.
+	Probe    *memmap.TextData
+	ProbeOff uint64
 }
 
 // LazyTextMapper is implemented by an AddressSpace that patches code lazily, a
