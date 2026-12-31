@@ -94,6 +94,17 @@ function Dump([string]$step) {
   "MARK $(F (Now)) $('{0:D2}' -f $script:dumpN) $step" | Add-Content "$Out\as-$Label.marks"
   & $runsc memdump podman-ci ("$Out\as-$Label-{0:D2}-$step" -f $script:dumpN) 2>&1 | ForEach-Object { Write-Host "memdump: $_" }
 }
+# Top-Events <step>: the 15 most counted 'winstub event' lines of the dump just taken (memdump prints PROFSTATS key <name> <count> <ms> ms).
+function Top-Events([string]$step) {
+  $pre = "as-$Label-{0:D2}-$step" -f $script:dumpN
+  $rows = foreach ($df in @(Get-ChildItem $Out -File -Filter "$pre*" -ErrorAction SilentlyContinue)) {
+    foreach ($l in (Select-String -Path $df.FullName -Pattern 'winstub event' -ErrorAction SilentlyContinue)) {
+      if ($l.Line -match '^(.*?)\s+(\d+)\s+[\d.]+ ms\s*$') { [pscustomobject]@{ n = [int64]$Matches[2]; l = $l.Line.Trim() } }
+    }
+  }
+  Write-Host "top winstub events [$step]:"
+  @($rows | Sort-Object n -Descending | Select-Object -First 15) | ForEach-Object { Write-Host "  $($_.l)" }
+}
 function Pull([string]$img) {
   $t = Now; P pull -q $img 2>&1 | Out-Null; $rc = $LASTEXITCODE
   Emit "pull_s" "$(F ((Now) - $t)) rc=$rc $img"
@@ -280,6 +291,7 @@ switch ($Kind) {
       if ($t.Values -contains 'timeout') { Emit "idle_info_after_timeout_s_$i" (TP 60 @('info')); TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null; break }
       TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
     }
+    if ($env:GVISOR_PROFSTATS -eq '1') { Dump 'idle'; Top-Events 'idle' }   # (K=V extras are applied above, after the kind's defaults)
     for ($i = 1; $i -le $nb; $i++) {
       foreach ($arm in $arms) {
         $pre = if ($arm -eq 'base') { '' } else { "${arm}_" }
@@ -328,6 +340,7 @@ switch ($Kind) {
         TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
       }
     }
+    if ($env:GVISOR_PROFSTATS -eq '1') { Dump 'busy'; Top-Events 'busy' }
     Dump 'busystart'
   }
   'busyfair' {
@@ -359,21 +372,27 @@ switch ($Kind) {
       @{ rc = $h.pr.ExitCode; out = ($h.so.Result + "`n" + $h.se.Result); secs = (Now) - $h.s }
     }
     function TPO([int]$secs, [string[]]$a, [scriptblock]$tick) { PWait (PStart $a) $secs $tick }
-    function RmAll { TPO 120 @('rm', '-f', '-t', '0', 'fa1', 'fa2', 'fpg', 'fbusy') | Out-Null }
-    function Get-HotStubs {
-      $a = @{}; foreach ($p in @(Get-Process -Name 'winstub-*' -ErrorAction SilentlyContinue)) { try { $a[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch {} }
-      Start-Sleep 1
-      @($a.Keys | Where-Object { try { (Get-Process -Id $_ -ErrorAction Stop).TotalProcessorTime.TotalSeconds - $a[$_] -gt 0.3 } catch { $false } })
-    }
+    function RmAll { TPO 120 @('rm', '-f', '-t', '0', 'fa1', 'fa2', 'fpg', 'fbusy', 'lh') | Out-Null }
+    function StubPids { @(Get-Process -Name 'winstub-*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
     # CPU of a pid set over a window: Watch reads the first values, Tick the later ones (the last read of a vanished pid stays), Cpu the sum.
-    function Watch($pids) { $first = @{}; foreach ($id in $pids) { try { $first[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} }; @{ first = $first; last = $first.Clone() } }
-    function Tick($w) { foreach ($id in @($w.first.Keys)) { try { $w.last[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} } }
+    # Watch with $pat (a process name pattern) takes every process of that name, also ones that start later (counted from 0).
+    function Watch($pids, [string]$pat) {
+      if ($pat) { $pids = @(Get-Process -Name $pat -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+      $first = @{}; foreach ($id in $pids) { try { $first[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} }
+      @{ first = $first; last = $first.Clone(); pat = $pat }
+    }
+    function Tick($w) {
+      foreach ($id in @($w.first.Keys)) { try { $w.last[$id] = (Get-Process -Id $id -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} }
+      if ($w.pat) { foreach ($p in @(Get-Process -Name $w.pat -ErrorAction SilentlyContinue)) { if (-not $w.first.ContainsKey($p.Id)) { try { $w.first[$p.Id] = 0.0; $w.last[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch { $w.first.Remove($p.Id) } } } }
+    }
     function Cpu($w) { $t = 0.0; foreach ($id in $w.first.Keys) { $t += $w.last[$id] - $w.first[$id] }; $t }
+    # StartBusy: a busy container; its set = the winstub pids 4 s after the run that were not there before it (podman/conmon helpers idle, ~0 CPU).
     function StartBusy([string]$name) {
+      $before = StubPids
       $r = TPO $lim @('run', '-d', '--name', $name, $alpine, 'sh', '-c', $spin)
       if ($r.rc -ne 0) { Emit "fair_start_${name}_fail" "$($r.rc) $("$($r.out)" -replace '\s+', ' ')" | Out-Null; return $null }
       Start-Sleep 4
-      return ,@(Get-HotStubs)   # (the comma keeps an empty set from becoming $null)
+      return ,@(StubPids | Where-Object { $before -notcontains $_ })   # (the comma keeps an empty set from becoming $null)
     }
     function PgTps($r) {
       if ($r.rc -ne 0) { return $(if ($r.rc -eq 'timeout') { 'timeout' } else { "fail(rc $($r.rc) $("$($r.out)".Trim() -replace '\s+', ' '))" }) }
@@ -388,14 +407,14 @@ switch ($Kind) {
     if ($null -ne $h1) {
       $h2 = StartBusy 'fa2'
       if ($null -ne $h2) {
-        $h2 = @($h2 | Where-Object { $h1 -notcontains $_ })
-        Emit 'fair_a1_hot_stubs' $h1.Count; Emit 'fair_a2_hot_stubs' $h2.Count
-        $w1 = Watch $h1; $w2 = Watch $h2; $t0 = Now
-        while ((Now) - $t0 -lt 30) { Start-Sleep 1; Tick $w1; Tick $w2 }
-        Tick $w1; Tick $w2
+        Emit 'fair_a1_stubs' $h1.Count; Emit 'fair_a2_stubs' $h2.Count
+        $w1 = Watch $h1; $w2 = Watch $h2; $wa = Watch @() 'winstub-*'; $wr = Watch @() 'runsc'; $t0 = Now
+        while ((Now) - $t0 -lt 30) { Start-Sleep 1; Tick $w1; Tick $w2; Tick $wa; Tick $wr }
+        Tick $w1; Tick $w2; Tick $wa; Tick $wr
         $c1 = Cpu $w1; $c2 = Cpu $w2; $mx = [math]::Max($c1, $c2)
         Emit 'fair_a1_cpu_s' (F $c1); Emit 'fair_a2_cpu_s' (F $c2)
         Emit 'fair_ratio' $(if ($mx -gt 0) { F ([math]::Min($c1, $c2) / $mx) } else { 'n/a' })
+        Emit 'fair_all_stubs_cpu_s' (F (Cpu $wa)); Emit 'fair_runsc_cpu_s' (F (Cpu $wr))
         Emit 'fair_window_s' (F ((Now) - $t0))
       }
     }
@@ -423,9 +442,10 @@ switch ($Kind) {
         Emit "pg_alone_tps_$i" (PgTps (TPO 120 $bench))
         $hot = StartBusy 'fbusy'
         if ($null -ne $hot) {
-          $w = Watch $hot
-          $r = TPO 120 $bench { Tick $w }
-          Emit "pg_busy_tps_$i" (PgTps $r); Emit "pg_busy_a_cpu_s_$i" (F (Cpu $w)); Emit "pg_busy_window_s_$i" (F $r.secs)
+          $w = Watch $hot; $wa = Watch @() 'winstub-*'; $wr = Watch @() 'runsc'
+          $r = TPO 120 $bench { Tick $w; Tick $wa; Tick $wr }
+          Emit "pg_busy_tps_$i" (PgTps $r); Emit "pg_busy_a_stubs_$i" $hot.Count; Emit "pg_busy_a_cpu_s_$i" (F (Cpu $w))
+          Emit "pg_busy_all_stubs_cpu_s_$i" (F (Cpu $wa)); Emit "pg_busy_runsc_cpu_s_$i" (F (Cpu $wr)); Emit "pg_busy_window_s_$i" (F $r.secs)
         }
         TPO 120 @('rm', '-f', '-t', '0', 'fbusy') | Out-Null
       }
@@ -435,8 +455,7 @@ switch ($Kind) {
     # alone is passed to the loaded runs, so every case burns the same CPU in the lock.
     $script:lhN = ''
     function LockRun([string]$case, [scriptblock]$tick) {
-      $cmd = 'cp /lh/lockhold /tmp/lh && chmod +x /tmp/lh && /tmp/lh 10 ' + $script:lhN
-      $r = TPO $lim @('run', '--rm', '-v', 'C:\ci\tools\lockhold:/lh:ro', $alpine, 'sh', '-c', $cmd) $tick
+      $r = TPO $lim (@('exec', 'lh', '/lockhold', '10') + @($script:lhN | Where-Object { $_ })) $tick
       $m = [regex]::Match("$($r.out)", 'lockhold cs_ms p50=(\S+) p90=(\S+) max=(\S+) wait_ms p50=(\S+) p90=(\S+) max=(\S+) rounds=(\d+)')
       if ($r.out -match 'calib n=(\d+)' -and -not $script:lhN) { $script:lhN = $Matches[1] }
       if (-not $m.Success) { Emit "lock_${case}_fail" $(if ($r.rc -eq 'timeout') { 'timeout' } else { "rc $($r.rc) $("$($r.out)".Trim() -replace '\s+', ' ')" }); return }
@@ -444,13 +463,24 @@ switch ($Kind) {
       for ($k = 0; $k -lt $n.Count; $k++) { Emit "lock_${case}_$($n[$k])" $m.Groups[$k + 1].Value }
       Emit "lock_${case}_calib_n" $script:lhN
     }
-    LockRun 'alone' $null
+    # (the engine does not share C:\ci\tools: the binary is copied into a long-running container; the relative path avoids `C:` read as a container name)
+    TPO 60 @('rm', '-f', '-t', '0', 'lh') | Out-Null
+    $lhOk = (TPO $lim @('run', '-d', '--name', 'lh', $alpine, 'sleep', '600')).rc -eq 0
+    if ($lhOk) {
+      Push-Location 'C:\ci\tools\lockhold'
+      try { $r = TPO 60 @('cp', 'lockhold', 'lh:/lockhold') } finally { Pop-Location }
+      if ($r.rc -ne 0) { $r = TPO 60 @('cp', 'C:\ci\tools\lockhold\lockhold', 'lh:/lockhold') }
+      if ($r.rc -eq 0) { $r = TPO 60 @('exec', 'lh', 'chmod', '+x', '/lockhold') }
+      $lhOk = $r.rc -eq 0
+      if (-not $lhOk) { Emit 'lock_setup_fail' "rc $($r.rc) $("$($r.out)".Trim() -replace '\s+', ' ')" }
+    } else { Emit 'lock_setup_fail' 'run lh' }
+    if ($lhOk) { LockRun 'alone' $null }
     $hot = StartBusy 'fbusy'
-    if ($null -ne $hot) { LockRun 'busy' $null }
+    if ($null -ne $hot -and $lhOk) { LockRun 'busy' $null }
     TPO 120 @('rm', '-f', '-t', '0', 'fbusy') | Out-Null
     if ($pgOk) {
       $hot = StartBusy 'fbusy'
-      if ($null -ne $hot) {
+      if ($null -ne $hot -and $lhOk) {
         $bg = PStart @('exec', 'fpg', 'pgbench', '-S', '-c', '4', '-j', '4', '-T', '20', '-U', 'postgres', 'postgres')
         Start-Sleep 3
         LockRun 'busypg' $null
