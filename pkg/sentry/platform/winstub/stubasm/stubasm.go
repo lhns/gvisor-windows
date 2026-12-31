@@ -145,6 +145,10 @@ const (
 	// into the stub thread's TEB when it differs from what the thread holds; the
 	// stub's return path never touches it.
 	TebGS uint32 = 0x14A8
+	// TebSave2 (TlsSlots[6]) holds the guest's second scratch register in the veneers of
+	// address-size-prefixed %fs/%gs accesses, which add the segment base without
+	// touching the flags (fsplan.go).
+	TebSave2 uint32 = 0x14B0
 )
 
 // Per-thread page offsets (the first 4 KB of each thread region; the rest is the
