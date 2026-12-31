@@ -96,7 +96,7 @@ func TestRejectTCPResetDataOffset(t *testing.T) {
 	}{
 		{name: "valid header", dataOffset: header.TCPMinimumSize, rxChecksum: true, wantReset: true},
 		{name: "DataOffset exceeds packet", dataOffset: header.TCPHeaderMaximumSize, zeroChecksum: true},
-		{name: "DataOffset exceeds packet, link validated checksum", dataOffset: header.TCPHeaderMaximumSize, rxChecksum: true},
+		{name: "DataOffset exceeds packet, link validated checksum", dataOffset: header.TCPHeaderMaximumSize, zeroChecksum: true, rxChecksum: true},
 		{name: "DataOffset too small", dataOffset: header.TCPMinimumSize - 4, zeroChecksum: true, rxChecksum: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +121,8 @@ func TestRejectTCPResetDataOffset(t *testing.T) {
 			if err := s.AddProtocolAddress(1, addr, stack.AddressProperties{}); err != nil {
 				t.Fatalf("AddProtocolAddress: %v", err)
 			}
+			// The reset goes back to the on-link sender.
+			s.SetRouteTable([]tcpip.Route{{Destination: netip.PrefixFrom(rejectLocalAddr, 24).Masked(), NIC: 1}})
 
 			ipt := s.IPTables()
 			filter := ipt.GetTable(stack.FilterID, false /* ipv6 */)
