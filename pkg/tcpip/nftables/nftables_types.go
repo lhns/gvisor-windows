@@ -261,6 +261,7 @@ type NFTables struct {
 	genid              uint32                              // Generation ID for nftables.
 	connTrack          *stack.ConnTrack                    // Conntrack object for tracking connections.
 	connTrackReaper    tcpip.Timer                         // Reaper timer for reaping timed out connections.
+	connTrackNeeded    bool                                // Whether conntrack needs initialization on commit.
 	natEnabled         bool                                // Whether the nat module is enabled.
 	stack              *stack.Stack                        // Parent stack object.
 }
@@ -328,6 +329,9 @@ type Table struct {
 	// userData is the user-specified metadata for the table. This is not used
 	// by the kernel, but rather userspace applications like nft binary.
 	userData []byte
+
+	// dirty reports whether the table needs validation before commit.
+	dirty bool
 }
 
 // TableInfo represents data between an AFfilter and a Table.

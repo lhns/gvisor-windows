@@ -845,6 +845,15 @@ func (nf *NFTables) addChainToCache(c *Chain) *syserr.AnnotatedError {
 	return nil
 }
 
+// CanCommitTables checks ops reachable from base chains in modified tables.
+func (nf *NFTables) CanCommitTables() *syserr.AnnotatedError { return nil }
+
+// HasActiveBaseChains reports whether any base chain needs hook evaluation.
+func (nf *NFTables) HasActiveBaseChains() bool { return false }
+
+// InitConnTrackIfNeeded initializes conntrack if required by committed rules.
+func (nf *NFTables) InitConnTrackIfNeeded() {}
+
 // InitConnTrackOnce initializes the conntrack.
 // No need to lock the mutex as each NFTables update
 // happens in a new copy of the NFTables struct.

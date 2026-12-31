@@ -25,3 +25,4 @@
 ./pkg/tcpip/tests/nat
 ./pkg/sentry/loader
 ./pkg/tcpip/nftables
+./pkg/tcpip/tests/defects
