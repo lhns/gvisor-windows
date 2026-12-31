@@ -36,7 +36,7 @@
 // CPU-bound container still gets every idle CPU.
 //
 // WINSTUB_DEMOTE_MS (default 100; 0 turns it all off), WINSTUB_DEMOTE_PRIO
-// (default -2). WINSTUB_PRIOBOOST=1 re-enables the Windows boost for runsc
+// (default -15, THREAD_PRIORITY_IDLE). WINSTUB_PRIOBOOST=1 re-enables the Windows boost for runsc
 // (experiment). Nodes: gw platform-busy-guest-engine-share, pp
 // engine-win-busy-container-starves-engine; ADR 0087 (proposed).
 package winstub
@@ -54,6 +54,12 @@ var (
 )
 
 const threadPriorityNormal = 0
+
+// demotePrio is THREAD_PRIORITY_IDLE: base priority 1 in every class but
+// realtime. Two levels down (-2) was not enough in native mode: the hot threads'
+// own boosts (a debug event stops and continues them, for the %fs repairs) took
+// them back to the Sentry's level (busystart native 0.95 to 10.1 s, gw 52794814112).
+const demotePrio = -15
 
 // Counters of all platforms, written by DumpState.
 var demoteStats struct{ demotions, restores, failures atomic.Uint64 }
