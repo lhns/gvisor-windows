@@ -29,7 +29,7 @@ var pGetThreadPriority = k32.NewProc("GetThreadPriority")
 // TestDemote: a registered sleep older than the threshold lowers the priority of
 // a real thread; unregister restores it; a short sleep is never touched.
 func TestDemote(t *testing.T) {
-	d := newDemoter(60, -2)
+	d := newDemoter(60, demotePrio)
 	type res struct{ demoted, restored, short int32 }
 	h := make(chan uintptr)
 	step := make(chan string)
@@ -67,8 +67,8 @@ func TestDemote(t *testing.T) {
 
 	e := d.register(hd, never)
 	step <- "demoted"
-	if r := <-out; r.demoted != -2 {
-		t.Errorf("priority after a long sleep = %d, want -2", r.demoted)
+	if r := <-out; r.demoted != demotePrio {
+		t.Errorf("priority after a long sleep = %d, want %d", r.demoted, demotePrio)
 	}
 	d.unregister(e)
 	step <- "restored"
