@@ -351,6 +351,9 @@ func (nf *NFTables) EvaluateHook(family stack.AddressFamily, hook stack.NFHook, 
 // packet through the rules in the chain starting at the specified rule index.
 func (c *Chain) evaluateFromRule(rIdx int, jumpDepth int, regs *registerSet, evalCtx opEvalCtx) *syserr.AnnotatedError {
 	if jumpDepth >= nestedJumpLimit {
+		// Commit validation (nft_chain_validate) refuses rulesets that reach the
+		// budget, so this is a validation bug. The error makes the hook drop.
+		tcpip.Defects.NFTJumpBudget.Hit("nftables chain %s exceeded the nested jump limit of %d", c.name, nestedJumpLimit)
 		return syserr.NewAnnotatedError(syserr.ErrTooManyLinks, fmt.Sprintf("exceeded nested jump limit of %d", nestedJumpLimit))
 	}
 
@@ -370,11 +373,11 @@ evalLoop:
 		jumped := false
 		v := regs.Verdict()
 		switch v.Code {
-		case VC(linux.NFT_JUMP):
+		case VC(linux.NFT_JUMP), VC(linux.NFT_GOTO):
+			// Goto shares the budget with jump, as nft_chain_validate counts both;
+			// otherwise a goto cycle recurses until the Go stack overflows.
 			jumpDepth++
-			jumped = true
-			fallthrough
-		case VC(linux.NFT_GOTO):
+			jumped = v.Code == VC(linux.NFT_JUMP)
 			nextChain := v.Chain
 			if nextChain == nil {
 				return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "chain not found for jump/goto verdict")
