@@ -202,7 +202,8 @@ func (as *addressSpace) stepFS(t *thread, ctx *ctxBuf, rip uint64) {
 	if ok {
 		in, err = x86asm.Decode(b, 64)
 	}
-	_, simple := parseFS(b)
+	r, simple := parseFS(b)
+	simple = simple && !r.addr32
 	code := stubasm.RepairCode(t.addr, stubasm.PgFS)
 	code = code[:len(code)-6] // (without its jump back)
 	if !ok || err != nil || !simple || in.Op == x86asm.JMP || in.Op == x86asm.CALL || in.Op == x86asm.LJMP || in.Op == x86asm.LCALL || len(code)+in.Len+1 > stubasm.PgDynSize {
