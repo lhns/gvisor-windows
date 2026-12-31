@@ -51,6 +51,13 @@ type DefectStats struct {
 	// NATRebind: a packet that already had NAT bound in this direction reached
 	// NAT again. Linux: nf_nat_setup_info WARN_ON, NF_DROP.
 	NATRebind Defect `defect:"nat_rebind"`
+
+	// NetlinkAttrTooLarge: a netlink dump (nftables rule, set, set element or
+	// verdict data) would need an attribute over 65535 bytes. The attribute
+	// length is 16 bits, so Linux's nla_put fails and the dump returns
+	// EMSGSIZE; so do we. Names, user data and xt info are capped on input like
+	// Linux, so this is a composition bug if it happens.
+	NetlinkAttrTooLarge Defect `defect:"netlink_attr_too_large"`
 }
 
 // Defects holds the netstack's defect counters.

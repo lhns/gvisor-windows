@@ -17,6 +17,7 @@ package nlmsg
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 
@@ -210,6 +211,28 @@ func (m *Message) PutAttrString(atype uint16, s string) {
 	m.putZeros(aligned - l)
 }
 
+// ErrAttrTooLarge is returned by the TryPut functions for an attribute that
+// does not fit the 16-bit netlink attribute length.
+var ErrAttrTooLarge = errors.New("netlink attribute exceeds 65535 bytes")
+
+// TryPutAttr is PutAttr that returns ErrAttrTooLarge instead of panicking.
+func (m *Message) TryPutAttr(atype uint16, v marshal.Marshallable) error {
+	m.PutAttr(atype, v)
+	return nil
+}
+
+// TryPutAttrString is PutAttrString that returns ErrAttrTooLarge.
+func (m *Message) TryPutAttrString(atype uint16, s string) error {
+	m.PutAttrString(atype, s)
+	return nil
+}
+
+// TryPutNestedAttr is PutNestedAttr that returns ErrAttrTooLarge.
+func (m *Message) TryPutNestedAttr(atype uint16, v NestedAttr) error {
+	m.PutNestedAttr(atype, v)
+	return nil
+}
+
 // PutNestedAttr adds v to the message as a netlink nested attribute.
 func (m *Message) PutNestedAttr(atype uint16, v NestedAttr) {
 	m.PutAttr(atype, primitive.AsByteSlice(v))
@@ -236,6 +259,22 @@ func (n *NestedAttr) PutAttrString(atype uint16, s string) {
 	m.PutAttrString(atype, s)
 	// m.buf may have been reallocated in PutAttrString, so update the NestedAttr.
 	*n = m.buf
+}
+
+// TryPutAttr is PutAttr that returns ErrAttrTooLarge instead of panicking.
+func (n *NestedAttr) TryPutAttr(atype uint16, v marshal.Marshallable) error {
+	m := Message{buf: *n}
+	err := m.TryPutAttr(atype, v)
+	*n = m.buf
+	return err
+}
+
+// TryPutAttrString is PutAttrString that returns ErrAttrTooLarge.
+func (n *NestedAttr) TryPutAttrString(atype uint16, s string) error {
+	m := Message{buf: *n}
+	err := m.TryPutAttrString(atype, s)
+	*n = m.buf
+	return err
 }
 
 // MessageSet contains a series of netlink messages.
