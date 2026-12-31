@@ -281,6 +281,11 @@ func (rt *RedirectTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, address
 	case Prerouting:
 		// addressEP is expected to be set for the prerouting hook.
 		address = addressEP.MainAddress().Addr()
+		if !address.IsValid() {
+			// nf_nat_redirect_ipv4/6: no address on the incoming interface is
+			// NF_DROP.
+			return RuleDrop, 0
+		}
 	case Input, Forward, Postrouting:
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REDIRECT", hook))
 		return RuleDrop, 0
@@ -364,7 +369,10 @@ func natAction(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdent
 	}
 
 	if t := pkt.tuple; t != nil {
-		IPTPerformNAT(pkt, hook, r, portsOrIdents, address, dnat, changePort, changeAddress)
+		if !IPTPerformNAT(pkt, hook, r, portsOrIdents, address, dnat, changePort, changeAddress) {
+			// nf_nat_setup_info failed: NF_DROP.
+			return RuleDrop, 0
+		}
 		return RuleAccept, 0
 	}
 
