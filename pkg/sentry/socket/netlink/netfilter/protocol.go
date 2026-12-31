@@ -947,6 +947,11 @@ func (p *Protocol) newRule(nft *nftables.NFTables, attrs map[uint16]nlmsg.BytesV
 		if err != nil {
 			return err
 		}
+		for i := range exprInfos {
+			if err := nftables.CheckExprName(exprInfos[i].ExprName); err != nil {
+				return err
+			}
+		}
 	}
 
 	rule := &nftables.Rule{}
@@ -1121,23 +1126,36 @@ func fillRuleInfo(rule *nftables.Rule, ms *nlmsg.MessageSet) *syserr.AnnotatedEr
 	// The NLA_F_NESTED flag is explicitly not set here, for backwards
 	// compatibility with older kernels.
 	// From linux/net/netfilter/nf_tables_api.c: nf_tables_fill_rule_info
+	//
+	// An attribute over 65535 bytes fails the dump with EMSGSIZE, as nla_put
+	// does; the inputs that could cause it are capped.
 	var nestedList nlmsg.NestedAttr
 	for _, op := range rule.GetOperations() {
 		var exprs nlmsg.NestedAttr
-		exprs.PutAttrString(linux.NFTA_EXPR_NAME, op.GetExprName())
+		if exprs.TryPutAttrString(linux.NFTA_EXPR_NAME, op.GetExprName()) != nil {
+			return nftables.AttrTooLarge("rule expression name")
+		}
 		exprDump, err := op.Dump()
 		if err != nil {
 			return err
 		}
 		if len(exprDump) > 0 {
-			exprs.PutAttr(linux.NFTA_EXPR_DATA, primitive.AsByteSlice(exprDump))
+			if exprs.TryPutAttr(linux.NFTA_EXPR_DATA, primitive.AsByteSlice(exprDump)) != nil {
+				return nftables.AttrTooLarge("rule expression data")
+			}
 		}
-		nestedList.PutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(exprs))
+		if nestedList.TryPutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(exprs)) != nil {
+			return nftables.AttrTooLarge("rule expression list")
+		}
 	}
-	m.PutNestedAttr(linux.NFTA_RULE_EXPRESSIONS, nestedList)
+	if m.TryPutNestedAttr(linux.NFTA_RULE_EXPRESSIONS, nestedList) != nil {
+		return nftables.AttrTooLarge("rule expression list")
+	}
 
 	if rule.HasUserData() {
-		m.PutAttr(linux.NFTA_RULE_USERDATA, primitive.AsByteSlice(rule.GetUserData()))
+		if m.TryPutAttr(linux.NFTA_RULE_USERDATA, primitive.AsByteSlice(rule.GetUserData())) != nil {
+			return nftables.AttrTooLarge("rule user data")
+		}
 	}
 	return nil
 }
@@ -1241,6 +1259,10 @@ func (p *Protocol) ProcessMessage(ctx context.Context, s *netlink.Socket, msg *n
 		return nil
 	}
 
+	if err := nftables.ValidateMsgAttrs(msgType, attrs); err != nil {
+		log.Debugf("%s error: %s", msgType, err)
+		return err.GetError()
+	}
 	switch msgType {
 	case linux.NFT_MSG_GETTABLE:
 		if err := p.getTable(nft, attrs, family, hdr.Flags, ms); err != nil {
@@ -1493,6 +1515,11 @@ func (p *Protocol) processBatchPass(st *stack.Stack, nft *nftables.NFTables, buf
 		// Since NFTABLES is the only supported subsystem, interpret
 		// the message type as a NFTABLES message.
 		// Batch message methods from net/netfilter/nf_tables_api.c:nf_tables_cb.
+		if verr := nftables.ValidateMsgAttrs(hdr.NetFilterMsgType(), attrs); verr != nil {
+			log.Debugf("%s error: %s", hdr.NetFilterMsgType(), verr)
+			netlink.DumpErrorMessage(hdr, ms, verr.GetError())
+			continue
+		}
 		var subErr *syserr.AnnotatedError
 		switch hdr.NetFilterMsgType() {
 		case linux.NFT_MSG_NEWTABLE:

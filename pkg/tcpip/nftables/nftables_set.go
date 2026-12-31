@@ -460,6 +460,11 @@ func (nf *NFTables) NewSet(attrs map[uint16]nlmsg.BytesView, family stack.Addres
 			return err
 		}
 	}
+	for i := range exprInfos {
+		if err := validateSetExpr(&exprInfos[i]); err != nil {
+			return err
+		}
+	}
 
 	setID, _ := AttrNetToHost[uint32](linux.NFTA_SET_ID, attrs)
 	setName := tab.allocSetName(setNameBytes.String())
@@ -525,9 +530,9 @@ var setElemPolicy = []NlaPolicy{
 	linux.NFTA_SET_ELEM_FLAGS:       {nlaType: linux.NLA_U32},
 	linux.NFTA_SET_ELEM_TIMEOUT:     {nlaType: linux.NLA_U64},
 	linux.NFTA_SET_ELEM_EXPIRATION:  {nlaType: linux.NLA_U64},
-	linux.NFTA_SET_ELEM_USERDATA:    {nlaType: linux.NLA_BINARY, validator: AttrMaxLenValidator(linux.NFT_USERDATA_MAXLEN - 1)},
+	linux.NFTA_SET_ELEM_USERDATA:    userDataCap(),
 	linux.NFTA_SET_ELEM_EXPR:        {nlaType: linux.NLA_NESTED},
-	linux.NFTA_SET_ELEM_OBJREF:      {nlaType: linux.NLA_STRING, validator: AttrMaxLenValidator(linux.NFT_OBJ_MAXNAMELEN - 1)},
+	linux.NFTA_SET_ELEM_OBJREF:      nameCap(linux.NFT_OBJ_MAXNAMELEN - 1),
 	linux.NFTA_SET_ELEM_KEY_END:     {nlaType: linux.NLA_NESTED},
 	linux.NFTA_SET_ELEM_EXPRESSIONS: {nlaType: linux.NLA_NESTED, validator: AttrArrayValidator(nftSetExprPolicy)},
 }
@@ -535,8 +540,8 @@ var setElemPolicy = []NlaPolicy{
 // setElemListPolicy is the policy for parsing the set element list attributes.
 // Ref: net/netfilter/nf_tables_api.c:nft_set_elem_list_policy
 var setElemListPolicy = []NlaPolicy{
-	linux.NFTA_SET_ELEM_LIST_TABLE:    {nlaType: linux.NLA_STRING, validator: AttrMaxLenValidator(linux.NFT_TABLE_MAXNAMELEN - 1)},
-	linux.NFTA_SET_ELEM_LIST_SET:      {nlaType: linux.NLA_STRING, validator: AttrMaxLenValidator(linux.NFT_SET_MAXNAMELEN - 1)},
+	linux.NFTA_SET_ELEM_LIST_TABLE:    nameCap(linux.NFT_TABLE_MAXNAMELEN - 1),
+	linux.NFTA_SET_ELEM_LIST_SET:      nameCap(linux.NFT_SET_MAXNAMELEN - 1),
 	linux.NFTA_SET_ELEM_LIST_ELEMENTS: {nlaType: linux.NLA_NESTED, validator: AttrArrayValidator(setElemPolicy)},
 	linux.NFTA_SET_ELEM_LIST_SET_ID:   {nlaType: linux.NLA_U32},
 }
@@ -884,6 +889,11 @@ func (s *nftSet) addElemToSet(tab *Table, elemAttrs map[uint16]nlmsg.BytesView, 
 			}
 		}
 	}
+	for i := range exprInfos {
+		if err := CheckExprName(exprInfos[i].ExprName); err != nil {
+			return err
+		}
+	}
 
 	if len(exprInfos) > 0 && len(s.exprInfos) > 0 {
 		if len(exprInfos) != len(s.exprInfos) {
@@ -974,9 +984,7 @@ func (s *nftSet) parseAttrAndAddElements(tab *Table, attr nlmsg.AttrsView, msgFl
 			return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "failed to parse set elem list attributes")
 		}
 		attr = rest
-		elemAttrs, err := NfParseWithOpts(nlmsg.AttrsView(elem), &NfParseOpts{
-			Policy: setElemPolicy,
-		})
+		elemAttrs, err := nfParseChecked(nlmsg.AttrsView(elem), setElemPolicy)
 		if err != nil {
 			return err
 		}
@@ -1033,9 +1041,7 @@ func (s *nftSet) parseAttrAndRemoveElements(attr nlmsg.AttrsView, tab *Table, ms
 			return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "failed to parse set elem list attributes")
 		}
 		attr = rest
-		elemAttrs, err := NfParseWithOpts(nlmsg.AttrsView(elem), &NfParseOpts{
-			Policy: setElemPolicy,
-		})
+		elemAttrs, err := nfParseChecked(nlmsg.AttrsView(elem), setElemPolicy)
 		if err != nil {
 			return err
 		}
@@ -1052,7 +1058,7 @@ func (s *nftSet) parseAttrAndRemoveElements(attr nlmsg.AttrsView, tab *Table, ms
 // NewSetElements handles NFT_MSG_NEWSETELEM.
 // Ref: net/netfilter/nf_tables_api.c:nf_tables_newsetelem()
 func (nf *NFTables) NewSetElements(atr nlmsg.AttrsView, family stack.AddressFamily, flags uint16, ms *nlmsg.MessageSet) *syserr.AnnotatedError {
-	attrs, err := NfParseWithOpts(atr, &NfParseOpts{Policy: setElemListPolicy})
+	attrs, err := nfParseChecked(atr, setElemListPolicy)
 	if err != nil {
 		return err
 	}
@@ -1098,7 +1104,7 @@ func (nf *NFTables) NewSetElements(atr nlmsg.AttrsView, family stack.AddressFami
 // Ref: net/netfilter/nf_tables_api.c:nf_tables_delsetelem()
 func (nf *NFTables) DeleteSetElements(atr nlmsg.AttrsView, family stack.AddressFamily, flags uint16, msgType linux.NfTableMsgType, ms *nlmsg.MessageSet) *syserr.AnnotatedError {
 	// Use NfParseWithOpts to parse and validate attributes in one go.
-	attrs, err := NfParseWithOpts(atr, &NfParseOpts{Policy: setElemListPolicy})
+	attrs, err := nfParseChecked(atr, setElemListPolicy)
 	if err != nil {
 		return err
 	}
@@ -1206,7 +1212,9 @@ func (nf *NFTables) fillSetInfo(set *nftSet, tab *Table, family stack.AddressFam
 		m.PutAttr(linux.NFTA_SET_POLICY, nlmsg.PutU32(set.policy))
 	}
 	if set.udata != nil {
-		m.PutAttr(linux.NFTA_SET_USERDATA, primitive.AsByteSlice(set.udata))
+		if m.TryPutAttr(linux.NFTA_SET_USERDATA, primitive.AsByteSlice(set.udata)) != nil {
+			return AttrTooLarge("set user data")
+		}
 	}
 
 	descAttr, err := nf.dumpSetDescInfo(set, tab, family, ms)
@@ -1218,25 +1226,38 @@ func (nf *NFTables) fillSetInfo(set *nftSet, tab *Table, family stack.AddressFam
 	}
 
 	if len(set.exprInfos) == 1 {
-		var exprAttr nlmsg.NestedAttr
-		exprAttr.PutAttrString(linux.NFTA_EXPR_NAME, set.exprInfos[0].ExprName)
-		if len(set.exprInfos[0].ExprData) > 0 {
-			exprAttr.PutAttr(linux.NFTA_EXPR_DATA, primitive.AsByteSlice(set.exprInfos[0].ExprData))
+		exprAttr, ok := dumpExprInfo(&set.exprInfos[0])
+		if !ok || m.TryPutNestedAttr(linux.NFTA_SET_EXPR, exprAttr) != nil {
+			return AttrTooLarge("set expression")
 		}
-		m.PutNestedAttr(linux.NFTA_SET_EXPR, exprAttr)
 	} else if len(set.exprInfos) > 1 {
 		var exprList nlmsg.NestedAttr
-		for _, info := range set.exprInfos {
-			var exprAttr nlmsg.NestedAttr
-			exprAttr.PutAttrString(linux.NFTA_EXPR_NAME, info.ExprName)
-			if len(info.ExprData) > 0 {
-				exprAttr.PutAttr(linux.NFTA_EXPR_DATA, primitive.AsByteSlice(info.ExprData))
+		for i := range set.exprInfos {
+			exprAttr, ok := dumpExprInfo(&set.exprInfos[i])
+			if !ok || exprList.TryPutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(exprAttr)) != nil {
+				return AttrTooLarge("set expressions")
 			}
-			exprList.PutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(exprAttr))
 		}
-		m.PutNestedAttr(linux.NFTA_SET_EXPRESSIONS, exprList)
+		if m.TryPutNestedAttr(linux.NFTA_SET_EXPRESSIONS, exprList) != nil {
+			return AttrTooLarge("set expressions")
+		}
 	}
 	return nil
+}
+
+// dumpExprInfo is the NFTA_EXPR_NAME and NFTA_EXPR_DATA of an expression kept
+// as received; false if they do not fit netlink attributes.
+func dumpExprInfo(info *ExprInfo) (nlmsg.NestedAttr, bool) {
+	var exprAttr nlmsg.NestedAttr
+	if exprAttr.TryPutAttrString(linux.NFTA_EXPR_NAME, info.ExprName) != nil {
+		return nil, false
+	}
+	if len(info.ExprData) > 0 {
+		if exprAttr.TryPutAttr(linux.NFTA_EXPR_DATA, primitive.AsByteSlice(info.ExprData)) != nil {
+			return nil, false
+		}
+	}
+	return exprAttr, true
 }
 
 func (nf *NFTables) dumpSets(family stack.AddressFamily, ms *nlmsg.MessageSet) *syserr.AnnotatedError {
@@ -1331,7 +1352,9 @@ func dumpSetElem(set *nftSet, elem *nftSetElem, isCatchAll bool) (nlmsg.NestedAt
 		elemAttrs.PutAttr(linux.NFTA_SET_ELEM_EXPIRATION, nlmsg.PutU64(elem.expiration))
 	}
 	if len(elem.userData) > 0 {
-		elemAttrs.PutAttr(linux.NFTA_SET_ELEM_USERDATA, primitive.AsByteSlice(elem.userData))
+		if elemAttrs.TryPutAttr(linux.NFTA_SET_ELEM_USERDATA, primitive.AsByteSlice(elem.userData)) != nil {
+			return nil, AttrTooLarge("set element user data")
+		}
 	}
 
 	if len(elem.ops) > 0 {
@@ -1341,7 +1364,9 @@ func dumpSetElem(set *nftSet, elem *nftSetElem, isCatchAll bool) (nlmsg.NestedAt
 				return nil, err
 			}
 			if opDump != nil {
-				elemAttrs.PutAttr(linux.NFTA_SET_ELEM_EXPR, primitive.AsByteSlice(opDump))
+				if elemAttrs.TryPutAttr(linux.NFTA_SET_ELEM_EXPR, primitive.AsByteSlice(opDump)) != nil {
+					return nil, AttrTooLarge("set element expression")
+				}
 			}
 		} else {
 			var exprList nlmsg.NestedAttr
@@ -1351,10 +1376,14 @@ func dumpSetElem(set *nftSet, elem *nftSetElem, isCatchAll bool) (nlmsg.NestedAt
 					return nil, err
 				}
 				if opDump != nil {
-					exprList.PutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(opDump))
+					if exprList.TryPutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(opDump)) != nil {
+						return nil, AttrTooLarge("set element expressions")
+					}
 				}
 			}
-			elemAttrs.PutAttr(linux.NFTA_SET_ELEM_EXPRESSIONS, primitive.AsByteSlice(exprList))
+			if elemAttrs.TryPutAttr(linux.NFTA_SET_ELEM_EXPRESSIONS, primitive.AsByteSlice(exprList)) != nil {
+				return nil, AttrTooLarge("set element expressions")
+			}
 		}
 	}
 	return elemAttrs, nil
@@ -1366,7 +1395,9 @@ func dumpSetElem(set *nftSet, elem *nftSetElem, isCatchAll bool) (nlmsg.NestedAt
 func (nf *NFTables) fillSetElemListInfo(set *nftSet, tab *Table, family stack.AddressFamily, ms *nlmsg.MessageSet) *syserr.AnnotatedError {
 	var elemAttrList nlmsg.NestedAttr
 
-	flushElems := func() {
+	// flushElems starts the next message once the list does not fit another
+	// element; Linux splits the dump the same way (nf_tables_dump_set).
+	flushElems := func() *syserr.AnnotatedError {
 		m := ms.AddMessage(linux.NetlinkMessageHeader{
 			Type:  uint16(linux.NFNL_SUBSYS_NFTABLES)<<8 | uint16(linux.NFT_MSG_NEWSETELEM),
 			Flags: linux.NLM_F_MULTI,
@@ -1379,43 +1410,46 @@ func (nf *NFTables) fillSetElemListInfo(set *nftSet, tab *Table, family stack.Ad
 
 		m.PutAttrString(linux.NFTA_SET_ELEM_LIST_TABLE, tab.GetName())
 		m.PutAttrString(linux.NFTA_SET_ELEM_LIST_SET, set.name)
-		m.PutNestedAttr(linux.NFTA_SET_ELEM_LIST_ELEMENTS, elemAttrList)
+		if m.TryPutNestedAttr(linux.NFTA_SET_ELEM_LIST_ELEMENTS, elemAttrList) != nil {
+			return AttrTooLarge("set element list")
+		}
 		elemAttrList = nil
+		return nil
 	}
 
-	for i := range set.elements {
-		elemAttrs, err := dumpSetElem(set, &set.elements[i], false)
+	// The list is the payload of NFTA_SET_ELEM_LIST_ELEMENTS, whose 4-byte
+	// header counts towards the 16-bit attribute length.
+	const maxList = math.MaxUint16 - linux.NetlinkAttrHeaderSize
+	put := func(elem *nftSetElem, isCatchAll bool) *syserr.AnnotatedError {
+		elemAttrs, err := dumpSetElem(set, elem, isCatchAll)
 		if err != nil {
 			return err
 		}
-
-		// A Netlink attribute header is 4 bytes. The total nested attribute size
-		// cannot exceed math.MaxUint16.
 		elemSize := linux.NetlinkAttrHeaderSize + len(elemAttrs)
-		if len(elemAttrList) > 0 && len(elemAttrList)+elemSize > math.MaxUint16 {
-			flushElems()
+		if len(elemAttrList) > 0 && len(elemAttrList)+elemSize > maxList {
+			if err := flushElems(); err != nil {
+				return err
+			}
 		}
-
-		elemAttrList.PutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(elemAttrs))
+		if elemAttrList.TryPutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(elemAttrs)) != nil || len(elemAttrList) > maxList {
+			return AttrTooLarge("set element")
+		}
+		return nil
+	}
+	for i := range set.elements {
+		if err := put(&set.elements[i], false); err != nil {
+			return err
+		}
 	}
 	if set.catchAllElem != nil {
-		elemAttrs, err := dumpSetElem(set, set.catchAllElem, true)
-		if err != nil {
+		if err := put(set.catchAllElem, true); err != nil {
 			return err
 		}
-
-		elemSize := linux.NetlinkAttrHeaderSize + len(elemAttrs)
-		if len(elemAttrList) > 0 && len(elemAttrList)+elemSize > math.MaxUint16 {
-			flushElems()
-		}
-
-		elemAttrList.PutAttr(linux.NFTA_LIST_ELEM, primitive.AsByteSlice(elemAttrs))
 	}
 
 	if len(elemAttrList) > 0 {
-		flushElems()
+		return flushElems()
 	}
-
 	return nil
 }
 

@@ -29,3 +29,5 @@
 ./pkg/tcpip/nftables
 ./pkg/tcpip/tests/defects
 ./pkg/sentry/socket/netstack/packetmmap
+./pkg/sentry/socket/netlink/nlmsg
+./pkg/sentry/socket/netlink/netfilter

@@ -118,6 +118,13 @@ type DefectStats struct {
 	// IPTFilterAddr: an IPHeaderFilter has an address that is neither IPv4 nor
 	// IPv6. The protocol is reported as 0, which no packet matches.
 	IPTFilterAddr Defect `defect:"ipt_filter_addr"`
+
+	// NetlinkAttrTooLarge: a netlink dump (nftables rule, set, set element or
+	// verdict data) would need an attribute over 65535 bytes. The attribute
+	// length is 16 bits, so Linux's nla_put fails and the dump returns
+	// EMSGSIZE; so do we. Names, user data and xt info are capped on input like
+	// Linux, so this is a composition bug if it happens.
+	NetlinkAttrTooLarge Defect `defect:"netlink_attr_too_large"`
 }
 
 // Defects holds the netstack's defect counters.

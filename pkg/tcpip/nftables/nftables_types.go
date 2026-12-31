@@ -1193,10 +1193,14 @@ func dumpVerdictDataAttr(verdict Verdict) ([]byte, *syserr.AnnotatedError) {
 		if verdict.Chain != nil {
 			cn = verdict.Chain.GetName()
 		}
-		nestedAttr.PutAttrString(linux.NFTA_VERDICT_CHAIN, cn)
+		if nestedAttr.TryPutAttrString(linux.NFTA_VERDICT_CHAIN, cn) != nil {
+			return nil, AttrTooLarge("verdict chain name")
+		}
 	}
 	m := &nlmsg.Message{}
-	m.PutNestedAttr(linux.NFTA_DATA_VERDICT, nestedAttr)
+	if m.TryPutNestedAttr(linux.NFTA_DATA_VERDICT, nestedAttr) != nil {
+		return nil, AttrTooLarge("verdict data")
+	}
 	return m.Buffer(), nil
 }
 
