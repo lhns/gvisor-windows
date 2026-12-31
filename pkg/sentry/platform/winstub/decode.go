@@ -406,6 +406,17 @@ func regNum(r x86asm.Reg) int {
 	return -2
 }
 
+// regNum32 is regNum for the 32-bit registers of an address-size-prefixed operand.
+func regNum32(r x86asm.Reg) int {
+	if r == 0 {
+		return -1
+	}
+	if r >= x86asm.EAX && r <= x86asm.R15L {
+		return int(r - x86asm.EAX)
+	}
+	return -2
+}
+
 // rewritableFS reports whether the %fs instruction b (decoded as in) can be
 // rewritten: the byte-level parse agrees with the decoder's memory operand.
 func rewritableFS(in x86asm.Inst, b []byte) bool {
@@ -420,12 +431,16 @@ func rewritableFS(in x86asm.Inst, b []byte) bool {
 	if (in.Op == x86asm.CALL || in.Op == x86asm.JMP) && r.branch() == 0 {
 		return false
 	}
+	num := regNum
+	if r.addr32 {
+		num = regNum32
+	}
 	for _, a := range in.Args {
 		m, isMem := a.(x86asm.Mem)
 		if !isMem {
 			continue
 		}
-		if m.Segment != x86asm.FS && !r.gs || m.Segment != x86asm.GS && r.gs || regNum(m.Base) != r.base || regNum(m.Index) != r.index || int32(m.Disp) != r.disp { // (the decoder zero-extends a disp32)
+		if m.Segment != x86asm.FS && !r.gs || m.Segment != x86asm.GS && r.gs || num(m.Base) != r.base || num(m.Index) != r.index || int32(m.Disp) != r.disp { // (the decoder zero-extends a disp32)
 			return false
 		}
 		if r.index >= 0 && int(m.Scale) != 1<<r.scale {

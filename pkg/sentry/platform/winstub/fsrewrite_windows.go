@@ -508,8 +508,8 @@ func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool, 
 		if v.branch == 2 && off >= v.jmpAt {
 			rspAdj = 8
 		}
-	case off == v.restore:
-		o, r1, restore = v.afterO, v.r1, true // the instruction has completed: continue after it
+	case off >= v.restore && off < v.restore+v.rlen:
+		o, r1, restore = v.afterO, v.r1, true // the instruction has completed: continue after it (in the restore, r2 first)
 	case off >= v.saved && off < v.restore:
 		o, r1, restore = v.fsO, v.r1, true
 	default:
@@ -589,6 +589,11 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 				debugf("FSFIX r%d was %#x in the context, the save slot holds %#x (teb %#x, flags %#x)", r1, *t.reg(r1), v, t.teb, *t.u64(stubasm.PgFlags))
 			}
 			*t.reg(r1) = v
+			if info.v.two {
+				if v2, ok := as.readTebSlot(t, stubasm.TebSave2); ok {
+					*t.reg(info.v.r2) = v2
+				}
+			}
 		} else {
 			debugf("cannot read the TEB save slot of thread %d", t.idx)
 		}
@@ -621,7 +626,7 @@ func (as *addressSpace) tebOf(t *thread) bool {
 	return true
 }
 
-// checkTLSSlots verifies that TlsSlots[1..5] of the stub (TebSave, TebFS, the callback's two, TebGS)
+// checkTLSSlots verifies that TlsSlots[1..6] of the stub (TebSave, TebFS, the callback's two, TebGS, TebSave2)
 // are not allocated by anything in the stub process: the PEB's TLS bitmap must not
 // have their bits set. Something that owned one would have its value overwritten by
 // the veneers, and the veneers would read its value as a base. The stub is a process
@@ -656,11 +661,11 @@ func (as *addressSpace) checkTLSSlots(t *thread) error {
 	}
 	buf := rd(binary.LittleEndian.Uint64(hdr[8:]), 4)
 	bits := binary.LittleEndian.Uint32(buf)
-	if bits&0x3E == 0 {
-		log.Printf("winstub: TLS slots 1..5 free (bitmap %#x, stub pid %d)", bits, as.wpid)
+	if bits&0x7E == 0 {
+		log.Printf("winstub: TLS slots 1..6 free (bitmap %#x, stub pid %d)", bits, as.wpid)
 		return nil
 	}
-	return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS are TlsSlots[1..5]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x3E)
+	return fmt.Errorf("winstub: the stub process uses TLS slots the veneers need (TebSave/TebFS/TebGS/TebSave2 are TlsSlots[1..6]; allocated bits %#x): the guest's %%fs/%%gs bases would be corrupted", bits&0x7E)
 }
 
 // syncGS gives the stub thread the guest's %gs base (t.gsWant) in its TEB (TebGS)
@@ -699,6 +704,11 @@ func (as *addressSpace) fsRunInline(t *thread, ctx *ctxBuf, rip uint64, orig []b
 	list := []ins{{off: 0, n: len(orig), cls: clsFS}}
 	v, ok := buildFSVeneer(orig, rip, list, 0, 0, 0)
 	if !ok || len(v.code) > stubasm.PgDynSize {
+		// The caller gives the guest a SIGILL (or leaves the fault to the Sentry): say so,
+		// a few times per address space.
+		if n := as.nFSInlineFail.Add(1); n <= 5 {
+			log.Printf("winstub: %%fs/%%gs instruction at %#x cannot run in a veneer (% x): the guest gets a fatal signal (stub pid %d)", rip, orig, as.wpid)
+		}
 		return false
 	}
 	copy(unsafe.Slice((*byte)(unsafe.Add(t.page, stubasm.PgDyn)), len(v.code)), v.code)
@@ -893,6 +903,7 @@ func (as *addressSpace) fsGet(va uint64, n int) []byte {
 //   - both offsets: the row FSPin+0xcc00 (32 slots of 8 bytes);
 //   - offset 5: the rest of FSPin's first 64 KiB;
 //   - offset 4: the rows 0xcc00 of the 64 KiB blocks above it (49 blocks, 0x7fcd..0x7ffd).
+//
 // 9,760 slots in all (ADR 0026 had 9,824 at 0x41cc0000).
 type fsPins struct{ n4, n5, n45 int }
 

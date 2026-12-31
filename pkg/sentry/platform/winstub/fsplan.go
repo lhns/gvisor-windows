@@ -37,11 +37,13 @@ type fsRaw struct {
 	disp        int32
 	tail        []byte // bytes after the displacement (immediates)
 	gs          bool   // the override is %gs (ADR 0086), not %fs
+	addr32      bool   // an address-size prefix (0x67): the address is 32 bits, before the segment base
 }
 
 // parseFS takes apart a legacy-prefixed instruction with one %fs or %gs override and a
-// register-based memory operand. Everything else (VEX/EVEX, string operations,
-// moffs forms, rip-relative operands, address-size overrides) is not supported.
+// register-based memory operand, with or without an address-size prefix (addr32).
+// Everything else (VEX/EVEX, string operations, moffs forms, rip-relative operands,
+// other segment overrides) is not supported.
 func parseFS(b []byte) (r fsRaw, ok bool) {
 	i := 0
 	sawFS, sawGS := false, false
@@ -49,13 +51,23 @@ loop:
 	for ; i < len(b); i++ {
 		switch b[i] {
 		case 0x64:
+			if sawFS {
+				return r, false
+			}
 			sawFS = true
 		case 0x65:
+			if sawGS {
+				return r, false
+			}
 			sawGS = true
 		case 0x66, 0xF0, 0xF2, 0xF3:
 			r.pre = append(r.pre, b[i])
+		case 0x67:
+			r.addr32 = true
+		case 0x26, 0x2E, 0x36, 0x3E:
+			return r, false // other segment overrides: not modelled
 		default:
-			break loop // includes 0x67 and the other segment prefixes
+			break loop
 		}
 	}
 	if sawFS == sawGS || i >= len(b) {
@@ -71,6 +83,8 @@ loop:
 	}
 	c0 := b[i]
 	switch c0 {
+	case 0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3: // a prefix after REX
+		return r, false
 	case 0x62, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xD7, 0x6C, 0x6D, 0x6E, 0x6F:
 		return r, false
 	case 0xC4, 0xC5:
@@ -78,7 +92,7 @@ loop:
 		if c0 == 0xC4 {
 			n = 3
 		}
-		if len(r.pre) != 0 || i+n+1 > len(b) {
+		if len(r.pre) != 0 || r.addr32 || i+n+1 > len(b) {
 			return r, false
 		}
 		r.vex = b[i : i+n]
@@ -181,7 +195,7 @@ loop:
 // faults there and repairFS reloads it.
 func fsFaultsWithoutBase(b []byte) bool {
 	r, ok := parseFS(b)
-	return ok && !r.gs && r.base < 0 && r.index < 0 && r.disp < 0x10000
+	return ok && !r.gs && !r.addr32 && r.base < 0 && r.index < 0 && r.disp < 0x10000
 }
 
 // fsRelaxedFaults reports whether the %fs access b, right after prev and not a branch
@@ -190,7 +204,7 @@ func fsFaultsWithoutBase(b []byte) bool {
 // initial-exec TLS access. The bare address imm32+disp is then known.
 func fsRelaxedFaults(prev, b []byte) bool {
 	r, ok := parseFS(b)
-	if !ok || r.gs || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
+	if !ok || r.gs || r.addr32 || r.base < 0 || r.index >= 0 || len(prev) != 7 || prev[0]&0xF8 != 0x48 || prev[1] != 0xC7 || prev[2]&0xF8 != 0xC0 {
 		return false
 	}
 	if int(prev[2]&7)|int(prev[0]&1)<<3 != r.base {
@@ -216,7 +230,7 @@ func fsGotFaults(win []ins, tgt []bool, s int, b []byte, isSlot func(off int64) 
 		return false
 	}
 	r, ok := parseFS(b)
-	if !ok || r.gs || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
+	if !ok || r.gs || r.addr32 || r.base != int(prev.rdst) || r.index >= 0 || r.disp < -0x8000 || r.disp >= 0x8000 {
 		return false
 	}
 	return isSlot(int64(x.off) + int64(prev.ripDisp))
@@ -311,8 +325,13 @@ func (r *fsRaw) implicitRegs() uint32 {
 // instruction uses (explicitly or, conservatively, implicitly). A register above
 // rdi needs a REX prefix, which the veneer adds unless that would turn an 8-bit
 // operand ah..bh into spl..dil. rax, rcx and rdx are the last resort.
-func (r *fsRaw) scratch() (int, bool) {
-	used := uint32(1 << 4) // rsp
+func (r *fsRaw) scratch() (int, bool) { return r.pickScratch(0, false) }
+
+// pickScratch is scratch for a register that is not in the set taken (bit per
+// register). Registers above rdi are always usable when anyRex: the veneer's own
+// instructions have a REX prefix (the second scratch register of addr32 forms).
+func (r *fsRaw) pickScratch(taken uint32, anyRex bool) (int, bool) {
+	used := uint32(1<<4) | taken // rsp
 	reg := r.regx
 	digit := r.regIsDigit()
 	if !digit {
@@ -331,7 +350,7 @@ func (r *fsRaw) scratch() (int, bool) {
 	}
 	implicit := r.implicitRegs()
 	cands := []int{3, 6, 7, 5}
-	if r.rex != 0 || len(r.vex) == 0 && !highByte {
+	if anyRex || r.rex != 0 || len(r.vex) == 0 && !highByte {
 		cands = append(cands, 8, 9, 10, 11, 12, 13, 14, 15)
 	}
 	for _, c := range cands {
@@ -383,6 +402,32 @@ func (r *fsRaw) emit(r1 int) []byte {
 	out = append(out, 0x80|r.reg<<3|4, r.scale<<6|byte(idx&7)<<3|byte(r1&7))
 	out = binary.LittleEndian.AppendUint32(out, uint32(r.disp))
 	return append(out, r.tail...)
+}
+
+// gsLea32 encodes `lea disp(%base,%index,scale),%r1d` with a 32-bit address (0x67): the
+// operand of raw before the segment base is added. It zero-extends into r1 and leaves
+// the flags alone.
+func gsLea32(r1 int, raw *fsRaw) []byte {
+	rex := byte(0x40) | byte(r1>>3)<<2
+	idx := byte(4)
+	if raw.index >= 0 {
+		idx = byte(raw.index & 7)
+		rex |= byte(raw.index>>3) << 1
+	}
+	var b []byte
+	if raw.base >= 0 {
+		rex |= byte(raw.base >> 3)
+		b = []byte{0x67, rex, 0x8D, 0x80 | byte(r1&7)<<3 | 4, raw.scale<<6 | idx<<3 | byte(raw.base&7)}
+	} else {
+		b = []byte{0x67, rex, 0x8D, byte(r1&7)<<3 | 4, raw.scale<<6 | idx<<3 | 5}
+	}
+	return binary.LittleEndian.AppendUint32(b, uint32(raw.disp))
+}
+
+// gsLeaAdd encodes `lea (%r1,%r2),%r1`: the segment base in r2 added without touching the flags.
+func gsLeaAdd(r1, r2 int) []byte {
+	rex := byte(0x48) | byte(r1>>3)<<2 | byte(r2>>3)<<1 | byte(r1>>3)
+	return []byte{rex, 0x8D, 0x40 | byte(r1&7)<<3 | 4, byte(r2&7)<<3 | byte(r1&7), 0}
 }
 
 // gsMov encodes `mov %gs:off,r` (load) or `mov r,%gs:off` (store), 64 bit.
@@ -595,6 +640,16 @@ type fsBound struct {
 // A thread stopped inside it is moved back to the start of the %fs instruction
 // (or, once that instruction has completed, forward past it) and r1 restored.
 //
+// With an address-size prefix the flags-free form needs a second register r2 (saved in
+// TebSave2, restored just before r1):
+//
+//	mov %r1,%gs:save; mov %r2,%gs:save2
+//	mov %gs:fsbase,%r2
+//	lea disp(%ebase,%eindex,s),%r1d  ; 0x67: the 32-bit sum, zero-extended
+//	lea (%r1,%r2),%r1
+//	the instruction with (%r1)
+//	mov %gs:save2,%r2; mov %gs:save,%r1
+//
 // A near call or jmp through %fs memory (branch 2 or 4) ends its window and
 // becomes
 //
@@ -613,6 +668,8 @@ type fsVeneer struct {
 	code    []byte
 	bnd     []fsBound // every displaced instruction and the %fs one, in code order
 	r1      int
+	r2      int // the second scratch register of an addr32 form (two: it has one)
+	two     bool
 	saved   uint32 // code offset of the first instruction after the save
 	restore uint32 // code offset of the restore
 	rlen    uint32 // its length
@@ -647,8 +704,14 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	if !ok {
 		return nil, false
 	}
+	r2 := -1
+	if raw.addr32 {
+		if r2, ok = raw.pickScratch(1<<r1, true); !ok {
+			return nil, false
+		}
+	}
 	w0 := list[a].off
-	v := &fsVeneer{r1: r1, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
+	v := &fsVeneer{r1: r1, r2: r2, two: r2 >= 0, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
 	v.afterO = uint32(list[s].off + list[s].n - w0)
 	var c []byte
 	taken, hasTaken := 0, false // the target of a jcc at the end, as an offset in code
@@ -700,13 +763,25 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 	}
 	v.bnd = append(v.bnd, fsBound{uint32(len(c)), v.fsO, s > a && rollsBack(list, a, s)})
 	c = append(c, gsMov(false, r1, stubasm.TebSave)...)
-	v.saved = uint32(len(c))
+	seg := stubasm.TebFS
 	if raw.gs {
-		c = append(c, gsMov(true, r1, stubasm.TebGS)...)
-	} else {
-		c = append(c, gsMov(true, r1, stubasm.TebFS)...)
+		seg = stubasm.TebGS
 	}
-	if raw.base >= 0 {
+	use := raw // the instruction's operand as the veneer emits it
+	if raw.addr32 {
+		// The address is the 32-bit sum, then the segment base is added; both without
+		// touching the flags, which takes a second register.
+		c = append(c, gsMov(false, r2, stubasm.TebSave2)...)
+		v.saved = uint32(len(c))
+		c = append(c, gsMov(true, r2, seg)...)
+		c = append(c, gsLea32(r1, &raw)...)
+		c = append(c, gsLeaAdd(r1, r2)...)
+		use.base, use.index, use.scale, use.disp = r1, -1, 0, 0
+	} else {
+		v.saved = uint32(len(c))
+		c = append(c, gsMov(true, r1, seg)...)
+	}
+	if raw.base >= 0 && !raw.addr32 {
 		// lea (%r1,%base),%r1; rsp cannot be an index, so it becomes the base.
 		sb, si := r1, raw.base
 		if raw.base == 4 {
@@ -719,9 +794,12 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 		if b != s {
 			return nil, false
 		}
-		load := raw
+		load := use
 		load.opc, load.reg, load.rex = []byte{0x8B}, byte(r1&7), 0x48|byte(r1>>3)<<2
 		c = append(c, load.emit(r1)...)
+		if v.two {
+			c = append(c, gsMov(true, r2, stubasm.TebSave2)...)
+		}
 		v.restore = uint32(len(c))
 		c = append(c, 0x65, 0x48|byte(r1>>3)<<2, 0x87, byte(r1&7)<<3|4, 0x25) // xchg %r1,%gs:save
 		c = binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
@@ -743,8 +821,11 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 		v.code = c
 		return v, true
 	}
-	c = append(c, raw.emit(r1)...)
+	c = append(c, use.emit(r1)...)
 	v.restore = uint32(len(c))
+	if v.two {
+		c = append(c, gsMov(true, r2, stubasm.TebSave2)...)
+	}
 	c = append(c, gsMov(true, r1, stubasm.TebSave)...)
 	v.rlen = uint32(len(c)) - v.restore
 	for k := s + 1; k <= b; k++ {

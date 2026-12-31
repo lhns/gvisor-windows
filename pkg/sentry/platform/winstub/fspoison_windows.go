@@ -134,6 +134,9 @@ func fsBare(ctx *ctxBuf, b []byte) (uint64, bool) {
 	if r.index >= 0 {
 		x += *ctx.u64(ctxRegsOff + uintptr(8*r.index)) << r.scale
 	}
+	if r.addr32 {
+		x = uint64(uint32(x))
+	}
 	return x, true
 }
 
