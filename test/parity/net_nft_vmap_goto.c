@@ -1,8 +1,8 @@
 // A verdict map whose element goes to a chain that goes back is refused at commit (net/netfilter/nf_tables_api.c
 // nft_chain_validate through nft_lookup_validate: the jump depth exceeds NFT_JUMP_STACK_SIZE). runsc followed
 // only the jump and goto rules and accepted the cycle, and evaluating a packet then overflowed the Sentry stack
-// (ADR 0087 R4; upstream 325c756d1). Linux fails the batch with ELOOP or EMLINK depending on the check that
-// trips first; both are accepted here and the errno is printed. A chain pair without the cycle is accepted.
+// (ADR 0087 R4; upstream 325c756d1). Linux fails the batch with EMLINK (the native control, run 53017216533);
+// the errno is printed. A chain pair without the cycle is accepted.
 #include "nft.h"
 
 // batch builds: table tab; base chain in the input hook (filter) jumping to A; A: meta mark -> reg, lookup the
