@@ -280,6 +280,8 @@ func TestIPTablesThenNFTablesNAT(t *testing.T) {
 								addNATRule(t, nf, tab, chain, v6, dnat, wantAddr.AsSlice())
 								rewrittenDst, rewrittenSrc = dnat, !dnat
 							}
+							// Conntrack starts at commit since upstream 325c756d1.
+							nf.InitConnTrackIfNeeded()
 							stk.SetNFTables(nf)
 							stk.SetNFTablesConfigured(true)
 

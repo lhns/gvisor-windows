@@ -194,6 +194,8 @@ func natStack(t *testing.T, v6, legacyDNAT, nftDNAT bool) (*stack.IPTables, *nft
 		}
 		addNATRule(t, nf, tab, chain, v6, true, addr.AsSlice())
 	}
+	// Conntrack starts at commit since upstream 325c756d1, as the Sentry does.
+	nf.InitConnTrackIfNeeded()
 	stk.SetNFTables(nf)
 	stk.SetNFTablesConfigured(true)
 	return it, nf, af
