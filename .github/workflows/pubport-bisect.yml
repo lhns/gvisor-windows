@@ -1,0 +1,68 @@
+# Experiment (net-published-port-dnat): which Android runsc flag breaks netavark's
+# nftables DNAT for published ports? Podman engine in tree runsc per flag set;
+# probes the published port from the host, from the engine's loopback and the
+# container's own IP, before and (with --ebpf) after attaching allow-all
+# cgroup-skb programs on the cgroup2 root as netd does.
+name: pubport-bisect
+on:
+  push:
+    branches: [net-published-port-dnat]
+    paths: [".github/workflows/pubport-bisect.yml", "test/e2e/pubport/**"]
+  workflow_dispatch:
+jobs:
+  arm:
+    name: arm-${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: none,    flags: '',                                                attach: '0'}
+          - {name: binder,  flags: ',"--binder"',                                     attach: '0'}
+          - {name: kr,      flags: ',"--kernel-release=6.6.0"',                       attach: '0'}
+          - {name: ebpf,    flags: ',"--ebpf"',                                       attach: '1'}
+          - {name: all,     flags: ',"--binder","--ebpf","--kernel-release=6.6.0"',  attach: '1'}
+    env: {RESULTS_DIR: "${{ github.workspace }}/out", PODMAN_IMAGE: "quay.io/podman/stable:v5.7.1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Install tree runsc and the arm's runtime
+        run: |
+          mkdir -p "$RESULTS_DIR"
+          BUILD_RUNSC=1 test/e2e/podman-acceptance/harness/install.sh >"$RESULTS_DIR/install.log" 2>&1 || { tail -50 "$RESULTS_DIR/install.log"; exit 1; }
+          sudo tee /etc/docker/daemon.json >/dev/null <<EOF
+          {"runtimes": {"runsc-arm": {"path": "/usr/local/bin/runsc", "runtimeArgs": ["--platform=systrap","--net-raw","--in-sandbox-cgroup=v2","--allow-packet-socket-write"${{ matrix.flags }}]}}}
+          EOF
+          cat /etc/docker/daemon.json
+          sudo systemctl restart docker
+          gcc -static -O2 -I test/parity -o /tmp/attach test/e2e/pubport/attach.c
+      - name: Start engine
+        run: |
+          H=test/e2e/podman-acceptance/harness
+          docker run -d --name eng --runtime runsc-arm --cap-add all --security-opt seccomp=unconfined --security-opt label=disable \
+            --user root --entrypoint '' -e NETAVARK_FW=nftables \
+            -v "$PWD/$H/containers.conf:/etc/containers/containers.conf:ro" -v "$PWD/$H/storage.conf:/etc/containers/storage.conf:ro" \
+            -e CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf --tmpfs /var/lib/containers:rw,exec,mode=755 \
+            -p 8080:8080 "$PODMAN_IMAGE" sleep infinity
+          docker exec eng sh -c 'uname -r; podman info --format "{{.Host.NetworkBackend}} fw={{.Host.NetworkBackendInfo.Package}}"' || true
+          docker exec eng podman run -d --name web -p 8080:80 -p 127.0.0.1:8081:80 docker.io/library/nginx:alpine
+          sleep 8
+          docker exec eng podman ps
+      - name: Probe without programs
+        run: bash test/e2e/pubport/probe.sh before | tee -a "$RESULTS_DIR/probes.txt"
+      - name: Attach allow-all cgroup-skb programs, probe again
+        if: matrix.attach == '1'
+        run: |
+          docker cp /tmp/attach eng:/attach
+          docker exec -d eng sh -c '/attach 300 >/tmp/attach.log 2>&1'
+          sleep 3; docker exec eng cat /tmp/attach.log
+          bash test/e2e/pubport/probe.sh after | tee -a "$RESULTS_DIR/probes.txt"
+          sleep 6; docker exec eng cat /tmp/attach.log | tail -6
+      - name: Diagnostics
+        if: always()
+        run: |
+          docker exec eng nft list ruleset >"$RESULTS_DIR/nft.txt" 2>&1 || true
+          docker exec eng sh -c 'nft list ruleset' | grep -n "dnat\|masq\|mark" | head -30 || true
+          { echo "### arm-${{ matrix.name }}"; echo '```'; cat "$RESULTS_DIR/probes.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
