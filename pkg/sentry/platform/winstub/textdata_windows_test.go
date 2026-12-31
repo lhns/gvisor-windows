@@ -185,5 +185,5 @@ func TestTextDataSeams(t *testing.T) {
 // mapText maps the file range fr at addr as a text piece of one part.
 func mapText(as *addressSpace, addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, src platform.TextSource) error {
 	part := platform.TextPart{AR: hostarch.AddrRange{Start: addr, End: addr + hostarch.Addr(fr.Length())}, File: f, FR: fr}
-	return as.MapFileText(addr, []platform.TextPart{part}, at, precommit, data, unsure, tls, src)
+	return as.MapFileText(addr, []platform.TextPart{part}, at, precommit, data, unsure, tls, platform.TextCode{}, src)
 }

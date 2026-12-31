@@ -55,6 +55,17 @@ func newStopCursor(stops []int, at int) stopCursor {
 	return stopCursor{stops, sort.SearchInts(stops, at+1)}
 }
 
+// atStop reports whether off is a boundary (call it before cross for the same off).
+func (c *stopCursor) atStop(off int) bool {
+	if len(c.s) == 0 {
+		return false
+	}
+	for c.i < len(c.s) && c.s[c.i] < off {
+		c.i++
+	}
+	return c.i < len(c.s) && c.s[c.i] == off
+}
+
 // cross returns the boundary b with off < b < next, if there is one: the
 // instruction [off,next) runs over where the decoder must resume.
 func (c *stopCursor) cross(off, next int) (int, bool) {
@@ -98,6 +109,8 @@ type sink struct {
 	tgt    []uint64 // shared by the sinks of a sweep (atomic)
 	ring   [7]ins
 	emits  [7]bool
+	deads  [7]int // the dead run each instruction of ring is in (scanSite.dead)
+	dead   int    // where the current run after an unconditional jump began, -1 if none
 	n      int
 	sites  []scanSite
 	// Of the emitted instructions: the last ones (context for the next stretch),
@@ -147,16 +160,32 @@ func (k *sink) mark(a int) {
 
 func (k *sink) feed(x ins, emit bool) {
 	i := k.n
-	k.ring[i%7], k.emits[i%7] = x, emit
+	k.ring[i%7], k.emits[i%7], k.deads[i%7] = x, emit, k.dead
 	k.n++
+	live := k.dead < 0
+	switch x.op {
+	case x86asm.JMP, x86asm.RET, x86asm.LRET, x86asm.IRET, x86asm.IRETD, x86asm.IRETQ:
+		k.dead = x.off + x.n
+	case x86asm.NOP:
+		k.dead = -1 // (padding: what follows is aligned, a function or a block)
+	case x86asm.INT:
+		if k.code[x.off] == 0xCC {
+			k.dead = -1 // (int3 padding)
+		}
+	}
 	if emit {
 		if k.wantFS != fsNone {
 			k.padFeed(x)
 		}
 		if x.hasTgt && x.tgt >= 0 && x.tgt < len(k.code) {
 			k.mark(x.tgt)
-			if w := (len(k.code) + 63) / 64; len(k.tgt) == 2*w {
+			if w := (len(k.code) + 63) / 64; len(k.tgt) == 3*w {
 				atomic.OrUint64(&k.tgt[w+x.tgt/64], 1<<(x.tgt%64))
+				if live {
+					// (a branch decoded in the bytes after a jump proves nothing:
+					// ASCII letters r to y decode as jcc)
+					atomic.OrUint64(&k.tgt[2*w+x.tgt/64], 1<<(x.tgt%64))
+				}
 			}
 		}
 		// The instruction after padding, a return or an unconditional jump is probably the
@@ -208,7 +237,7 @@ func (k *sink) site(c, hi int) {
 		return // (native mode leaves it as it is: kept out of the cached result)
 	}
 	lo := max(0, c-3)
-	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL}
+	site := scanSite{off: x.off, n: hi - lo + 1, s: c - lo, fs: x.op != x86asm.SYSCALL, dead: k.deads[c%7]}
 	for j := lo; j <= hi; j++ {
 		// (decoded again by step: the fast path fills in only what the sweep reads)
 		w := k.ring[j%7]
@@ -236,14 +265,17 @@ type chunkScan struct {
 // sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
 // the sites at its end), emitting from instruction emitFrom on.
 func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, stops []int) *chunkScan {
-	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
+	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1, dead: -1}, lastEnd: -1}
 	after := 0
 	sc := newStopCursor(stops, lo)
 	for off := lo; off < len(code) && after < 3; {
 		x, next, ok, fast := sweepStep(code, off)
 		c.count(fast)
+		if sc.atStop(off) {
+			c.dead = -1 // (a stop starts code an FDE covers)
+		}
 		if b, cut := sc.cross(off, next); cut {
-			off = b
+			off, c.dead = b, -1 // (a stop starts code an FDE covers)
 			continue
 		}
 		off = next
@@ -277,7 +309,7 @@ func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, sto
 	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
 		return nil, false
 	}
-	k := &sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}
+	k := &sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1, dead: -1}
 	for _, x := range prev.last {
 		k.feed(x, false)
 	}
@@ -294,8 +326,11 @@ func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, sto
 		}
 		x, next, ok, fast := sweepStep(code, pos)
 		k.count(fast)
+		if sc.atStop(pos) {
+			k.dead = -1
+		}
 		if b, cut := sc.cross(pos, next); cut {
-			pos = b
+			pos, k.dead = b, -1
 			continue
 		}
 		pos = next
@@ -355,13 +390,14 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 	n := len(code) - from
 	workers := min(runtime.GOMAXPROCS(0), n/scanMinChunk)
 	var sinks []*sink
-	// The branch targets; for %fs scans a second half holds those of direct
+	// The branch targets; for %fs scans a second third holds those of direct
 	// branches alone (padRun.inner: the instruction after a nop counts as a target
-	// too, and padding is nops).
+	// too, and padding is nops), and the last third those of direct branches outside
+	// the bytes after an unconditional jump (scanSite.dead).
 	words := (len(code) + 63) / 64
-	tgt := make([]uint64, words, 2*words)
+	tgt := make([]uint64, words, 3*words)
 	if wantFS != fsNone {
-		tgt = tgt[:2*words]
+		tgt = tgt[:3*words]
 	}
 	if workers >= 2 && scanHead >= 3 {
 		cs := (n + workers - 1) / workers
@@ -426,12 +462,33 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 			a := s.win[k].off
 			s.tgt[k] = a < len(code) && tgt[a/64]&(1<<(a%64)) != 0
 		}
+		// A direct branch from reached code into the run after the jump reaches the
+		// site. (Not the first third: it also marks the instruction right after a
+		// jump, which is where data after a jump starts.)
+		if s.dead >= 0 && (!s.fs || len(tgt) < 3*words || directTargetIn(tgt[2*words:], s.dead, s.off)) {
+			s.dead = -1
+		}
 	}
 	if profkeys.On {
 		profkeys.Add("winstub scan: instructions decoded by the fast path", nFast, 0)
 		profkeys.Add("winstub scan: instructions decoded by x86asm (step)", nStep, 0)
 	}
 	return r
+}
+
+// directTargetIn reports whether a bit of the bitmap bm is set for a byte in [lo,hi].
+func directTargetIn(bm []uint64, lo, hi int) bool {
+	for a := lo; a <= hi; {
+		w := bm[a/64] >> (a % 64)
+		if n := min(64-a%64, hi-a+1); n < 64 {
+			w &= 1<<n - 1
+		}
+		if w != 0 {
+			return true
+		}
+		a += 64 - a%64
+	}
+	return false
 }
 
 // splitFSAt reports whether the last bytes of code are the start of a

@@ -73,6 +73,16 @@ type textInfo struct {
 	reach        []rng
 	anon         bool
 	starts       []uint64
+
+	// entries: where code starts (FDEs, function symbols), offsets in the piece,
+	// sorted; fdes: the file's FDE table was read; nosect: the file has no section
+	// headers (ADR 0086 amendment, patchCode's known-code pass). kind and fileOff
+	// (the file offset of the piece) name it in the probe counters only, and are
+	// not part of the cache key.
+	entries      []uint64
+	fdes, nosect bool
+	kind         string
+	fileOff      uint64
 }
 
 // fsUnsureOn is false with WINSTUB_FDERULE=0: the unsure ranges are ignored, for
@@ -83,7 +93,7 @@ var fsUnsureOn = os.Getenv("WINSTUB_FDERULE") != "0"
 var longNop = [9]byte{0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0}
 
 // MapFileText implements platform.TextDataMapper.MapFileText.
-func (as *addressSpace) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
+func (as *addressSpace) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, code platform.TextCode, src platform.TextSource) error {
 	if !fsUnsureOn {
 		unsure = nil
 	}
@@ -100,12 +110,12 @@ func (as *addressSpace) MapFileText(addr hostarch.Addr, parts []platform.TextPar
 		at0 = p.AR.End
 	}
 	fr := memmap.FileRange{Start: parts[0].FR.Start, End: parts[0].FR.Start + uint64(at0-addr)}
-	return as.mapFile(addr, parts[0].File, fr, at, precommit, data, unsure, tlsSlots, false, false, false, src, parts)
+	return as.mapFile(addr, parts[0].File, fr, at, precommit, data, unsure, tlsSlots, &code, false, false, false, src, parts)
 }
 
 // MapFileLazy implements platform.LazyTextMapper.MapFileLazy.
 func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit, file bool) error {
-	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{}, nil)
+	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, nil, true, file, false, platform.TextSource{}, nil)
 }
 
 // relData returns the parts of data inside [lo,hi), as offsets from lo.
@@ -135,7 +145,7 @@ func dataKey(ti textInfo) string {
 	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 32+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*(len(ti.starts)+len(ti.tls)))
+	b := make([]byte, 0, 40+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*(len(ti.starts)+len(ti.tls)+len(ti.entries)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.starts)))
@@ -150,18 +160,30 @@ func dataKey(ti textInfo) string {
 	for _, a := range ti.tls {
 		b = binary.LittleEndian.AppendUint64(b, uint64(a))
 	}
+	if len(ti.entries) > 0 {
+		b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.entries)))
+		for _, a := range ti.entries {
+			b = binary.LittleEndian.AppendUint64(b, a)
+		}
+	}
 	if ti.walked {
 		b = append(b, 1)
 	}
 	if ti.anon {
 		b = append(b, 2)
 	}
+	if ti.fdes {
+		b = append(b, 4)
+	}
+	if ti.nosect {
+		b = append(b, 8)
+	}
 	return string(b)
 }
 
 // empty reports whether there are no ranges.
 func (ti textInfo) empty() bool {
-	return len(ti.data) == 0 && len(ti.unsure) == 0 && len(ti.tls) == 0 && !ti.walked && !ti.anon
+	return len(ti.data) == 0 && len(ti.unsure) == 0 && len(ti.tls) == 0 && len(ti.entries) == 0 && !ti.walked && !ti.anon && !ti.fdes && !ti.nosect
 }
 
 // shifted returns the ranges of ti after offset by, relative to by.
@@ -176,7 +198,13 @@ func (ti textInfo) shifted(by uint64) textInfo {
 	for _, s := range ti.tls {
 		tls = append(tls, s-int64(by))
 	}
-	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), tls, ti.walked, shiftData(ti.reach, by), ti.anon, starts}
+	var entries []uint64
+	for _, a := range ti.entries {
+		if a >= by {
+			entries = append(entries, a-by)
+		}
+	}
+	return textInfo{shiftData(ti.data, by), shiftData(ti.unsure, by), tls, ti.walked, shiftData(ti.reach, by), ti.anon, starts, entries, ti.fdes, ti.nosect, ti.kind, ti.fileOff + by}
 }
 
 // unsureCtx is what patchCode knows of the unsure ranges of the piece in its buffer.
@@ -190,6 +218,11 @@ type unsureCtx struct {
 	reach  []rng   // the runs of reached instructions, offsets in the buffer, sorted
 	starts []int   // known instruction starts, offsets in the buffer
 	tls    []int64 // GOT slots of static TLS offsets, offsets from the buffer start (may lie outside it), sorted
+
+	entries      []int // where code starts (FDEs, function symbols), offsets in the buffer, sorted
+	fdes, nosect bool  // see textInfo
+	kind         string
+	fileOff      int64 // the file offset of the buffer's first byte (probe only)
 }
 
 // isTLSSlot reports whether off, an offset from the start of the buffer, is a slot.
@@ -201,7 +234,10 @@ func (u unsureCtx) isTLSSlot(off int64) bool {
 // unsureCtx returns the unsure ranges for a buffer where the piece starts at off
 // and ends at hi (it may end beyond the buffer); above: see unsureCtx.
 func (ti textInfo) unsureCtx(off, hi int, above []byte) unsureCtx {
-	u := unsureCtx{lo: off, hi: hi, above: above, walked: ti.walked, anon: ti.anon}
+	u := unsureCtx{lo: off, hi: hi, above: above, walked: ti.walked, anon: ti.anon, fdes: ti.fdes, nosect: ti.nosect, kind: ti.kind, fileOff: int64(ti.fileOff) - int64(off)}
+	for _, a := range ti.entries {
+		u.entries = append(u.entries, off+int(a))
+	}
 	for _, r := range ti.reach {
 		u.reach = append(u.reach, rng{uint64(off) + r.lo, uint64(off) + r.hi})
 	}

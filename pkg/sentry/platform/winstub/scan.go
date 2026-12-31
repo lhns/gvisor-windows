@@ -74,6 +74,10 @@ type scanSite struct {
 	n   int
 	s   int  // index of the site's instruction in win
 	fs  bool // an %fs site (otherwise a syscall)
+	// dead: the site follows an unconditional jmp or ret with no nop padding, stop
+	// or direct branch target since: the offset right after that jump; -1 if not
+	// (sweep.go). Data often sits there (ADR 0086 amendment, clause 4).
+	dead int
 }
 
 type scanResult struct {

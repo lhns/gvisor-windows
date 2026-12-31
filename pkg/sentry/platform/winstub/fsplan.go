@@ -912,3 +912,58 @@ func gsTramp(off int32) []byte {
 	c = append(c, 0x65, 0xFF, 0x24, 0x25)
 	return binary.LittleEndian.AppendUint32(c, stubasm.TebSave)
 }
+
+// gsBadEncoding reports whether the %gs-prefixed instruction b (decoded as op) is
+// one no CPU runs or no compiler emits: a second segment override, a lock prefix
+// on an instruction that cannot take one (#UD, as in `67 f0 65 48 8b ..`), or a
+// string instruction. Such bytes are data (ADR 0086 amendment, clause 2).
+func gsBadEncoding(b []byte, op x86asm.Op) bool {
+	segs, lock := 0, false
+prefixes:
+	for _, c := range b {
+		switch {
+		case c == 0x26 || c == 0x2E || c == 0x36 || c == 0x3E || c == 0x64 || c == 0x65:
+			segs++
+		case c == 0xF0:
+			lock = true
+		case c == 0x66 || c == 0x67 || c == 0xF2 || c == 0xF3:
+		default:
+			break prefixes
+		}
+	}
+	if segs > 1 {
+		return true
+	}
+	switch op {
+	case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ, x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ,
+		x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ, x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ,
+		x86asm.SCASB, x86asm.SCASW, x86asm.SCASD, x86asm.SCASQ, x86asm.INSB, x86asm.INSW, x86asm.INSD,
+		x86asm.OUTSB, x86asm.OUTSW, x86asm.OUTSD:
+		return true
+	case x86asm.ADD, x86asm.ADC, x86asm.AND, x86asm.BTC, x86asm.BTR, x86asm.BTS, x86asm.CMPXCHG, x86asm.CMPXCHG8B,
+		x86asm.CMPXCHG16B, x86asm.DEC, x86asm.INC, x86asm.NEG, x86asm.NOT, x86asm.OR, x86asm.SBB, x86asm.SUB,
+		x86asm.XOR, x86asm.XADD, x86asm.XCHG:
+		return false
+	}
+	return lock
+}
+
+// gsAbsForm reports whether the %gs instruction b addresses an absolute offset, no
+// base or index register: `%gs:disp32` through a SIB without base and index, or a
+// moffs form. That is how ART's code generator and nterp reach the Thread (ADR
+// 0086 amendment, clause 4).
+func gsAbsForm(b []byte) bool {
+	if r, ok := parseFS(b); ok {
+		return r.base < 0 && r.index < 0 && !r.addr32
+	}
+	for i, c := range b {
+		switch {
+		case c == 0x65 || c == 0x66 || c >= 0x40 && c <= 0x4F:
+			continue
+		case c >= 0xA0 && c <= 0xA3:
+			return i > 0
+		}
+		return false
+	}
+	return false
+}

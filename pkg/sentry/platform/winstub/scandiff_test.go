@@ -82,6 +82,7 @@ func sameScan(a, b *scanResult) string {
 		return fmt.Sprintf("%d / %d sites", len(a.sites), len(b.sites))
 	}
 	norm := func(s scanSite) scanSite {
+		s.dead = 0 // (the old sweep has none; a chunk boundary may cut a dead run short)
 		for k := range s.win {
 			if !s.win[k].hasTgt {
 				s.win[k].tgt = 0

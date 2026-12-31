@@ -395,7 +395,11 @@ func vdsoTextData() *memmap.TextData {
 }
 
 var vdsoTextDataOnce = sync.OnceValue(func() *memmap.TextData {
-	return mm.ELFTextData(bytes.NewReader(vdsodata.Binary), int64(len(vdsodata.Binary)))
+	td := mm.ELFTextData(bytes.NewReader(vdsodata.Binary), int64(len(vdsodata.Binary)))
+	if td != nil {
+		td.ProbeKind = "vdso"
+	}
+	return td
 })
 
 // Release drops references on mappings held by v.
