@@ -452,6 +452,13 @@ func (as *addressSpace) fsUD2At(a uint64) []byte {
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
 			profkeys.Count("winstub %fs debugger run: wait for the address space lock", qpc()-t0)
+			if hasGSPrefix(b) {
+				w, ok := as.probeSite[a]
+				if !ok {
+					w = "? (text from the cache) | " + as.fsWhy[a]
+				}
+				profkeys.Count("winstub gsrun "+w, 0)
+			}
 			profkeys.Count(fmt.Sprintf("winstub %%fs debugger run at page offset %#x, % x", a&0xfff, b), 0)
 			// (probe only: the hot list by guest address, sandbox-wide; resolved against the guest's maps)
 			seg := "fs"
@@ -1072,6 +1079,10 @@ func (as *addressSpace) probeGSUD2(code []byte, base uint64, at, n int, why stri
 		k += " (piece start)"
 	}
 	profkeys.Count("winstub gsud2 "+k, 0)
+	if as.probeSite == nil {
+		as.probeSite = map[uint64]string{}
+	}
+	as.probeSite[base+uint64(at)] = k
 	probeSamples.Lock()
 	c := probeSamples.n[name+" "+sec]
 	probeSamples.n[name+" "+sec] = c + 1
@@ -1079,5 +1090,47 @@ func (as *addressSpace) probeGSUD2(code []byte, base uint64, at, n int, why stri
 	if c < 3 {
 		lo, hi := max(0, at-16), min(len(code), at+n+16)
 		log.Printf("winstub: gsud2 sample %s+%#x %s, %s: % x [% x] % x", name, off, sec, why, code[lo:at], code[at:at+n], code[at+n:hi])
+	}
+}
+
+// (probe only) probeNullCall logs a thread that jumped to a low address: the return
+// address on its stack, the bytes before it, and for an in-place %gs call there
+// (90 ff 14 25 slot) the slot, the trampoline it points to and the Thread field it
+// loads, plus the thread's %gs base as the stub and the Sentry see it.
+func (as *addressSpace) probeNullCall(t *thread, ctx *ctxBuf, rip uint64) {
+	rsp := *ctx.u64(0x98)
+	rb, ok := as.readStub(rsp, 8)
+	if !ok {
+		log.Printf("winstub: nullcall rip %#x rsp %#x: stack unreadable", rip, rsp)
+		return
+	}
+	ret := binary.LittleEndian.Uint64(rb)
+	code, _ := as.readStub(ret-16, 24)
+	teb, tok := as.readTebSlot(t, stubasm.TebGS)
+	log.Printf("winstub: nullcall rip %#x ret %#x bytes before|after: % x | gs: teb %#x (%v) given %#x want %#x; tramps %d", rip, ret, code, teb, tok, t.gsGiven, t.gsWant, as.gsTramps.Load())
+	if len(code) == 24 && code[8] == 0x90 && code[9] == 0xFF && code[10] == 0x14 && code[11] == 0x25 {
+		slot := uint64(binary.LittleEndian.Uint32(code[12:16]))
+		sv, sok := as.readStub(slot, 8)
+		var entry uint64
+		if sok {
+			entry = binary.LittleEndian.Uint64(sv)
+		}
+		tr, _ := as.readStub(entry, gsTrampLen)
+		mine := as.fsGet(slot, 8)
+		off := int32(-1)
+		for i := 0; i+7 <= len(tr); i++ {
+			if tr[i] == 0x48 && tr[i+1] == 0x8B && tr[i+2] == 0x9B {
+				off = int32(binary.LittleEndian.Uint32(tr[i+3:]))
+				break
+			}
+		}
+		var fv []byte
+		if off >= 0 && teb != 0 {
+			fv, _ = as.readStub(teb+uint64(off), 8)
+		}
+		as.mu.Lock()
+		_, known := as.fsWhy[gsTrampKey(off)]
+		as.mu.Unlock()
+		log.Printf("winstub: nullcall in-place call: slot %#x holds % x (%v; Sentry's copy % x), trampoline % x, off %#x (known %v), Thread field % x", slot, sv, sok, mine, tr, off, known, fv)
 	}
 }

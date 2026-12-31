@@ -219,6 +219,8 @@ type addressSpace struct {
 	evClass                              string              // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
 	probeSrc                             platform.TextSource // (probe only) the source of the MapFile call being patched
 	probeAddr                            uint64
+	probeNull                            int               // (probe only) calls to a low address logged
+	probeSite                            map[uint64]string // (probe only) file and section of a %gs ud2 site
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread
 	slots                                [stubasm.MaxThreads]*thread
