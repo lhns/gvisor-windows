@@ -1,0 +1,84 @@
+// Copyright 2026 The gVisor Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package tcpip
+
+import (
+	"reflect"
+	"time"
+
+	"gvisor.dev/gvisor/pkg/log"
+)
+
+// A Defect is a state the netstack treats as impossible but that guest input
+// can reach through a composition bug (ADR 0087). The code drops or refuses
+// instead of panicking and calls Hit, which counts the event and logs it.
+// Behaviour that Linux also has (an ICMP error, a refused install) is not a
+// defect.
+type Defect struct {
+	StatCounter
+
+	name string
+	log  log.Logger
+}
+
+// Hit records one occurrence. Call it only on the drop or refuse branch, never
+// on the path that is taken for valid traffic.
+func (d *Defect) Hit(format string, v ...any) {
+	d.Increment()
+	// The logger rate-limits per defect, so a noisy site cannot hide another
+	// one's first line.
+	d.log.Warningf("netstack defect "+d.name+" (%d so far): "+format, append([]any{d.Value()}, v...)...)
+}
+
+// Name returns the site name, as in the /netstack/defects/<name> metric.
+func (d *Defect) Name() string { return d.name }
+
+// DefectStats has one Defect per site. A field's `defect` tag is the site
+// name; the comment says which state it is and what Linux does.
+type DefectStats struct {
+}
+
+// Defects holds the netstack's defect counters.
+var Defects DefectStats
+
+var defectList []*Defect
+
+func init() {
+	v := reflect.ValueOf(&Defects).Elem()
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		d := v.Field(i).Addr().Interface().(*Defect)
+		d.name = t.Field(i).Tag.Get("defect")
+		if d.name == "" {
+			panic("tcpip.DefectStats field " + t.Field(i).Name + " has no defect tag")
+		}
+		d.log = log.BasicRateLimitedLogger(time.Minute)
+		defectList = append(defectList, d)
+	}
+}
+
+// ForEach calls f for every defect.
+func (s *DefectStats) ForEach(f func(*Defect)) {
+	for _, d := range defectList {
+		f(d)
+	}
+}
+
+// Total returns the sum of all defect counters.
+func (s *DefectStats) Total() uint64 {
+	var n uint64
+	s.ForEach(func(d *Defect) { n += d.Value() })
+	return n
+}

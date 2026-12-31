@@ -1,4 +1,6 @@
 # Go packages whose unit tests linux-parity runs (go test, CGO_ENABLED=0, Linux), one per line.
+# Rule (ADR 0087): a package whose tests link pkg/tcpip/stack has a TestMain that calls
+# defecttest.Main, so a netstack defect nobody expected fails the run.
 ./pkg/sentry/devices/binder/rangealloc
 ./pkg/abi/linux
 ./pkg/sentry/fsimpl/binderfs
