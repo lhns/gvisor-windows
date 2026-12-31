@@ -662,6 +662,32 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
           }
           exit $rc
+      # (probe-m6-gsdata only) %gs sites written as ud2 (the debugger's) by file, section and reason, from the engine's
+      # stderr (GVISOR_PROFSTATS=1 column), and where all %gs sites lie.
+      - name: gs data sites (probe)
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem C:\ci\std\apps-*\logs\engine-*.err -ErrorAction SilentlyContinue) {
+            $s = [Collections.Generic.List[string]]::new()
+            $s.Add("===== $($f.FullName) ($($f.Length) bytes)")
+            $s0 = @(Select-String -Path $f.FullName -Pattern '^PROFSTATS key winstub %gs (class|unreached|known-code)' | ForEach-Object { $_.Line -replace '^PROFSTATS key ', '' })
+            Write-Host "-- %gs class / unreached / known-code cost keys ($($s0.Count))"; $s0 | Select-Object -First 80 | Write-Host
+            $ks = @(Select-String -Path $f.FullName -Pattern '^PROFSTATS key (winstub (gsud2|gsloc|gsrun) .*?|winstub %gs site.*?)\s+(\d+)\s+[\d.]+ ms' | ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ K = $g[1].Value.Trim(); N = [long]$g[3].Value } })
+            $u = @($ks | Where-Object { $_.K -like 'winstub gsud2 *' })
+            $s.Add("-- %gs site counters"); $s.AddRange([string[]]@($ks | Where-Object { $_.K -like 'winstub %gs site*' } | ForEach-Object { '{0,9} {1}' -f $_.N, $_.K }))
+            $s.Add("-- ud2 over %gs sites by file | section | reason: $($u.Count) keys, $(($u | Measure-Object N -Sum).Sum) sites; top 60")
+            $s.AddRange([string[]]@($u | Sort-Object N -Descending | Select-Object -First 60 | ForEach-Object { '{0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsud2 ', '') }))
+            $l = @($ks | Where-Object { $_.K -like 'winstub gsloc *' })
+            $s.Add("-- all %gs sites by file and section: $($l.Count) keys; top 40")
+            $s.AddRange([string[]]@($l | Sort-Object N -Descending | Select-Object -First 40 | ForEach-Object { '{0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsloc ', '') }))
+            $r = @($ks | Where-Object { $_.K -like 'winstub gsrun *' })
+            $s.Add("-- EXECUTIONS of %gs ud2 sites (the debugger ran them) by file | section | reason: $(($r | Measure-Object N -Sum).Sum) runs"); $s.AddRange([string[]]@($r | Sort-Object N -Descending | Select-Object -First 30 | ForEach-Object { '{0,9} {1}' -f $_.N, ($_.K -replace '^winstub gsrun ', '') }))
+            $s.Add("-- debugger runs and ud2 events"); $s.AddRange([string[]]@(Select-String -Path $f.FullName -Pattern '^PROFSTATS key winstub (%fs debugger run: |event: ud2)' | ForEach-Object { $_.Line -replace '^PROFSTATS key ', '' }))
+            $s.Add("-- samples (first 80)"); $s.AddRange([string[]]@(Select-String -Path $f.FullName -Pattern 'gsud2 sample' | Select-Object -First 80 | ForEach-Object { $_.Line -replace '^.*?winstub: gsud2 sample ', '' }))
+            $s | Write-Host
+            if ($env:GITHUB_STEP_SUMMARY) { '```' | Add-Content $env:GITHUB_STEP_SUMMARY; $s | Add-Content $env:GITHUB_STEP_SUMMARY; '```' | Add-Content $env:GITHUB_STEP_SUMMARY }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
