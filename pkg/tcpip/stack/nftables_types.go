@@ -33,6 +33,8 @@ type NFTablesInterface interface {
 	CheckPostrouting(pkt *PacketBuffer, route *Route, outNICID tcpip.NICID, af AddressFamily) bool
 	CheckIngress(pkt *PacketBuffer, route *Route, af AddressFamily) bool
 	CheckEgress(pkt *PacketBuffer, route *Route, outNICID tcpip.NICID, af AddressFamily) bool
+	// NATEnabled returns whether the NAT evaluator runs at the NAT hooks.
+	NATEnabled() bool
 }
 
 // NFHook describes specific points in the pipeline where chains can be attached.

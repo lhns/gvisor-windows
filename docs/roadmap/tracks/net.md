@@ -21,8 +21,8 @@ flowchart TB
     net_publish_host_ip["⛔ Honour the host<br/>address of -p"]
     net_publish_host_ip_warning["○ Warn about an<br/>ignored -p address"]
     net_network_create_netlink_dump>"✔ Network create fails<br/>after 70"]
+    net_netstack_hardening["▶ Guest-reachable<br/>netstack panics become<br/>drops"]
     net_nftables_tests_build>"⚠ nftables tests don't<br/>compile"]
-    net_netstack_hardening["○ Guest-reachable<br/>netstack panics become<br/>drops"]
     net_netstack_fuzz["⛔ Fuzz the netstack<br/>rule paths"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
@@ -37,11 +37,11 @@ flowchart TB
     net_forwarder_api_auth ~~~ net_publish_host_ip
     net_forwarder_api_auth ~~~ net_publish_host_ip_warning
     net_udp_publish ~~~ net_network_create_netlink_dump
-    net_publish_host_ip ~~~ net_nftables_tests_build
-    net_publish_host_ip_warning ~~~ net_netstack_hardening
+    net_publish_host_ip ~~~ net_netstack_hardening
+    net_publish_host_ip_warning ~~~ net_nftables_tests_build
     net_network_create_netlink_dump ~~~ net_netstack_fuzz
-    net_nftables_tests_build ~~~ net_netstack_fuzz
     net_netstack_hardening ~~~ net_netstack_fuzz
+    net_nftables_tests_build ~~~ net_netstack_fuzz
     net_netstack_windows_link --> net_port_forwarding
     net_port_forwarding --> net_stale_dnat_after_restart
     net_nftables_thread_safety --> net_stale_dnat_after_restart
@@ -65,7 +65,8 @@ flowchart TB
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
     class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart,net_forwarder_api_probe,net_forwarder_api_auth,net_network_create_netlink_dump succ
     class net_udp_publish,net_publish_host_ip,net_netstack_fuzz blocked
-    class net_publish_host_ip_warning,net_netstack_hardening next
+    class net_publish_host_ip_warning next
+    class net_netstack_hardening inprog
     class net_nftables_tests_build finding
 ```
 <!-- END GENERATED: track-net -->
@@ -90,7 +91,7 @@ flowchart TB
 | `net-host-loopback-decision` | Let containers reach host localhost? | owner-decision | owner | next | n/a | 2026-12-08 |  | platform-appcontainer-stubs-default |  |  |  | parity audit 2026-12-08 (podman-portable pin-post070 against Linux Podman) |
 | `net-network-create-netlink-dump` | Network create fails after 70 | defect | windows-ci | done | unrated | 2026-12-23 | 2026-12-23 |  |  |  |  | https://github.com/lhns/podman-portable/actions/runs/51228299545; https://github.com/lhns/podman-portable/actions/runs/51234951565; https://github.com/lhns/podman-portable/actions/runs/51400616412 |
 | `net-nftables-tests-build` | nftables tests don't compile | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
-| `net-netstack-hardening` | Guest-reachable netstack panics become drops | feature | linux-ci | next | unrated |  |  | sentry-android-hostnet-engine-death |  |  |  |  |
+| `net-netstack-hardening` | Guest-reachable netstack panics become drops | feature | linux-ci | in-progress | unrated | 2026-12-31 |  | sentry-android-hostnet-engine-death |  |  |  |  |
 | `net-netstack-fuzz` | Fuzz the netstack rule paths | feature | linux-ci | blocked | unrated |  |  | net-netstack-hardening |  |  |  |  |
 
 ### Details per node

@@ -6711,21 +6711,23 @@
   title: Double NAT panics the Sentry
   track: sentry
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - pp run 52631982588
+  - ci 52794258019
+  - windows-profile 52794264246
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: linux-ci
-  start: ''
-  end: ''
+  start: 2026-12-31
+  end: 2026-12-31
   folded: []
   overview: false
   plain: When a network stack has both legacy iptables rules and an nftables NAT chain, a locally sent packet goes through both NAT paths and the second one panics the Sentry, which ends the whole engine. Any container with NET_ADMIN on the engine's own network (for example --network host) can cause it once netavark has set up a bridge; Android's netd did.
-  notes: 'Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run''s engine logs and runsc boot log for what died first and why. 2026-12-30: Cause (diagnosis of 52631982588 boot log): panic ''packet already had NAT: DNAT performed'' at pkg/tcpip/stack/nat.go:122 from a TCP keepalive of Podman''s own registry connection: ipv4.go:598 IPTables().CheckOutput runs no-op NAT once any legacy table is replaced (sets dnatDone), then ipv4.go:605 nft.CheckOutput applies NAT again because netavark''s inet netavark NAT chains exist. Same double path at Postrouting, Prerouting, Input (v4, likely v6). Linux binds NAT once per conn (nf_nat_initialized). Not Android-specific: affects the default pp engine. Fix: NAT idempotent across iptables and nftables, all hooks, v4+v6; red test first.'
+  notes: 'Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run''s engine logs and runsc boot log for what died first and why. 2026-12-30: Cause (diagnosis of 52631982588 boot log): panic ''packet already had NAT: DNAT performed'' at pkg/tcpip/stack/nat.go:122 from a TCP keepalive of Podman''s own registry connection: ipv4.go:598 IPTables().CheckOutput runs no-op NAT once any legacy table is replaced (sets dnatDone), then ipv4.go:605 nft.CheckOutput applies NAT again because netavark''s inet netavark NAT chains exist. Same double path at Postrouting, Prerouting, Input (v4, likely v6). Linux binds NAT once per conn (nf_nat_initialized). Not Android-specific: affects the default pp engine. Fix: NAT idempotent across iptables and nftables, all hooks, v4+v6; red test first. 2026-12-31: Fixed (merge f789a7d07): NAT binds once per connection across iptables and nftables; the no-op binding is left to nftables when its NAT is configured; nftables reuses iptables'' connection, so replies are de-NATed; handlePacket returns instead of panicking. Tests pkg/tcpip/tests/nat (red 162895298850, 52639971157). Untested: legacy DNAT+SNAT on one flow with nft NAT, legacy -m conntrack ESTABLISHED. pp check (engine survives this) with launcher-android-instance.'
 
 - id: net-nftables-tests-build
   title: nftables tests don't compile
@@ -6750,7 +6752,7 @@
   title: Guest-reachable netstack panics become drops
   track: net
   kind: feature
-  state: next
+  state: in-progress
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6759,7 +6761,7 @@
   - sentry-android-hostnet-engine-death
   replaced_by: []
   lane: linux-ci
-  start: ''
+  start: 2026-12-31
   end: ''
   folded: []
   overview: false
@@ -6862,7 +6864,7 @@
   folded: []
   overview: false
   plain: Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data.
-  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests.'
+  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin.'
 
 - id: platform-ci-new-flakes-1231
   title: Two new CI flakes
@@ -6881,4 +6883,4 @@
   folded: []
   overview: false
   plain: 'Two cases failed once in ci without a code cause: the sentry-guests case gospin_go (''too few collections: 2'', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach.'
-  notes: 'ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case''s timing rule is wrong for loaded runners. Flakes are defects: explain or make robust.'
+  notes: 'ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case''s timing rule is wrong for loaded runners. Flakes are defects: explain or make robust. 2026-12-31: Also: the vet job reports ''possible misuse of unsafe.Pointer'' at pkg/sentry/platform/winstub/winstub_windows_test.go:1383 as a failure-level annotation (check run 163415041941 on 1a6d81b61), but the job passes; came with the M6 batch. Clean up the test code so vet is silent.'

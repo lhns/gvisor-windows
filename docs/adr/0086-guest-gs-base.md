@@ -158,3 +158,13 @@ Options for the owner:
    line); the windows-android-probe passes it the same way.
 5. Gate: windows-android-probe in native and rewrite: zygote past Thread::InitCpu, system_server up, M5's gate
    (boot_completed, am start Settings, screencap); cost against the Linux engine recorded.
+
+## Implementation notes (2026-12-31)
+- TebGS is TlsSlots[5] (0x14A8): slots 3 and 4 belong to the tripwire callback (android-m6-gsrewrite). Address-size
+  prefixed forms (`65 67 ..`, e.g. ART's Thread::InitCpu self check `mov %gs:(%eax),%r14`) need the 32-bit sum
+  before the segment base, without touching the flags: their veneer saves a second register in TebSave2 =
+  TlsSlots[6] (0x14B0), loads the base into it and adds it with `lea`. The stub's TLS check covers slots 1..6.
+  Before this, the debugger path parsed 0x67 as the opcode and ran another instruction: zygote aborted at the self
+  check (boot probes 52741449258, 52794429874; fix android-m6-gsaddr32, red 52797131918).
+- The vDSO is mapped with its ELF text data (its .dynstr bytes decoded as %gs instructions otherwise).
+- %gs sites in lazy anonymous text are left as they are and counted (ADR 0053's rule), not rewritten.
