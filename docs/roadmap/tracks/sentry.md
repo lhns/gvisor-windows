@@ -55,6 +55,8 @@ flowchart TB
     sentry_android_boot_gap>"⚠ Android boots about<br/>2x slower"]
     sentry_fdtable_exit_flush>"⚠ Exit skips file<br/>flush"]
     sentry_android_hostnet_engine_death>"⚠ Double NAT panics<br/>the Sentry"]
+    sentry_android_probe_net_sample>"⚠ Probe samples<br/>network too early"]
+    sentry_android_nested_statsmap>"⚠ Nested Android<br/>counts no traffic"]
     sentry_go_fault_recovery ~~~ sentry_windows_build
     sentry_unix_shim ~~~ sentry_windows_build
     sentry_windows_build ~~~ sentry_memory_file_sections
@@ -102,8 +104,8 @@ flowchart TB
     sentry_policy_routing ~~~ sentry_android_boot_gap
     sentry_dma_heap ~~~ sentry_fdtable_exit_flush
     sentry_checkpoint_android_state ~~~ sentry_android_hostnet_engine_death
-    sentry_android_boot_gap ~~~ sentry_android_hostnet_engine_death
-    sentry_fdtable_exit_flush ~~~ sentry_android_hostnet_engine_death
+    sentry_android_boot_gap ~~~ sentry_android_probe_net_sample
+    sentry_fdtable_exit_flush ~~~ sentry_android_nested_statsmap
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -137,7 +139,7 @@ flowchart TB
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
     class sentry_ebpf,sentry_binder,sentry_android_windows_engine inprog
     class sentry_ebpf_tc_attach blocked
-    class sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush,sentry_android_hostnet_engine_death finding
+    class sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush,sentry_android_hostnet_engine_death,sentry_android_probe_net_sample,sentry_android_nested_statsmap finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -192,6 +194,8 @@ flowchart TB
 | `sentry-fdtable-exit-flush` | Exit skips file flush | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-android-hostnet-engine-death` | Double NAT panics the Sentry | defect | linux-ci | next | unrated |  |  |  |  |  |  | pp run 52631982588 |
 | `sentry-android-nested-gaps` | Android nested in the pp engine | experiment | linux-ci | done | unrated | 2026-12-29 | 2026-12-30 |  |  |  |  | pp 52740409361; pp 52628493683 |
+| `sentry-android-probe-net-sample` | Probe samples network too early | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-android-nested-statsmap` | Nested Android counts no traffic | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -243,6 +247,8 @@ flowchart TB
 | `sentry-fdtable-exit-flush` | Exit skips file flush |  |  | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. | Found 2026-12-28 by the binder death-notification investigator (not the cause of the system_server restart flake). pkg/sentry/kernel/fd_table.go RemoveIf does fileUnlock + DecRef without OnClose; close(2), close_range and dup2 call it (sys_file.go). OnClose users: binder (flush wakes loopers; harmless at exit), fuse (FUSE_FLUSH), gofer regular/special files (host flush), mqfs (mq_notify removal). Probably inherited from upstream gVisor: check upstream first. Fix sketch: OnClose for each removed file in RemoveIf before the DecRef (Linux close_files / do_close_on_exec -> filp_close). Test: a parity case observing flush at exit and at execve (FUSE or mq_notify). |  |  |  |  |
 | `sentry-android-hostnet-engine-death` | Double NAT panics the Sentry |  |  | When a network stack has both legacy iptables rules and an nftables NAT chain, a locally sent packet goes through both NAT paths and the second one panics the Sentry, which ends the whole engine. Any container with NET_ADMIN on the engine's own network (for example --network host) can cause it once netavark has set up a bridge; Android's netd did. | Seen once: pp topology probe rerun 3, run 52631982588 (branch probe-android-topology, gvisor-windows 5ae8c517b, runsc --binder --ebpf --kernel-release=6.6.0, /dev/mapper/control and loop0..63 created). Related: platform-engine-death-keyring (engine vanished once, cause unknown). Next: read that run's engine logs and runsc boot log for what died first and why. 2026-12-30: Cause (diagnosis of 52631982588 boot log): panic 'packet already had NAT: DNAT performed' at pkg/tcpip/stack/nat.go:122 from a TCP keepalive of Podman's own registry connection: ipv4.go:598 IPTables().CheckOutput runs no-op NAT once any legacy table is replaced (sets dnatDone), then ipv4.go:605 nft.CheckOutput applies NAT again because netavark's inet netavark NAT chains exist. Same double path at Postrouting, Prerouting, Input (v4, likely v6). Linux binds NAT once per conn (nf_nat_initialized). Not Android-specific: affects the default pp engine. Fix: NAT idempotent across iptables and nftables, all hooks, v4+v6; red test first. |  |  |  |  |
 | `sentry-android-nested-gaps` | Android nested in the pp engine |  |  | Redroid as a Podman container inside podman-portable's Linux engine (the product topology) instead of the sandbox's root container: what differs from bare runsc. | pp branch probe-android-topology (never merges), runs 52602385479, 52624579767, 52628493683, 52631982588, 52634458905, 52740409361 vs android-probe 52602031475. Boots (38-45 s vs 49 s) once /dev/mapper/control and loop0..63 exist (engine spec lists 6 devices); Settings, restart, APEXes pass; netavark bridge networking works, all 6 verify checks pass. Gaps: --network host -> double-NAT panic (sentry-android-hostnet-engine-death); adb over the published port stays offline (scrcpy 0 frames; pp port-forward path); accounting stats_map 0 0 nested (not investigated); probe samples net state once right after boot_completed and races the network (probe timing: poll first). Feeds pp ADR 0025 (android instance). |  |  |  |  |
+| `sentry-android-probe-net-sample` | Probe samples network too early |  |  | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. | Seen in the pp topology probe (reruns 52628493683, 52634458905 FAIL; 52740409361 later dump: default network 100, all 6 verify PASS). Probably also the baseline's background-chain FAIL (52602031475). Fix in test/android-probe (inside.sh/verify.sh). |  |  |  |  |
+| `sentry-android-nested-statsmap` | Nested Android counts no traffic |  |  | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. | pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook. |  |  |  |  |
 
 ### Folded items per node
 

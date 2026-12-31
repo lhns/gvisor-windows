@@ -234,6 +234,8 @@ flowchart TB
 | Android on the Windows engine | ▶ in progress | redroid 15 boots and starts an app under runsc.exe in the native, rewrite and rewrite-fxsave modes (ADR 0077 milestone 6); the Android test cases already pass there. |
 | Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Double NAT panics the Sentry | ⚠ open | When a network stack has both legacy iptables rules and an nftables NAT chain, a locally sent packet goes through both NAT paths and the second one panics the Sentry, which ends the whole engine. Any container with NET_ADMIN on the engine's own network (for example --network host) can cause it once netavark has set up a bridge; Android's netd did. |
+| Probe samples network too early | ⚠ open | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. |
+| Nested Android counts no traffic | ⚠ open | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -272,6 +274,8 @@ flowchart TB
 - `sentry-android-hostnet-engine-death`: Double NAT panics the Sentry
 - `net-nftables-tests-build`: nftables tests don't compile
 - `net-netstack-hardening`: Guest-reachable netstack panics become drops
+- `sentry-android-probe-net-sample`: Probe samples network too early
+- `sentry-android-nested-statsmap`: Nested Android counts no traffic
 
 **windows-ci**
 
@@ -324,7 +328,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2026-12-30.
+Generated on 2026-12-31.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -671,7 +675,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 124 nodes (98 done, 2 in progress, 10 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 46 nodes (31 done, 3 in progress, 9 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (31 done, 3 in progress, 11 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 17 nodes (9 done, 5 next, 3 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

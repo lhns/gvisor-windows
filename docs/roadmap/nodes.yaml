@@ -6806,3 +6806,41 @@
   overview: false
   plain: 'Redroid as a Podman container inside podman-portable''s Linux engine (the product topology) instead of the sandbox''s root container: what differs from bare runsc.'
   notes: 'pp branch probe-android-topology (never merges), runs 52602385479, 52624579767, 52628493683, 52631982588, 52634458905, 52740409361 vs android-probe 52602031475. Boots (38-45 s vs 49 s) once /dev/mapper/control and loop0..63 exist (engine spec lists 6 devices); Settings, restart, APEXes pass; netavark bridge networking works, all 6 verify checks pass. Gaps: --network host -> double-NAT panic (sentry-android-hostnet-engine-death); adb over the published port stays offline (scrcpy 0 frames; pp port-forward path); accounting stats_map 0 0 nested (not investigated); probe samples net state once right after boot_completed and races the network (probe timing: poll first). Feeds pp ADR 0025 (android instance).'
+
+- id: sentry-android-probe-net-sample
+  title: Probe samples network too early
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling.
+  notes: 'Seen in the pp topology probe (reruns 52628493683, 52634458905 FAIL; 52740409361 later dump: default network 100, all 6 verify PASS). Probably also the baseline''s background-chain FAIL (52602031475). Fix in test/android-probe (inside.sh/verify.sh).'
+
+- id: sentry-android-nested-statsmap
+  title: Nested Android counts no traffic
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
+  notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
