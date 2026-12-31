@@ -48,6 +48,9 @@ func (d *Defect) Name() string { return d.name }
 // DefectStats has one Defect per site. A field's `defect` tag is the site
 // name; the comment says which state it is and what Linux does.
 type DefectStats struct {
+	// NATRebind: a packet that already had NAT bound in this direction reached
+	// NAT again. Linux: nf_nat_setup_info WARN_ON, NF_DROP.
+	NATRebind Defect `defect:"nat_rebind"`
 }
 
 // Defects holds the netstack's defect counters.

@@ -152,6 +152,11 @@ type PacketBuffer struct {
 	// iptables NAT table.
 	dnatDone bool
 
+	// natRebind is set when NAT reached a packet that already had it in this
+	// direction (a defect, tcpip.Defects.NATRebind); the caller must drop the
+	// packet. Not copied by Clone: a clone is a different packet.
+	natRebind bool `state:"nosave"`
+
 	// PktType indicates the SockAddrLink.PacketType of the packet as defined in
 	// https://www.man7.org/linux/man-pages/man7/packet.7.html.
 	PktType tcpip.PacketType
@@ -542,6 +547,12 @@ func (pk *PacketBuffer) IsNATDone(nt NATType) bool {
 		return pk.dnatDone
 	}
 	return pk.snatDone
+}
+
+// NATRebound returns whether NAT reached this packet after it already had NAT
+// (a defect); the packet must be dropped.
+func (pk *PacketBuffer) NATRebound() bool {
+	return pk.natRebind
 }
 
 // IsNATApplied returns whether NAT of the given type changed the addresses or
