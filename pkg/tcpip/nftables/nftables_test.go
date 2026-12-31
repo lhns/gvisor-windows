@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/buffer"
@@ -5913,7 +5914,7 @@ func TestCompatOperationDeepCopy(t *testing.T) {
 				},
 				infoData: []byte{1, 2, 3},
 			},
-			opts: cmp.AllowUnexported(compatNATTarget{}, natTargetInfo{}),
+			opts: cmp.Options{cmp.AllowUnexported(compatNATTarget{}, natTargetInfo{}), cmpopts.EquateComparable(netip.Addr{})},
 		},
 		{
 			name: "noop match",
