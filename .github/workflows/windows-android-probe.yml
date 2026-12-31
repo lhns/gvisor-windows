@@ -1,0 +1,157 @@
+# Android probe on the Windows engine (ADR 0077 milestone 6, measurement only): boots redroid 15
+# (the image and arguments of android-probe.yml) under runsc.exe, one matrix job per leg
+# (tools/windows/ci/leg.ps1), and captures what android-probe captures: getprop, service list,
+# lshal, APEXes, am start, dumpsys, screencap, logcat, tombstones, checks.txt, plus dmesg, the
+# strace log and a resource sample every 10 s (resources.csv). Windows-only parts are in
+# tools/windows/ci/android-probe*.ps1 and winprobe-docker.sh (a `docker` for inside.sh).
+# Runs on dispatch, or on a push to android-* / probe-* whose head commit says
+#   [windows-android-probe legs=native trace=strace minutes=20 bindprop=0]
+# (every key optional; those are the push defaults; legs is a comma list, trace is strace, debug or none,
+# none being the timing mode without debug log and strace). A dispatch needs the file on the default branch.
+# TODO: media.sh (scrcpy over adb TCP) and net.sh are on another branch; add them once merged.
+name: windows-android-probe
+on:
+  push:
+    branches: ['android-*', 'probe-*']
+  workflow_dispatch:
+    inputs:
+      legs: {description: 'comma list of legs: native, rewrite, rewrite-fxsave', default: 'native,rewrite,rewrite-fxsave'}
+      trace: {description: 'strace (debug log with strace) or none (timing mode)', default: 'strace'}
+      minutes: {description: 'minutes to wait for sys.boot_completed', default: '20'}
+concurrency:
+  group: windows-android-probe-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  IMG: redroid/redroid:15.0.0_64only-250627
+  RDARGS: androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
+jobs:
+  setup:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[windows-android-probe') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      legs: ${{ steps.o.outputs.legs }}
+      trace: ${{ steps.o.outputs.trace }}
+      minutes: ${{ steps.o.outputs.minutes }}
+      bindprop: ${{ steps.o.outputs.bindprop }}
+    steps:
+      - id: o
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          IN_LEGS: ${{ inputs.legs }}
+          IN_TRACE: ${{ inputs.trace }}
+          IN_MIN: ${{ inputs.minutes }}
+        run: |
+          set -eu
+          legs=native; trace=strace; minutes=20; bindprop=0
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            legs=${IN_LEGS:-native,rewrite,rewrite-fxsave}; trace=${IN_TRACE:-strace}; minutes=${IN_MIN:-20}
+          else
+            tag=$(printf '%s' "$MSG" | grep -o '\[windows-android-probe[^]]*\]' | head -1 | tr -d '[]')
+            for kv in $tag; do case $kv in legs=*) legs=${kv#legs=};; trace=*) trace=${kv#trace=};; minutes=*) minutes=${kv#minutes=};; bindprop=*) bindprop=${kv#bindprop=};; esac; done
+          fi
+          case $trace in strace|debug|none) ;; *) echo "bad trace $trace"; exit 1;; esac
+          case $minutes in ''|*[!0-9]*) echo "bad minutes $minutes"; exit 1;; esac
+          json=$(printf '%s\n' "$legs" | tr ',' '\n' | while read -r l; do
+            case $l in native|rewrite|rewrite-fxsave) printf '"%s",' "$l";; '') ;; *) echo "bad leg $l" >&2; exit 1;; esac
+          done)
+          [ -n "$json" ] || { echo "no legs"; exit 1; }
+          echo "legs=[${json%,}]" >> "$GITHUB_OUTPUT"; echo "trace=$trace" >> "$GITHUB_OUTPUT"; echo "minutes=$minutes" >> "$GITHUB_OUTPUT"; echo "bindprop=$bindprop" >> "$GITHUB_OUTPUT"
+          echo "legs=[${json%,}] trace=$trace minutes=$minutes"
+
+  # The root (docker export of the image as an erofs image) and docker's own OCI spec for
+  # `docker run --privileged IMG args`, stripped of what only a Linux host has.
+  build:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: tools/windows/ci}
+      - name: Root image
+        run: |
+          set -eux; mkdir -p out R
+          sudo apt-get update -qq && sudo apt-get install -y -qq erofs-utils >/dev/null
+          mkfs.erofs --version || true
+          docker pull -q "$IMG"; docker image inspect --format '{{index .RepoDigests 0}}' "$IMG" | tee out/image.txt
+          t=$(date +%s)
+          docker export "$(docker create "$IMG")" | sudo tar --xattrs --xattrs-include='*' --numeric-owner -p -xf - -C R
+          echo "export+extract: $(( $(date +%s) - t )) s" | tee -a out/build.txt
+          sudo du -sm R | tee -a out/build.txt
+          # Uncompressed (pkg/erofs reads no compressed layouts); xattrs (security.capability, security.selinux)
+          # are read by pkg/erofs/xattr.go and mkfs.erofs inlines them by default.
+          t=$(date +%s); sudo mkfs.erofs out/rootfs.erofs R 2>&1 | tail -5
+          echo "mkfs.erofs: $(( $(date +%s) - t )) s" | tee -a out/build.txt
+          # build.prop with the JIT off, for a read-only single-file bind mount over /system/build.prop (bindprop=1)
+          sudo cat R/system/build.prop | sed -e 's/^dalvik.vm.usejit=true$/dalvik.vm.usejit=false/' > out/build.prop.nojit
+          echo 'dalvik.vm.usejitprofiles=false' >> out/build.prop.nojit
+          sudo cat R/system/build.prop | diff - out/build.prop.nojit | tee out/build.prop.diff || true
+          sudo chown "$USER" out/rootfs.erofs; ls -l out/rootfs.erofs | tee -a out/build.txt
+          # Does anything carry xattrs? docker export keeps only what docker's archiver reads (security.capability).
+          sudo apt-get install -y -qq attr >/dev/null
+          { echo "files with xattrs in the extract: $(sudo getfattr -R -h -d -m - R 2>/dev/null | grep -c '^# file')"
+            sudo getfattr -R -h -d -m - R 2>/dev/null | head -60
+            echo "SCHILY.xattr records in the image's layers: $(docker save "$IMG" | tar -xOf - --wildcards 'blobs/*' 2>/dev/null | grep -a -c 'SCHILY.xattr')"; } | tee out/xattr-sample.txt || true
+      - name: Docker's spec for the container
+        run: |
+          set -eux
+          sudo mkdir -p /tmp/spec; sudo chmod 777 /tmp/spec
+          sudo tee /usr/local/bin/capture-runc >/dev/null <<'EOF'
+          #!/bin/bash
+          # docker's runtime for this one run: keep the bundle's config.json, then be runc
+          a=("$@"); b=""
+          for ((i=0; i<${#a[@]}; i++)); do case ${a[i]} in --bundle|-b) b=${a[i+1]};; esac; done
+          for x in "$@"; do [ "$x" = create ] && [ -f "$b/config.json" ] && cp "$b/config.json" /tmp/spec/config.json && chmod a+r /tmp/spec/config.json; done
+          exec "$(command -v runc || echo /usr/bin/runc)" "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/capture-runc
+          echo '{"runtimes":{"capture":{"path":"/usr/local/bin/capture-runc"}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker run -d --name cap --runtime=capture --privileged "$IMG" $RDARGS
+          for i in $(seq 1 20); do [ -s /tmp/spec/config.json ] && break; sleep 1; done
+          docker rm -f cap >/dev/null
+          cp /tmp/spec/config.json out/config.docker.json
+          python3 tools/windows/ci/android-probe-spec.py out/config.docker.json out/config.json out/stripped.txt
+          cat out/stripped.txt
+      - run: ls -la out
+      - uses: actions/upload-artifact@v4
+        with: {name: winprobe-root, path: out, retention-days: 7, compression-level: 1}
+
+  run:
+    needs: [setup, build]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.setup.outputs.legs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: winprobe-root, path: 'C:\ci\work'}
+      - uses: ./.github/actions/winbin
+        with: {targets: runsc}
+      - name: Install the scripts
+        run: |
+          set -eux
+          mkdir -p /c/ci/bin/probe
+          cp tools/windows/ci/{leg.ps1,android-probe.ps1,android-probe-sample.ps1,android-probe-post.ps1} /c/ci/bin/
+          cp tools/windows/ci/winprobe-docker.sh test/android-probe/{inside.sh,stream.sh,split.py,summary.py} /c/ci/bin/probe/
+          sed -i 's/\r$//' /c/ci/bin/probe/*   # (checkout may have made them CRLF)
+          ls -l /c/ci/work /c/ci/bin/probe; python --version
+      - name: Boot redroid, as a standard user
+        shell: pwsh
+        run: |
+          $a = @('-NoProfile', '-File', 'C:\ci\bin\android-probe.ps1', '-Work', 'C:\ci\work', '-Leg', '${{ matrix.leg }}',
+            '-Minutes', '${{ needs.setup.outputs.minutes }}', '-BindProp', '${{ needs.setup.outputs.bindprop }}', '-Trace', '${{ needs.setup.outputs.trace }}')
+          & tools/windows/ci/run-as-standard-user.ps1 -Program (Get-Command pwsh).Source -Arguments $a `
+            -GrantPath C:\ci\bin -WritablePath C:\ci\work -TimeoutSeconds (${{ needs.setup.outputs.minutes }} * 60 + 1200)
+      - name: Post-process and summary
+        if: always()
+        shell: pwsh
+        run: ./tools/windows/ci/android-probe-post.ps1 -Out C:\ci\work\out -Probe C:\ci\bin\probe -Leg '${{ matrix.leg }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'winprobe-${{ matrix.leg }}', path: 'C:\ci\work\out', retention-days: 14}
