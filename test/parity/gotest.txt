@@ -24,3 +24,4 @@
 ./pkg/sentry/fsimpl/proc
 ./pkg/tcpip/tests/nat
 ./pkg/sentry/loader
+./pkg/tcpip/nftables

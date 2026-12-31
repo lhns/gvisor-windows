@@ -19,6 +19,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"net/netip"
 	"reflect"
 	"slices"
 	"testing"
@@ -6375,10 +6376,10 @@ func TestCompatAddrtypeMatchEvaluation(t *testing.T) {
 				pkt = stack.NewPacketBuffer(stack.PacketBufferOptions{})
 			} else {
 				fields := arbitraryIPv4Fields()
-				if tc.srcAddr.Len() > 0 {
+				if tc.srcAddr.IsValid() {
 					fields.SrcAddr = tc.srcAddr
 				}
-				if tc.dstAddr.Len() > 0 {
+				if tc.dstAddr.IsValid() {
 					fields.DstAddr = tc.dstAddr
 				}
 				pkt = makeIPv4Packet(header.IPv4MinimumSize, fields)
@@ -6496,7 +6497,7 @@ func newOutputInterfaceStack(t *testing.T) *stack.Stack {
 		}
 		protoAddr := tcpip.ProtocolAddress{
 			Protocol:          header.IPv4ProtocolNumber,
-			AddressWithPrefix: tcpip.AddressWithPrefix{Address: nic.addr, PrefixLen: 24},
+			AddressWithPrefix: netip.PrefixFrom(nic.addr, 24),
 		}
 		if err := st.AddProtocolAddress(nic.id, protoAddr, stack.AddressProperties{}); err != nil {
 			t.Fatalf("AddProtocolAddress(%d, %+v, {}): %v", nic.id, protoAddr, err)
