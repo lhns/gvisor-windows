@@ -6844,3 +6844,41 @@
   overview: false
   plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
   notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
+
+- id: platform-gs-data-patched
+  title: '%gs rewrite patches data bytes'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data.
+  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests.'
+
+- id: platform-ci-new-flakes-1231
+  title: Two new CI flakes
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Two cases failed once in ci without a code cause: the sentry-guests case gospin_go (''too few collections: 2'', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach.'
+  notes: 'ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case''s timing rule is wrong for loaded runners. Flakes are defects: explain or make robust.'

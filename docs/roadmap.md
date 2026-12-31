@@ -218,6 +218,8 @@ flowchart TB
 | Left %gs site log lines name no view | ⚠ open | When the engine leaves a %gs instruction unrewritten it logs where, but the line always says "no view", so the log cannot tell which mapping the site is in. |
 | ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
+| %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
+| Two new CI flakes | ⚠ open | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
 | Profile the slow file and exec path | ✔ done · mixed | Creating a file on tmpfs costs about 1 ms and a fork+exec 32 ms on Windows; find where the time goes (syscall round trips, page faults, debug events, Sentry work) and fix the top causes. |
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
@@ -296,6 +298,8 @@ flowchart TB
 - `platform-gs-unanalysed-exec`: %gs sites in executable memory the Sentry did not analyse
 - `platform-gs-left-log-view`: Left %gs site log lines name no view
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
+- `platform-gs-data-patched`: %gs rewrite patches data bytes
+- `platform-ci-new-flakes-1231`: Two new CI flakes
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -674,7 +678,7 @@ Generated on 2026-12-31.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 124 nodes (98 done, 2 in progress, 10 next, 1 blocked, 11 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 126 nodes (98 done, 2 in progress, 12 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (31 done, 3 in progress, 11 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 17 nodes (9 done, 5 next, 3 blocked)
