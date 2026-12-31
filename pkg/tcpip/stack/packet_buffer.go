@@ -535,6 +535,15 @@ func (pk *PacketBuffer) IsNATConfigured(nt NATType) bool {
 	return pk.tuple.conn.IsNATConfigured(nt)
 }
 
+// IsNATDone returns whether NAT of the given type was already applied to this
+// packet by iptables or nftables.
+func (pk *PacketBuffer) IsNATDone(nt NATType) bool {
+	if nt == DNAT {
+		return pk.dnatDone
+	}
+	return pk.snatDone
+}
+
 // IsNATApplied returns whether NAT of the given type changed the addresses or
 // ports of this packet's connection.
 func (pk *PacketBuffer) IsNATApplied(nt NATType) bool {
