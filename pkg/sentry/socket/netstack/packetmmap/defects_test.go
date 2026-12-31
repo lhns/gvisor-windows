@@ -16,13 +16,13 @@ package packetmmap
 
 import (
 	"testing"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/defecttest"
-	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
@@ -60,21 +60,13 @@ func TestInitBadVersion(t *testing.T) {
 	})
 }
 
-// TestHandlePacketBadVersion: a packet for an endpoint with a bad version is
-// dropped and counted, not written to the ring.
-func TestHandlePacketBadVersion(t *testing.T) {
-	s := stack.New(stack.Options{})
-	defer s.Destroy()
-	m := Endpoint{mode: rxRingBuffer, stack: s, version: 7, wq: &waiter.Queue{}}
-	b := make([]byte, header.IPv4MinimumSize)
-	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
-	defer pkt.DecRef()
+// TestMarshalFrameHeaderBadVersion: Init refuses other versions, so a bad one
+// here is a composition bug: count it, write nothing, do not panic.
+func TestMarshalFrameHeaderBadVersion(t *testing.T) {
+	var m Endpoint
+	view := buffer.NewViewSize(64)
+	defer view.Release()
 	expectOneHit(t, func() {
-		if !m.HandlePacket(1, header.IPv4ProtocolNumber, pkt) {
-			t.Error("HandlePacket = false, want true (dropped)")
-		}
-		if got := m.Stats().Dropped; got != 1 {
-			t.Errorf("dropped = %d, want 1", got)
-		}
+		m.marshalFrameHeader(7, time.Now(), buffer.Buffer{}, 0, 0, 0, view)
 	})
 }

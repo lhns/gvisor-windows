@@ -216,15 +216,8 @@ func (m *Endpoint) HandlePacket(nicID tcpip.NICID, netProto tcpip.NetworkProtoco
 		m.mu.Unlock()
 		return false
 	}
-	stats := m.stack.Stats()
-	if m.version != linux.TPACKET_V1 && m.version != linux.TPACKET_V2 {
-		m.mu.Unlock()
-		tcpip.Defects.PacketMMapVersion.Hit("TPACKET version %d in HandlePacket", m.version)
-		stats.DroppedPackets.Increment()
-		m.dropped.Add(1)
-		return true
-	}
 	cooked := m.cooked
+	stats := m.stack.Stats()
 	hdrLen := m.headerLen
 	reserve := m.reserve
 	if !m.rxRingBuffer.hasRoom() {
@@ -493,6 +486,7 @@ func (m *Endpoint) marshalFrameHeader(version int, t time.Time, pktBuf buffer.Bu
 		}
 		hdr.MarshalBytes(view.AsSlice())
 	default:
-		// HandlePacket drops endpoints with another version.
+		// Init only accepts V1 and V2. The header stays unwritten.
+		tcpip.Defects.PacketMMapVersion.Hit("TPACKET version %d in HandlePacket", version)
 	}
 }
