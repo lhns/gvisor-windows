@@ -145,6 +145,6 @@ int main(void) {
   build(&m, "loop", 1);
   rc = nft_send(&m);
   printf("cyclic verdict map batch: %d (%s)\n", rc, rc ? strerror(-rc) : "accepted");
-  CHECK(rc == -ELOOP || rc == -EMLINK, "cyclic verdict map batch: %d (%s), want ELOOP or EMLINK", rc, rc ? strerror(-rc) : "accepted");
+  CHECK(rc == -EMLINK, "cyclic verdict map batch: %d (%s), want EMLINK", rc, rc ? strerror(-rc) : "accepted");
   PARITY_DONE();
 }
