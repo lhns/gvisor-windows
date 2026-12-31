@@ -469,7 +469,12 @@ func (s *sock) GetSockOpt(t *kernel.Task, level, name int, outPtr hostarch.Addr,
 		}
 		return nil, bpfError(res.Retval)
 	}
-	if outPtr != 0 && (int(cx.Optlen) > maxOptlen || cx.Optlen < 0) {
+	if int(cx.Optlen) > maxOptlen || cx.Optlen < 0 {
+		if outPtr == 0 {
+			// Linux checks the range only with an optval, and only writes
+			// ctx.optlen back; there is nothing to build here.
+			return v, err
+		}
 		if origLen > maxSockoptBuf && cx.Optlen >= 0 {
 			return v, err
 		}

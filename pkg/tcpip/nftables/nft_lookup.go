@@ -169,7 +169,7 @@ func (op *lookupOp) checkJumpTargets(cc *chainChecker, ctx *opCompatCtx, depth i
 // lookupPolicy represents the policy for parsing the lookup attributes.
 // Ref: net/netfilter/nft_lookup.c:nft_lookup_policy
 var lookupPolicy = []NlaPolicy{
-	linux.NFTA_LOOKUP_SET:    {nlaType: linux.NLA_STRING, validator: AttrMaxLenValidator(linux.NFT_SET_MAXNAMELEN - 1)},
+	linux.NFTA_LOOKUP_SET:    nameCap(linux.NFT_SET_MAXNAMELEN - 1),
 	linux.NFTA_LOOKUP_SET_ID: {nlaType: linux.NLA_U32},
 	linux.NFTA_LOOKUP_SREG:   {nlaType: linux.NLA_U32},
 	linux.NFTA_LOOKUP_DREG:   {nlaType: linux.NLA_U32},
@@ -179,9 +179,7 @@ var lookupPolicy = []NlaPolicy{
 // initLookup initializes a lookup operation.
 // Ref: net/netfilter/nft_lookup.c:nft_lookup_init()
 func initLookup(tab *Table, exprInfo ExprInfo) (*lookupOp, *syserr.AnnotatedError) {
-	lookupAttrs, err := NfParseWithOpts(exprInfo.ExprData, &NfParseOpts{
-		Policy: lookupPolicy,
-	})
+	lookupAttrs, err := nfParseChecked(exprInfo.ExprData, lookupPolicy)
 	if err != nil {
 		return nil, err
 	}
