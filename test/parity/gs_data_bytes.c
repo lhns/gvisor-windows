@@ -42,13 +42,31 @@ __asm__(
 extern void gs_fn_inline(void);
 extern const char gs_inline_data[], gs_inline_end[];
 
-// 2. A const array in an executable section next to a function.
-__attribute__((section(".text.gsdata"), used, noinline)) static void
-gs_fn_section(void) {
-  __asm__ volatile("nop");
-}
-__attribute__((section(".text.gsdata"), used)) static const char gs_sec[] =
-    GS_STRINGS GS_STRINGS;
+// 2. Data in an executable section next to a function (an array in "ax" memory:
+// GCC refuses a const variable in a code section, so the bytes come from asm).
+__asm__(
+    ".section .text.gsdata,\"ax\",@progbits\n"
+    ".globl gs_fn_section\n"
+    ".type gs_fn_section,@function\n"
+    "gs_fn_section:\n"
+    ".cfi_startproc\n"
+    "  ret\n"
+    ".cfi_endproc\n"
+    ".size gs_fn_section,.-gs_fn_section\n"
+    ".globl gs_sec\n"
+    "gs_sec:\n"
+    "  .ascii \"file.c\\0en\\0spec\\0e\\0\\0ec\\0value\\0e.c\\0see\\0\\0ee\\0\"\n"
+    "  .ascii \"name\\0e\\0\\0\\0\"\n"
+    "  .ascii \"nec\\0eec\\0e\\005\\0\\0\\0\\0e\\045\\0\\0\\0\\0e\\004\\045\\0\\0\\0\\0encoding\\0\"\n"
+    "  .ascii \"/etc/passwd\\0release\\0e\\0e\\0e\\0\\0\\0\\0e.c\\0e.cc\\0.text.e\\0en_US.UTF-8\\0\"\n"
+    "  .ascii \"device\\0e\\213\\004\\045\\0\\0\\0\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
+    "  .byte 0\n"
+    ".globl gs_sec_end\n"
+    "gs_sec_end:\n"
+    ".text\n");
+
+extern void gs_fn_section(void);
+extern const char gs_sec[], gs_sec_end[];
 
 static void compare(const char* name, const char* got, const char* exp,
                     size_t n) {
@@ -65,16 +83,15 @@ int main(void) {
   // Variant 1.
   gs_fn_inline();
   size_t n1 = (size_t)(gs_inline_end - gs_inline_data);
-  CHECK(n1 == sizeof(want) + 1 - 1 || n1 > 0, "inline size %zu", n1);
+  CHECK(n1 == sizeof(want), "inline size %zu, want %zu", n1, sizeof(want));
   size_t m = n1 < sizeof(want) ? n1 : sizeof(want);
   compare("inline-in-fde", gs_inline_data, want, m);
 
   // Variant 2.
   gs_fn_section();
-  char exp2[sizeof(want) * 2 - 1];
-  memcpy(exp2, want, sizeof(want) - 1);
-  memcpy(exp2 + sizeof(want) - 1, want, sizeof(want));
-  compare("section-text-gsdata", gs_sec, exp2, sizeof(gs_sec));
+  size_t n2 = (size_t)(gs_sec_end - gs_sec);
+  CHECK(n2 == sizeof(want), "section size %zu, want %zu", n2, sizeof(want));
+  compare("section-text-gsdata", gs_sec, want, n2 < sizeof(want) ? n2 : sizeof(want));
 
   // Variant 3: file mapped PROT_READ|PROT_EXEC, a ret first, then data.
   const char* path = "/tmp/gs_data_bytes.bin";
