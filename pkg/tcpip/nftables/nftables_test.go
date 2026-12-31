@@ -36,6 +36,7 @@ import (
 	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/syserr"
 	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/defecttest"
 	"gvisor.dev/gvisor/pkg/tcpip/faketime"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
@@ -3688,7 +3689,7 @@ func TestLoopCheckOnRegisterAndUnregister(t *testing.T) {
 	}
 }
 
-// TestMaxNestedJumps tests the limit on nested jumps (no limit for gotos).
+// TestMaxNestedJumps tests the limit on nested jumps and gotos (they share the budget).
 func TestMaxNestedJumps(t *testing.T) {
 	for _, test := range []struct {
 		tname         string
@@ -3719,7 +3720,7 @@ func TestMaxNestedJumps(t *testing.T) {
 			tname:         "nested jump limit exceeded with gotos",
 			useJumpOp:     false,
 			numberOfJumps: nestedJumpLimit + 1,
-			verdict:       Verdict{Code: VC(linux.NF_DROP)}, // limit only for jumps
+			expectErr:     true,
 		},
 	} {
 		t.Run(test.tname, func(t *testing.T) {
@@ -3770,11 +3771,22 @@ func TestMaxNestedJumps(t *testing.T) {
 
 			// Runs evaluation and checks verdict.
 			pkt := makeArbitraryIPv4Packet()
-			v, err := nf.EvaluateHook(getAddrFamilyOrDefault(pkt, arbitraryFamily), arbitraryHook, pkt, nil /* route */, 0 /* outNICID */)
+			var v Verdict
+			// Going past the budget at run time is a defect (commit validation
+			// refuses such rulesets); the evaluation errors and the hook drops.
+			grew := defecttest.Expect(t, &tcpip.Defects.NFTJumpBudget, func() {
+				v, err = nf.EvaluateHook(getAddrFamilyOrDefault(pkt, arbitraryFamily), arbitraryHook, pkt, nil /* route */, 0 /* outNICID */)
+			})
 			if err != nil {
 				if !test.expectErr {
 					t.Fatalf("unexpected error for EvaluateHook: %v", err)
 				}
+			}
+			if test.expectErr && (err == nil || grew != 1) {
+				t.Fatalf("EvaluateHook error = %v, nft_jump_budget hits = %d, want an error and 1 hit", err, grew)
+			}
+			if !test.expectErr && grew != 0 {
+				t.Fatalf("nft_jump_budget hit %d times, want 0", grew)
 			}
 			if v.Code != test.verdict.Code {
 				t.Fatalf("expected verdict %v, got %v", test.verdict, v)

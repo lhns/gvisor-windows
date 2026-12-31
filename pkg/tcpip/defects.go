@@ -51,6 +51,22 @@ type DefectStats struct {
 	// NATRebind: a packet that already had NAT bound in this direction reached
 	// NAT again. Linux: nf_nat_setup_info WARN_ON, NF_DROP.
 	NATRebind Defect `defect:"nat_rebind"`
+
+	// NFTJumpBudget: an nftables jump or goto chain went past the 16-level
+	// budget at run time. Commit validation (nft_chain_validate) refuses such
+	// rulesets, so only a validation bug can reach it. Linux: -EMLINK at
+	// commit; the packet is dropped here.
+	NFTJumpBudget Defect `defect:"nft_jump_budget"`
+
+	// IPv4ForwardingError, IPv6ForwardingError: forwarding failed with an
+	// error that no Linux path produces. The packet is dropped.
+	IPv4ForwardingError Defect `defect:"ipv4_forwarding_error"`
+	IPv6ForwardingError Defect `defect:"ipv6_forwarding_error"`
+
+	// NATAddressFamily: ConfigureNAT was given an address of the other family
+	// than the connection. Linux rejects it at rule install; the packet is
+	// dropped here.
+	NATAddressFamily Defect `defect:"nat_address_family"`
 }
 
 // Defects holds the netstack's defect counters.

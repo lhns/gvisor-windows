@@ -293,6 +293,12 @@ type PortOrIdentRange struct {
 //
 // Returns whether the NAT was configured or not.
 func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Addr, natType NATType, changePort, changeAddress bool) bool {
+	// Linux checks the family when the rule is installed, so only a bug in
+	// the code that builds the rule can get here. It runs once per connection.
+	if changeAddress && natAddress.Is4() != cn.original.tupleID.srcAddr.Is4() {
+		tcpip.Defects.NATAddressFamily.Hit("NAT address %s for a connection from %s", natAddress, cn.original.tupleID.srcAddr)
+		return false
+	}
 	lastPortOrIdentU32 := uint32(portsOrIdents.Start) + portsOrIdents.Size - 1
 	if lastPortOrIdentU32 > math.MaxUint16 {
 		log.Warningf("got lastPortOrIdent = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", lastPortOrIdentU32, math.MaxUint16, portsOrIdents)
@@ -404,9 +410,10 @@ func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Ad
 	// better (e.g. remove the connection and drop the packet).
 }
 
-// IPTPerformNAT performs NAT on the packet and updates the connection.
+// IPTPerformNAT performs NAT on the packet and updates the connection. It
+// returns false if NAT could not be bound; the caller drops the packet.
 // Used by IPTables.
-func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdentRange, natAddress netip.Addr, dnat, changePort, changeAddress bool) {
+func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdentRange, natAddress netip.Addr, dnat, changePort, changeAddress bool) bool {
 	// Make sure the packet is re-written after performing NAT.
 	defer func() {
 		// handlePacket returns true if the packet may skip the NAT table as the
@@ -419,7 +426,7 @@ func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrI
 	if dnat {
 		natType = DNAT
 	}
-	_ = cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress)
+	return cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress)
 }
 
 // IPTMaybePerformNoopNAT can apply NAT or configure a no-op NAT.
