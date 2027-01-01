@@ -304,7 +304,7 @@ func (as *addressSpace) patchText(content []byte, lo, hi uint64, ti textInfo) si
 	// fsFault runs it, reading the whole instruction across the pieces.
 	stop := len(buf)
 	if as.p.fsVeneers && !ti.anon && (bytes.IndexByte(buf[max(from, len(buf)-14):], 0x64) >= 0 || bytes.IndexByte(buf[max(from, len(buf)-14):], 0x65) >= 0) {
-		if p := splitFSAt(buf, as.p.scans.scan(buf, bufBase, from, as.p.fsWant(), u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
+		if p := splitFSAt(buf, as.p.scans.scan(buf, from, as.p.fsWant(), u.stops(len(buf))).end15); p >= 0 { // (patchCode finds the scan in the cache)
 			stop = p
 		}
 	}
@@ -399,13 +399,13 @@ func (as *addressSpace) reseam(lo uint64, orig, tail []byte, exact, straddle boo
 	ti := as.textData[lo]
 	real := map[int]bool{}
 	pb := append(append([]byte(nil), tail...), orig...)
-	for _, x := range decodeRange(pb, 0, len(pb), int((lo-uint64(len(tail)))&15), nil, ti.unsureCtx(len(tail), 0, nil).stops(len(pb))) {
+	for _, x := range decodeRange(pb, 0, len(pb), nil, ti.unsureCtx(len(tail), 0, nil).stops(len(pb))) {
 		if x.off >= len(tail) {
 			real[x.off-len(tail)] = true
 		}
 	}
 	guess := map[int]bool{}
-	for _, x := range decodeRange(orig, 0, n, int(lo&15), nil, ti.unsureCtx(0, 0, nil).stops(n)) {
+	for _, x := range decodeRange(orig, 0, n, nil, ti.unsureCtx(0, 0, nil).stops(n)) {
 		guess[x.off] = true
 	}
 	last := -1 // the last offset where the two disagree

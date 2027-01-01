@@ -176,7 +176,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 		}
 		wins = append(wins, w)
 	}
-	for _, x := range decodeRange(code, 0, len(code), 0, nil, nil) {
+	for _, x := range decodeRange(code, 0, len(code), nil, nil) {
 		starts = append(starts, x.off)
 	}
 	return
@@ -186,7 +186,7 @@ func FSWindows(code []byte, minLen int) (wins []FSWindow, starts []int) {
 // those of them that are %fs instructions (the decoder's view, for audits against
 // another disassembler).
 func Decoded(code []byte) (starts, fs []int) {
-	for _, x := range decodeRange(code, 0, len(code), 0, nil, nil) {
+	for _, x := range decodeRange(code, 0, len(code), nil, nil) {
 		starts = append(starts, x.off)
 		if x.cls == clsFS || x.cls == clsFSBad {
 			fs = append(fs, x.off)

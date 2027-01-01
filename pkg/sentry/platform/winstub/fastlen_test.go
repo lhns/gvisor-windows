@@ -245,7 +245,7 @@ func TestDecodeFastOffsets(t *testing.T) {
 func scanWithMode(mode int, code []byte, from int, want fsWant, stops []int) *scanResult {
 	defer func(m int) { fastScanMode = m }(fastScanMode)
 	fastScanMode = mode
-	return scanTextWant(code, from, 0, want, stops)
+	return scanTextWant(code, from, want, stops)
 }
 
 // fastEqual checks that the scans of code with the fast path on, off and in

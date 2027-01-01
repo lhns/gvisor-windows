@@ -131,7 +131,6 @@ type scanCache struct {
 type scanEntry struct {
 	code   []byte
 	from   int
-	org    int // the guest alignment of code[0] (scanTextWant)
 	wantFS fsWant
 	stops  []int
 	r      *scanResult
@@ -142,10 +141,8 @@ const scanCacheBytes = 256 << 20
 
 // scan scans code, starting at offset from (1 when the first byte is the second
 // half of a syscall instruction that begins in the previous range), with the forced
-// decoder boundaries stops (scanText); base is the guest address of code[0] (its
-// 16-byte alignment matters to the decoder, decState).
-func (c *scanCache) scan(code []byte, base uint64, from int, wantFS fsWant, stops []int) *scanResult {
-	org := int(base & 15)
+// decoder boundaries stops (scanText).
+func (c *scanCache) scan(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
 	c.mu.Lock()
 	if c.m == nil {
 		c.seed = maphash.MakeSeed()
@@ -156,17 +153,17 @@ func (c *scanCache) scan(code []byte, base uint64, from int, wantFS fsWant, stop
 	key := maphash.Bytes(seed, code)
 	c.mu.Lock()
 	for _, e := range c.m[key] {
-		if e.from == from && e.org == org && e.wantFS == wantFS && slices.Equal(e.stops, stops) && bytes.Equal(e.code, code) {
+		if e.from == from && e.wantFS == wantFS && slices.Equal(e.stops, stops) && bytes.Equal(e.code, code) {
 			c.mu.Unlock()
 			return e.r
 		}
 	}
 	c.mu.Unlock()
-	r := scanTextWant(code, from, org, wantFS, stops)
+	r := scanTextWant(code, from, wantFS, stops)
 	if len(code) >= releaseAfterScan {
 		releaseHeapSoon()
 	}
-	e := &scanEntry{code: append([]byte(nil), code...), from: from, org: org, wantFS: wantFS, stops: slices.Clone(stops), r: r}
+	e := &scanEntry{code: append([]byte(nil), code...), from: from, wantFS: wantFS, stops: slices.Clone(stops), r: r}
 	c.mu.Lock()
 	if c.bytes+len(code) > scanCacheBytes {
 		c.m, c.bytes = map[uint64][]*scanEntry{}, 0
@@ -245,7 +242,7 @@ const (
 func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep []rng, u unsureCtx) (siteStats, *scanResult) {
 	var st siteStats
 	t0 := qpc()
-	scan := as.p.scans.scan(code, base, from, as.p.fsWant(), u.stops(len(code)))
+	scan := as.p.scans.scan(code, from, as.p.fsWant(), u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
 	as.scanNS += as.lastScanNS
 	st.pairs = scan.pairs
