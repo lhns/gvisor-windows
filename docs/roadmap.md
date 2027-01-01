@@ -211,15 +211,14 @@ flowchart TB
 | Guests see patches in their code | ⚠ open | ClickHouse's server exits at start on Windows: it hashes its own code in memory, finds the engine's syscall patches there and stops (code 246). |
 | Re-placing large patched pieces is slow | ⚠ open | Moving a cached patch of a large code piece to a program's new load address takes about 20 ms, and a ClickHouse start does it about 800 times. |
 | Rare exec that never returns | ⚠ open | Once in 38 Windows acceptance runs of v0.9.0's build (none in 35 of v0.8.0), one podman exec printed its output but never returned to the client; the engine stayed healthy. Cause unknown. |
-| Busy guests slow the engine | ⚠ open | Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners. |
 | Merge gate pgbench read-only check in rewrite mode varies | ⚠ open | The merge speed gate's pgbench -S check in rewrite mode failed once (1.148x against a 1.10x bound) on a change that is a no-op for the gated workload, and passed at 1.085x and 1.006x on the same code; the check or the mode is noisier than its bound. |
 | Engine died once in keyring test | ⚠ open | The Linux engine disappeared once (its socket vanished) during podman-portable's limits-linux keyring-no-quota step on a windows head after v0.11.0; it did not reproduce, and no engine logs were kept. |
 | %gs sites in executable memory the Sentry did not analyse | ⚠ open | The engine rewrites %gs instructions only where it knows which bytes are code; a file mapping made executable later with mprotect, or a file the ELF analysis gives up on, is scanned whole, so data bytes there can be taken for %gs code and changed. |
 | Left %gs site log lines name no view | ⚠ open | When the engine leaves a %gs instruction unrewritten it logs where, but the line always says "no view", so the log cannot tell which mapping the site is in. |
 | ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
+| Native %fs repairs under preemption | ⚠ open | In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite. |
 | %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
-| %gs scan misparses prefixes across instructions | ⚠ open | The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction. |
 | Two new CI flakes | ⚠ open | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. |
 | FS repair retries a jump to 0 | ⚠ open | When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -299,8 +298,8 @@ flowchart TB
 - `platform-gs-unanalysed-exec`: %gs sites in executable memory the Sentry did not analyse
 - `platform-gs-left-log-view`: Left %gs site log lines name no view
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
+- `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
-- `platform-gs-prefix-misparse`: %gs scan misparses prefixes across instructions
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
 <!-- END GENERATED: ready-now -->
@@ -345,6 +344,12 @@ Generated on 2027-01-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
+<details><summary><b>Jan 2027</b>: 1 done</summary>
+
+- `platform-busy-guest-engine-share`: Busy guests slow the engine (✔ fixed). Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
+
+</details>
+
 <details><summary><b>Dec 2026</b>: 111 done, 2 abandoned</summary>
 
 - `fs-fsync-flush-fix`: Faster durable writes on host folders (✔ done · successful). A container fdatasync uses the Windows data-only flush, and the engine stops forcing a metadata change into every flush by setting the write time on each write.
@@ -686,7 +691,7 @@ Generated on 2027-01-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 128 nodes (98 done, 2 in progress, 14 next, 1 blocked, 11 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 128 nodes (99 done, 1 in progress, 14 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (32 done, 3 in progress, 10 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 18 nodes (9 done, 1 in progress, 5 next, 3 blocked)
