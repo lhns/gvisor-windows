@@ -6943,3 +6943,22 @@
   overview: false
   plain: The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux.
   notes: 'Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly.'
+
+- id: net-published-port-dnat
+  title: Android flags break port publishing
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail.
+  notes: 'pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine 7003/7004 echo 65536/65536 on both; android engine 7001/7002 0 bytes, 7005 loopback timeout, adb offline. Prime suspect --ebpf (egress hook on the DNAT-to-local path, 2e9157429). Brief: scratchpad\briefs\gw-net-published-port-dnat.md. Blocks pp launcher-android-adb-port.'

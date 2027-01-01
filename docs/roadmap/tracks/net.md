@@ -26,6 +26,7 @@ flowchart TB
     net_netstack_fuzz["⛔ Fuzz the netstack<br/>rule paths"]
     net_winnat_udp_flows>"⚠ Guest UDP flows are<br/>unbounded on Windows"]
     net_nft_nested_validators>"⚠ nftables nested<br/>attribute checks never<br/>run"]
+    net_published_port_dnat>"⚠ Android flags break<br/>port publishing"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
     net_netstack_windows_link ~~~ net_nftables_thread_safety
@@ -44,6 +45,9 @@ flowchart TB
     net_network_create_netlink_dump ~~~ net_netstack_fuzz
     net_netstack_hardening ~~~ net_winnat_udp_flows
     net_nftables_tests_build ~~~ net_nft_nested_validators
+    net_netstack_fuzz ~~~ net_published_port_dnat
+    net_winnat_udp_flows ~~~ net_published_port_dnat
+    net_nft_nested_validators ~~~ net_published_port_dnat
     net_netstack_windows_link --> net_port_forwarding
     net_port_forwarding --> net_stale_dnat_after_restart
     net_nftables_thread_safety --> net_stale_dnat_after_restart
@@ -69,7 +73,7 @@ flowchart TB
     class net_udp_publish,net_publish_host_ip,net_netstack_fuzz blocked
     class net_publish_host_ip_warning next
     class net_netstack_hardening inprog
-    class net_nftables_tests_build,net_winnat_udp_flows,net_nft_nested_validators finding
+    class net_nftables_tests_build,net_winnat_udp_flows,net_nft_nested_validators,net_published_port_dnat finding
 ```
 <!-- END GENERATED: track-net -->
 
@@ -97,6 +101,7 @@ flowchart TB
 | `net-netstack-fuzz` | Fuzz the netstack rule paths | feature | linux-ci | blocked | unrated |  |  | net-netstack-hardening |  |  |  |  |
 | `net-winnat-udp-flows` | Guest UDP flows are unbounded on Windows | defect | windows-ci | next | unrated |  |  |  |  |  |  | pkg/tcpip/winnat/udp.go |
 | `net-nft-nested-validators` | nftables nested attribute checks never run | defect | linux-ci | next | unrated |  |  |  |  |  |  | pkg/tcpip/nftables/nftables_attrs.go |
+| `net-published-port-dnat` | Android flags break port publishing | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -121,6 +126,7 @@ flowchart TB
 | `net-netstack-fuzz` | Fuzz the netstack rule paths |  |  | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. | Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build. |  |  |  |  |
 | `net-winnat-udp-flows` | Guest UDP flows are unbounded on Windows |  |  | On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024). | Found in the ADR 0087 read of the fork-only files (2026-12-31): handleUDP starts one goroutine (Dial, relayUDP with two copiers and a 64 KiB buffer each) per flow, and a DNS goroutine per port-53 flow, until udpIdle. winnat/nat.go:163 bounds in-flight TCP at 1024; UDP has no bound. Fix: a flow cap like TCP (drop new flows past it, count), as Linux conntrack caps nf_conntrack_max. Not a panic, so outside ADR 0087. |  |  |  |  |
 | `net-nft-nested-validators` | nftables nested attribute checks never run |  |  | The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux. | Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly. |  |  |  |  |
+| `net-published-port-dnat` | Android flags break port publishing |  |  | In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail. | pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine 7003/7004 echo 65536/65536 on both; android engine 7001/7002 0 bytes, 7005 loopback timeout, adb offline. Prime suspect --ebpf (egress hook on the DNAT-to-local path, 2e9157429). Brief: scratchpad\briefs\gw-net-published-port-dnat.md. Blocks pp launcher-android-adb-port. |  |  |  |  |
 
 ### Folded items per node
 
