@@ -233,9 +233,6 @@ func putTextInfo(e *enc, v textInfo) {
 	e.rngs(v.reach)
 	e.bl(v.anon)
 	e.u64s(v.starts)
-	e.u64s(v.entries)
-	e.bl(v.fdes)
-	e.bl(v.nosect)
 }
 
 func getTextInfo(d *dec) (v textInfo) {
@@ -251,9 +248,6 @@ func getTextInfo(d *dec) (v textInfo) {
 	v.reach = d.rngs()
 	v.anon = d.bl()
 	v.starts = d.u64s()
-	v.entries = d.u64s()
-	v.fdes = d.bl()
-	v.nosect = d.bl()
 	return
 }
 

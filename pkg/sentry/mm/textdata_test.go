@@ -86,7 +86,7 @@ type recordingAS struct {
 	plain  int
 }
 
-func (r *recordingAS) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, code platform.TextCode, src platform.TextSource) error {
+func (r *recordingAS) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
 	r.texts = append(r.texts, src)
 	r.calls = append(r.calls, textCall{addr, parts, precommit, data, src})
 	return nil

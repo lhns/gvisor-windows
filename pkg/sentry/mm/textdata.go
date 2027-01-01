@@ -21,10 +21,8 @@ import (
 	"container/list"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
-	"path"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -129,25 +127,10 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 		}
 	}
 	td := ELFTextData(fdReader{ctx, fd}, int64(size))
-	if td != nil && profkeys.On {
-		td.ProbeKind = probeKind(fd.MappedName(ctx))
-	}
 	if cacheable {
 		storeTextData(key, td)
 	}
 	return td
-}
-
-// probeKind is the kind of the file named name for the probe counters: ART's
-// compiled code, libart, or other.
-func probeKind(name string) string {
-	switch {
-	case strings.HasSuffix(name, ".oat") || strings.HasSuffix(name, ".odex"):
-		return "oat"
-	case path.Base(name) == "libart.so":
-		return "libart"
-	}
-	return "other"
 }
 
 // ELFTextData returns the text data of the ELF image r, or nil if there is nothing
@@ -161,9 +144,8 @@ func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 	if !lazy {
 		td.TLSSlots = elfdata.TLSSlots(r, size)
 		td.SelfHash = selfHashOf(r, size)
-		td.Entries, td.FDEs, td.NoSections = elfdata.Entries(r, size)
 	}
-	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && td.SelfHash == nil && td.Entries == nil && !lazy {
+	if td.Ranges == nil && td.FSUnsure == nil && td.TLSSlots == nil && td.SelfHash == nil && !lazy {
 		return nil
 	}
 	return td
@@ -303,14 +285,14 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			// Not part of a piece (mapTextPieceLocked refused it): this part alone.
-			data, unsure, tls, code := textArgs(ar, pma.textData, pma.textOff+uint64(ar.Start-pseg.Start()))
+			data, unsure, tls := textArgs(ar, pma.textData, pma.textOff+uint64(ar.Start-pseg.Start()))
 			if profkeys.On {
 				profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
 			src := mm.textSourceOf(pseg, ar)
-			if data != nil || unsure != nil || tls != nil || code.Entries != nil || src.ID != 0 {
-				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, data, unsure, tls, code, src)
+			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
+				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, data, unsure, tls, src)
 			}
 		}
 	}
@@ -319,18 +301,18 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	if perms.Execute && pma.content != nil {
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			if src := mm.textSourceOf(pseg, ar); src.ID != 0 {
-				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, nil, nil, nil, platform.TextCode{}, src)
+				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, nil, nil, nil, src)
 			}
 		}
 	}
 	return mm.as.MapFile(ar.Start, pma.file, fr, perms, precommit)
 }
 
-// textArgs returns the data ranges, the unsure ranges, the TLS slots and the code
-// starts of text data td for the piece ar, whose first byte is the Mappable offset
-// lo. Data and unsure ranges and the entries are clipped to the piece; the slots lie
-// in the GOT, outside the text, and are not.
-func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr, code platform.TextCode) {
+// textArgs returns the data ranges, the unsure ranges and the TLS slots of text data
+// td for the piece ar, whose first byte is the Mappable offset lo. Data and unsure
+// ranges are clipped to the piece; the slots lie in the GOT, outside the text, and
+// are not.
+func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr) {
 	hi := lo + uint64(ar.Length())
 	in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
 		var out []hostarch.AddrRange
@@ -346,12 +328,7 @@ func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsu
 			tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
 		}
 	}
-	code = platform.TextCode{FDEs: td.FDEs, NoSections: td.NoSections, ProbeKind: td.ProbeKind, FileOff: lo}
-	i, _ := slices.BinarySearch(td.Entries, lo)
-	for ; i < len(td.Entries) && td.Entries[i] < hi; i++ {
-		code.Entries = append(code.Entries, ar.Start+hostarch.Addr(td.Entries[i]-lo))
-	}
-	return in(td.Ranges), in(td.FSUnsure), tls, code
+	return in(td.Ranges), in(td.FSUnsure), tls
 }
 
 // textPieceMaxLen bounds a piece, as singleMapThreshold bounds a MapFile call.
@@ -444,12 +421,11 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 	pma := first.ValuePtr()
 	var data, unsure []hostarch.AddrRange
 	var tls []hostarch.Addr
-	var code platform.TextCode
 	if pma.textData != nil {
-		data, unsure, tls, code = textArgs(piece, pma.textData, pma.textOff)
+		data, unsure, tls = textArgs(piece, pma.textData, pma.textOff)
 	}
 	mm.textPieces.add(piece)
-	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, code, src); err != nil {
+	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {
 		mm.textPieces.remove(piece)
 		return 0, false, err
 	}

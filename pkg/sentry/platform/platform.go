@@ -464,8 +464,7 @@ type AddressSpace interface {
 // segment. unsure (same form) is code that may hold data too, where an %fs
 // instruction is not to be rewritten: the bytes no unwind information covers.
 // tlsSlots (sorted) are the addresses of GOT slots, not necessarily inside the
-// mapping, that hold a static TLS offset (memmap.TextData.TLSSlots). code: see
-// TextCode.
+// mapping, that hold a static TLS offset (memmap.TextData.TLSSlots).
 //
 // The mapping is the piece (ADR 0069), however many pmas and file segments make it
 // up: parts are its memory in address order, adjacent, the first starting at addr;
@@ -474,19 +473,7 @@ type AddressSpace interface {
 // src names the file content of the piece when all its pages belong to the file
 // (ADR 0066); the zero value is none.
 type TextDataMapper interface {
-	MapFileText(addr hostarch.Addr, parts []TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, code TextCode, src TextSource) error
-}
-
-// TextCode is what a file says about where its code starts (ADR 0086 amendment):
-// Entries (sorted, inside the piece) are its FDE and function symbol starts; FDEs
-// whether its FDE table was read; NoSections whether it has no section headers.
-// ProbeKind and FileOff (the file offset of the piece) name it in the probe
-// counters only (GVISOR_PROFSTATS).
-type TextCode struct {
-	Entries          []hostarch.Addr
-	FDEs, NoSections bool
-	ProbeKind        string
-	FileOff          uint64
+	MapFileText(addr hostarch.Addr, parts []TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src TextSource) error
 }
 
 // ModuleHasher is implemented by an AddressSpace that patches the code it maps

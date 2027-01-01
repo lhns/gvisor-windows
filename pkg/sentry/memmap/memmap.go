@@ -320,16 +320,6 @@ type TextData struct {
 	// static TLS offset (R_X86_64_TPOFF64). Sorted.
 	TLSSlots []uint64
 
-	// Entries: Mappable offsets where code starts (FDEs, function symbols), sorted;
-	// FDEs: the FDE table was read; NoSections: no section headers (ADR 0086
-	// amendment: a %gs look-alike is rewritten only in known code).
-	Entries          []uint64
-	FDEs, NoSections bool
-
-	// ProbeKind names the file's kind in probe counters (GVISOR_PROFSTATS only):
-	// "oat", "libart", "vdso" or "other".
-	ProbeKind string
-
 	// Lazy: the file has no section headers and no unwind information, so nothing
 	// tells its code from its data (a UPX-packed program: code, a compressed
 	// payload and a stub in one segment). The platform patches a page when it first

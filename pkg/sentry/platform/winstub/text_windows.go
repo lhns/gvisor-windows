@@ -21,7 +21,6 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
-	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -34,19 +33,11 @@ import (
 // makes it a piece of lazy anonymous text: the known instruction starts, relative
 // to lo (where it was first fetched). src (not nil) says the content is the file's
 // bytes at a generation (ADR 0066), for the memo of the digest.
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, code *platform.TextCode, reach []span, starts []uint64, src *textSrc) error {
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64, src *textSrc) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
 	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), tls: relSlots(lo, tls), anon: starts != nil, starts: starts}
-	if code != nil {
-		rel.fdes, rel.nosect, rel.kind, rel.fileOff = code.FDEs, code.NoSections, code.ProbeKind, code.FileOff
-		for _, e := range code.Entries {
-			if a := uint64(e); a >= lo && a < hi {
-				rel.entries = append(rel.entries, a-lo)
-			}
-		}
-	}
 	if reach != nil {
 		rel.walked = true
 		for _, r := range reach {

@@ -32,7 +32,7 @@ type pieceAS struct {
 	texts []hostarch.AddrRange
 }
 
-func (r *pieceAS) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, code platform.TextCode, src platform.TextSource) error {
+func (r *pieceAS) MapFileText(addr hostarch.Addr, parts []platform.TextPart, at hostarch.AccessType, precommit bool, data, unsure []hostarch.AddrRange, tlsSlots []hostarch.Addr, src platform.TextSource) error {
 	r.texts = append(r.texts, hostarch.AddrRange{Start: addr, End: parts[len(parts)-1].AR.End})
 	return nil
 }

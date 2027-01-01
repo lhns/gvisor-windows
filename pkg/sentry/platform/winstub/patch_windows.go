@@ -343,9 +343,6 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 			profkeys.Count("winstub site: left, data-like bytes outside the file's FDEs", 0)
 		}
 	}
-	if as.gsKnownCode(code, base, skip, stop, scan, &cl, &ownFixed, &st, u) {
-		ownFixed = true
-	}
 	for i := range scan.sites {
 		site := &scan.sites[i]
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) {
@@ -667,114 +664,13 @@ func (as *addressSpace) patchReloc(code []byte, base uint64, list []ins, s int, 
 
 // The kinds of %gs instruction left as it is (gsLeftNote).
 const (
-	gsLeftData    = iota // data-like bytes around it (dataAround)
-	gsLeftWalk           // lazy file text no reached instruction covers (ADR 0051)
-	gsLeftAnon           // lazy anonymous text (ADR 0053): it may hold data
-	gsLeftInvalid        // an encoding no CPU runs or no compiler emits (gsBadEncoding)
-	gsLeftNoSect         // a file without section headers, outside its FDEs
-	gsLeftDead           // register form after an unconditional jump nothing reaches
+	gsLeftData = iota // data-like bytes around it (dataAround)
+	gsLeftWalk        // lazy file text no reached instruction covers (ADR 0051)
+	gsLeftAnon        // lazy anonymous text (ADR 0053): it may hold data
 	gsLeftKinds
 )
 
-var gsLeftName = [gsLeftKinds]string{"data-like bytes around it", "lazy file text not reached by the walk", "lazy anonymous text",
-	"invalid encoding", "no section headers and no FDE", "after an unconditional jump no branch reaches, register form"}
-
-// gsKnownCode is patchCode's known-code pass (ADR 0086 amendment): a %gs
-// look-alike is rewritten or trapped only in known code. Bytes outside the
-// executable sections are data ranges already (elfdata), and dataAround has judged
-// the ones no FDE covers. Left here: invalid encodings (clause 2); in a file without
-// section headers, the ones outside its FDEs (clause 1); and register forms after an
-// unconditional jump that no direct branch, padding, FDE or function symbol start
-// reaches (clause 4: data often sits right after a jump; ART reaches its Thread
-// through absolute forms only). A left site joins cl.fixed. It reports whether it
-// cloned cl.fixed (ownFixed).
-func (as *addressSpace) gsKnownCode(code []byte, base uint64, skip, stop int, scan *scanResult, cl *claims, ownFixed *bool, st *siteStats, u unsureCtx) bool {
-	var t0 int64
-	if profkeys.On {
-		t0 = qpc()
-	}
-	for i := range scan.sites {
-		site := &scan.sites[i]
-		if !site.fs || site.off < skip || site.off >= stop || cl.inFixed(site.off) {
-			continue
-		}
-		x := site.win[site.s]
-		b := code[x.off : x.off+x.n]
-		if !hasGSPrefix(b) {
-			continue
-		}
-		inUnsure := u.contains(site.off)
-		reached := site.dead < 0 || entryIn(u.entries, site.dead, site.off)
-		abs := gsAbsForm(b)
-		kind := -1
-		switch {
-		case gsBadEncoding(b, x.op):
-			kind = gsLeftInvalid
-		case u.nosect && inUnsure:
-			kind = gsLeftNoSect
-		case !reached && !abs:
-			kind = gsLeftDead
-		}
-		if profkeys.On {
-			as.gsClassNote(u, site.off, b, inUnsure, reached, abs, kind)
-		}
-		if kind < 0 {
-			continue
-		}
-		if !*ownFixed {
-			cl.fixed, *ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
-		}
-		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + x.n)})
-		debugf("site %#x left: %s", base+uint64(site.off), gsLeftName[kind])
-		as.gsLeftNote(kind, base+uint64(site.off), gsLeftName[kind])
-		st.fsLeft++
-	}
-	if profkeys.On {
-		profkeys.Add("winstub %gs known-code pass, per mapped text", 1, qpc()-t0)
-		profkeys.Add("winstub %gs known-code pass: entries kept (8 bytes each)", int64(len(u.entries)), 0)
-	}
-	return *ownFixed
-}
-
-// entryIn reports whether one of the sorted offsets es lies in [lo,hi].
-func entryIn(es []int, lo, hi int) bool {
-	i, _ := slices.BinarySearch(es, lo)
-	return i < len(es) && es[i] <= hi
-}
-
-// gsClassNote counts a %gs site by file kind, FDE cover, reach and form for the
-// probe (GVISOR_PROFSTATS), and names each register form after an unreached jump
-// in libart or an oat file: the ones clause 4 leaves that could be real code.
-// off is the site's offset in the buffer.
-func (as *addressSpace) gsClassNote(u unsureCtx, off int, b []byte, inUnsure, reached, abs bool, kind int) {
-	k := u.kind
-	if k == "" {
-		k = "other"
-	}
-	fde := "yes"
-	switch {
-	case !u.fdes:
-		fde = "none"
-	case inUnsure:
-		fde = "no"
-	}
-	jmp, form, verdict := "reached", "reg", "patched"
-	if !reached {
-		jmp = "unreached"
-	}
-	if abs {
-		form = "abs"
-	}
-	if kind >= 0 {
-		verdict = "left: " + gsLeftName[kind]
-	}
-	profkeys.Count(fmt.Sprintf("winstub %%gs class: %s fde=%s jmp=%s %s -> %s", k, fde, jmp, form, verdict), 0)
-	if !reached && !abs && (k == "libart" || k == "oat") {
-		s := fmt.Sprintf("winstub %%gs unreached reg site: %s file+%#x: % x", k, u.fileOff+int64(off), b)
-		profkeys.Count(s, 0)
-		log.Printf("%s", s)
-	}
-}
+var gsLeftName = [gsLeftKinds]string{"data-like bytes around it", "lazy file text not reached by the walk", "lazy anonymous text"}
 
 // gsLeftNote counts a %gs instruction the patcher leaves as it is, by kind, and logs
 // the first gsLeftLog addresses of each kind per address space with the view they
