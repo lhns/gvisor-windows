@@ -18,8 +18,6 @@
 package mm
 
 import (
-	"container/list"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
 	"slices"
 	"sort"
@@ -29,8 +27,10 @@ import (
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/mm/costlru"
 	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/usermem"
 )
@@ -51,48 +51,44 @@ type textDataKey struct {
 	mtimeNsec          uint32
 }
 
-// textDataCacheSize bounds the files textDataCache remembers (least recently used out).
-const textDataCacheSize = 256
+const (
+	// textDataCacheBytes bounds the cost of the files textDataCache remembers: an
+	// Android zygote maps ~330 files, more than a count of files could hold
+	// without the big ones (an oat file has 10^4 to 10^5 ranges) filling memory.
+	textDataCacheBytes = 64 << 20
+	// textDataCacheMax is a backstop on the number of files.
+	textDataCacheMax = 4096
+)
 
-var textDataCache struct {
-	mu  sync.Mutex
-	m   map[textDataKey]*list.Element
-	lru list.List // of *textDataEntry, most recent first
-}
+// textDataCache remembers the text data of the files mapped (least recently used
+// out), nil results too: finding them again reads the file's headers on every
+// mapping, and one costs only its entry.
+var textDataCache = costlru.Cache[textDataKey, *memmap.TextData]{Budget: textDataCacheBytes, Max: textDataCacheMax}
 
-type textDataEntry struct {
-	key textDataKey
-	td  *memmap.TextData // nil: nothing to report
+// textDataCost approximates what td holds: its ranges, and the per-piece memos that
+// the platform makes from them (16 bytes a range, the memos about as much again).
+func textDataCost(td *memmap.TextData) int64 {
+	if td == nil {
+		return 256
+	}
+	return int64(32*(len(td.Ranges)+len(td.FSUnsure)) + 256)
 }
 
 func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) {
-	c := &textDataCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.m[k]
-	if !ok {
-		return nil, false
+	td, ok = textDataCache.Get(k)
+	if profkeys.On {
+		if ok {
+			profkeys.Count("mm: text data cache, hit", 0)
+		} else {
+			profkeys.Count("mm: text data cache, miss", 0)
+		}
 	}
-	c.lru.MoveToFront(e)
-	return e.Value.(*textDataEntry).td, true
+	return td, ok
 }
 
 func storeTextData(k textDataKey, td *memmap.TextData) {
-	c := &textDataCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil {
-		c.m = map[textDataKey]*list.Element{}
-	}
-	if e, ok := c.m[k]; ok {
-		c.lru.MoveToFront(e)
-		return
-	}
-	c.m[k] = c.lru.PushFront(&textDataEntry{k, td})
-	if c.lru.Len() > textDataCacheSize {
-		old := c.lru.Back()
-		c.lru.Remove(old)
-		delete(c.m, old.Value.(*textDataEntry).key)
+	if n := textDataCache.Put(k, td, textDataCost(td)); n > 0 && profkeys.On {
+		profkeys.Add("mm: text data cache, evicted", int64(n), 0)
 	}
 }
 
@@ -140,6 +136,12 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 // them corrupts the tables (ADR 0086).
 func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 	data, unsure, lazy := elfdata.Analyze(r, size)
+	if !lazy {
+		// The gaps of an ART oat file (padding and method headers between the methods)
+		// lie inside its .text: they are added after the data ranges, which refuse
+		// to overlap code (ADR 0086).
+		data = elfdata.Union(data, elfdata.OatGaps(r, size))
+	}
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
 		td.TLSSlots = elfdata.TLSSlots(r, size)
@@ -166,6 +168,9 @@ func selfHashOf(r io.ReaderAt, size int64) *memmap.SelfHash {
 
 func mappableRanges(rs []elfdata.Range) []memmap.MappableRange {
 	var out []memmap.MappableRange
+	if len(rs) > 16 {
+		out = make([]memmap.MappableRange, 0, len(rs))
+	}
 	for _, r := range rs {
 		out = append(out, memmap.MappableRange{Start: r.Start, End: r.End})
 	}
@@ -285,13 +290,15 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			// Not part of a piece (mapTextPieceLocked refused it): this part alone.
-			data, unsure, tls := textArgs(ar, pma.textData, pma.textOff+uint64(ar.Start-pseg.Start()))
+			off := pma.textOff + uint64(ar.Start-pseg.Start())
+			data, unsure, tls, memo := textArgs(ar, pma.textData, off)
 			if profkeys.On {
 				profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
 			src := mm.textSourceOf(pseg, ar)
-			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
+			src.TD, src.TDOff = pma.textData, off
+			if data != nil || unsure != nil || tls != nil || src.ID != 0 || memo {
 				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, data, unsure, tls, src)
 			}
 		}
@@ -311,8 +318,10 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 // textArgs returns the data ranges, the unsure ranges and the TLS slots of text data
 // td for the piece ar, whose first byte is the Mappable offset lo. Data and unsure
 // ranges are clipped to the piece; the slots lie in the GOT, outside the text, and
-// are not.
-func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr) {
+// are not. If the platform has memoized the piece's ranges (td.MemoGet: a long list,
+// an oat file's), they are not converted again and data and unsure are nil: memo is
+// true.
+func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr, memo bool) {
 	hi := lo + uint64(ar.Length())
 	in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
 		var out []hostarch.AddrRange
@@ -328,7 +337,13 @@ func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsu
 			tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
 		}
 	}
-	return in(td.Ranges), in(td.FSUnsure), tls
+	if _, ok := td.MemoGet(lo, uint64(ar.Length())); ok {
+		if profkeys.On {
+			profkeys.Count("mm text data: ranges not converted, the platform has them", 0)
+		}
+		return nil, nil, tls, true
+	}
+	return in(td.Ranges), in(td.FSUnsure), tls, false
 }
 
 // textPieceMaxLen bounds a piece, as singleMapThreshold bounds a MapFile call.
@@ -422,7 +437,8 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 	var data, unsure []hostarch.AddrRange
 	var tls []hostarch.Addr
 	if pma.textData != nil {
-		data, unsure, tls = textArgs(piece, pma.textData, pma.textOff)
+		data, unsure, tls, _ = textArgs(piece, pma.textData, pma.textOff)
+		src.TD, src.TDOff = pma.textData, pma.textOff
 	}
 	mm.textPieces.add(piece)
 	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {

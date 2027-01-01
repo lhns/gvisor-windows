@@ -136,6 +136,8 @@ gantt
     Guest ranges free for ART and ASAN :platform_guest_layout_art_asan, 2026-12-30, 2026-12-30
     Guest GS base spike :platform_guest_gs_base, 2026-12-29, 2026-12-29
     Guest %gs rewritten in file-backed code :platform_guest_gs_rewrite, 2026-12-30, 2026-12-30
+    Zero padding hides a %gs load :platform_gs_zero_pad_swallow, 2027-01-01, 2027-01-01
+    %gs sites trap at piece starts :platform_gs_piece_start_zone, 2027-01-01, 2027-01-01
     %gs scan misparses prefixes across inst… :platform_gs_prefix_misparse, 2027-01-01, 2027-01-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
@@ -177,6 +179,7 @@ gantt
     Android on the Windows engine :active, sentry_android_windows_engine, 2026-12-28, 2027-01-01
     Double NAT panics the Sentry :sentry_android_hostnet_engine_death, 2026-12-31, 2026-12-31
     Android nested in the pp engine :sentry_android_nested_gaps, 2026-12-29, 2026-12-30
+    Memory manager tests never run :sentry_mm_tests_not_in_ci, 2027-01-01, 2027-01-01
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26

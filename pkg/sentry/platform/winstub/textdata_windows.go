@@ -17,6 +17,7 @@
 package winstub
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Data in text (ADR 0029). An ELF file built with old toolchains has its headers,
@@ -119,6 +121,55 @@ func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 	return out
 }
 
+// memoMin is the length of a data and unsure list from which the piece's lists are
+// memoized in its file's TextData (an oat file has 10^4 to 10^5 ranges).
+const memoMin = 64
+
+// relMemo is what a piece's data and unsure ranges, relative to its start, come to:
+// the lists and the text cache key of them without TLS slots. It depends only on the
+// file's ranges and the piece's file offset and length, not on where it is mapped,
+// so every address space shares one, kept in the TextData (memmap.TextData.MemoGet)
+// and freed with it. It is never changed; the lists have no spare capacity.
+type relMemo struct {
+	data, unsure []rng
+	key          string
+}
+
+// pieceRel returns the text info of the piece [lo,hi) without its reach and starts,
+// and its text cache key. With a memo (src.TD) the lists are the shared ones and the
+// work of making them and the key is done once per piece of a file; a list that is
+// not long is made every time.
+func pieceRel(lo, hi uint64, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, src platform.TextSource) (textInfo, string) {
+	ti := textInfo{tls: relSlots(lo, tls)}
+	if td := src.TD; td != nil {
+		v, ok := td.MemoGet(src.TDOff, hi-lo)
+		if !ok && len(data)+len(unsure) >= memoMin {
+			m := &relMemo{data: slices.Clip(relData(lo, hi, data)), unsure: slices.Clip(relData(lo, hi, unsure))}
+			m.key = dataKey(textInfo{data: m.data, unsure: m.unsure})
+			v = td.MemoPut(src.TDOff, hi-lo, m)
+			ok = true
+			if profkeys.On && v == any(m) {
+				profkeys.Add("winstub: text data memo, new piece (ns column: bytes held by the TextData)", 1, int64(16*(len(m.data)+len(m.unsure))+len(m.key)))
+			}
+		} else if ok && profkeys.On {
+			profkeys.Count("winstub: text data memo, hit", 0)
+		}
+		if ok {
+			m := v.(*relMemo)
+			ti.data, ti.unsure = m.data, m.unsure
+			if profkeys.On {
+				profkeys.Add("winstub: text data ranges of a piece mapped (ns column: bytes referenced per AS)", 1, int64(16*(len(m.data)+len(m.unsure))))
+			}
+			if len(ti.tls) == 0 {
+				return ti, m.key
+			}
+			return ti, dataKey(ti)
+		}
+	}
+	ti.data, ti.unsure = relData(lo, hi, data), relData(lo, hi, unsure)
+	return ti, ""
+}
+
 // relSlots returns the slot addresses (sorted) as offsets from lo, the start of the
 // piece. The slots are not clipped to the piece: they lie in the GOT.
 func relSlots(lo uint64, slots []hostarch.Addr) []int64 {
@@ -129,34 +180,53 @@ func relSlots(lo uint64, slots []hostarch.Addr) []int64 {
 	return out
 }
 
-// dataKey encodes the ranges of a piece for a text cache key. Everything in it is
-// relative to the piece start, so the key does not change where the piece is mapped.
+// dataKey returns the text cache key of the ranges of a piece: a fixed-size string,
+// the counts (data, unsure, reach, starts, tls), the walked and anon flags, and the
+// SHA-256 of the encoded ranges, starts and slots, streamed into the hash (no copy of
+// the ranges is held). Two pieces get one key only if their counts and their 256-bit
+// hashes are equal: a collision is taken as impossible. Everything in it is relative
+// to the piece start, so the key does not change where the piece is mapped.
 func dataKey(ti textInfo) string {
 	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 32+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*(len(ti.starts)+len(ti.tls)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.starts)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.tls)))
-	for _, r := range slices.Concat(ti.data, ti.unsure, ti.reach) {
-		b = binary.LittleEndian.AppendUint64(b, r.lo)
-		b = binary.LittleEndian.AppendUint64(b, r.hi)
+	h := sha256.New()
+	var buf [4096]byte
+	n := 0
+	put := func(v uint64) {
+		if n+8 > len(buf) {
+			h.Write(buf[:n])
+			n = 0
+		}
+		binary.LittleEndian.PutUint64(buf[n:], v)
+		n += 8
+	}
+	for _, rs := range [][]rng{ti.data, ti.unsure, ti.reach} {
+		for _, r := range rs {
+			put(r.lo)
+			put(r.hi)
+		}
 	}
 	for _, a := range ti.starts {
-		b = binary.LittleEndian.AppendUint64(b, a)
+		put(a)
 	}
 	for _, a := range ti.tls {
-		b = binary.LittleEndian.AppendUint64(b, uint64(a))
+		put(uint64(a))
 	}
+	h.Write(buf[:n])
+	b := make([]byte, 0, 42+sha256.Size)
+	for _, c := range []int{len(ti.data), len(ti.unsure), len(ti.reach), len(ti.starts), len(ti.tls)} {
+		b = binary.LittleEndian.AppendUint64(b, uint64(c))
+	}
+	var flags byte
 	if ti.walked {
-		b = append(b, 1)
+		flags |= 1
 	}
 	if ti.anon {
-		b = append(b, 2)
+		flags |= 2
 	}
-	return string(b)
+	b = append(b, flags)
+	return string(h.Sum(b))
 }
 
 // empty reports whether there are no ranges.

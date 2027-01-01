@@ -218,6 +218,8 @@ flowchart TB
 | ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
 | Native %fs repairs under preemption | ⚠ open | In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite. |
+| Zero padding hides a %gs load | ⚠ open | Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote. |
+| %gs sites trap at piece starts | ⚠ open | %gs sites in the first 48 bytes of a mapped text piece without context below are not trusted (the piece may begin inside an instruction) and always go to the debugger, even where the file says exactly where code starts (the start of an oat file's text). |
 | %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
 | %fs scan swallows real %fs instructions | ⚠ open | The engine's linear code scan can decode bytes out of step so that one instruction swallows the 0x64 prefix of a real %fs instruction after it; that %fs site is then not rewritten and runs through the debugger on every execution, which is slow but not wrong. |
 | Two new CI flakes | ⚠ open | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. |
@@ -239,6 +241,7 @@ flowchart TB
 | Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Probe samples network too early | ⚠ open | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. |
 | Nested Android counts no traffic | ⚠ open | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. |
+| Memory manager tests never run | ⚠ open | The unit tests of the Sentry's memory manager package are in no CI job; listed in linux-parity's go-test they fail before testing anything, so regressions in them go unseen. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -280,6 +283,7 @@ flowchart TB
 - `net-netstack-fuzz`: Fuzz the netstack rule paths
 - `sentry-android-probe-net-sample`: Probe samples network too early
 - `sentry-android-nested-statsmap`: Nested Android counts no traffic
+- `sentry-mm-tests-not-in-ci`: Memory manager tests never run
 - `net-nft-nested-validators`: nftables nested attribute checks never run
 - `net-sysctl-ifname-stubs`: Per-interface net sysctls do nothing
 
@@ -304,6 +308,8 @@ flowchart TB
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
 - `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
 - `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
+- `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load
+- `platform-gs-piece-start-zone`: %gs sites trap at piece starts
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
 - `platform-fs-prefix-swallow`: %fs scan swallows real %fs instructions
 - `platform-ci-new-flakes-1231`: Two new CI flakes
@@ -697,8 +703,8 @@ Generated on 2027-01-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 130 nodes (100 done, 1 in progress, 15 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 49 nodes (33 done, 3 in progress, 10 next, 1 blocked, 2 parked)
+- [platform - platform](roadmap/tracks/platform.md): 132 nodes (100 done, 1 in progress, 17 next, 1 blocked, 11 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 50 nodes (33 done, 3 in progress, 11 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

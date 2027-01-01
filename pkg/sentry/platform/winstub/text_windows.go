@@ -21,6 +21,7 @@ import (
 	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -33,18 +34,22 @@ import (
 // makes it a piece of lazy anonymous text: the known instruction starts, relative
 // to lo (where it was first fetched). src (not nil) says the content is the file's
 // bytes at a generation (ADR 0066), for the memo of the digest.
-func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64, src *textSrc) error {
+func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, reach []span, starts []uint64, src *textSrc, tsrc platform.TextSource) error {
 	// The same bytes patched after the same history before: take the result.
 	t0 := qpc()
 	k := as.textKeyFor(lo, hi)
-	rel := textInfo{data: relData(lo, hi, data), unsure: relData(lo, hi, unsure), tls: relSlots(lo, tls), anon: starts != nil, starts: starts}
+	rel, dkey := pieceRel(lo, hi, data, unsure, tls, tsrc)
+	rel.anon, rel.starts = starts != nil, starts
 	if reach != nil {
 		rel.walked = true
 		for _, r := range reach {
 			rel.reach = append(rel.reach, rng{uint64(r.lo), uint64(r.hi)})
 		}
 	}
-	k.data = dataKey(rel)
+	if dkey == "" || rel.walked || rel.anon {
+		dkey = dataKey(rel) // (no memo, or reach or starts to add)
+	}
+	k.data = dkey
 	want := as.basesWith(k, lo)
 	var e *textEntry
 	if as.hasTracerBytes(lo, content) {

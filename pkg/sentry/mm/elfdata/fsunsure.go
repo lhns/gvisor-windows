@@ -295,11 +295,32 @@ func encSize(format byte) uint64 {
 }
 
 // chunks reads the file in blocks, for the many small reads of the FDEs, up to
-// maxReadBytes.
+// maxReadBytes (or limit, if set).
 type chunks struct {
 	f     *file
 	m     map[uint64][]byte
 	bytes uint64
+	limit uint64
+}
+
+// chunk returns the block at base (a multiple of chunkSize), or nil.
+func (c *chunks) chunk(base uint64) []byte {
+	if b, ok := c.m[base]; ok {
+		return b
+	}
+	limit := c.limit
+	if limit == 0 {
+		limit = maxReadBytes
+	}
+	if c.bytes += chunkSize; c.bytes > limit {
+		return nil
+	}
+	b := c.f.read(base, min(chunkSize, c.f.size-base))
+	if b == nil {
+		return nil
+	}
+	c.m[base] = b
+	return b
 }
 
 func (c *chunks) get(off, n uint64) []byte {
@@ -309,15 +330,9 @@ func (c *chunks) get(off, n uint64) []byte {
 	out := make([]byte, 0, n)
 	for o := off; o < off+n; {
 		base := o &^ (chunkSize - 1)
-		b, ok := c.m[base]
-		if !ok {
-			if c.bytes += chunkSize; c.bytes > maxReadBytes {
-				return nil
-			}
-			if b = c.f.read(base, min(chunkSize, c.f.size-base)); b == nil {
-				return nil
-			}
-			c.m[base] = b
+		b := c.chunk(base)
+		if b == nil {
+			return nil
 		}
 		e := min(off+n, base+uint64(len(b)))
 		if e <= o {

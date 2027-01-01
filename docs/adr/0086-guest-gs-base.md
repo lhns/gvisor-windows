@@ -169,6 +169,33 @@ Options for the owner:
 - The vDSO is mapped with its ELF text data (its .dynstr bytes decoded as %gs instructions otherwise).
 - %gs sites in lazy anonymous text are left as they are and counted (ADR 0053's rule), not rewritten.
 
+### 2027-01-01: oat method starts from the oat file (android-m6-oat)
+- Why: ART's oat code is a chain of [zero padding][4-byte OatQuickMethodHeader][16-aligned code]. A linear decode
+  takes padding and header for instructions that swallow a method's first instructions, and a %gs load there was
+  missed (zygote SIGSEGV at boot.oat InetAddressHolder.init+19, windows-android-probe 53086426760). A boundary
+  heuristic after jumps broke ordinary programs (non-PIE 53090683453) and was dropped.
+- The boundaries come from the oat file (elfdata.OatGaps, AOSP android-15.0.0_r36, oat version 254). It walks the
+  chain through each method's CodeInfo (the code size), and the chain must close exactly at oatlastword+4. The
+  padding and headers, and the 0xff padding between the primary boot oat's seven trampolines, become text-data
+  ranges: decoding restarts at each code start and those bytes are never patched. They are added after the ELF data
+  ranges, which refuse to overlap an executable section. The planner's claims use binary search (O(log n) a site).
+- Fallback: all or nothing. Any failed check (magic, version list, ISA, executable_offset, trampolines, alignment,
+  zero padding, a CodeInfo, the closure) leaves the whole file as code, as before, counted as `elfdata: oat
+  rejected, <reason>`. An unknown oat version is left as code. Reads are capped at 32 MiB a file.
+- Evidence: probe 53095570833 closed on all 36 oat files of redroid 15.0.0_64only-250627 (~98k methods, gaps ~3%
+  of .text). Boot 53098861452 parsed oat files 1,548 times and rejected none. Zygote got past
+  InetAddressHolder.init, and resync events fell from 20 to 6. Gate apps (53098869564) map no oat; their %gs
+  counts equal the resyncGS-only run 53083998392. STUBSTART is unchanged (3.2-4.4 ms, 53098864023).
+- Cost: a piece's ranges are converted once and memoized in the file's TextData (immutable, first writer wins).
+  Every address space shares them, so the per-AS copy is 0. The first build held 152.9 MB of memos over a 10-minute
+  crash-looping boot (53098861452): ~33 oat re-parses per zygote start, because the text-data cache (256 files)
+  was smaller than the ~330 files a zygote maps, and each memo's text-cache key copied its lists. Cut in the same
+  batch: the key is fixed-size (counts plus SHA-256), and the cache is bounded by bytes held (64 MiB, about 32 B per
+  range, nil results 256 B; pkg/sentry/mm/costlru). After (53172396590): 9 oat parses in 10 minutes, 138 ms in all
+  (~15 ms each, once per file identity), memos 0.4 MB held.
+- The boot.oat trampolines T1 and T2 lie in the first 48 bytes of the text piece, so they still go to the debugger
+  as "start of a range" (516 sites in the boot). They stay that way unless they show up hot.
+
 ## Amendment (accepted by the owner 2027-01-01): bytes outside executable sections are data, never patched
 - Since the build of this ADR (windows 783eaee5b), every %gs look-alike in executable mappings was rewritten or,
   with no window, overwritten with ud2, in both modes. Most are data: 0x65 ('e') followed by bytes that decode as a
