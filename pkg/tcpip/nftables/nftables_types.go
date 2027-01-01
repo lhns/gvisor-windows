@@ -104,7 +104,8 @@ func AfProtocol(f stack.AddressFamily) uint8 {
 	if protocol, ok := addressFamilyProtocols[f]; ok {
 		return protocol
 	}
-	panic(fmt.Sprintf("invalid address family: %d", int(f)))
+	tcpip.Defects.NFTFamily.Hit("address family %d", int(f))
+	return linux.NFPROTO_UNSPEC
 }
 
 // validateAddressFamily ensures the family address is valid (within bounds).
@@ -261,6 +262,7 @@ type NFTables struct {
 	genid              uint32                              // Generation ID for nftables.
 	connTrack          *stack.ConnTrack                    // Conntrack object for tracking connections.
 	connTrackReaper    tcpip.Timer                         // Reaper timer for reaping timed out connections.
+	connTrackNeeded    bool                                // Whether conntrack needs initialization on commit.
 	natEnabled         bool                                // Whether the nat module is enabled.
 	stack              *stack.Stack                        // Parent stack object.
 }
@@ -328,6 +330,9 @@ type Table struct {
 	// userData is the user-specified metadata for the table. This is not used
 	// by the kernel, but rather userspace applications like nft binary.
 	userData []byte
+
+	// dirty reports whether the table needs validation before commit.
+	dirty bool
 }
 
 // TableInfo represents data between an AFfilter and a Table.
@@ -519,7 +524,8 @@ func (bcType BaseChainType) String() string {
 	if bcTypeString, ok := baseChainTypeStrings[bcType]; ok {
 		return bcTypeString
 	}
-	panic(fmt.Sprintf("invalid base chain type: %d", int(bcType)))
+	tcpip.Defects.NFTChainType.Hit("base chain type %d", int(bcType))
+	return fmt.Sprintf("invalid base chain type: %d", int(bcType))
 }
 
 // supportedAFsForBaseChainTypes maps each base chain type to its supported
@@ -616,10 +622,11 @@ func (p Priority) GetValue() int {
 }
 
 // GetStandardPriorityName returns the standard priority name for the Priority
-// object. It panics if the priority is not a standard priority name.
+// object. It returns "" if the priority is not a standard priority name.
 func (p Priority) GetStandardPriorityName() string {
 	if !p.IsStandardPriority() {
-		panic("priority is not a standard priority")
+		tcpip.Defects.NFTPriorityName.Hit("priority %d has no standard name", p.value)
+		return ""
 	}
 	return p.standardPriorityName
 }
@@ -1159,7 +1166,7 @@ func validateDataRegister(regStartIdx int, dataSizeBytes int) *syserr.AnnotatedE
 	}
 	// Although this check is not needed as the next check will catch this,
 	// added it just for readable error messages.
-	if regStartIdx >= registersByteSize {
+	if regStartIdx < 0 || regStartIdx >= registersByteSize {
 		return syserr.NewAnnotatedError(syserr.ErrRange, "register start index is invalid")
 	}
 	// Kernel code: net/netfilter/nf_tables_api.c:nft_validate_register_store
@@ -1186,10 +1193,14 @@ func dumpVerdictDataAttr(verdict Verdict) ([]byte, *syserr.AnnotatedError) {
 		if verdict.Chain != nil {
 			cn = verdict.Chain.GetName()
 		}
-		nestedAttr.PutAttrString(linux.NFTA_VERDICT_CHAIN, cn)
+		if nestedAttr.TryPutAttrString(linux.NFTA_VERDICT_CHAIN, cn) != nil {
+			return nil, AttrTooLarge("verdict chain name")
+		}
 	}
 	m := &nlmsg.Message{}
-	m.PutNestedAttr(linux.NFTA_DATA_VERDICT, nestedAttr)
+	if m.TryPutNestedAttr(linux.NFTA_DATA_VERDICT, nestedAttr) != nil {
+		return nil, AttrTooLarge("verdict data")
+	}
 	return m.Buffer(), nil
 }
 
@@ -1453,6 +1464,7 @@ func deepCopyTable(table *Table, afFilter *addressFamilyFilter) *Table {
 		setHandles:   make(map[uint64]*nftSet),
 		owner:        table.owner,
 		userData:     slices.Clone(table.userData),
+		dirty:        table.dirty,
 	}
 	tableCopy.handleCounter.Store(table.handleCounter.Load())
 
@@ -1488,6 +1500,7 @@ func (nf *NFTables) DeepCopy() *NFTables {
 		genid:              nf.genid,
 		connTrack:          nf.connTrack,
 		connTrackReaper:    nf.connTrackReaper,
+		connTrackNeeded:    nf.connTrackNeeded,
 		natEnabled:         nf.natEnabled,
 		stack:              nf.stack,
 	}

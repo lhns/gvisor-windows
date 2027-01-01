@@ -121,6 +121,17 @@ var (
 	unknownSetSocketOptionMetric       = mustCreateSocketMetric("/netstack/socket/unknown_set_socket_option", "Number of times SetSocketOption was called with an unknown option.", metric.NewField("level", allowedSocketOptionLevels[:]...))
 )
 
+// Netstack defects (ADR 0087) are exported as /netstack/defects/<site>.
+func init() {
+	tcpip.Defects.ForEach(func(d *tcpip.Defect) {
+		metric.MustRegisterCustomUint64Metric("/netstack/defects/"+d.Name(),
+			metric.Uint64Metadata{
+				Cumulative:  true,
+				Description: "Number of times the netstack hit the impossible state " + d.Name() + " and dropped or refused instead.",
+			}, statCounterValue(&d.StatCounter))
+	})
+}
+
 func initSocketMetricFields() []*metric.FieldValue {
 	values := make([]*metric.FieldValue, maxSocketOptionNameValue+1)
 	for i := 0; i <= maxSocketOptionNameValue; i++ {

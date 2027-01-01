@@ -244,6 +244,7 @@ func TestDiscardStopsConntrackReaper(t *testing.T) {
 	if _, err := cp.AddChainToTable(tab, "nat", info, "", false, 0, nil, linux.NF_ACCEPT); err != nil {
 		t.Fatalf("AddChainToTable: %v", err)
 	}
+	cp.InitConnTrackIfNeeded() // at commit since upstream 325c756d1
 	if cp.connTrackReaper == nil {
 		t.Fatalf("NAT chain did not create a conntrack")
 	}

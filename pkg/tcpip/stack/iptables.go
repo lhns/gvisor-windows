@@ -16,7 +16,6 @@ package stack
 
 import (
 	"context"
-	"fmt"
 	"math/rand"
 	"net/netip"
 	"reflect"
@@ -643,7 +642,8 @@ func checkNAT(it *IPTables, table Table, hook Hook, pkt *PacketBuffer, r *Route,
 func (it *IPTables) checkNAT(table Table, hook Hook, pkt *PacketBuffer, r *Route, addressEP AddressableEndpoint, inNicName, outNicName string) bool {
 	t := pkt.tuple
 	if t != nil && IPTHandlePacket(pkt, hook, r) {
-		return true
+		// A NATRebind defect marks the packet: drop it.
+		return !pkt.natRebind
 	}
 
 	if !it.check(table, hook, pkt, r, addressEP, inNicName, outNicName) {
@@ -653,19 +653,27 @@ func (it *IPTables) checkNAT(table Table, hook Hook, pkt *PacketBuffer, r *Route
 	if t == nil {
 		return true
 	}
+	// The rules' NAT targets run handlePacket in a deferred call that discards
+	// its result, so a NATRebind defect shows only in the mark.
+	if pkt.natRebind {
+		return false
+	}
 
-	dnat, natDone := func() (bool, bool) {
+	dnat, natDone, ok := func() (bool, bool, bool) {
 		switch hook {
 		case Prerouting, Output:
-			return true, pkt.dnatDone
+			return true, pkt.dnatDone, true
 		case Input, Postrouting:
-			return false, pkt.snatDone
-		case Forward:
-			panic("should not attempt NAT in forwarding")
+			return false, pkt.snatDone, true
 		default:
-			panic(fmt.Sprintf("unhandled hook = %d", hook))
+			// IPTHandlePacket caught this above.
+			tcpip.Defects.IPTNATHook.Hit("checkNAT at hook %d", hook)
+			return false, false, false
 		}
 	}()
+	if !ok {
+		return false
+	}
 
 	// Make sure the connection is NATed.
 	//
@@ -708,13 +716,14 @@ func (it *IPTables) check(table Table, hook Hook, pkt *PacketBuffer, r *Route, a
 			return true
 		case RuleDrop:
 			return false
-		case RuleJump, RuleReturn:
-			panic("Underflows should only return RuleAccept or RuleDrop.")
 		default:
-			panic(fmt.Sprintf("Unknown verdict: %d", v))
+			// Underflows should only return RuleAccept or RuleDrop.
+			tcpip.Defects.IPTVerdict.Hit("underflow verdict %d", v)
+			return false
 		}
 	default:
-		panic(fmt.Sprintf("Unknown verdict %v.", verdict))
+		tcpip.Defects.IPTVerdict.Hit("chain verdict %v", verdict)
+		return false
 	}
 }
 
@@ -786,11 +795,13 @@ func (it *IPTables) checkChain(hook Hook, pkt *PacketBuffer, table Table, ruleId
 				ruleIdx++
 				continue
 			default:
-				panic(fmt.Sprintf("Unknown verdict: %d", verdict))
+				tcpip.Defects.IPTVerdict.Hit("chain verdict %d", verdict)
+				return chainDrop
 			}
 
 		default:
-			panic(fmt.Sprintf("Unknown verdict: %d", verdict))
+			tcpip.Defects.IPTVerdict.Hit("rule verdict %d", verdict)
+			return chainDrop
 		}
 
 	}

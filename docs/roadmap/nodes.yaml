@@ -6772,27 +6772,29 @@
   title: Guest-reachable netstack panics become drops
   track: net
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079285753
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079289875
+  verdict_quote: netstack merge gate 53079289875 SUCCESS (ci 53079285753 SUCCESS earlier)
   headline: ''
   depends_on:
   - sentry-android-hostnet-engine-death
   replaced_by: []
   lane: linux-ci
   start: 2026-12-31
-  end: ''
+  end: 2027-01-01
   folded: []
   overview: false
   plain: Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
-  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Upstream 325c756d1, 65029521d, f7a72b9a8 first. CI test jobs fail on nonzero /netstack/defects counters. Read ebpf_sock.go, winnat/tcp.go, veth, tcp/accept.go for implicit sites.'
+  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Build on android-netstack-hardening: tcpip.Defects (/netstack/defects/<site>, rate-limited log), go-test, linux-parity and windows-android fail on unexpected defects; upstream 325c756d1, 65029521d, f7a72b9a8 ported (red 53015372819); R1 drop+count (red 53013303128, green 53014843705); R4 run time, R2, R3 (red 53018979096); 25 I-distant (red 53018310181, green 53019925703); U1 reachable four ways (set-element dump bound, unbounded names/user data/xt info/set exprs) -> caps with Linux errnos plus EMSGSIZE backstop (red 53020732813, green 53021700005); fork-only read found B1 (ebpf getsockopt NULL optval, --ebpf), fixed; iptables target/filter unknown hook -> ipt_hook; nftables string/binary validators were never run (fixed). Native control: vmap goto cycle is EMLINK. IPv6 forwarding ICMP codes follow net/ipv6/route.c (v6.6) ip6_rt_init_dst_reject and ip6_pkt_discard/prohibit. Follow-up: net-winnat-udp-flows. 2027-01-01: Merged into windows (android-netstack-hardening 17ff90150): full ci 53079285753 and merge gate 53079289875 green; windows-android 53066564566 first real Windows run of the new cases. Follow-ups: net-winnat-udp-flows, net-nft-nested-validators.'
 
 - id: net-netstack-fuzz
   title: Fuzz the netstack rule paths
   track: net
   kind: feature
-  state: blocked
+  state: next
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6807,6 +6809,26 @@
   overview: false
   plain: Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see.
   notes: 'Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build.'
+
+- id: net-winnat-udp-flows
+  title: Guest UDP flows are unbounded on Windows
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pkg/tcpip/winnat/udp.go
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024).'
+  notes: 'Found in the ADR 0087 read of the fork-only files (2026-12-31): handleUDP starts one goroutine (Dial, relayUDP with two copiers and a 64 KiB buffer each) per flow, and a DNS goroutine per port-53 flow, until udpIdle. winnat/nat.go:163 bounds in-flight TCP at 1024; UDP has no bound. Fix: a flow cap like TCP (drop new flows past it, count), as Linux conntrack caps nf_conntrack_max. Not a panic, so outside ADR 0087.'
 
 - id: sentry-android-nested-gaps
   title: Android nested in the pp engine
@@ -6924,13 +6946,14 @@
   plain: 'When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash.'
   notes: 'Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry''s CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms.'
 
-- id: net-published-port-dnat
-  title: Android flags break port publishing
+- id: net-nft-nested-validators
+  title: nftables nested attribute checks never run
   track: net
   kind: defect
   state: next
   outcome: unrated
-  evidence: []
+  evidence:
+  - pkg/tcpip/nftables/nftables_attrs.go
   verdict_quote: ''
   headline: ''
   depends_on: []
@@ -6940,5 +6963,49 @@
   end: ''
   folded: []
   overview: false
-  plain: In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail.
-  notes: 'pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine 7003/7004 echo 65536/65536 on both; android engine 7001/7002 0 bytes, 7005 loopback timeout, adb offline. Prime suspect --ebpf (egress hook on the DNAT-to-local path, 2e9157429). Brief: scratchpad\briefs\gw-net-published-port-dnat.md. Blocks pp launcher-android-adb-port.'
+  plain: The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux.
+  notes: 'Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly.'
+
+- id: net-published-port-dnat
+  title: Containers' net sysctls reach the engine
+  track: net
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - linux-parity 53079748547
+  - linux-parity 53080466670
+  - pubport-bisect 53079748530
+  - pubport-bisect 53080466743
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: 2026-12-31
+  end: 2027-01-01
+  folded: []
+  overview: false
+  plain: /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
+  notes: 'pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine echo 65536/65536, android engine 0 bytes, adb offline. Bisect on Linux runsc (podman engine in tree runsc, nginx -p 8080:80): every Android flag alone and together, with allow-all cgroup-skb programs attached, passes (53016354140); with redroid booted in pp''s engine image (podman 6.2.0, netavark 2.1.0, cgroups on) the DNAT probes time out while the container IP works (53066469433); detaching all of netd''s cgroup BPF programs does not help (53067509075). Cause: sysDirChildren bound the /proc/sys/net files to the root netns stack (upstream gvisor.dev/issue/1833), and ip_forward read back a per-inode cache, so the engine still read 1. Without forwarding netstack neither forwards host traffic nor delivers a de-NATed reply for 127.0.0.1 arriving on podman0. Confirmed 53079748530: a privileged alpine writing ip_forward=0 in a plain engine breaks DNAT, the engine writing 1 restores it, also with redroid. Fix: the nine stack-bound net sysctls resolve the calling task''s netns per call; ip_forward reads inet.Stack.Forwarding. Red parity case proc_sysnet_netns (53079748547), green 53080466670 and pubport-bisect 53080466743. v0.11.2 ships with the leak as a known issue. Open: pp android.yml gates adb-published and scrcpy-frames on a gw ref with the fix (pp launcher-android-adb-port).'
+
+- id: net-sysctl-ifname-stubs
+  title: Per-interface net sysctls do nothing
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pkg/sentry/fsimpl/proc/tasks_sys.go
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - net-published-port-dnat
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: Writes to /proc/sys/net/ipv4/conf/<interface>/* (such as netavark's conf/podman0/route_localnet=1) are kept per procfs mount but never reach the network stack, so per-interface settings have no effect.
+  notes: 'Found while fixing net-published-port-dnat (2027-01-01): conf/all and conf/default are stack-backed and per namespace; conf/<ifname>/ files are stubs. Published ports work without them. Fix: back them with per-NIC stack settings where netstack has them (forwarding, route_localnet), per network namespace.'

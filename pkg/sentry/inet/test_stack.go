@@ -226,6 +226,11 @@ func (s *TestStack) SetForwarding(protocol tcpip.NetworkProtocolNumber, enable b
 	return nil
 }
 
+// Forwarding implements Stack.
+func (s *TestStack) Forwarding(protocol tcpip.NetworkProtocolNumber) (bool, error) {
+	return s.IPForwarding, nil
+}
+
 // GetAllowExternalLoopbackTraffic implements Stack.
 func (s *TestStack) GetAllowExternalLoopbackTraffic(protocol tcpip.NetworkProtocolNumber) (bool, error) {
 	return s.AllowExternalLoopbackTraffic, nil

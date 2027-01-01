@@ -560,6 +560,21 @@ func (*maxUserNamespacesData) Write(ctx context.Context, _ *vfs.FileDescription,
 	return n, nil
 }
 
+// netStack returns the stack a /proc/sys/net file acts on: that of the calling
+// task's network namespace, as Linux resolves net sysctls in current's netns,
+// so that a container writing ip_forward does not change the engine's. root,
+// the root namespace's stack, serves callers without a task or a stack.
+func netStack(ctx context.Context, root inet.Stack) inet.Stack {
+	if t := kernel.TaskFromContext(ctx); t != nil {
+		if ns := t.NetworkNamespace(); ns != nil {
+			if s := ns.Stack(); s != nil {
+				return s
+			}
+		}
+	}
+	return root
+}
+
 // ipv6KeepAddrOnDown implements vfs.WritableDynamicBytesSource for
 // /proc/sys/net/ipv6/conf/all/keep_addr_on_down.
 //
@@ -575,7 +590,7 @@ var _ vfs.WritableDynamicBytesSource = (*ipv6KeepAddrOnDown)(nil)
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (d *ipv6KeepAddrOnDown) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	val := "0\n"
-	if d.stack.IPv6KeepAddrOnDown() {
+	if netStack(ctx, d.stack).IPv6KeepAddrOnDown() {
 		val = "1\n"
 	}
 	_, err := buf.WriteString(val)
@@ -593,7 +608,7 @@ func (d *ipv6KeepAddrOnDown) Write(ctx context.Context, _ *vfs.FileDescription, 
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	if err := d.stack.SetIPv6KeepAddrOnDown(buf[0] > 0); err != nil {
+	if err := netStack(ctx, d.stack).SetIPv6KeepAddrOnDown(buf[0] > 0); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -613,7 +628,7 @@ var _ vfs.WritableDynamicBytesSource = (*tcpSackData)(nil)
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (d *tcpSackData) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	enabled, err := d.stack.TCPSACKEnabled()
+	enabled, err := netStack(ctx, d.stack).TCPSACKEnabled()
 	if err != nil {
 		return err
 	}
@@ -640,7 +655,7 @@ func (d *tcpSackData) Write(ctx context.Context, _ *vfs.FileDescription, src use
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	return n, d.stack.SetTCPSACKEnabled(buf[0] != 0)
+	return n, netStack(ctx, d.stack).SetTCPSACKEnabled(buf[0] != 0)
 }
 
 // tcpRecoveryData implements vfs.WritableDynamicBytesSource for
@@ -657,7 +672,7 @@ var _ vfs.WritableDynamicBytesSource = (*tcpRecoveryData)(nil)
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (d *tcpRecoveryData) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	recovery, err := d.stack.TCPRecovery()
+	recovery, err := netStack(ctx, d.stack).TCPRecovery()
 	if err != nil {
 		return err
 	}
@@ -677,7 +692,7 @@ func (d *tcpRecoveryData) Write(ctx context.Context, _ *vfs.FileDescription, src
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	if err := d.stack.SetTCPRecovery(inet.TCPLossRecovery(buf[0])); err != nil {
+	if err := netStack(ctx, d.stack).SetTCPRecovery(inet.TCPLossRecovery(buf[0])); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -706,7 +721,7 @@ func (d *tcpMemData) Generate(ctx context.Context, buf *bytes.Buffer) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	size, err := d.readSizeLocked()
+	size, err := d.readSizeLocked(netStack(ctx, d.stack))
 	if err != nil {
 		return err
 	}
@@ -724,7 +739,8 @@ func (d *tcpMemData) Write(ctx context.Context, _ *vfs.FileDescription, src user
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	size, err := d.readSizeLocked()
+	stack := netStack(ctx, d.stack)
+	size, err := d.readSizeLocked(stack)
 	if err != nil {
 		return 0, err
 	}
@@ -738,7 +754,7 @@ func (d *tcpMemData) Write(ctx context.Context, _ *vfs.FileDescription, src user
 		Default: int(buf[1]),
 		Max:     int(buf[2]),
 	}
-	if err := d.writeSizeLocked(newSize); err != nil {
+	if err := d.writeSizeLocked(stack, newSize); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -747,12 +763,12 @@ func (d *tcpMemData) Write(ctx context.Context, _ *vfs.FileDescription, src user
 // readSizeLocked returns the stack's configured TCP buffer sizes.
 //
 // +checklocks:d.mu
-func (d *tcpMemData) readSizeLocked() (inet.TCPBufferSize, error) {
+func (d *tcpMemData) readSizeLocked(stack inet.Stack) (inet.TCPBufferSize, error) {
 	switch d.dir {
 	case tcpRMem:
-		return d.stack.TCPReceiveBufferSize()
+		return stack.TCPReceiveBufferSize()
 	case tcpWMem:
-		return d.stack.TCPSendBufferSize()
+		return stack.TCPSendBufferSize()
 	default:
 		panic(fmt.Sprintf("unknown tcpMemFile type: %v", d.dir))
 	}
@@ -761,12 +777,12 @@ func (d *tcpMemData) readSizeLocked() (inet.TCPBufferSize, error) {
 // writeSizeLocked updates the stack's configured TCP buffer sizes.
 //
 // +checklocks:d.mu
-func (d *tcpMemData) writeSizeLocked(size inet.TCPBufferSize) error {
+func (d *tcpMemData) writeSizeLocked(stack inet.Stack, size inet.TCPBufferSize) error {
 	switch d.dir {
 	case tcpRMem:
-		return d.stack.SetTCPReceiveBufferSize(size)
+		return stack.SetTCPReceiveBufferSize(size)
 	case tcpWMem:
-		return d.stack.SetTCPSendBufferSize(size)
+		return stack.SetTCPSendBufferSize(size)
 	default:
 		panic(fmt.Sprintf("unknown tcpMemFile type: %v", d.dir))
 	}
@@ -780,39 +796,30 @@ type ipForwarding struct {
 	kernfs.DynamicBytesFile
 
 	stack    inet.Stack `state:"wait"`
-	mu       sync.Mutex `state:"nosave"`
 	protocol tcpip.NetworkProtocolNumber
-
-	// enabled is the last value successfully written here, which may differ
-	// from the forwarding state of individual interfaces.
-	//
-	// +checklocks:mu
-	enabled bool
 }
 
 var _ vfs.WritableDynamicBytesSource = (*ipForwarding)(nil)
 
-// Generate implements vfs.DynamicBytesSource.Generate.
-//
-// +checklocksexclude:ipf.mu
+// Generate implements vfs.DynamicBytesSource.Generate. It reports the value
+// last written for the namespace (devconf_all), which individual interfaces
+// may override.
 func (ipf *ipForwarding) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	ipf.mu.Lock()
-	enabled := ipf.enabled
-	ipf.mu.Unlock()
-
+	enabled, err := netStack(ctx, ipf.stack).Forwarding(ipf.protocol)
+	if err != nil {
+		return err
+	}
 	val := "0\n"
 	if enabled {
 		// Linux preserves the written integer; this file reports a boolean,
 		// so a nonzero value such as "2" is read back as "1".
 		val = "1\n"
 	}
-	_, err := buf.WriteString(val)
+	_, err = buf.WriteString(val)
 	return err
 }
 
 // Write implements vfs.WritableDynamicBytesSource.Write.
-//
-// +checklocksexclude:ipf.mu
 func (ipf *ipForwarding) Write(ctx context.Context, _ *vfs.FileDescription, src usermem.IOSequence, offset int64) (int64, error) {
 	if offset != 0 {
 		// No need to handle partial writes thus far.
@@ -823,13 +830,9 @@ func (ipf *ipForwarding) Write(ctx context.Context, _ *vfs.FileDescription, src 
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	enabled := buf[0] != 0
-	ipf.mu.Lock()
-	defer ipf.mu.Unlock()
-	if err := ipf.stack.SetForwarding(ipf.protocol, enabled); err != nil {
+	if err := netStack(ctx, ipf.stack).SetForwarding(ipf.protocol, buf[0] != 0); err != nil {
 		return 0, err
 	}
-	ipf.enabled = enabled
 	return n, nil
 }
 
@@ -1018,7 +1021,7 @@ var _ vfs.WritableDynamicBytesSource = (*routeLocalnetData)(nil)
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (rl *routeLocalnetData) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	enabled, err := rl.stack.GetAllowExternalLoopbackTraffic(ipv4.ProtocolNumber)
+	enabled, err := netStack(ctx, rl.stack).GetAllowExternalLoopbackTraffic(ipv4.ProtocolNumber)
 	if err != nil {
 		return err
 	}
@@ -1041,7 +1044,7 @@ func (rl *routeLocalnetData) Write(ctx context.Context, _ *vfs.FileDescription, 
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	if err := rl.stack.SetAllowExternalLoopbackTraffic(ipv4.ProtocolNumber, buf[0] != 0); err != nil {
+	if err := netStack(ctx, rl.stack).SetAllowExternalLoopbackTraffic(ipv4.ProtocolNumber, buf[0] != 0); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -1061,7 +1064,7 @@ var _ vfs.WritableDynamicBytesSource = (*portRange)(nil)
 
 // Generate implements vfs.DynamicBytesSource.Generate.
 func (pr *portRange) Generate(ctx context.Context, buf *bytes.Buffer) error {
-	start, end := pr.stack.PortRange()
+	start, end := netStack(ctx, pr.stack).PortRange()
 	// Linux separates the two numbers with a tab; pasta does not parse a space.
 	_, err := fmt.Fprintf(buf, "%d\t%d\n", start, end)
 	return err
@@ -1085,7 +1088,7 @@ func (pr *portRange) Write(ctx context.Context, _ *vfs.FileDescription, src user
 		return 0, linuxerr.EINVAL
 	}
 
-	if err := pr.stack.SetPortRange(uint16(ports[0]), uint16(ports[1])); err != nil {
+	if err := netStack(ctx, pr.stack).SetPortRange(uint16(ports[0]), uint16(ports[1])); err != nil {
 		return 0, err
 	}
 	return n, nil

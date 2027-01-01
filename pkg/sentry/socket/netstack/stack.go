@@ -1503,6 +1503,11 @@ func (s *Stack) SetForwarding(protocol tcpip.NetworkProtocolNumber, enable bool)
 	return nil
 }
 
+// Forwarding implements inet.Stack.Forwarding.
+func (s *Stack) Forwarding(protocol tcpip.NetworkProtocolNumber) (bool, error) {
+	return s.Stack.DefaultForwarding(protocol), nil
+}
+
 // GetAllowExternalLoopbackTraffic implements inet.Stack.GetAllowExternalLoopbackTraffic.
 func (s *Stack) GetAllowExternalLoopbackTraffic(protocol tcpip.NetworkProtocolNumber) (bool, error) {
 	var opt tcpip.AllowExternalLoopbackTrafficOption

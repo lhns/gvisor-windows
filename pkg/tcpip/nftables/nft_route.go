@@ -21,6 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 )
 
@@ -67,7 +68,8 @@ func (key routeKey) String() string {
 	if keyStr, ok := routeKeyStrings[key]; ok {
 		return keyStr
 	}
-	panic(fmt.Sprintf("invalid route key: %d", int(key)))
+	tcpip.Defects.NFTRouteKey.Hit("route key %d", int(key))
+	return fmt.Sprintf("invalid route key: %d", int(key))
 }
 
 // validateRouteKey ensures the route key is valid.

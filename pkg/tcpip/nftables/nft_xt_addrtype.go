@@ -191,8 +191,8 @@ func routeAddrTypeToXTAddrType(rtAddrType uint32) uint16 {
 // unmarshalRev0 decodes xt_addrtype_info (revision 0) and populates addrTypeMatchInfo.
 func (info *addrTypeMatchInfo) unmarshalRev0(infoData []byte) *syserr.AnnotatedError {
 	var mtinfo linux.XTAddrtypeInfo
-	if len(infoData) < mtinfo.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "addrtype info data too small for revision 0")
+	if err := checkXTInfoSize(len(infoData), mtinfo.SizeBytes(), "addrtype info data too small for revision 0"); err != nil {
+		return err
 	}
 	mtinfo.UnmarshalBytes(infoData[:mtinfo.SizeBytes()])
 	info.sourceMask = mtinfo.Source
@@ -207,8 +207,8 @@ func (info *addrTypeMatchInfo) unmarshalRev0(infoData []byte) *syserr.AnnotatedE
 // unmarshalRev1 decodes xt_addrtype_info_v1 (revision 1) and populates addrTypeMatchInfo.
 func (info *addrTypeMatchInfo) unmarshalRev1(infoData []byte) *syserr.AnnotatedError {
 	var mtinfo linux.XTAddrtypeInfoV1
-	if len(infoData) < mtinfo.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "addrtype info data too small for revision 1")
+	if err := checkXTInfoSize(len(infoData), mtinfo.SizeBytes(), "addrtype info data too small for revision 1"); err != nil {
+		return err
 	}
 	mtinfo.UnmarshalBytes(infoData[:mtinfo.SizeBytes()])
 	if mtinfo.Flags&linux.XT_ADDRTYPE_LIMIT_IFACE_IN != 0 && mtinfo.Flags&linux.XT_ADDRTYPE_LIMIT_IFACE_OUT != 0 {

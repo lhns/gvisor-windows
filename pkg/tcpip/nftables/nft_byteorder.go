@@ -21,6 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
 // byteorder is an operation that performs byte order operations on a register.
@@ -51,7 +52,8 @@ func (bop byteorderOp) String() string {
 	if bopStr, ok := byteorderOpStrings[bop]; ok {
 		return bopStr
 	}
-	panic(fmt.Sprintf("invalid byteorder operator: %d", int(bop)))
+	tcpip.Defects.NFTByteorderOp.Hit("byteorder operator %d", int(bop))
+	return fmt.Sprintf("invalid byteorder operator: %d", int(bop))
 }
 
 // validateByteorderOp ensures the byteorder operator is valid.

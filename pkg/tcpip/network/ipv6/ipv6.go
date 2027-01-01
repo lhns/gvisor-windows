@@ -1196,10 +1196,19 @@ func (e *endpoint) forwardUnicastPacket(pkt *stack.PacketBuffer) ip.ForwardingEr
 	r, err := stk.FindRouteWithKey(stack.RouteKey{IIF: e.nic.ID(), Mark: pkt.Mark}, 0, netip.Addr{}, dstAddr, ProtocolNumber, false /* multicastLoop */)
 	switch err.(type) {
 	case nil:
-	case *tcpip.ErrNetworkUnreachable, *tcpip.ErrBadLocalAddress:
+	// The errors below are the ones policy routing (rules and route types)
+	// produces. Linux's ip6_pkt_discard (every unreachable error) sends
+	// ICMPV6_NOROUTE, ip6_pkt_prohibit ICMPV6_ADM_PROHIBITED and a blackhole
+	// drops silently; all of them count as unrouteable.
+	case *tcpip.ErrNetworkUnreachable, *tcpip.ErrBadLocalAddress, *tcpip.ErrHostUnreachable:
 		// We return the original error rather than the result of returning the
 		// ICMP packet because the original error is more relevant to the caller.
 		_ = e.protocol.returnError(&icmpReasonNetUnreachable{}, pkt, false /* deliveredLocally */)
+		return &ip.ErrHostUnreachable{}
+	case *tcpip.ErrPermissionDenied:
+		_ = e.protocol.returnError(&icmpReasonAdministrativelyProhibited{}, pkt, false /* deliveredLocally */)
+		return &ip.ErrHostUnreachable{}
+	case *tcpip.ErrInvalidOptionValue:
 		return &ip.ErrHostUnreachable{}
 	default:
 		return &ip.ErrOther{Err: err}
@@ -1525,11 +1534,13 @@ func (e *endpoint) handleForwardingError(err ip.ForwardingError) {
 		switch err := err.Err.(type) {
 		case *tcpip.ErrClosedForSend:
 			stats.Forwarding.OutgoingDeviceClosedForSend.Increment()
+		case *tcpip.ErrNotPermitted:
+			// An egress filter (eBPF) denied the write: an ordinary drop.
 		default:
-			panic(fmt.Sprintf("unrecognized tcpip forwarding error: %s", err))
+			tcpip.Defects.IPv6ForwardingError.Hit("unrecognized tcpip forwarding error: %s", err)
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized forwarding error: %s", err))
+		tcpip.Defects.IPv6ForwardingError.Hit("unrecognized forwarding error: %s", err)
 	}
 	stats.Forwarding.Errors.Increment()
 }
@@ -2935,7 +2946,9 @@ func (p *protocol) SendRejectionError(pkt *stack.PacketBuffer, rejectWith stack.
 	case stack.RejectIPv6WithTCPReset:
 		return ip.RejectWithTCPReset(pkt, ProtocolNumber, p.stack, hook)
 	default:
-		panic(fmt.Sprintf("unhandled %[1]T = %[1]d", rejectWith))
+		// The iptables parsers only build known types.
+		tcpip.Defects.RejectWith.Hit("unknown %s reject type %d", "IPv6", rejectWith)
+		return &tcpip.ErrNotSupported{}
 	}
 }
 
