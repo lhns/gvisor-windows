@@ -1,0 +1,35 @@
+# Probe (never merge): walk the compiled methods of the pinned redroid image's oat
+# files (tools/windows/ci/oat_probe.py) to settle the method-start design for
+# winstub's %gs scan. No runsc, no boot.
+name: oat-probe
+on:
+  push:
+    branches: [probe-m6-oat]
+permissions:
+  contents: read
+jobs:
+  oat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract oat and odex files
+        run: |
+          set -eu
+          img=redroid/redroid:15.0.0_64only-250627
+          docker pull -q "$img"
+          c=$(docker create "$img" /init)
+          docker export "$c" | tar -t | grep -E '\.(oat|odex)$' | sort > list.txt || true
+          echo "found $(wc -l < list.txt) files"; cat list.txt
+          mkdir -p oat
+          while read -r f; do
+            mkdir -p "oat/$(dirname "$f")"
+            docker cp -L "$c:/$f" "oat/$f" || echo "cp failed: $f"
+          done < list.txt
+          docker rm "$c" >/dev/null
+      - name: Walk
+        run: |
+          set -eu
+          find oat -type f \( -name '*.oat' -o -name '*.odex' \) | sort > files.txt
+          python3 -I tools/windows/ci/oat_probe.py $(cat files.txt) | tee result.txt
+          { echo '```'; cat list.txt; echo; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
