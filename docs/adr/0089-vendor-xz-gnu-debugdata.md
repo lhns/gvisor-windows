@@ -19,10 +19,11 @@
 ## Decision
 - Vendor github.com/ulikunitz/xz (pure Go, BSD-3-Clause; the latest release, pinned in go.mod) and use it only to
   decompress .gnu_debugdata.
-- elfdata reads the sized FUNC symbols of that .symtab that lie in executable sections and keeps, as exact restart
-  points, only the starts whose previous byte is 0x00 (the only ones a swallow can hide; functions are otherwise
-  padded with int3 or nops). They travel in the file's TextData like the oat gaps (cached per file identity in mm's
-  byte-bounded text-data cache, memoized per piece) and become points where the scanner starts decoding afresh.
+- elfdata reads the sized FUNC symbols of that .symtab that lie in executable sections. For each start, the run of
+  0x00 bytes right before it, within [end of the previous symbol, start), is padding (the symbols are sized) and
+  becomes a data range, like the oat gaps (ADR 0086): the scanner masks it, decoding restarts exactly at the start, and
+  those bytes are never patched. Starts padded with int3 or nops give no range. The ranges travel in the file's
+  TextData (cached per file identity in mm's byte-bounded text-data cache, memoized per piece); winstub is unchanged.
 - Fallback: any failure (no section, xz error, a malformed ELF, a size or time cap) leaves the file as today's scan,
   counted as "elfdata: debugdata rejected, <reason>".
 
