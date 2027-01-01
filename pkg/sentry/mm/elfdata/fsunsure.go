@@ -273,6 +273,9 @@ func (f *file) fdeRanges(hdr *seg, c *chunks) ([]Range, string) {
 			return nil, "FDE code outside the segments"
 		}
 		cov = append(cov, Range{o, o + uint64(n)})
+		if probeFDEs != nil { // (probe-m6-bcount only)
+			*probeFDEs = append(*probeFDEs, Range{o, o + uint64(n)})
+		}
 	}
 	cov = merge(cov)
 	if cov == nil {
