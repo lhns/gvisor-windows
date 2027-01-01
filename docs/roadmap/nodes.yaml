@@ -6327,22 +6327,23 @@
   title: Busy guests slow the engine
   track: platform
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
-  evidence: []
-  verdict_quote: ''
-  headline: ''
+  evidence:
+  - docs/results/3zn-busy-container-starvation.md
+  - docs/adr/0088-cpu-bound-guest-threads-below-the-sentry.md
+  verdict_quote: Starting container B next to a busy container takes 0.60 to 0.82 s (1.2 to 1.9x idle), against 19.5 to 79 s before.
+  headline: 0.6 to 0.8 s against 19 to 79 s
   depends_on:
   - platform-commit-edge-stuck-engine
   replaced_by: []
   lane: windows-ci
   start: 2026-12-28
-  end: ''
+  end: 2027-01-01
   folded: []
   overview: false
-  plain: Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners.
-  notes: 'Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs'' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first.'
-
+  plain: Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
+  notes: 'Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs'' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first. 2027-01-01: Fixed by demoting stub threads that stay in guest code for 100 ms by two levels (ADR 0088, results 3zn): busystart gate 53010185420 (native 1.8 to 1.9x idle, rewrite 1.5x, fxsave 1.2x), merge gate 53010190098, oom/cleanstorm 53010195098. Raising runsc, boost-only (8 to 12.5 s), CPU jobs, shares and caps did not help; IDLE priority broke native CPU weights. Remaining native cost: platform-native-fs-repair-under-preemption.'
 - id: sentry-userfaultfd
   title: userfaultfd and MREMAP_DONTUNMAP in the Sentry
   track: sentry
@@ -6683,7 +6684,26 @@
   folded: []
   overview: false
   plain: 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown.
-  notes: 'Leads (results 3zl addendum): in native mode a thread switch loses the guest''s %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job''s processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads.'
+  notes: 'Leads (results 3zl addendum): in native mode a thread switch loses the guest''s %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job''s processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads. 2027-01-01: The busy-host effect has a cause (results 3zn): Go turns off the priority boost for runsc, so the Sentry''s woken threads queue behind spinning guest threads; a poll timeout wakes a debugger thread that preempts a spinner, which is why polls helped. With demotion of guest threads out for more than 100 ms (ADR 0088) the polls are not needed for the case this was opened for. The per-hop timing is no longer needed for that case.'
+- id: platform-native-fs-repair-under-preemption
+  title: Native %fs repairs under preemption
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-busy-guest-engine-share
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite.
+  notes: '91,590 repairs at 0.8 ms each in 5 busy rounds with the change, 59,457 at 13 ms each without (53010587876, GVISOR_PROFSTATS). Each repair is a debugger round trip; see platform-debug-poll-effect for the earlier numbers (about 16,000 in one start). Next: count repairs per preemption and look for a way to avoid the repair when the thread is lowered and resumes on its own.'
 - id: platform-guest-gs-rewrite
   title: Guest %gs rewritten in file-backed code
   track: platform
@@ -6752,27 +6772,29 @@
   title: Guest-reachable netstack panics become drops
   track: net
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079285753
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079289875
+  verdict_quote: netstack merge gate 53079289875 SUCCESS (ci 53079285753 SUCCESS earlier)
   headline: ''
   depends_on:
   - sentry-android-hostnet-engine-death
   replaced_by: []
   lane: linux-ci
   start: 2026-12-31
-  end: ''
+  end: 2027-01-01
   folded: []
   overview: false
   plain: Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
-  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Upstream 325c756d1, 65029521d, f7a72b9a8 first. CI test jobs fail on nonzero /netstack/defects counters. Read ebpf_sock.go, winnat/tcp.go, veth, tcp/accept.go for implicit sites.'
+  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Build on android-netstack-hardening: tcpip.Defects (/netstack/defects/<site>, rate-limited log), go-test, linux-parity and windows-android fail on unexpected defects; upstream 325c756d1, 65029521d, f7a72b9a8 ported (red 53015372819); R1 drop+count (red 53013303128, green 53014843705); R4 run time, R2, R3 (red 53018979096); 25 I-distant (red 53018310181, green 53019925703); U1 reachable four ways (set-element dump bound, unbounded names/user data/xt info/set exprs) -> caps with Linux errnos plus EMSGSIZE backstop (red 53020732813, green 53021700005); fork-only read found B1 (ebpf getsockopt NULL optval, --ebpf), fixed; iptables target/filter unknown hook -> ipt_hook; nftables string/binary validators were never run (fixed). Native control: vmap goto cycle is EMLINK. IPv6 forwarding ICMP codes follow net/ipv6/route.c (v6.6) ip6_rt_init_dst_reject and ip6_pkt_discard/prohibit. Follow-up: net-winnat-udp-flows. 2027-01-01: Merged into windows (android-netstack-hardening 17ff90150): full ci 53079285753 and merge gate 53079289875 green; windows-android 53066564566 first real Windows run of the new cases. Follow-ups: net-winnat-udp-flows, net-nft-nested-validators.'
 
 - id: net-netstack-fuzz
   title: Fuzz the netstack rule paths
   track: net
   kind: feature
-  state: blocked
+  state: next
   outcome: unrated
   evidence: []
   verdict_quote: ''
@@ -6787,6 +6809,26 @@
   overview: false
   plain: Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see.
   notes: 'Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build.'
+
+- id: net-winnat-udp-flows
+  title: Guest UDP flows are unbounded on Windows
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pkg/tcpip/winnat/udp.go
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024).'
+  notes: 'Found in the ADR 0087 read of the fork-only files (2026-12-31): handleUDP starts one goroutine (Dial, relayUDP with two copiers and a 64 KiB buffer each) per flow, and a DNS goroutine per port-53 flow, until udpIdle. winnat/nat.go:163 bounds in-flight TCP at 1024; UDP has no bound. Fix: a flow cap like TCP (drop new flows past it, count), as Linux conntrack caps nf_conntrack_max. Not a panic, so outside ADR 0087.'
 
 - id: sentry-android-nested-gaps
   title: Android nested in the pp engine
@@ -6923,6 +6965,26 @@
   overview: false
   plain: 'When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash.'
   notes: 'Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry''s CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms.'
+
+- id: net-nft-nested-validators
+  title: nftables nested attribute checks never run
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pkg/tcpip/nftables/nftables_attrs.go
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux.
+  notes: 'Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly.'
 
 - id: net-published-port-dnat
   title: Android flags break port publishing

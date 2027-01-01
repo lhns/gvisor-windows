@@ -119,11 +119,13 @@ func handlePacket(pkt *PacketBuffer, opts *handlePacketOpts) bool {
 	}
 
 	// NAT binds once per packet and direction, as in Linux (nf_nat_inet_fn skips
-	// later NAT chains once the type is initialized). iptables and nftables can
-	// both run NAT at the same hook, so the second one finds the work done and
-	// must leave the packet alone. A repeated call is tolerated, not fatal: the
-	// guest can trigger it, so a panic would end the whole engine.
+	// later NAT chains once the type is initialized), and iptables runs first
+	// and nftables skips a packet that is done, so a packet that is done here is
+	// a composition bug. Linux's nf_nat_setup_info does WARN_ON and NF_DROP:
+	// mark the packet and let the caller drop it. A panic would end the engine.
 	if *natDone {
+		pkt.natRebind = true
+		tcpip.Defects.NATRebind.Hit("NAT type %d on a packet that already had it", opts.natType)
 		return true
 	}
 
@@ -251,8 +253,6 @@ func IPTHandlePacket(pkt *PacketBuffer, hook Hook, r *Route) bool {
 		opts.updatePseudoHeader = true
 		opts.natType = DNAT
 	case Input:
-	case Forward:
-		panic("should not handle packet in the forwarding hook")
 	case Output:
 		opts.natType = DNAT
 		fallthrough
@@ -264,7 +264,11 @@ func IPTHandlePacket(pkt *PacketBuffer, hook Hook, r *Route) bool {
 			opts.updatePseudoHeader = true
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized hook = %d", hook))
+		// Forward or unknown: the callers pass only the NAT hooks. Mark the
+		// packet like a NATRebind so the caller drops it.
+		pkt.natRebind = true
+		tcpip.Defects.IPTNATHook.Hit("IPTHandlePacket at hook %d", hook)
+		return true
 	}
 
 	return handlePacket(pkt, &opts)
@@ -291,6 +295,12 @@ type PortOrIdentRange struct {
 //
 // Returns whether the NAT was configured or not.
 func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Addr, natType NATType, changePort, changeAddress bool) bool {
+	// Linux checks the family when the rule is installed, so only a bug in
+	// the code that builds the rule can get here. It runs once per connection.
+	if changeAddress && natAddress.Is4() != cn.original.tupleID.srcAddr.Is4() {
+		tcpip.Defects.NATAddressFamily.Hit("NAT address %s for a connection from %s", natAddress, cn.original.tupleID.srcAddr)
+		return false
+	}
 	lastPortOrIdentU32 := uint32(portsOrIdents.Start) + portsOrIdents.Size - 1
 	if lastPortOrIdentU32 > math.MaxUint16 {
 		log.Warningf("got lastPortOrIdent = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", lastPortOrIdentU32, math.MaxUint16, portsOrIdents)
@@ -402,9 +412,10 @@ func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Ad
 	// better (e.g. remove the connection and drop the packet).
 }
 
-// IPTPerformNAT performs NAT on the packet and updates the connection.
+// IPTPerformNAT performs NAT on the packet and updates the connection. It
+// returns false if NAT could not be bound; the caller drops the packet.
 // Used by IPTables.
-func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdentRange, natAddress netip.Addr, dnat, changePort, changeAddress bool) {
+func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdentRange, natAddress netip.Addr, dnat, changePort, changeAddress bool) bool {
 	// Make sure the packet is re-written after performing NAT.
 	defer func() {
 		// handlePacket returns true if the packet may skip the NAT table as the
@@ -417,7 +428,9 @@ func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrI
 	if dnat {
 		natType = DNAT
 	}
-	_ = cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress)
+	// Drop only if nothing was bound (nf_nat_setup_info failing): a port
+	// search that ran out still binds the last port tried, as before.
+	return cn.ConfigureNAT(portsOrIdents, natAddress, natType, changePort, changeAddress) || cn.IsNATConfigured(natType)
 }
 
 // IPTMaybePerformNoopNAT can apply NAT or configure a no-op NAT.
@@ -477,8 +490,6 @@ func NFTApplyNAT(pkt *PacketBuffer, hook NFHook, rt *Route) bool {
 		opts.updatePseudoHeader = true
 		opts.natType = DNAT
 	case NFInput:
-	case NFForward:
-		panic("should not handle packet in the forwarding hook")
 	case NFOutput:
 		opts.natType = DNAT
 		fallthrough
@@ -490,7 +501,10 @@ func NFTApplyNAT(pkt *PacketBuffer, hook NFHook, rt *Route) bool {
 			opts.updatePseudoHeader = true
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized hook = %d", hook))
+		// Forward or unknown, as in IPTHandlePacket.
+		pkt.natRebind = true
+		tcpip.Defects.IPTNATHook.Hit("NFTApplyNAT at hook %d", hook)
+		return true
 	}
 
 	return handlePacket(pkt, &opts)

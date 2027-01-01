@@ -4,7 +4,8 @@
   $Work\cases.json in each leg, as "runsc run" of an OCI bundle shaped like
   `docker run --privileged ubuntu:24.04` with $Work\rootfs.erofs as its root.
   A case passes on exit 0 (or 77, skip) and, if it lists them, when its output
-  matches every "want" and no "deny" regexp. Writes $Work\summary.{txt,md} and,
+  matches every "want" and no "deny" regexp, and its Sentry log holds no
+  netstack defect it does not list (ADR 0087). Writes $Work\summary.{txt,md} and,
   per case, $Work\c\<leg>\<case>\{out,err,debug}.txt. Exit 1 if any case fails.
   The smoke case runs first in each leg; if it fails, the leg is skipped.
 #>
@@ -81,6 +82,14 @@ foreach ($leg in $legList) {
     if ($c.want -or $c.deny) {
       $miss = @($c.want | Where-Object { $_ -and $out -notmatch $_ }) + @($c.deny | Where-Object { $_ -and $out -match $_ })
       if ($miss.Count -and $w -in 'pass', 'skip') { $w = 'fail(output)' }
+    }
+    # ADR 0087: a netstack defect in the Sentry log that the case does not list
+    # (// parity-defects:) fails it, as in test/parity/run.sh.
+    if (Test-Path "$dir\debug.txt") {
+      $sites = @(Select-String -Path "$dir\debug.txt" -Pattern 'netstack defect ([a-z0-9_]+) ' -AllMatches |
+          ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique |
+          Where-Object { $_ -notin @($c.defects) })
+      if ($sites.Count) { $w = "defect($($sites -join ','))" }
     }
     if ($w -notin 'pass', 'skip') { $bad = 1 }
     if (-not $res.Contains($c.n)) { $res[$c.n] = [ordered]@{} }

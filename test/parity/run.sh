@@ -7,6 +7,11 @@
 #   // parity-runsc-flags: --foo --bar    extra runsc flags for that case
 #   // parity-docker-flags: --tmpfs /x    extra docker run flags (both sides)
 #   // parity-mount: REPO_DIR:/dst:ro     bind a directory of the repo (path from its root)
+#   // parity-defects: site1 site2        netstack defects (ADR 0087, the lines
+#                                         "netstack defect <site> ...") the case is
+#                                         expected to hit under runsc; any other
+#                                         site in the Sentry's log fails the case
+#                                         (verdict "DEFECT: <sites>")
 #   // parity-skip: why                   prepared case, not run yet
 #   // parity-runsc-only: why             no native control possible (e.g. the
 #                                         sandbox's root pid namespace): runs
@@ -35,6 +40,7 @@ for c in "$SRC"/*.c; do
 done
 [ ${#cases[@]} -gt 0 ] || { echo "no cases"; exit 1; }
 
+DEFECT_LOG=/tmp/parity-runsc
 flag() { sed -n "s#^// parity-$2: ##p" "$SRC/$1.c" | head -1; }
 
 # One docker runtime per distinct set of runsc flags.
@@ -44,7 +50,9 @@ for n in "${cases[@]}"; do
   f=$(flag "$n" runsc-flags)
   if [ -z "${rt[x$f]:-}" ]; then
     rt[x$f]=runsc$i
-    args='"--platform=systrap"'
+    # The Sentry logs warnings (netstack defects) to the debug log even without
+    # --debug; runsc creates the directory.
+    args='"--platform=systrap","--debug-log='$DEFECT_LOG'/"'
     for a in $f; do args+=",\"$a\""; done
     [ $i -gt 0 ] && json+=','
     json+="\"runsc$i\":{\"path\":\"$GV/runsc\",\"runtimeArgs\":[$args]}"
@@ -74,12 +82,19 @@ bad=0
 printf '%-32s %-10s %-10s %s\n' case native runsc verdict | tee "$OUT/summary.txt"
 for n in "${cases[@]}"; do
   if grep -q '^// parity-runsc-only' "$SRC/$n.c"; then a=-; else a=$(run "$n" "" native); fi
+  sudo rm -rf "$DEFECT_LOG"
   b=$(run "$n" "${rt[x$(flag "$n" runsc-flags)]}" runsc)
+  # Defect sites the Sentry logged that the case does not list.
+  hits=$(sudo grep -rhs 'netstack defect ' "$DEFECT_LOG" || true)
+  sites=$(sed -n 's/.*netstack defect \([a-z0-9_]*\) .*/\1/p' <<<"$hits" | sort -u | grep -vxF -f <(tr ' ' '\n' <<<"$(flag "$n" defects)") | tr '\n' ' ' || true)
   v=ok
   if [ "$a" = - ]; then [ "$b" = 0 ] && v="(runsc only)" || { v="GAP: runsc-only case fails"; bad=1; }
   elif [ "$a" != 0 ] && [ "$a" != 77 ]; then v="BAD: fails natively"; bad=1
   elif [ "$a" = 0 ] && [ "$b" != 0 ]; then v="GAP: runsc differs"; bad=1
   elif [ "$a" = 77 ]; then v="(native skip)"; fi
+  if [ -n "${sites// /}" ]; then
+    v="DEFECT: ${sites% }"; bad=1; echo "--- $n: netstack defects"; echo "$hits"
+  fi
   printf '%-32s %-10s %-10s %s\n' "$n" "$(word "$a")" "$(word "$b")" "$v" | tee -a "$OUT/summary.txt"
 done
 for n in "${cases[@]}"; do

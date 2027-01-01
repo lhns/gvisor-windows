@@ -110,11 +110,12 @@ func validateData(policy *NlaPolicy, data nlmsg.BytesView, depth int) *syserr.An
 			data:       nlmsg.AttrsView(data),
 		}
 		return validator(arrayValidatorOpts)
+	case linux.NLA_STRING, linux.NLA_NUL_STRING, linux.NLA_BINARY:
+		// Length caps (AttrMaxLenValidator, AttrMaxStringValidator) see the raw
+		// bytes, as nla_validate checks .len for these types.
+		return validator([]byte(data))
 	// return nil for all other valid types.
-	case linux.NLA_STRING,
-		linux.NLA_NUL_STRING,
-		linux.NLA_BINARY,
-		linux.NLA_FLAG,
+	case linux.NLA_FLAG,
 		linux.NLA_MSECS,
 		linux.NLA_NESTED,
 		linux.NLA_BITFIELD32,
