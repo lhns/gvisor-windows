@@ -207,6 +207,7 @@ type addressSpace struct {
 	nThreadReplaced atomic.Uint32
 	// debug-event counts: events handled, %fs instructions run by the debugger, stops moved out of a veneer
 	nEvents, nFSInline, nFSFix           atomic.Uint64
+	nFSInlineFail                        atomic.Uint64 // %fs/%gs instructions the debugger could not run (fsRunInline)
 	nFSRepair, nFSGenuine, nFSRepairFail atomic.Uint64 // %fs bases restored by the repair routine, faults it reported
 	nFSPreRepair                         atomic.Uint64 // threads sent through the repair routine at another thread's event (preRepairOthers)
 	nFSSample, nFSSampleHit              atomic.Uint64 // native: returns with a poisoned base (ADR 0075), %fs faults they caught

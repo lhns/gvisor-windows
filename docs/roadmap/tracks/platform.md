@@ -133,6 +133,9 @@ flowchart TB
     platform_gs_left_log_view>"⚠ Left %gs site log<br/>lines name no view"]
     platform_art_cc_windows["⏸ ART's CC collector<br/>on the Windows engine"]
     platform_debug_poll_effect>"⚠ Why debugger polls<br/>help busy hosts"]
+    platform_gs_data_patched>"⚠ %gs rewrite patches<br/>data bytes"]
+    platform_ci_new_flakes_1231>"⚠ Two new CI flakes"]
+    platform_fs_repair_exec_zero>"⚠ FS repair retries a<br/>jump to 0"]
     platform_elf_alignment_survey ~~~ platform_tls_register
     platform_trap_cost ~~~ platform_restricted_stub
     platform_4k_section_views ~~~ platform_zpoline_hooks
@@ -268,8 +271,11 @@ flowchart TB
     platform_gate_pgbench_rewrite_variance ~~~ platform_gs_left_log_view
     platform_engine_death_keyring ~~~ platform_art_cc_windows
     platform_gs_unanalysed_exec ~~~ platform_debug_poll_effect
-    platform_gs_left_log_view ~~~ platform_debug_poll_effect
-    platform_art_cc_windows ~~~ platform_debug_poll_effect
+    platform_gs_left_log_view ~~~ platform_gs_data_patched
+    platform_art_cc_windows ~~~ platform_ci_new_flakes_1231
+    platform_debug_poll_effect ~~~ platform_fs_repair_exec_zero
+    platform_gs_data_patched ~~~ platform_fs_repair_exec_zero
+    platform_ci_new_flakes_1231 ~~~ platform_fs_repair_exec_zero
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -337,7 +343,7 @@ flowchart TB
     platform_guest_gs_rewrite --> platform_gs_left_log_view
     platform_guest_layout_art_asan --> platform_art_cc_windows
     platform_kill_waits_for_exit --> platform_debug_poll_effect
-    linkStyle 137,138,173,184,191 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 140,141,176,187,194 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -362,7 +368,7 @@ flowchart TB
     class platform_windows_security_boundary inprog
     class platform_sentry_confinement,platform_stub_recycle_cost next
     class platform_stub_recycle_per_container blocked
-    class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring,platform_gs_unanalysed_exec,platform_gs_left_log_view,platform_debug_poll_effect finding
+    class platform_guest_reads_patched_code,platform_busy_guest_engine_share,platform_large_relocation_cost,platform_exec_never_returns_rare,platform_gate_pgbench_rewrite_variance,platform_engine_death_keyring,platform_gs_unanalysed_exec,platform_gs_left_log_view,platform_debug_poll_effect,platform_gs_data_patched,platform_ci_new_flakes_1231,platform_fs_repair_exec_zero finding
 ```
 <!-- END GENERATED: track-platform -->
 
@@ -495,6 +501,9 @@ flowchart TB
 | `platform-guest-gs-base` | Guest GS base spike | experiment | windows-ci | done | successful | 2026-12-29 | 2026-12-29 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/52563134048; https://github.com/lhns/gvisor-windows/actions/runs/52572042056; https://github.com/lhns/gvisor-windows/actions/runs/52572513672 |
 | `platform-debug-poll-effect` | Why debugger polls help busy hosts | defect | windows-ci | next | unrated |  |  | platform-kill-waits-for-exit |  |  |  |  |
 | `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code | feature | windows-ci | done | unrated | 2026-12-30 | 2026-12-30 | platform-guest-gs-base, platform-kill-waits-for-exit |  |  |  | windows-profile 52666827348; windows-android-probe 52633950228 |
+| `platform-gs-data-patched` | %gs rewrite patches data bytes | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-ci-new-flakes-1231` | Two new CI flakes | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-fs-repair-exec-zero` | FS repair retries a jump to 0 | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 
 ### Details per node
 
@@ -624,6 +633,9 @@ flowchart TB
 | `platform-guest-gs-base` | Guest GS base spike | RESULT admin c 1 4000 0 4000 0 |  | Android's compiled Java code reaches ART's runtime through %gs on almost every call (about 753,000 sites in 142 compiled files); before choosing how the engine serves %gs (rewrite like %fs, the real GS base in native mode, or a hypervisor), a CI-only spike checks whether Windows keeps a user GS base set with wrgsbase across context switches (ADR 0086). | ADR 0086 accepted by the owner 2026-12-29 (spike first). Counts: probe-gs-oat 52553113394 (capstone): 753,401 %gs instructions, 520k call *%gs:off, boot image 173,678; libart.so 1,558 in ELF code. Rewrite budget today: 9,824 pinned slots and 28.75 MiB of veneers per address space. 2026-12-29: Spike result (ADR 0086, merged with adr-m6-gsspike e521009de): Windows resets a user-written GS base to the TEB on every switch-out, so option 2 (the real GS base in native mode) is ruled out. Option 1 (rewrite %gs sites like %fs) is being sized against option 3 (a hypervisor platform) for the owner. 2026-12-29: spike 52563134048: Windows resets a user GS base to the TEB on every switch-out (sleep 0 of 4,000 kept, debugger event 0 of 2,000), so the real GS base in native mode is out. Sizing (ADR 0086): 754,860 file-backed sites; veneers 4.0x on ART's mix, 1.49x with in-place calls (gsbench2 52572042056); JIT code is never rewritten; JIT off costs no measurable boot or app start (probe-jitab 52572513672). Owner chose option 1b (rewrite + JIT off), the hypervisor later as a fast path. |  |  |  |  |
 | `platform-debug-poll-effect` | Why debugger polls help busy hosts |  |  | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. | Leads (results 3zl addendum): in native mode a thread switch loses the guest's %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job's processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads. |  |  |  |  |
 | `platform-guest-gs-rewrite` | Guest %gs rewritten in file-backed code |  |  | The engine rewrites every %gs instruction of the guest's file-backed code (ART's compiled Java code calls its runtime through %gs) and Android runs with its JIT off, so Java processes start on Windows. | ADR 0086 decision (owner, 2026-12-29): option 1b. In-place nop+call *abs32 for call *%gs:off, %fs-style veneers for the rest, int3 fallback for sites without a window, JIT off through podman-portable's read-only build.prop override. Build after the v0.11.1 winstub fix; guest tests first. 2026-12-30: Merged (android-m6-layout a4f211d54): file-backed %gs sites rewritten (ADR 0086 option 1b), vDSO data ranges passed to the loader, TebGS in TlsSlots[5]. Probe 52633950228: 0 left sites in every kind incl. swiftshader_jit, TLS slots free in every stub. Gates on a4f211d54: merge gate 52666827348 0 FAIL, linux-parity 52666816069, linux-binder 52666816143; stub start 3.0-4.0 ms. Open cost: ~59% of sites (~31k) still go through the debugger at 50-130 us each (no 7-byte window, not rewritable). |  |  |  |  |
+| `platform-gs-data-patched` | %gs rewrite patches data bytes |  |  | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. | Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites. |  |  |  |  |
+| `platform-ci-new-flakes-1231` | Two new CI flakes |  |  | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. | ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case's timing rule is wrong for loaded runners. Flakes are defects: explain or make robust. 2026-12-31: Also: the vet job reports 'possible misuse of unsafe.Pointer' at pkg/sentry/platform/winstub/winstub_windows_test.go:1383 as a failure-level annotation (check run 163415041941 on 1a6d81b61), but the job passes; came with the M6 batch. Clean up the test code so vet is silent. |  |  |  |  |
+| `platform-fs-repair-exec-zero` | FS repair retries a jump to 0 |  |  | When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash. | Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry's CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms. |  |  |  |  |
 
 ### Folded items per node
 

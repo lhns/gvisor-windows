@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 )
@@ -106,6 +107,12 @@ type IPTables struct {
 	//
 	// +checklocks:mu
 	modified bool
+
+	// nftNAT is set while nftables NAT will run at the NAT hooks of this
+	// stack. iptables then leaves a no-op NAT binding to nftables, and leaves
+	// finalizing the connection to it, so a real nftables NAT rule can bind.
+	// Derived from the stack's nftables, set by Stack.refreshNFTNAT.
+	nftNAT atomicbitops.Bool `state:"nosave"`
 }
 
 // Modified returns whether iptables has been modified. It is inherently racy

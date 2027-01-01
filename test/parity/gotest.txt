@@ -22,4 +22,5 @@
 ./pkg/sentry/kernel
 ./pkg/sentry/mm/elfdata
 ./pkg/sentry/fsimpl/proc
+./pkg/tcpip/tests/nat
 ./pkg/sentry/loader
