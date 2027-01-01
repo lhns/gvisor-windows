@@ -71,23 +71,25 @@ func (c *stopCursor) cross(off, next int) (int, bool) {
 }
 
 // decodeRange decodes code linearly from from to end (instructions that start
-// before end), skipping bytes that do not decode (and resyncing after them, see
-// resyncGS). An instruction that runs over a boundary of stops is dropped and decoding
-// resumes at the boundary.
-func decodeRange(code []byte, from, end int, list []ins, stops []int) []ins {
+// before end), skipping bytes that do not decode and resyncing where a %gs
+// instruction would be swallowed (decState; org: offset o is 16-aligned in the guest
+// when (o+org)%16 == 0). An instruction that runs over a boundary of stops is dropped
+// and decoding resumes at the boundary.
+func decodeRange(code []byte, from, end, org int, list []ins, stops []int) []ins {
 	sc := newStopCursor(stops, from)
-	lost := false
+	st := newDecState(org)
 	for off := from; off < end; {
 		x, next, ok := step(code, off)
-		next, ok = resyncGS(code, x, next, ok, lost)
+		next, ok = st.next(code, x, next, ok)
 		if b, cut := sc.cross(off, next); cut {
-			off, lost = b, false
+			off = b
+			st.reset()
 			continue
 		}
 		if ok {
 			list = append(list, x)
 		}
-		off, lost = next, !ok
+		off = next
 	}
 	return list
 }
@@ -231,29 +233,31 @@ func (k *sink) site(c, hi int) {
 // chunkScan is what the sweep of one chunk [lo,hi) leaves.
 type chunkScan struct {
 	sink
-	head     []ins  // the first scanHead+3 instructions (chunks after the first)
-	headLost []bool // for each, whether the bytes before it did not decode (resyncGS)
-	enough   bool   // it decoded that many before hi
-	lastEnd  int    // where its last emitted instruction ends (-1: none)
+	head    []ins      // the first scanHead+3 instructions (chunks after the first)
+	headSt  []decState // for each, the decoder's state at it
+	enough  bool       // it decoded that many before hi
+	lastEnd int        // where its last emitted instruction ends (-1: none)
+	lastSt  decState   // the state after it
 }
 
 // sweepChunk decodes [lo,hi) and the 3 instructions after it (the windows of
 // the sites at its end), emitting from instruction emitFrom on.
-func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, stops []int) *chunkScan {
+func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom, org int, stops []int) *chunkScan {
 	c := &chunkScan{sink: sink{code: code, wantFS: wantFS, tgt: tgt, end15: -1}, lastEnd: -1}
 	after := 0
 	sc := newStopCursor(stops, lo)
-	lost := false
+	st := newDecState(org)
 	for off := lo; off < len(code) && after < 3; {
 		x, next, ok, fast := sweepStep(code, off)
 		c.count(fast)
-		next, ok = resyncGS(code, x, next, ok, lost)
+		was := st.at(off)
+		next, ok = st.next(code, x, next, ok)
 		if b, cut := sc.cross(off, next); cut {
-			off, lost = b, false
+			off = b
+			st.reset()
 			continue
 		}
-		was := lost
-		off, lost = next, !ok
+		off = next
 		if !ok {
 			continue
 		}
@@ -265,11 +269,11 @@ func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, 
 		i := c.n
 		if emitFrom > 0 && i < emitFrom+3 {
 			c.head = append(c.head, x)
-			c.headLost = append(c.headLost, was)
+			c.headSt = append(c.headSt, was)
 		}
 		c.feed(x, i >= emitFrom)
 		if i >= emitFrom {
-			c.lastEnd = x.off + x.n
+			c.lastEnd, c.lastSt = x.off+x.n, st
 		}
 	}
 	c.flush()
@@ -280,7 +284,7 @@ func sweepChunk(code []byte, tgt []uint64, wantFS fsWant, lo, hi, emitFrom int, 
 // joinChunk decodes serially from where the stream before chunk c ended (prev)
 // until it meets c's head, and makes the sites and targets of that stretch and
 // of the head. They meet at an instruction of the head that the chunk decoded in the
-// same state (resyncGS's lost). false: they did not meet within the head.
+// same state (decState). false: they did not meet within the head.
 func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, stops []int) (*sink, bool) {
 	h := scanHead
 	if !c.enough || len(prev.last) < 3 || prev.lastEnd < 0 {
@@ -293,23 +297,24 @@ func joinChunk(code []byte, tgt []uint64, wantFS fsWant, prev, c *chunkScan, sto
 	pos := prev.lastEnd
 	sc := newStopCursor(stops, pos)
 	j := 0
-	lost := false
+	st := prev.lastSt
 	for {
 		j = sort.Search(len(c.head), func(i int) bool { return c.head[i].off >= pos })
 		if j > h-3 {
 			return nil, false
 		}
-		if c.head[j].off == pos && c.headLost[j] == lost {
+		if c.head[j].off == pos && c.headSt[j] == st.at(pos) {
 			break
 		}
 		x, next, ok, fast := sweepStep(code, pos)
 		k.count(fast)
-		next, ok = resyncGS(code, x, next, ok, lost)
+		next, ok = st.next(code, x, next, ok)
 		if b, cut := sc.cross(pos, next); cut {
-			pos, lost = b, false
+			pos = b
+			st.reset()
 			continue
 		}
-		pos, lost = next, !ok
+		pos = next
 		if ok {
 			k.feed(x, true)
 		}
@@ -336,7 +341,7 @@ func scanText(code []byte, from int, wantFS bool, stops []int) *scanResult {
 	if wantFS {
 		w = fsAll
 	}
-	return scanTextWant(code, from, w, stops)
+	return scanTextWant(code, from, 0, w, stops)
 }
 
 // fsWant is which %fs instructions a scan reports as sites.
@@ -348,8 +353,9 @@ const (
 	fsUnproven        // all but those a zero base provably faults on (fsFaultsWithoutBase): native mode, ADR 0058
 )
 
-// scanTextWant is scanText with the %fs sites chosen by w.
-func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
+// scanTextWant is scanText with the %fs sites chosen by w, for code whose offset o is
+// 16-aligned in the guest when (o+org)%16 == 0 (decState; scanText: org 0).
+func scanTextWant(code []byte, from, org int, wantFS fsWant, stops []int) *scanResult {
 	r := &scanResult{}
 	for i := 0; i+1 < len(code); i++ {
 		if code[i] == 0x0F && code[i+1] == 0x05 {
@@ -387,7 +393,7 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 				if w > 0 {
 					emitFrom = scanHead
 				}
-				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom, stops)
+				chunks[w] = sweepChunk(code, tgt, wantFS, lo, hi, emitFrom, org, stops)
 			}(w)
 		}
 		wg.Wait()
@@ -405,7 +411,7 @@ func scanTextWant(code []byte, from int, wantFS fsWant, stops []int) *scanResult
 		}
 	}
 	if sinks == nil {
-		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0, stops).sink}
+		sinks = []*sink{&sweepChunk(code, tgt, wantFS, from, len(code), 0, org, stops).sink}
 	}
 	r.end15 = from
 	var lastStart, end = -1, from

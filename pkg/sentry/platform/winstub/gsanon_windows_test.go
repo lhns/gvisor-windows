@@ -32,7 +32,7 @@ func TestGSLeftInLazyAnonText(t *testing.T) {
 	}
 	orig := bytes.Clone(code)
 	want := 0
-	for _, s := range scanTextWant(code, 0, fsAll, nil).sites {
+	for _, s := range scanTextWant(code, 0, 0, fsAll, nil).sites {
 		if s.fs && hasGSPrefix(code[s.off:s.off+s.win[s.s].n]) {
 			want++
 		}
