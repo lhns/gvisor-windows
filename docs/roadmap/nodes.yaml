@@ -6328,7 +6328,7 @@
   track: platform
   kind: defect
   state: done
-  outcome: very-successful
+  outcome: unrated
   evidence:
   - docs/results/3zn-busy-container-starvation.md
   - docs/adr/0088-cpu-bound-guest-threads-below-the-sentry.md
