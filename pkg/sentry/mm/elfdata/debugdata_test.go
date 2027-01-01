@@ -81,8 +81,6 @@ func TestDebugGapsReject(t *testing.T) {
 			elfsynth.Sym(0x10000, 16)))))},
 		{"symbol runs out of PT_LOAD", elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(append(f[:2:2],
 			elfsynth.Sym(380, 16)))))},
-		{"overlapping symbols", elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(append(f[:2:2],
-			elfsynth.Sym(F2Mid, 40)))))},
 	} {
 		if got := debugGaps(tc.file); got != nil {
 			t.Errorf("%s: DebugGaps = %v, want nil", tc.name, got)
@@ -92,6 +90,42 @@ func TestDebugGapsReject(t *testing.T) {
 
 // F2Mid is inside f2 (which is [128, 138)).
 const F2Mid = 132
+
+// TestDebugGapsOverlap: overlapping symbols are legitimate ELF shapes (nested
+// labels, aliases of different sizes, CFI jump table entries) and do not reject the
+// file. The gap before f2 is the same, and none is added or lost.
+func TestDebugGapsOverlap(t *testing.T) {
+	f := elfsynth.Funcs()
+	want := []Range{{elfsynth.TextOff + elfsynth.F1End, elfsynth.TextOff + elfsynth.F2}}
+	for _, tc := range []struct {
+		name string
+		add  []elfsynth.Func
+	}{
+		{"nested inside f2", []elfsynth.Func{elfsynth.Sym(F2Mid, 4)}},
+		{"alias of f2 with another size", []elfsynth.Func{elfsynth.Sym(elfsynth.F2, 4)}},
+		{"partial overlap, past the end of f2", []elfsynth.Func{elfsynth.Sym(F2Mid, 40)}},
+		// jump table entries: 8 bytes apart, each as long as the rest of the table.
+		{"stride entries with the table size", []elfsynth.Func{
+			elfsynth.Sym(160, 24), elfsynth.Sym(168, 24), elfsynth.Sym(176, 24)}},
+	} {
+		file := elfsynth.Outer(elfsynth.Text(), elfsynth.Xz(elfsynth.Inner(append(f[:3:3], tc.add...))))
+		if got := debugGaps(file); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: DebugGaps = %v, want %v", tc.name, got, want)
+		}
+	}
+}
+
+// TestDebugGapsOverlapNoGapInside: a symbol that starts inside an earlier symbol's
+// extent gets no gap, even if the bytes before it are zero: they are inside the
+// earlier symbol.
+func TestDebugGapsOverlapNoGapInside(t *testing.T) {
+	f := elfsynth.Funcs()
+	f[0] = elfsynth.Sym(0, elfsynth.F2+4) // f1 as long as the fill and the start of f2
+	file := elfsynth.Outer(elfsynth.Text(), elfsynth.Xz(elfsynth.Inner(f)))
+	if got := debugGaps(file); got != nil {
+		t.Errorf("DebugGaps = %v, want nil", got)
+	}
+}
 
 // TestDebugGapsSize: a decompressed size over the cap is refused.
 func TestDebugGapsSize(t *testing.T) {

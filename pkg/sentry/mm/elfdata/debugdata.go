@@ -63,11 +63,11 @@ const (
 // DebugGaps returns the sorted, disjoint file ranges of the x86-64 ELF file r (of
 // size bytes) that are zero padding before a function: for each sized FUNC symbol
 // of its .gnu_debugdata that lies in an executable section, the run of 0x00 bytes
-// just before its start and after the end of the previous symbol. A function that
+// just before its start and after the end of all the symbols before it. A function that
 // is padded with int3 or nops gives no range. It returns nil for a file without
 // .gnu_debugdata and for one that does not check out (an xz error, a decompressed
 // size over the cap, a malformed inner ELF file, a symbol that is not inside the
-// PT_LOAD segments or overlaps another): the file is then scanned as before. The
+// PT_LOAD segments): the file is then scanned as before. The
 // result is counted ("elfdata: debugdata parsed", "elfdata: debugdata rejected,
 // <reason>", "elfdata: debugdata gap ranges", RefusalCount).
 func DebugGaps(r io.ReaderAt, size int64) []Range {
@@ -187,11 +187,14 @@ func (f *file) debugGaps() ([]Range, string) {
 	})
 	syms = slices.Compact(syms) // aliases: the same extent under several names
 	var gaps []Range
+	// Symbols may overlap: clang's CFI jump tables (".cfi_jt") give each 8-byte
+	// entry the size of the rest of the table, and a local label or a .cold part can
+	// sit inside a function (probe over the redroid image: 123 of 1,477 files, all
+	// of these shapes). A gap is taken only after the maximum end of all earlier
+	// symbols, so an overlap never makes a gap cover code; it only shortens or drops
+	// it.
 	prevEnd := uint64(0)
 	for _, s := range syms {
-		if s.Start < prevEnd {
-			return nil, "overlapping symbols"
-		}
 		lo := max(prevEnd, s.sec)
 		at := s.Start
 		for at > lo {
@@ -207,7 +210,7 @@ func (f *file) debugGaps() ([]Range, string) {
 		if at < s.Start {
 			gaps = append(gaps, Range{at, s.Start})
 		}
-		prevEnd = s.End
+		prevEnd = max(prevEnd, s.End)
 	}
 	return gaps, ""
 }

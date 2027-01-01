@@ -28,6 +28,9 @@
   the section is read or decompressed, the executable sections are scanned for a 0x65 byte at a 16-aligned address after a
   0x00 byte. A file without one is skipped (counted as "elfdata: debugdata skipped, no candidate"); a file with one is
   scanned as before.
+- Symbols may overlap (clang CFI jump table entries carry the size of the rest of the table; labels and .cold parts nest
+  in functions; 123 of 1,477 image files). A gap is taken only after the maximum end of all earlier symbols, so an overlap
+  never makes a gap cover code, and the file is not rejected for it.
 - Fallback: any failure (no section, xz error, a malformed ELF, a size or time cap) leaves the file as today's scan,
   counted as "elfdata: debugdata rejected, <reason>".
 
