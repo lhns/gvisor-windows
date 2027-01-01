@@ -17,6 +17,7 @@
 package winstub
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -179,34 +180,53 @@ func relSlots(lo uint64, slots []hostarch.Addr) []int64 {
 	return out
 }
 
-// dataKey encodes the ranges of a piece for a text cache key. Everything in it is
-// relative to the piece start, so the key does not change where the piece is mapped.
+// dataKey returns the text cache key of the ranges of a piece: a fixed-size string,
+// the counts (data, unsure, reach, starts, tls), the walked and anon flags, and the
+// SHA-256 of the encoded ranges, starts and slots, streamed into the hash (no copy of
+// the ranges is held). Two pieces get one key only if their counts and their 256-bit
+// hashes are equal: a collision is taken as impossible. Everything in it is relative
+// to the piece start, so the key does not change where the piece is mapped.
 func dataKey(ti textInfo) string {
 	if ti.empty() {
 		return ""
 	}
-	b := make([]byte, 0, 32+16*(len(ti.data)+len(ti.unsure)+len(ti.reach))+8*(len(ti.starts)+len(ti.tls)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.data)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.reach)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.starts)))
-	b = binary.LittleEndian.AppendUint64(b, uint64(len(ti.tls)))
-	for _, r := range slices.Concat(ti.data, ti.unsure, ti.reach) {
-		b = binary.LittleEndian.AppendUint64(b, r.lo)
-		b = binary.LittleEndian.AppendUint64(b, r.hi)
+	h := sha256.New()
+	var buf [4096]byte
+	n := 0
+	put := func(v uint64) {
+		if n+8 > len(buf) {
+			h.Write(buf[:n])
+			n = 0
+		}
+		binary.LittleEndian.PutUint64(buf[n:], v)
+		n += 8
+	}
+	for _, rs := range [][]rng{ti.data, ti.unsure, ti.reach} {
+		for _, r := range rs {
+			put(r.lo)
+			put(r.hi)
+		}
 	}
 	for _, a := range ti.starts {
-		b = binary.LittleEndian.AppendUint64(b, a)
+		put(a)
 	}
 	for _, a := range ti.tls {
-		b = binary.LittleEndian.AppendUint64(b, uint64(a))
+		put(uint64(a))
 	}
+	h.Write(buf[:n])
+	b := make([]byte, 0, 42+sha256.Size)
+	for _, c := range []int{len(ti.data), len(ti.unsure), len(ti.reach), len(ti.starts), len(ti.tls)} {
+		b = binary.LittleEndian.AppendUint64(b, uint64(c))
+	}
+	var flags byte
 	if ti.walked {
-		b = append(b, 1)
+		flags |= 1
 	}
 	if ti.anon {
-		b = append(b, 2)
+		flags |= 2
 	}
-	return string(b)
+	b = append(b, flags)
+	return string(h.Sum(b))
 }
 
 // empty reports whether there are no ranges.

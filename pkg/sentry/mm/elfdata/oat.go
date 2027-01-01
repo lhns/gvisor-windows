@@ -38,6 +38,7 @@ package elfdata
 import (
 	"encoding/binary"
 	"io"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -78,16 +79,23 @@ func OatGaps(r io.ReaderAt, size int64) []Range {
 	return f.oatGaps()
 }
 
-func oatNo(why string) []Range {
+// oatNo counts a rejection; the ns column of the key is the parse time so far.
+func (f *file) oatNo(why string) []Range {
 	why = "oat rejected, " + why
 	count(why)
 	if profkeys.On {
-		profkeys.Count("elfdata: "+why, 0)
+		profkeys.Add("elfdata: "+why, 1, f.oatElapsed())
 	}
 	return nil
 }
 
+// oatElapsed is the time since oatGaps found the oat symbols, in ns.
+func (f *file) oatElapsed() int64 { return int64(time.Since(f.oatT0)) }
+
 func (f *file) oatGaps() []Range {
+	if profkeys.On {
+		f.oatT0 = time.Now()
+	}
 	d, ok := f.dynInfo()
 	if !ok {
 		return nil
@@ -101,32 +109,32 @@ func (f *file) oatGaps() []Range {
 	dataOff, okd := f.offsetOf(oatdata)
 	textOff, okt := f.offsetOf(oatexec)
 	if !ok1 || !ok2 || !okd || !okt {
-		return oatNo("symbols")
+		return f.oatNo("symbols")
 	}
 	h := f.read(dataOff, oatHdrSize)
 	le := binary.LittleEndian
 	switch {
 	case h == nil:
-		return oatNo("read")
+		return f.oatNo("read")
 	case string(h[:4]) != oatMagic:
-		return oatNo("magic")
+		return f.oatNo("magic")
 	case !oatVersionOK(string(h[4:8])):
-		return oatNo("version")
+		return f.oatNo("version")
 	case le.Uint32(h[12:]) != oatISAx86_64:
-		return oatNo("isa")
+		return f.oatNo("isa")
 	}
 	execOff := uint64(le.Uint32(h[32:]))
 	if oatexec < oatdata || execOff != oatexec-oatdata || (oatdata|oatexec)&15 != 0 {
-		return oatNo("executable_offset")
+		return f.oatNo("executable_offset")
 	}
 	// The text [oatexec, oatlastword+4), contiguous in the file and in an executable
 	// segment; positions below are offsets from oatdata (as the oat stores them).
 	textLen := last + 4 - oatexec
 	if last < oatexec || textLen < 16 || !f.inExec(textOff, textLen) {
-		return oatNo("text range")
+		return f.oatNo("text range")
 	}
 	if o, ok := f.offsetOf(last); !ok || o != textOff+textLen-4 {
-		return oatNo("text range")
+		return f.oatNo("text range")
 	}
 	end := execOff + textLen // oat-relative end of the text
 	file := func(x uint64) uint64 { return textOff + (x - execOff) }
@@ -141,14 +149,14 @@ func (f *file) oatGaps() []Range {
 	if tramps != [oatTramps]uint64{} {
 		for k, t := range tramps {
 			if t != execOff+oatTrampStep*uint64(k+1) || t+oatTrampLen > end {
-				return oatNo("trampoline")
+				return f.oatNo("trampoline")
 			}
 			tb, pad := c.view(file(t), oatTrampLen), c.view(file(pos), t-pos)
 			if tb == nil || pad == nil {
-				return oatNo("read cap")
+				return f.oatNo("read cap")
 			}
 			if tb[0] != 0x65 || tb[1] != 0xff || tb[2] != 0x24 || tb[3] != 0x25 || tb[8] != 0xcc || !allBytes(pad, 0xff) {
-				return oatNo("trampoline")
+				return f.oatNo("trampoline")
 			}
 			gaps = append(gaps, Range{file(pos), file(t)})
 			pos = t + oatTrampLen
@@ -157,42 +165,42 @@ func (f *file) oatGaps() []Range {
 	for pos < end {
 		code := (pos + 4 + 15) &^ 15
 		if code >= end {
-			return oatNo("closure") // bytes after the last method
+			return f.oatNo("closure") // bytes after the last method
 		}
 		hdr := code - 4
 		pad, ch := c.view(file(pos), hdr-pos), c.view(file(hdr), 4)
 		if pad == nil || ch == nil {
-			return oatNo("read cap")
+			return f.oatNo("read cap")
 		}
 		if !allBytes(pad, 0) {
-			return oatNo("padding")
+			return f.oatNo("padding")
 		}
 		cio := uint64(le.Uint32(ch))
 		// The CodeInfo is in .rodata, before the text.
 		if cio == 0 || cio >= code || code-cio >= execOff {
-			return oatNo("code_info_offset")
+			return f.oatNo("code_info_offset")
 		}
 		ci, ok := f.offsetOf(oatdata + code - cio)
 		if !ok {
-			return oatNo("code_info_offset")
+			return f.oatNo("code_info_offset")
 		}
 		cb := c.view(ci, 40)
 		if cb == nil {
-			return oatNo("read cap")
+			return f.oatNo("read cap")
 		}
 		sz := codeInfoSize(cb)
 		if sz == 0 || code+sz > end {
-			return oatNo("code_size")
+			return f.oatNo("code_size")
 		}
 		gaps = append(gaps, Range{file(pos), file(code)})
 		pos = code + sz
 	}
 	if pos != end {
-		return oatNo("closure")
+		return f.oatNo("closure")
 	}
 	count("oat parsed")
 	if profkeys.On {
-		profkeys.Count("elfdata: oat parsed", 0)
+		profkeys.Add("elfdata: oat parsed", 1, f.oatElapsed())
 		profkeys.Add("elfdata: oat gap ranges", int64(len(gaps)), 0)
 	}
 	return gaps
