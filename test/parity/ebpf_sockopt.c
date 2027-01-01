@@ -2,7 +2,9 @@
 // CGROUP_SOCKOPT programs on a fresh cgroup2 child the process moved into
 // (__cgroup_bpf_run_filter_setsockopt / _getsockopt): a deny gives EPERM; a
 // program that changes optval changes what is set / returned; optlen 0 means
-// "use the original" (the program's own buffer changes are dropped).
+// "use the original" (the program's own buffer changes are dropped). With a NULL optval the kernel does not
+// range-check what the program leaves in optlen (it only writes it back), so optlen -2 must not break the
+// sandbox (ADR 0087 B1: runsc built a -2 byte slice and panicked).
 // parity-runsc-flags: --ebpf --in-sandbox-cgroup=v2
 #include "ebpf_sock.h"
 
@@ -20,6 +22,20 @@ static uint32_t build(struct insn* p, int deny, int pass, int pass_val, int chg,
       INSN(I_EXIT, 0, 0, 0, 0),       INSN(I_MOV_IMM, 0, 0, 0, 0),     INSN(I_EXIT, 0, 0, 0, 0)};
   memcpy(p, t, sizeof(t));
   return NINSN(t);
+}
+
+// Like cg_enter for a cgroup2 that is already mounted.
+static int cg_move(const char* name) {
+  char path[128], procs[160], pid[16];
+  snprintf(path, sizeof(path), "/tmp/cg/%s", name);
+  if (mkdir(path, 0755) < 0) return -1;
+  snprintf(procs, sizeof(procs), "%s/cgroup.procs", path);
+  int f = open(procs, O_WRONLY);
+  if (f < 0) return -1;
+  snprintf(pid, sizeof(pid), "%d", getpid());
+  if (write(f, pid, strlen(pid)) < 0) return -1;
+  close(f);
+  return open(path, O_RDONLY | O_DIRECTORY);
 }
 
 static int geti(int fd, int name, int* v) {
@@ -63,5 +79,22 @@ int main(void) {
   v = -1;
   CHECK_OK(getsockopt(t, SOL_SOCKET, SO_REUSEPORT, &v, &l));
   CHECK(v == 77 && l == 4, "the program changed the value returned: %d len %u", v, l);
+
+  // A getsockopt program that sets optlen to -2, asked with a NULL optval: the kernel's copy-out to NULL
+  // fails (EFAULT) and the program cannot clear that. Only the call's result is compared: Linux also
+  // stores the -2 in *optlen, runsc does not.
+  int cg2 = cg_move("so2");
+  CHECK(cg2 >= 0, "second cgroup");
+  if (cg2 < 0) PARITY_DONE();
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  CHECK(s >= 0, "socket");
+  const struct insn neg[] = {INSN(I_MOV_REG, 6, 1, 0, 0), INSN(I_MOV_IMM, 5, 0, 0, -2), INSN(I_STX_W, 6, 5, 32, 0),
+                             INSN(I_MOV_IMM, 0, 0, 0, 1), INSN(I_EXIT, 0, 0, 0, 0)};
+  CHECK(load_attach(cg2, PT_CGROUP_SOCKOPT, AT_GETSOCKOPT, neg, NINSN(neg), 0) == 0, "optlen -2 prog");
+  if (parity_failed) PARITY_DONE();
+  socklen_t optlen = sizeof(int);
+  CHECK_ERRNO(getsockopt(s, SOL_SOCKET, SO_REUSEADDR, NULL, &optlen), EFAULT);
+  // The sandbox is still there: a call on a socket of the first cgroup works.
+  CHECK_OK(geti(t, SO_REUSEADDR, &v));
   PARITY_DONE();
 }

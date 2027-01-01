@@ -35,6 +35,25 @@ const (
 	tcpudpMaxRevision = tcpudpRevision1
 )
 
+// xtAlign is XT_ALIGN: xt info structs are aligned like __u64.
+func xtAlign(n int) int { return (n + 7) &^ 7 }
+
+// checkXTInfoSize is the size check of nft_match_select_ops and
+// xt_check_match / xt_check_target: the info is at least the extension's
+// struct and aligns to the same size. It also bounds what a dump echoes.
+func checkXTInfoSize(got, want int, what string) *syserr.AnnotatedError {
+	if got < want || xtAlign(got) != xtAlign(want) {
+		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, fmt.Sprintf("%s: size %d, want %d (aligned %d)", what, got, want, xtAlign(want)))
+	}
+	return nil
+}
+
+// padXTInfo returns info zero-padded to XT_ALIGN; the kernel keeps and dumps
+// the aligned copy (nft_match_init, __nft_match_dump).
+func padXTInfo(info []byte) []byte {
+	return append(info[:len(info):len(info)], make([]byte, xtAlign(len(info))-len(info))...)
+}
+
 // lookupTCPUDPRevision validates if a tcp/udp match revision is supported
 // and returns the best revision.
 func lookupTCPUDPRevision(name string, rev uint32, family stack.AddressFamily) (uint32, *syserr.AnnotatedError) {
@@ -170,13 +189,13 @@ func initMatch(tab *Table, exprInfo ExprInfo) (operation, *syserr.AnnotatedError
 		if err != nil {
 			return nil, err
 		}
-		return &compatAddrtypeMatch{revision: rev, infoData: infoData, info: *addr}, nil
+		return &compatAddrtypeMatch{revision: rev, infoData: padXTInfo(infoData), info: *addr}, nil
 	case MatchConntrack:
 		ct, err := parseConntrackMatch(rev, infoData)
 		if err != nil {
 			return nil, err
 		}
-		return &compatCTMatch{revision: rev, infoData: infoData, info: *ct}, nil
+		return &compatCTMatch{revision: rev, infoData: padXTInfo(infoData), info: *ct}, nil
 	case MatchTCP, MatchUDP:
 		if tab.GetAddressFamily() != stack.IP && tab.GetAddressFamily() != stack.IP6 {
 			return nil, syserr.NewAnnotatedError(syserr.ErrNoSuchFile, fmt.Sprintf("%s match not supported for address family: %v", name, tab.GetAddressFamily()))
@@ -184,7 +203,14 @@ func initMatch(tab *Table, exprInfo ExprInfo) (operation, *syserr.AnnotatedError
 		if rev > tcpudpMaxRevision {
 			return nil, syserr.NewAnnotatedError(syserr.ErrNoSuchFile, fmt.Sprintf("%s revision %d not supported", name, rev))
 		}
-		return &compatNoopMatch{name: name, revision: rev, infoData: infoData}, nil
+		size := linux.SizeOfXTTCP
+		if name == MatchUDP {
+			size = linux.SizeOfXTUDP
+		}
+		if err := checkXTInfoSize(len(infoData), size, name+" info"); err != nil {
+			return nil, err
+		}
+		return &compatNoopMatch{name: name, revision: rev, infoData: padXTInfo(infoData)}, nil
 	default:
 		return nil, syserr.NewAnnotatedError(syserr.ErrNoSuchFile, fmt.Sprintf("match extension %s not supported", name))
 	}

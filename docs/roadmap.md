@@ -251,6 +251,8 @@ flowchart TB
 | nftables tests don't compile | ⚠ open | The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run. |
 | Guest-reachable netstack panics become drops | ▶ in progress | Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087). |
 | Fuzz the netstack rule paths | ⛔ blocked | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. |
+| Guest UDP flows are unbounded on Windows | ⚠ open | On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024). |
+| nftables nested attribute checks never run | ⚠ open | The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux. |
 | Android flags break port publishing | ⚠ open | In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
@@ -277,6 +279,7 @@ flowchart TB
 - `net-nftables-tests-build`: nftables tests don't compile
 - `sentry-android-probe-net-sample`: Probe samples network too early
 - `sentry-android-nested-statsmap`: Nested Android counts no traffic
+- `net-nft-nested-validators`: nftables nested attribute checks never run
 - `net-published-port-dnat`: Android flags break port publishing
 
 **windows-ci**
@@ -299,6 +302,7 @@ flowchart TB
 - `platform-gs-left-log-view`: Left %gs site log lines name no view
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
 - `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
+- `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
@@ -694,7 +698,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [platform - platform](roadmap/tracks/platform.md): 128 nodes (99 done, 1 in progress, 14 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (32 done, 3 in progress, 10 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 18 nodes (9 done, 1 in progress, 5 next, 3 blocked)
+- [net - network](roadmap/tracks/net.md): 20 nodes (9 done, 1 in progress, 7 next, 3 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 43 nodes (41 done, 2 next)
