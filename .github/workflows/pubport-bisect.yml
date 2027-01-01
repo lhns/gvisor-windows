@@ -9,7 +9,8 @@
 # BPF program does not bring them back. Suspect: /proc/sys/net is bound to the
 # root netns's stack, so netd's ip_forward=0 turns off the engine's forwarding.
 # Stage 5: plain engine (no Android flags), a privileged container writes
-# ip_forward=0; and redroid, then the engine writes ip_forward=1.
+# ip_forward=0; and redroid, then the engine writes ip_forward=1 (53079748530 on
+# b82648aba, before the fix). Stage 6: the same with the fix (per-netns /proc/sys/net).
 name: pubport-bisect
 on:
   push:
