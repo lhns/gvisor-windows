@@ -221,6 +221,7 @@ flowchart TB
 | Zero padding hides a %gs load | ⚠ open | Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote. |
 | %gs sites trap at piece starts | ⚠ open | %gs sites in the first 48 bytes of a mapped text piece without context below are not trusted (the piece may begin inside an instruction) and always go to the debugger, even where the file says exactly where code starts (the start of an oat file's text). |
 | %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
+| %fs scan swallows real %fs instructions | ⚠ open | The engine's linear code scan can decode bytes out of step so that one instruction swallows the 0x64 prefix of a real %fs instruction after it; that %fs site is then not rewritten and runs through the debugger on every execution, which is slow but not wrong. |
 | Two new CI flakes | ⚠ open | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. |
 | FS repair retries a jump to 0 | ⚠ open | When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash. |
 | Event waiting on IOCP | ⏸ parked | Waiting for many host events at once (epoll on Linux) moves to Windows completion ports. |
@@ -240,6 +241,7 @@ flowchart TB
 | Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Probe samples network too early | ⚠ open | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. |
 | Nested Android counts no traffic | ⚠ open | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. |
+| Memory manager tests never run | ⚠ open | The unit tests of the Sentry's memory manager package are in no CI job; listed in linux-parity's go-test they fail before testing anything, so regressions in them go unseen. |
 | Android system server reads address 0 | ⚠ open | On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed. |
 | Android on Windows uses much memory | ⚠ open | A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
@@ -283,6 +285,7 @@ flowchart TB
 - `net-netstack-fuzz`: Fuzz the netstack rule paths
 - `sentry-android-probe-net-sample`: Probe samples network too early
 - `sentry-android-nested-statsmap`: Nested Android counts no traffic
+- `sentry-mm-tests-not-in-ci`: Memory manager tests never run
 - `net-nft-nested-validators`: nftables nested attribute checks never run
 - `net-sysctl-ifname-stubs`: Per-interface net sysctls do nothing
 
@@ -312,6 +315,7 @@ flowchart TB
 - `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load
 - `platform-gs-piece-start-zone`: %gs sites trap at piece starts
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
+- `platform-fs-prefix-swallow`: %fs scan swallows real %fs instructions
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
 <!-- END GENERATED: ready-now -->
@@ -352,11 +356,13 @@ Generated on 2027-01-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Jan 2027</b>: 3 done</summary>
+<details><summary><b>Jan 2027</b>: 5 done</summary>
 
 - `net-netstack-hardening`: Guest-reachable netstack panics become drops (✔ done · successful). Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
 - `net-published-port-dnat`: Containers' net sysctls reach the engine (✔ fixed). /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
 - `platform-busy-guest-engine-share`: Busy guests slow the engine (✔ fixed). Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
+- `platform-gs-prefix-misparse`: %gs scan misparses prefixes across instructions (✔ fixed). The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction.
+- `sentry-android-ams-restart-flake`: Android system_server restart flake (no new ams_ready) (✔ fixed). After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
 
 </details>
 
@@ -701,8 +707,8 @@ Generated on 2027-01-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 130 nodes (99 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 50 nodes (32 done, 3 in progress, 12 next, 1 blocked, 2 parked)
+- [platform - platform](roadmap/tracks/platform.md): 132 nodes (100 done, 1 in progress, 17 next, 1 blocked, 11 parked, 2 abandoned)
+- [sentry - sentry](roadmap/tracks/sentry.md): 52 nodes (33 done, 3 in progress, 13 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

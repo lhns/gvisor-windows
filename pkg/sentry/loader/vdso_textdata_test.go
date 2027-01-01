@@ -88,6 +88,16 @@ func TestVDSOTextData(t *testing.T) {
 			t.Errorf("section %s [%#x,%#x) is not in the data ranges %v", s.Name, lo, hi, td.Ranges)
 		}
 	}
+	// The sections the image maps without allocating them (.symtab, .strtab: strings
+	// like "vdso_time.cc" whose 0x65 bytes decode as %gs instructions) are data too.
+	for _, s := range f.Sections {
+		if s.Flags&elf.SHF_ALLOC != 0 || s.Type == elf.SHT_NOBITS || s.Type == elf.SHT_NULL || s.Size == 0 {
+			continue
+		}
+		if lo, hi := s.Offset, s.Offset+s.Size; !covered(lo, hi) {
+			t.Errorf("non-allocated section %s [%#x,%#x) is not in the data ranges %v", s.Name, lo, hi, td.Ranges)
+		}
+	}
 	if n == 0 || f.Section(".dynstr") == nil {
 		t.Fatalf("the vDSO has no data sections in its executable segment (%d): the test checks nothing", n)
 	}
