@@ -14,7 +14,8 @@ jobs:
   # cgroup-skb programs attached all pass. Stage 2: the same engine with all
   # Android flags running redroid next to the published container (run
   # 53019507226: always green, but redroid exited at once with cgroups disabled).
-  # Stage 3: pp's engine image (podman 6.2.0) with cgroups enabled.
+  # Stage 3 (53066469433): pp's engine image (podman 6.2.0), cgroups on: DNAT
+  # probes fail once redroid is up, direct works. Stage 4: detach netd's programs.
   redroid:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -31,6 +32,7 @@ jobs:
           {"runtimes": {"runsc-arm": {"path": "/usr/local/bin/runsc", "runtimeArgs": ["--platform=systrap","--net-raw","--in-sandbox-cgroup=v2","--allow-packet-socket-write","--allow-suid","--binder","--ebpf","--kernel-release=6.6.0"]}}}
           EOF
           sudo systemctl restart docker
+          gcc -static -O2 -I test/parity -o /tmp/cgbpf test/e2e/pubport/cgbpf.c
       - name: Start engine and nginx
         run: |
           H=test/e2e/podman-acceptance/harness
@@ -52,15 +54,22 @@ jobs:
           bash test/e2e/pubport/probe.sh before | tee -a "$RESULTS_DIR/probes.txt"
           docker exec eng podman run -d --name rd --privileged "$IMG" androidboot.redroid_gpu_mode=guest androidboot.use_memfd=true
           t0=$(date +%s)
-          for i in $(seq 1 20); do
+          for i in $(seq 1 12); do
             sleep 25
             t=$(( $(date +%s) - t0 ))
             st=$(docker exec eng podman exec rd /system/bin/getprop 2>/dev/null | tr -d '\r' | grep -E 'sys.boot_completed|init.svc.(bpfloader|netd|adbd)\]' | tr '\n' ' ')
             echo "t=$t $st" | tee -a "$RESULTS_DIR/probes.txt"
             bash test/e2e/pubport/probe.sh "t=$t" | tee -a "$RESULTS_DIR/probes.txt"
-            echo "$st" | grep -q 'boot_completed\]: \[1\]' && [ "$i" -ge 3 ] && break
+            echo "$st" | grep -q 'boot_completed\]: \[1\]' && [ "$i" -ge 2 ] && break
           done
           docker exec eng podman ps -a
+          # Is it netd's cgroup BPF? List what is attached, detach the skb programs, probe; then all, probe.
+          docker cp /tmp/cgbpf eng:/cgbpf
+          docker exec eng /cgbpf /sys/fs/cgroup list | tee -a "$RESULTS_DIR/probes.txt"
+          docker exec eng /cgbpf /sys/fs/cgroup skb | tee -a "$RESULTS_DIR/probes.txt"
+          sleep 2; bash test/e2e/pubport/probe.sh skb-detached | tee -a "$RESULTS_DIR/probes.txt"
+          docker exec eng /cgbpf /sys/fs/cgroup all | tee -a "$RESULTS_DIR/probes.txt"
+          sleep 2; bash test/e2e/pubport/probe.sh all-detached | tee -a "$RESULTS_DIR/probes.txt"
           docker exec eng podman logs --tail 40 rd || true
           snap after
           docker exec eng podman exec rd /system/bin/getprop | tr -d '\r' | grep -E 'tcp_fwmark|init.svc' | head -60 || true
