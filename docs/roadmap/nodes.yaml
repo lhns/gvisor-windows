@@ -6889,6 +6889,26 @@
   plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
   notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
 
+- id: sentry-mm-tests-not-in-ci
+  title: Memory manager tests never run
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53172324523
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: The unit tests of the Sentry's memory manager package are in no CI job; listed in linux-parity's go-test they fail before testing anything, so regressions in them go unseen.
+  notes: '2027-01-01: adding ./pkg/sentry/mm to test/parity/gotest.txt (oat cost cuts 2c0b4f245) failed linux-parity go-test 53172324523: TestTextPieceIsTheMapping (4 subtests), TestTextPieceFetchOnlyForCode, TestTextPieceFetchPastEOF, TestMapFileTextSourceOffsets all "NewMemoryFile: invalid argument" (pieceends_test.go:170, piecefetch_test.go:126/200, textdata_test.go:300). The new cache tests moved to pkg/sentry/mm/costlru (2d38dc1eb) instead. Fix: find why pgalloc.NewMemoryFile fails in the job (memfd flags / runner kernel), then list the package.'
+
 - id: platform-gs-zero-pad-swallow
   title: 'Zero padding hides a %gs load'
   track: platform

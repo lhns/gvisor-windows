@@ -177,6 +177,7 @@ gantt
     Android on the Windows engine :active, sentry_android_windows_engine, 2026-12-28, 2027-01-01
     Double NAT panics the Sentry :sentry_android_hostnet_engine_death, 2026-12-31, 2026-12-31
     Android nested in the pp engine :sentry_android_nested_gaps, 2026-12-29, 2026-12-30
+    Memory manager tests never run :sentry_mm_tests_not_in_ci, 2027-01-01, 2027-01-01
     section fs - files
     Compatibility layer, not security bound… :fs_compat_layer_not_boundary, 2026-11-26, 2026-11-26
     Test persistent image storage :fs_persistent_image_storage, 2026-11-26, 2026-11-26
