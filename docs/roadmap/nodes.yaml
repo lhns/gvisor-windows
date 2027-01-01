@@ -6927,7 +6927,7 @@
   folded: []
   overview: false
   plain: A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs.
-  notes: '2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. Compare with the Linux engine and split by stub/Sentry/memory file before choosing cuts.'
+  notes: '2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. A real cost to cut (main): measure against native Android on Linux with the same image and workload (boot + am start Settings): commit, working set, private bytes; split the Windows side by stub processes, Sentry and memory file before choosing cuts.'
 
 - id: platform-gs-zero-pad-swallow
   title: 'Zero padding hides a %gs load'
