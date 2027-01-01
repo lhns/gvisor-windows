@@ -136,6 +136,7 @@ gantt
     Guest ranges free for ART and ASAN :platform_guest_layout_art_asan, 2026-12-30, 2026-12-30
     Guest GS base spike :platform_guest_gs_base, 2026-12-29, 2026-12-29
     Guest %gs rewritten in file-backed code :platform_guest_gs_rewrite, 2026-12-30, 2026-12-30
+    %gs scan misparses prefixes across inst… :platform_gs_prefix_misparse, 2027-01-01, 2027-01-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
@@ -317,5 +318,5 @@ gantt
     Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `platform-gs-unanalysed-exec`, `platform-gs-left-log-view`, `platform-art-cc-windows`, `platform-debug-poll-effect`, `platform-native-fs-repair-under-preemption`, `platform-gs-data-patched`, `platform-gs-prefix-misparse`, `platform-ci-new-flakes-1231`, `platform-fs-repair-exec-zero`, `sentry-event-loop-iocp`, `sentry-android-ams-restart-flake`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-checkpoint-android-state`, `sentry-android-boot-gap`, `sentry-fdtable-exit-flush`, `sentry-android-probe-net-sample`, `sentry-android-nested-statsmap`, `fs-handle-release-on-oplock`, `net-nftables-tests-build`, `net-netstack-fuzz`, `net-winnat-udp-flows`, `net-nft-nested-validators`, `net-sysctl-ifname-stubs`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `platform-gs-unanalysed-exec`, `platform-gs-left-log-view`, `platform-art-cc-windows`, `platform-debug-poll-effect`, `platform-native-fs-repair-under-preemption`, `platform-gs-data-patched`, `platform-fs-prefix-swallow`, `platform-ci-new-flakes-1231`, `platform-fs-repair-exec-zero`, `sentry-event-loop-iocp`, `sentry-android-ams-restart-flake`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-checkpoint-android-state`, `sentry-android-boot-gap`, `sentry-fdtable-exit-flush`, `sentry-android-probe-net-sample`, `sentry-android-nested-statsmap`, `fs-handle-release-on-oplock`, `net-nftables-tests-build`, `net-netstack-fuzz`, `net-winnat-udp-flows`, `net-nft-nested-validators`, `net-sysctl-ifname-stubs`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->
