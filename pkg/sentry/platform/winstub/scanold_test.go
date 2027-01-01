@@ -17,26 +17,24 @@
 package winstub
 
 import (
-	"runtime"
-	"sort"
-	"sync"
-
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
 )
 
 // The text sweep as it was before the one-pass sweep (ADR 0027): the whole
-// instruction list, decoded in chunks and joined. TestScanDifferential compares
+// instruction list (now decoded serially: the oracle of the chunked sweep). TestScanDifferential compares
 // the two. It takes no stops, so the decoder resync of ADR 0046 is not
 // compared here; TestScanStops and TestScanStopsChunks cover it.
 
 // decodeRange decodes code linearly from from to end (instructions that start
 // before end), skipping bytes that do not decode.
 func decodeRangeOld(code []byte, from, end int, list []ins) []ins {
+	lost := false
 	for from < end {
 		var done bool
-		list, from, done = decodeRangeSafeOld(code, from, end, list)
+		list, from, lost, done = decodeRangeSafeOld(code, from, end, list, lost)
 		if !done {
 			from++ // the decoder panicked here (a truncated instruction at the end of the range)
+			lost = true
 		}
 	}
 	return list
@@ -44,19 +42,27 @@ func decodeRangeOld(code []byte, from, end int, list []ins) []ins {
 
 // decodeRangeSafeOld is decodeRange up to a panic of the decoder; it returns the
 // offset of the instruction being decoded and false in that case.
-func decodeRangeSafeOld(code []byte, from, end int, list []ins) (res []ins, at int, done bool) {
+func decodeRangeSafeOld(code []byte, from, end int, list []ins, lost bool) (res []ins, at int, lostAt, done bool) {
 	off := from
 	defer func() {
 		if r := recover(); r != nil {
-			res, at, done = list, off, false
+			res, at, lostAt, done = list, off, lost, false
 		}
 	}()
+	// take appends x, which ends at next, unless resyncGS drops it.
+	take := func(x ins, next int) {
+		if p, ok := resyncGS(code, x, next, true, lost); !ok {
+			off, lost = p, true
+			return
+		}
+		list = append(list, x)
+		off, lost = next, false
+	}
 	for off < end {
 		// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
 		// instructions of other lengths
 		if n := cetLen(code[off:min(len(code), off+16)]); n > 0 && off+n <= len(code) {
-			list = append(list, ins{off: off, n: n, op: x86asm.NOP, cls: clsOK})
-			off += n
+			take(ins{off: off, n: n, op: x86asm.NOP, cls: clsOK}, off+n)
 			continue
 		}
 		inst, err := x86asm.Decode(code[off:], 64)
@@ -67,8 +73,7 @@ func decodeRangeSafeOld(code []byte, from, end int, list []ins) (res []ins, at i
 			// The decoder knows no BMI/VEX instruction of this kind, but an %fs
 			// access needs a patch whatever it is.
 			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
+				take(ins{off: off, n: n, cls: clsFS}, off+n)
 				continue
 			}
 			// Instructions it does not know (BMI, mask registers, CET) have a length
@@ -79,90 +84,41 @@ func decodeRangeSafeOld(code []byte, from, end int, list []ins) (res []ins, at i
 				if ripRel {
 					x.cls = clsNever
 				}
-				list = append(list, x)
-				off += n
+				take(x, off+n)
 				continue
 			}
 			off++
+			lost = true
 			continue
 		}
 		x := ins{off: off, n: inst.Len, op: inst.Op}
+		for _, p := range inst.Prefix {
+			if p == 0 {
+				break
+			}
+			x.badPfx = x.badPfx || p&x86asm.PrefixInvalid != 0
+		}
 		classify(inst, code[off:off+inst.Len], &x)
 		if x.cls != clsFS && x.cls != clsFSBad {
 			// (an %fs-prefixed VEX instruction the decoder reads as something else)
 			if n := fsVexLen(code[off:min(len(code), off+16)]); n > 0 {
-				list = append(list, ins{off: off, n: n, cls: clsFS})
-				off += n
+				take(ins{off: off, n: n, cls: clsFS}, off+n)
 				continue
 			}
 		}
 		if rel, ok := inst.Args[0].(x86asm.Rel); ok {
 			x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
 		}
-		list = append(list, x)
-		off += inst.Len
+		take(x, off+inst.Len)
 	}
-	return list, off, true
+	return list, off, lost, true
 }
 
-// decodeAll is the linear sweep over the whole range, split over several
-// goroutines: every chunk after the first is decoded from its start, which is
-// usually not an instruction boundary; the results are joined where a later
-// chunk's decoding agrees with the true stream (it almost always does within a few
-// instructions), and the stream is decoded serially until then.
+// decodeAllOld is the linear sweep over the whole range. (It was split over
+// goroutines and joined where a chunk met the stream; the join knew nothing of
+// resyncGS's state, so the oracle now decodes serially.)
 func decodeAllOld(code []byte) []ins {
-	const minChunk = 128 << 10
-	workers := min(runtime.GOMAXPROCS(0), len(code)/minChunk)
-	if workers < 2 {
-		return decodeRangeOld(code, 0, len(code), make([]ins, 0, len(code)/4))
-	}
-	cs := (len(code) + workers - 1) / workers
-	parts := make([][]ins, workers)
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			lo, hi := w*cs, min((w+1)*cs, len(code))
-			parts[w] = decodeRangeOld(code, lo, hi, make([]ins, 0, cs/3))
-		}(w)
-	}
-	wg.Wait()
-	// The joined list is allocated once: growing it by append copied it several
-	// times, most of the Sentry's heap peak at the engine's first execs
-	// (docs/results/1v-engine-memory.md).
-	total := 0
-	for _, p := range parts {
-		total += len(p)
-	}
-	list := append(make([]ins, 0, total+64), parts[0]...)
-	parts[0] = nil
-	pos := 0
-	if n := len(list); n > 0 {
-		pos = list[n-1].off + list[n-1].n
-	}
-	for w := 1; w < workers; w++ {
-		end := min((w+1)*cs, len(code))
-		part := parts[w]
-		for pos < end {
-			i := sort.Search(len(part), func(i int) bool { return part[i].off >= pos })
-			if i < len(part) && part[i].off == pos {
-				list = append(list, part[i:]...)
-				last := part[len(part)-1]
-				pos = last.off + last.n
-				parts[w] = nil
-				break
-			}
-			one := decodeRangeOld(code, pos, pos+1, nil)
-			if len(one) == 0 {
-				pos++
-				continue
-			}
-			list = append(list, one[0])
-			pos += one[0].n
-		}
-	}
-	return list
+	return decodeRangeOld(code, 0, len(code), make([]ins, 0, len(code)/4))
 }
 
 // scanText finds every syscall instruction in code and its surroundings, and,
