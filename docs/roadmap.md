@@ -240,6 +240,8 @@ flowchart TB
 | Exit skips file flush | ⚠ open | When a process exits or execs, Linux closes each of its fds with filp_close, which calls the file's flush; the Sentry's fd-table teardown (FDTable.RemoveIf, used at exit and for close-on-exec) only drops the reference, so the file's OnClose never runs there: FUSE servers see no FLUSH, gofer files are not flushed to the host and mq_notify registrations stay, in every container. |
 | Probe samples network too early | ⚠ open | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. |
 | Nested Android counts no traffic | ⚠ open | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. |
+| Android system server reads address 0 | ⚠ open | On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed. |
+| Android on Windows uses much memory | ⚠ open | A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs. |
 | Compatibility layer, not security boundary | ✔ done · n/a | The sandbox may open the user's files directly with the user's rights; it isolates containers from each other, not from the user. |
 | Open Windows files directly | ✔ done · successful | The Sentry opens NTFS files itself for bind mounts, with its own caches, instead of going through a file protocol. |
 | Release parked handles on request | ⏸ parked | A later idea. A parked host handle would hold an oplock, so Windows asks for it back when another program wants to replace or exclusively open the file, and the engine closes it then, instead of keeping it about a second. |
@@ -305,6 +307,8 @@ flowchart TB
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
 - `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
 - `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
+- `sentry-android-display-lowfault`: Android system server reads address 0
+- `sentry-android-windows-footprint`: Android on Windows uses much memory
 - `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load
 - `platform-gs-piece-start-zone`: %gs sites trap at piece starts
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
@@ -698,7 +702,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 130 nodes (99 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (32 done, 3 in progress, 10 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 50 nodes (32 done, 3 in progress, 12 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

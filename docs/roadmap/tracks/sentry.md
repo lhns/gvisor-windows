@@ -47,6 +47,8 @@ flowchart TB
     sentry_android_nested_gaps[/"✔ Android nested in<br/>the pp engine"/]
     sentry_android_windows_engine["▶ Android on the<br/>Windows engine"]
     sentry_android_hostnet_engine_death>"✔ Double NAT panics<br/>the Sentry"]
+    sentry_android_display_lowfault>"⚠ Android system<br/>server reads address 0"]
+    sentry_android_windows_footprint>"⚠ Android on Windows<br/>uses much memory"]
     sentry_event_loop_iocp["⏸ Event waiting on<br/>IOCP"]
     sentry_ebpf_tc_attach["⛔ Real eBPF traffic-<br/>control attach"]
     sentry_userfaultfd["○ userfaultfd and<br/>MREMAP_DONTUNMAP in<br/>the Sentry"]
@@ -96,9 +98,11 @@ flowchart TB
     sentry_ebpf ~~~ sentry_android_nested_gaps
     sentry_binder ~~~ sentry_android_windows_engine
     sentry_android_nested_gaps ~~~ sentry_android_hostnet_engine_death
-    sentry_android_nested_gaps ~~~ sentry_event_loop_iocp
-    sentry_android_windows_engine ~~~ sentry_ebpf_tc_attach
-    sentry_android_hostnet_engine_death ~~~ sentry_userfaultfd
+    sentry_android_nested_gaps ~~~ sentry_android_display_lowfault
+    sentry_android_windows_engine ~~~ sentry_android_windows_footprint
+    sentry_android_hostnet_engine_death ~~~ sentry_event_loop_iocp
+    sentry_android_display_lowfault ~~~ sentry_ebpf_tc_attach
+    sentry_android_windows_footprint ~~~ sentry_userfaultfd
     sentry_event_loop_iocp ~~~ sentry_policy_routing
     sentry_ebpf_tc_attach ~~~ sentry_dma_heap
     sentry_userfaultfd ~~~ sentry_checkpoint_android_state
@@ -106,6 +110,7 @@ flowchart TB
     sentry_dma_heap ~~~ sentry_fdtable_exit_flush
     sentry_checkpoint_android_state ~~~ sentry_android_probe_net_sample
     sentry_android_boot_gap ~~~ sentry_android_nested_statsmap
+    sentry_fdtable_exit_flush ~~~ sentry_android_nested_statsmap
     sentry_unix_shim --> sentry_windows_build
     sentry_windows_build --> sentry_memory_file_sections
     sentry_windows_build --> sentry_fault_recovery
@@ -138,8 +143,8 @@ flowchart TB
     class sentry_waitgroup_panic,sentry_event_loop_iocp parked
     class sentry_foreign_arch_containers,sentry_shared_pages_hostile_audit,sentry_userfaultfd,sentry_policy_routing,sentry_dma_heap next
     class sentry_ebpf,sentry_binder,sentry_android_windows_engine inprog
+    class sentry_android_display_lowfault,sentry_android_windows_footprint,sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush,sentry_android_probe_net_sample,sentry_android_nested_statsmap finding
     class sentry_ebpf_tc_attach blocked
-    class sentry_checkpoint_android_state,sentry_android_boot_gap,sentry_fdtable_exit_flush,sentry_android_probe_net_sample,sentry_android_nested_statsmap finding
 ```
 <!-- END GENERATED: track-sentry -->
 
@@ -196,6 +201,8 @@ flowchart TB
 | `sentry-android-nested-gaps` | Android nested in the pp engine | experiment | linux-ci | done | unrated | 2026-12-29 | 2026-12-30 |  |  |  |  | pp 52740409361; pp 52628493683 |
 | `sentry-android-probe-net-sample` | Probe samples network too early | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
 | `sentry-android-nested-statsmap` | Nested Android counts no traffic | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
+| `sentry-android-display-lowfault` | Android system server reads address 0 | defect | windows-ci | next | unrated | 2027-01-01 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/53186034320 |
+| `sentry-android-windows-footprint` | Android on Windows uses much memory | defect | windows-ci | next | unrated | 2027-01-01 |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/53186034320 |
 
 ### Details per node
 
@@ -249,6 +256,8 @@ flowchart TB
 | `sentry-android-nested-gaps` | Android nested in the pp engine |  |  | Redroid as a Podman container inside podman-portable's Linux engine (the product topology) instead of the sandbox's root container: what differs from bare runsc. | pp branch probe-android-topology (never merges), runs 52602385479, 52624579767, 52628493683, 52631982588, 52634458905, 52740409361 vs android-probe 52602031475. Boots (38-45 s vs 49 s) once /dev/mapper/control and loop0..63 exist (engine spec lists 6 devices); Settings, restart, APEXes pass; netavark bridge networking works, all 6 verify checks pass. Gaps: --network host -> double-NAT panic (sentry-android-hostnet-engine-death); adb over the published port stays offline (scrcpy 0 frames; pp port-forward path); accounting stats_map 0 0 nested (not investigated); probe samples net state once right after boot_completed and races the network (probe timing: poll first). Feeds pp ADR 0025 (android instance). |  |  |  |  |
 | `sentry-android-probe-net-sample` | Probe samples network too early |  |  | The android probe reads Android's network state once, right after boot_completed; the default network can arrive seconds later, so net and verify checks fail by timing, not by a gap. Poll until a default network exists (bounded) before sampling. | Seen in the pp topology probe (reruns 52628493683, 52634458905 FAIL; 52740409361 later dump: default network 100, all 6 verify PASS). Probably also the baseline's background-chain FAIL (52602031475). Fix in test/android-probe (inside.sh/verify.sh). |  |  |  |  |
 | `sentry-android-nested-statsmap` | Nested Android counts no traffic |  |  | With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes. | pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook. |  |  |  |  |
+| `sentry-android-display-lowfault` | Android system server reads address 0 |  |  | On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed. | 2027-01-01, first Windows boot to boot_completed (android-m6-debugdata 85c8985c2, probe-m6-dd-boot, native, 52 s): sentry lowfault pid 286 tid 318 "android.display" rip 0x71ec10d1 addr 0x0, vma boot-framework.oat r-xp off 0x1e1000, 3 times. Check: is it a null check ART turns into an NPE that the code expects (Linux native shows the same fault), or a missed %gs/%fs site. |  |  |  |  |
+| `sentry-android-windows-footprint` | Android on Windows uses much memory |  |  | A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs. | 2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. Compare with the Linux engine and split by stub/Sentry/memory file before choosing cuts. |  |  |  |  |
 
 ### Folded items per node
 

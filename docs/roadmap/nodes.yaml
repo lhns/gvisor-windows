@@ -6889,6 +6889,46 @@
   plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
   notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
 
+- id: sentry-android-display-lowfault
+  title: Android system server reads address 0
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed.
+  notes: '2027-01-01, first Windows boot to boot_completed (android-m6-debugdata 85c8985c2, probe-m6-dd-boot, native, 52 s): sentry lowfault pid 286 tid 318 "android.display" rip 0x71ec10d1 addr 0x0, vma boot-framework.oat r-xp off 0x1e1000, 3 times. Check: is it a null check ART turns into an NPE that the code expects (Linux native shows the same fault), or a missed %gs/%fs site.'
+
+- id: sentry-android-windows-footprint
+  title: Android on Windows uses much memory
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs.
+  notes: '2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. Compare with the Linux engine and split by stub/Sentry/memory file before choosing cuts.'
+
 - id: platform-gs-zero-pad-swallow
   title: 'Zero padding hides a %gs load'
   track: platform
