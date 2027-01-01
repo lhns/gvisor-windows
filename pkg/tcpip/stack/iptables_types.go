@@ -15,7 +15,6 @@
 package stack
 
 import (
-	"fmt"
 	"net/netip"
 	"strings"
 
@@ -302,7 +301,8 @@ func (fl IPHeaderFilter) match(pkt *PacketBuffer, hook Hook, inNicName, outNicNa
 		srcAddr = hdr.SourceAddress()
 
 	default:
-		panic(fmt.Sprintf("unknown network protocol with EtherType: %d", proto))
+		tcpip.Defects.IPTMatchProtocol.Hit("header filter on network protocol %d", proto)
+		return false
 	}
 
 	// Check the transport protocol.
@@ -332,7 +332,8 @@ func (fl IPHeaderFilter) match(pkt *PacketBuffer, hook Hook, inNicName, outNicNa
 
 		return true
 	default:
-		panic(fmt.Sprintf("unknown hook: %d", hook))
+		tcpip.Defects.IPTHook.Hit("header filter at hook %d", hook)
+		return false
 	}
 }
 
@@ -362,7 +363,10 @@ func (fl IPHeaderFilter) NetworkProtocol() tcpip.NetworkProtocolNumber {
 	case header.IPv6AddressSizeBits:
 		return header.IPv6ProtocolNumber
 	}
-	panic(fmt.Sprintf("invalid address in IPHeaderFilter: %s", fl.Src))
+	// The parsers build filters with IPv4 or IPv6 addresses. Protocol 0 matches
+	// no packet, and the targets built from it drop.
+	tcpip.Defects.IPTFilterAddr.Hit("IPHeaderFilter address %s", fl.Src)
+	return 0
 }
 
 // filterAddress returns whether addr matches the filter.

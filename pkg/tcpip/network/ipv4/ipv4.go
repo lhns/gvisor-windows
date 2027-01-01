@@ -953,11 +953,24 @@ func (e *endpoint) forwardUnicastPacket(pkt *stack.PacketBuffer) ip.ForwardingEr
 	r, err := stk.FindRouteWithKey(stack.RouteKey{IIF: e.nic.ID(), Mark: pkt.Mark}, 0, netip.Addr{}, dstAddr, ProtocolNumber, false /* multicastLoop */)
 	switch err.(type) {
 	case nil:
-	case *tcpip.ErrNetworkUnreachable:
+	// The errors below are the ones policy routing (rules and route types)
+	// produces. Linux sets the dst error of ip_route_input_slow and ip_error
+	// sends the matching ICMP error; all of them count as unrouteable.
+	case *tcpip.ErrNetworkUnreachable, *tcpip.ErrBadLocalAddress:
 		// We return the original error rather than the result of returning
 		// the ICMP packet because the original error is more relevant to
 		// the caller.
 		_ = e.protocol.returnError(&icmpReasonNetworkUnreachable{}, pkt, false /* deliveredLocally */)
+		return &ip.ErrHostUnreachable{}
+	case *tcpip.ErrHostUnreachable:
+		_ = e.protocol.returnError(&icmpReasonHostUnreachable{}, pkt, false /* deliveredLocally */)
+		return &ip.ErrHostUnreachable{}
+	case *tcpip.ErrPermissionDenied:
+		// EACCES: ICMP_PKT_FILTERED.
+		_ = e.protocol.returnError(&icmpReasonAdministrativelyProhibited{}, pkt, false /* deliveredLocally */)
+		return &ip.ErrHostUnreachable{}
+	case *tcpip.ErrInvalidOptionValue:
+		// EINVAL (blackhole): ip_error drops silently.
 		return &ip.ErrHostUnreachable{}
 	default:
 		return &ip.ErrOther{Err: err}
@@ -1373,11 +1386,13 @@ func (e *endpoint) handleForwardingError(err ip.ForwardingError) {
 		switch err := err.Err.(type) {
 		case *tcpip.ErrClosedForSend:
 			stats.Forwarding.OutgoingDeviceClosedForSend.Increment()
+		case *tcpip.ErrNotPermitted:
+			// An egress filter (eBPF) denied the write: an ordinary drop.
 		default:
-			panic(fmt.Sprintf("unrecognized tcpip forwarding error: %s", err))
+			tcpip.Defects.IPv4ForwardingError.Hit("unrecognized tcpip forwarding error: %s", err)
 		}
 	default:
-		panic(fmt.Sprintf("unrecognized forwarding error: %s", err))
+		tcpip.Defects.IPv4ForwardingError.Hit("unrecognized forwarding error: %s", err)
 	}
 	stats.Forwarding.Errors.Increment()
 }
@@ -2066,7 +2081,9 @@ func (p *protocol) SendRejectionError(pkt *stack.PacketBuffer, rejectWith stack.
 	case stack.RejectIPv4WithTCPReset:
 		return ip.RejectWithTCPReset(pkt, ProtocolNumber, p.stack, hook)
 	default:
-		panic(fmt.Sprintf("unhandled %[1]T = %[1]d", rejectWith))
+		// The iptables parsers only build known types.
+		tcpip.Defects.RejectWith.Hit("unknown %s reject type %d", "IPv4", rejectWith)
+		return &tcpip.ErrNotSupported{}
 	}
 }
 

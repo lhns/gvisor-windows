@@ -89,9 +89,9 @@ Owner calls are the purple shape. A decided owner call is drawn; an open one is 
 ## Ratings
 
 <!-- BEGIN GENERATED: ratings -->
-7 of 107 rated nodes are confirmed by the owner.
+7 of 108 rated nodes are confirmed by the owner.
 
-Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `net-forwarder-api-probe`, `net-forwarder-api-auth`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`, `sentry-android-parity`, `sentry-loop-ext4`, `platform-boringcrypto-patched-hash`, `platform-guest-gs-base`.
+Not yet confirmed: `platform-pg-first-run-after-pull`, `research-lkl-nommu`, `research-unkernel`, `research-flinux-translation`, `research-qemu-emulation`, `workloads-podman-on-gvisor-linux`, `research-gvisor-benchmark`, `platform-elf-alignment-survey`, `fs-persistent-image-storage`, `platform-trap-cost`, `platform-4k-section-views`, `platform-tls-register`, `platform-restricted-stub`, `sentry-go-fault-recovery`, `research-whpx-this-machine`, `workloads-podman-on-windows`, `runsc-container-on-windows`, `platform-stub-controller`, `platform-page-verification`, `platform-syscall-fast-path`, `platform-own-vdso`, `platform-winstub`, `platform-busybox-on-windows`, `sentry-timers-and-clocks`, `fs-windows-directfs`, `fs-change-notifications`, `fs-linux-metadata-on-ntfs`, `fs-handles-do-not-block-users`, `net-netstack-windows-link`, `net-port-forwarding`, `runsc-measure-cli`, `runsc-sandbox-lifecycle`, `ops-windows-ci-standard-user`, `ops-syscall-tests-on-windows`, `ops-upstream-merges`, `sentry-fault-recovery`, `sentry-host-stdio-and-tty`, `fs-root-filesystem-source`, `sentry-threads-and-signals`, `research-file-protocol`, `platform-zpoline-hooks`, `platform-no-fsgsbase-fallback`, `sentry-unix-shim`, `platform-exception-stack`, `workloads-strict-bar-linux`, `platform-static-guest-from-memory`, `net-bridge-networking`, `platform-debug-event-cost`, `platform-syscall-site-survey`, `platform-faults-per-exec`, `platform-controller-wakeups`, `platform-fp-state`, `platform-retire-prototype`, `platform-fast-process-start`, `runsc-windows-boot`, `sentry-dynamic-elf-and-exec`, `fs-attribute-cache`, `runsc-windows-lifecycle-commands`, `workloads-end-to-end-speed`, `sentry-profile-small-file-path`, `platform-recycle-stubs`, `workloads-podman-without-fsgsbase`, `platform-exception-dispatch-depth`, `ops-podman-on-the-dev-vm`, `research-linux-rootless-podman`, `platform-windows-streaming-text-decode`, `ops-app-speed-table`, `ops-stage2-first-measure`, `platform-java-within-10x`, `platform-wx-window-64k`, `platform-wx-single-view`, `platform-tripwire-in-releases`, `ops-stage2-verdict`, `fs-fsync-flush-fix`, `platform-patch-cache`, `platform-idle-memory-return`, `fs-store-unwatched`, `platform-cheap-text-relocation`, `ops-stage2-final-run`, `platform-stub-lockdown-token`, `platform-stub-network-block`, `ops-integration-v070`, `sentry-keyctl-linux-errors`, `sentry-posix-acl-enodata`, `sentry-linux-owner-xattr`, `sentry-mount-setattr`, `sentry-dummy-link`, `fs-dir-fsync-cost`, `platform-dynamorio-mode`, `platform-dynamorio-single-segment`, `net-forwarder-api-probe`, `net-forwarder-api-auth`, `fs-podman-run-flush-count`, `workloads-podman-run-phases`, `platform-textcache-bound`, `fs-sqlite-wal-host-folder`, `sentry-android-parity`, `sentry-loop-ext4`, `platform-boringcrypto-patched-hash`, `platform-guest-gs-base`, `net-netstack-hardening`.
 <!-- END GENERATED: ratings -->
 
 ## Overview
@@ -249,9 +249,10 @@ flowchart TB
 | Warn about an ignored -p address | ○ next | When -p names a host address other than 127.0.0.1, the engine prints one line saying the port is published on 127.0.0.1 only. |
 | Let containers reach host localhost? | ○ next | The owner decides whether containers may reach services on the host's localhost, as host.containers.internal does on Linux, for an allowlist of ports. |
 | nftables tests don't compile | ⚠ open | The Go tests of pkg/tcpip/nftables don't compile on the windows branch (tcpip.Address.Len and AddressWithPrefix.Address undefined, left over from the upstream netip change), and the package is not in test/parity/gotest.txt, so none of its tests run. |
-| Guest-reachable netstack panics become drops | ▶ in progress | Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087). |
-| Fuzz the netstack rule paths | ⛔ blocked | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. |
-| Android flags break port publishing | ⚠ open | In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail. |
+| Fuzz the netstack rule paths | ○ next | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. |
+| Guest UDP flows are unbounded on Windows | ⚠ open | On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024). |
+| nftables nested attribute checks never run | ⚠ open | The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux. |
+| Per-interface net sysctls do nothing | ⚠ open | Writes to /proc/sys/net/ipv4/conf/<interface>/* (such as netavark's conf/podman0/route_localnet=1) are kept per procfs mount but never reach the network stack, so per-interface settings have no effect. |
 | Podman on gVisor on Linux | ✔ done · mixed ⚠ | Run the acceptance test on stock gVisor on Linux; whatever fails there is a gap in gVisor itself, not in the port. |
 | Podman passes on Windows | ✔ done · successful | The bar for enough features: an unmodified Podman engine passes the acceptance test on gVisor on Windows. |
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
@@ -275,9 +276,11 @@ flowchart TB
 - `sentry-android-boot-gap`: Android boots about 2x slower
 - `platform-engine-death-keyring`: Engine died once in keyring test
 - `net-nftables-tests-build`: nftables tests don't compile
+- `net-netstack-fuzz`: Fuzz the netstack rule paths
 - `sentry-android-probe-net-sample`: Probe samples network too early
 - `sentry-android-nested-statsmap`: Nested Android counts no traffic
-- `net-published-port-dnat`: Android flags break port publishing
+- `net-nft-nested-validators`: nftables nested attribute checks never run
+- `net-sysctl-ifname-stubs`: Per-interface net sysctls do nothing
 
 **windows-ci**
 
@@ -299,6 +302,7 @@ flowchart TB
 - `platform-gs-left-log-view`: Left %gs site log lines name no view
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
 - `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
+- `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
@@ -307,10 +311,6 @@ flowchart TB
 ## Running
 
 <!-- BEGIN GENERATED: running -->
-**linux-ci**
-
-- `net-netstack-hardening`: Guest-reachable netstack panics become drops
-
 **windows-ci**
 
 - `platform-windows-security-boundary`: A real security boundary on Windows
@@ -344,8 +344,10 @@ Generated on 2027-01-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Jan 2027</b>: 1 done</summary>
+<details><summary><b>Jan 2027</b>: 3 done</summary>
 
+- `net-netstack-hardening`: Guest-reachable netstack panics become drops (✔ done · successful). Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
+- `net-published-port-dnat`: Containers' net sysctls reach the engine (✔ fixed). /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
 - `platform-busy-guest-engine-share`: Busy guests slow the engine (✔ fixed). Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
 
 </details>
@@ -694,7 +696,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [platform - platform](roadmap/tracks/platform.md): 128 nodes (99 done, 1 in progress, 14 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (32 done, 3 in progress, 10 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
-- [net - network](roadmap/tracks/net.md): 18 nodes (9 done, 1 in progress, 5 next, 3 blocked)
+- [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 43 nodes (41 done, 2 next)

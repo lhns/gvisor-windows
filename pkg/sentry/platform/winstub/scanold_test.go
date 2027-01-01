@@ -27,14 +27,14 @@ import (
 
 // decodeRange decodes code linearly from from to end (instructions that start
 // before end), skipping bytes that do not decode.
-func decodeRangeOld(code []byte, from, end, org int, list []ins) []ins {
-	st := newDecState(org)
+func decodeRangeOld(code []byte, from, end int, list []ins) []ins {
+	lost := false
 	for from < end {
 		var done bool
-		list, from, done = decodeRangeSafeOld(code, from, end, list, &st)
+		list, from, lost, done = decodeRangeSafeOld(code, from, end, list, lost)
 		if !done {
 			from++ // the decoder panicked here (a truncated instruction at the end of the range)
-			st.next(code, ins{}, from, false)
+			lost = true
 		}
 	}
 	return list
@@ -42,20 +42,21 @@ func decodeRangeOld(code []byte, from, end, org int, list []ins) []ins {
 
 // decodeRangeSafeOld is decodeRange up to a panic of the decoder; it returns the
 // offset of the instruction being decoded and false in that case.
-func decodeRangeSafeOld(code []byte, from, end int, list []ins, st *decState) (res []ins, at int, done bool) {
+func decodeRangeSafeOld(code []byte, from, end int, list []ins, lost bool) (res []ins, at int, lostAt, done bool) {
 	off := from
 	defer func() {
 		if r := recover(); r != nil {
-			res, at, done = list, off, false
+			res, at, lostAt, done = list, off, lost, false
 		}
 	}()
-	// take appends x, which ends at next, unless the resync rules drop it (decState).
+	// take appends x, which ends at next, unless resyncGS drops it.
 	take := func(x ins, next int) {
-		n, ok := st.next(code, x, next, true)
-		if ok {
-			list = append(list, x)
+		if p, ok := resyncGS(code, x, next, true, lost); !ok {
+			off, lost = p, true
+			return
 		}
-		off = n
+		list = append(list, x)
+		off, lost = next, false
 	}
 	for off < end {
 		// CET instructions (endbr64 and endbr32 among them): the decoder reads them as other
@@ -86,8 +87,8 @@ func decodeRangeSafeOld(code []byte, from, end int, list []ins, st *decState) (r
 				take(x, off+n)
 				continue
 			}
-			st.next(code, ins{}, off+1, false)
 			off++
+			lost = true
 			continue
 		}
 		x := ins{off: off, n: inst.Len, op: inst.Op}
@@ -110,14 +111,14 @@ func decodeRangeSafeOld(code []byte, from, end int, list []ins, st *decState) (r
 		}
 		take(x, off+inst.Len)
 	}
-	return list, off, true
+	return list, off, lost, true
 }
 
 // decodeAllOld is the linear sweep over the whole range. (It was split over
 // goroutines and joined where a chunk met the stream; the join knew nothing of
-// the decoder's state (decState), so the oracle now decodes serially.) org: see decState.
-func decodeAllOld(code []byte, org int) []ins {
-	return decodeRangeOld(code, 0, len(code), org, make([]ins, 0, len(code)/4))
+// resyncGS's state, so the oracle now decodes serially.)
+func decodeAllOld(code []byte) []ins {
+	return decodeRangeOld(code, 0, len(code), make([]ins, 0, len(code)/4))
 }
 
 // scanText finds every syscall instruction in code and its surroundings, and,
@@ -133,7 +134,7 @@ func scanTextOld(code []byte, from int, wantFS bool) *scanResult {
 		r.end15 = from
 		return r
 	}
-	list := decodeAllOld(code[from:], from)
+	list := decodeAllOld(code[from:])
 	for i := range list {
 		list[i].off += from
 		list[i].tgt += from

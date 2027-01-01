@@ -310,7 +310,7 @@ func TestScanStops(t *testing.T) {
 		}
 	}
 	// The 16 nops, then the instruction at 18 (the movabs is dropped).
-	if got := decodeRange(code, 0, len(code), 0, nil, []int{18}); len(got) < 17 || got[15].off != 15 || got[16].off != 18 {
+	if got := decodeRange(code, 0, len(code), nil, []int{18}); len(got) < 17 || got[15].off != 15 || got[16].off != 18 {
 		t.Errorf("decodeRange with a stop at 18: %+v", got)
 	}
 }

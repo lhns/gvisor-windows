@@ -65,7 +65,7 @@ func TestFSVeneerEncoding(t *testing.T) {
 	}
 	for _, orig := range cases {
 		in, _ := decodeAt(t, orig)
-		l := decodeRange(orig, 0, len(orig), 0, nil, nil)
+		l := decodeRange(orig, 0, len(orig), nil, nil)
 		if len(l) != 1 {
 			t.Errorf("% x: %d instructions", orig, len(l))
 			continue
@@ -257,7 +257,7 @@ func TestFSVeneerVEX(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		l := decodeRange(c.orig, 0, len(c.orig), 0, nil, nil)
+		l := decodeRange(c.orig, 0, len(c.orig), nil, nil)
 		if len(l) != 1 || l[0].n != len(c.orig) || l[0].cls != clsFS {
 			t.Errorf("% x: decoded as %+v", c.orig, l)
 			continue
@@ -322,14 +322,14 @@ func TestDecodeBoundaries(t *testing.T) {
 		for _, next := range [][]byte{{0x48, 0x8b, 0x45, 0xc8}, {0x48, 0x8b}, {0x45, 0xc8}} {
 			code := append(append(append([]byte(nil), c.code...), next...), fsLoad...)
 			// next is not always whole instructions: only the first instruction's length is checked
-			list := decodeRange(code, 0, len(code), 0, nil, nil)
+			list := decodeRange(code, 0, len(code), nil, nil)
 			if len(list) == 0 || list[0].n != c.n {
 				t.Errorf("%s: length of the first instruction in % x is %v, want %d", c.name, code, list, c.n)
 			}
 		}
 		// followed by whole instructions, the %fs one is found
 		code := append(append(append([]byte(nil), c.code...), 0x48, 0x8b, 0x45, 0xc8), fsLoad...)
-		list := decodeRange(code, 0, len(code), 0, nil, nil)
+		list := decodeRange(code, 0, len(code), nil, nil)
 		found := false
 		for _, x := range list {
 			if x.off == len(code)-len(fsLoad) && (x.cls == clsFS) {
@@ -384,9 +384,7 @@ func TestInsnLen(t *testing.T) {
 // TestScanGSResync: after bytes that do not decode, or in an instruction with a
 // prefix the CPU refuses, a linear decode is out of step; an instruction it reads
 // there is dropped when a 0x65 inside it starts a rewritable %gs instruction
-// (resyncGS). So is one that runs over the first 16-aligned boundary after a jump
-// or return onto a %gs instruction that starts there (entryAt). In step, a real
-// instruction's bytes win. Serially and in chunks.
+// (resyncGS). In step, a real instruction's bytes win. Serially and in chunks.
 func TestScanGSResync(t *testing.T) {
 	defer func(c, h, p int) { scanMinChunk, scanHead = c, h; runtime.GOMAXPROCS(p) }(scanMinChunk, scanHead, runtime.GOMAXPROCS(0))
 	// boot.oat's trampolines: jmp *%gs:disp32, int3, 7 x 0xff (the last 0xff and the
@@ -404,21 +402,11 @@ func TestScanGSResync(t *testing.T) {
 	lockMov := []byte{0x67, 0xf0, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0, 0}
 	// in step: movabs $imm64,%rax whose immediate holds a %gs instruction's bytes
 	movabs := []byte{0x48, 0xb8, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0}
-	// boot.oat's InetAddressHolder.init: the previous method's jmp, 9 bytes of zero
-	// padding and the OatQuickMethodHeader (03 9f 0f 00) before the 16-aligned entry
-	// at 32; `0f 00 89 56 0c 65 48` (str) runs over it (entryAt).
-	oat := slices.Concat(bytes.Repeat([]byte{0x90}, 14), []byte{0xe9, 0x45, 0xff, 0xff, 0xff}, make([]byte, 9),
-		[]byte{0x03, 0x9f, 0x0f, 0x00, 0x89, 0x56, 0x0c, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x90, 0, 0, 0, 0xc3})
-	// the same bytes with no transfer before them: in step, the str is taken
-	noJmp := slices.Clone(oat)
-	copy(noJmp[14:], []byte{0xb8, 0x45, 0xff, 0xff, 0xff}) // mov $..,%eax
 	cases := []struct {
 		name string
 		code []byte
 		want []int // the %gs sites
 	}{
-		{"oat method entry", oat, []int{35}},
-		{"oat bytes without a transfer", noJmp, nil},
 		{"trampoline table", table, want},
 		{"lock mov after a jump", slices.Concat([]byte{0x90, 0xeb, 0x02}, lockMov, []byte{0xc3}), []int{5}},
 		{"lock mov after a bad byte", slices.Concat([]byte{0x90, 0x06}, lockMov, []byte{0xc3}), []int{4}},
@@ -442,7 +430,7 @@ func TestScanGSResync(t *testing.T) {
 			}
 		}
 		var dec []int
-		for _, x := range decodeRange(c.code, 0, len(c.code), 0, nil, nil) {
+		for _, x := range decodeRange(c.code, 0, len(c.code), nil, nil) {
 			if x.cls == clsFS {
 				dec = append(dec, x.off)
 			}
@@ -463,7 +451,7 @@ func TestFSVeneerBranch(t *testing.T) {
 		jcc  bool
 	}{{"jne rel8", []byte{0x75, 0x10}, true}, {"je rel32", []byte{0x0f, 0x84, 0x00, 0x01, 0, 0}, true}, {"jmp rel32", []byte{0xe9, 0x00, 0x02, 0, 0}, false}} {
 		code := append([]byte{0x64, 0x48, 0x8b, 0x01}, tc.br...) // mov %fs:(%rcx),%rax; branch
-		l := decodeRange(code, 0, len(code), 0, nil, nil)
+		l := decodeRange(code, 0, len(code), nil, nil)
 		if len(l) != 2 || l[1].cls != clsBranch {
 			t.Fatalf("%s: %d instructions, branch class %d", tc.name, len(l), l[len(l)-1].cls)
 		}
@@ -551,7 +539,7 @@ func TestFSBranchVeneer(t *testing.T) {
 		{[]byte{0x64, 0xff, 0x14, 0xcd, 0x08, 0, 0, 0}, true},           // call *%fs:8(,%rcx,8)
 		{[]byte{0x64, 0x41, 0xff, 0x54, 0x24, 0x10}, true},              // call *%fs:0x10(%r12)
 	} {
-		l := decodeRange(c.orig, 0, len(c.orig), 0, nil, nil)
+		l := decodeRange(c.orig, 0, len(c.orig), nil, nil)
 		if len(l) != 1 || l[0].cls != clsFS {
 			t.Errorf("% x: not one rewritable %%fs instruction: %+v", c.orig, l)
 			continue
@@ -592,7 +580,7 @@ func TestFSBranchVeneer(t *testing.T) {
 	}
 	// A window never continues past the branch: the call returns to the bytes after it.
 	code := []byte{0xb8, 0x10, 0, 0, 0, 0x64, 0xff, 0x10, 0x90, 0x90, 0x90, 0x90, 0x90} // mov $16,%eax; call *%fs:(%rax); nops
-	l := decodeRange(code, 0, len(code), 0, nil, nil)
+	l := decodeRange(code, 0, len(code), nil, nil)
 	tgt := make([]bool, len(l))
 	a, b, ok := planFSWindow(l, tgt, 1, 7, func(int, int) bool { return true })
 	if ok && b != 1 {
@@ -650,7 +638,7 @@ func TestFSGotFaults(t *testing.T) {
 		{"lea", lea, []byte{0x64, 0x48, 0x8b, 0x00}, []int64{slot}, false, false},
 	} {
 		code := append(slices.Clone(c.prev), c.fs...)
-		l := decodeRange(code, 0, len(code), 0, nil, nil)
+		l := decodeRange(code, 0, len(code), nil, nil)
 		if len(l) < 2 {
 			t.Errorf("%s: decoded %d instructions", c.name, len(l))
 			continue

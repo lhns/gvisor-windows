@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"hash/maphash"
@@ -56,7 +57,8 @@ type siteStats struct {
 // taken, so that a later patch does not displace bytes an earlier one rewrote.
 type claims struct {
 	l     []rng
-	fixed []rng // bytes that must stay as they are (checked in full)
+	fixed []rng // bytes that must stay as they are, sorted and disjoint (normFixed): a binary search, an oat file has 10^5 of them
+	left  []rng // sites left as they are, in the order found (few; checked in full)
 	noFS  []rng // code no FDE covers, where a table may sit (sorted, disjoint; a large library has thousands)
 
 	// walked: the piece is lazy file text and only the runs in reach (sorted) are
@@ -94,7 +96,10 @@ func (c *claims) taken(lo, hi int) bool {
 	if lo < c.zlo || hi > c.zhi || c.walked && !inRuns(c.reach, lo, hi) {
 		return true
 	}
-	for _, f := range c.fixed {
+	if i := sort.Search(len(c.fixed), func(i int) bool { return int(c.fixed[i].hi) > lo }); i < len(c.fixed) && int(c.fixed[i].lo) < hi {
+		return true
+	}
+	for _, f := range c.left {
 		if int(f.lo) < hi && lo < int(f.hi) {
 			return true
 		}
@@ -108,12 +113,44 @@ func (c *claims) taken(lo, hi int) bool {
 }
 
 func (c *claims) inFixed(off int) bool {
-	for _, f := range c.fixed {
+	if i := sort.Search(len(c.fixed), func(i int) bool { return int(c.fixed[i].hi) > off }); i < len(c.fixed) && int(c.fixed[i].lo) <= off {
+		return true
+	}
+	for _, f := range c.left {
 		if int(f.lo) <= off && off < int(f.hi) {
 			return true
 		}
 	}
 	return false
+}
+
+// normFixed returns keep as sorted, disjoint ranges (touching ones joined), for the
+// binary searches of claims: keep itself if it is, else a copy (it is the caller's).
+func normFixed(keep []rng) []rng {
+	ok := true
+	for i, r := range keep {
+		if r.lo >= r.hi || i > 0 && r.lo < keep[i-1].hi {
+			ok = false
+			break
+		}
+	}
+	if ok {
+		return keep
+	}
+	out := slices.Clone(keep)
+	slices.SortFunc(out, func(a, b rng) int { return cmp.Compare(a.lo, b.lo) })
+	n := 0
+	for _, r := range out {
+		switch {
+		case r.lo >= r.hi:
+		case n > 0 && r.lo <= out[n-1].hi:
+			out[n-1].hi = max(out[n-1].hi, r.hi)
+		default:
+			out[n] = r
+			n++
+		}
+	}
+	return out[:n]
 }
 
 // scanCache remembers scan results by content: the same library text is mapped
@@ -131,7 +168,6 @@ type scanCache struct {
 type scanEntry struct {
 	code   []byte
 	from   int
-	org    int // the guest alignment of code[0] (scanTextWant)
 	wantFS fsWant
 	stops  []int
 	r      *scanResult
@@ -142,10 +178,8 @@ const scanCacheBytes = 256 << 20
 
 // scan scans code, starting at offset from (1 when the first byte is the second
 // half of a syscall instruction that begins in the previous range), with the forced
-// decoder boundaries stops (scanText); base is the guest address of code[0] (its
-// 16-byte alignment matters to the decoder, decState).
-func (c *scanCache) scan(code []byte, base uint64, from int, wantFS fsWant, stops []int) *scanResult {
-	org := int(base & 15)
+// decoder boundaries stops (scanText).
+func (c *scanCache) scan(code []byte, from int, wantFS fsWant, stops []int) *scanResult {
 	c.mu.Lock()
 	if c.m == nil {
 		c.seed = maphash.MakeSeed()
@@ -156,17 +190,17 @@ func (c *scanCache) scan(code []byte, base uint64, from int, wantFS fsWant, stop
 	key := maphash.Bytes(seed, code)
 	c.mu.Lock()
 	for _, e := range c.m[key] {
-		if e.from == from && e.org == org && e.wantFS == wantFS && slices.Equal(e.stops, stops) && bytes.Equal(e.code, code) {
+		if e.from == from && e.wantFS == wantFS && slices.Equal(e.stops, stops) && bytes.Equal(e.code, code) {
 			c.mu.Unlock()
 			return e.r
 		}
 	}
 	c.mu.Unlock()
-	r := scanTextWant(code, from, org, wantFS, stops)
+	r := scanTextWant(code, from, wantFS, stops)
 	if len(code) >= releaseAfterScan {
 		releaseHeapSoon()
 	}
-	e := &scanEntry{code: append([]byte(nil), code...), from: from, org: org, wantFS: wantFS, stops: slices.Clone(stops), r: r}
+	e := &scanEntry{code: append([]byte(nil), code...), from: from, wantFS: wantFS, stops: slices.Clone(stops), r: r}
 	c.mu.Lock()
 	if c.bytes+len(code) > scanCacheBytes {
 		c.m, c.bytes = map[uint64][]*scanEntry{}, 0
@@ -245,11 +279,11 @@ const (
 func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, stop int, keep []rng, u unsureCtx) (siteStats, *scanResult) {
 	var st siteStats
 	t0 := qpc()
-	scan := as.p.scans.scan(code, base, from, as.p.fsWant(), u.stops(len(code)))
+	scan := as.p.scans.scan(code, from, as.p.fsWant(), u.stops(len(code)))
 	as.lastScanNS = qpc() - t0
 	as.scanNS += as.lastScanNS
 	st.pairs = scan.pairs
-	cl := claims{fixed: keep, noFS: u.r, zhi: math.MaxInt, walked: u.walked, reach: u.reach}
+	cl := claims{fixed: normFixed(keep), noFS: u.r, zhi: math.MaxInt, walked: u.walked, reach: u.reach}
 	if skip > 0 {
 		cl.add(0, skip) // context bytes of the range below: decoded, never patched
 	}
@@ -269,7 +303,6 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 	// code, and the original head of the piece above, when it is mapped, is read
 	// after the end for the judgement (dataAround). A side with fewer than
 	// dataWindow bytes left is a cut side.
-	ownFixed := false
 	// Lazy file text: a site that no reached instruction covers is left as it is,
 	// and no window covers it. Lazy anonymous text: so is every %fs and %gs site (ADR 0053).
 	for i := 0; (u.walked || u.anon) && i < len(scan.sites); i++ {
@@ -284,10 +317,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if site.off < skip || site.off >= stop || cl.inFixed(site.off) || u.walked && inRuns(u.reach, site.off, site.off+n) {
 			continue
 		}
-		if !ownFixed {
-			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
-		}
-		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
+		cl.left = append(cl.left, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: no reached instruction covers it, or %%fs in anonymous text (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
 			// (anonymous text may hold data, e.g. the vDSO's symbol tables: a 0x65 byte
@@ -329,10 +359,7 @@ func (as *addressSpace) patchCode(code []byte, base uint64, from, skip, zone, st
 		if !dataAround(buf, zlo, zhi, site.off, site.off+n, cutLo, cutHi, site.fs) {
 			continue
 		}
-		if !ownFixed {
-			cl.fixed, ownFixed = slices.Clone(cl.fixed), true // (keep is the caller's)
-		}
-		cl.fixed = append(cl.fixed, rng{uint64(site.off), uint64(site.off + n)})
+		cl.left = append(cl.left, rng{uint64(site.off), uint64(site.off + n)})
 		debugf("site %#x left: data-like bytes around it (fs %v)", base+uint64(site.off), site.fs)
 		if site.fs && hasGSPrefix(code[site.off:site.off+n]) {
 			as.gsLeftNote(gsLeftData, base+uint64(site.off), "data-like bytes around it")

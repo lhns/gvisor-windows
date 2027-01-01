@@ -17,6 +17,7 @@ package nlmsg
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 
@@ -175,7 +176,8 @@ func (m *Message) Put(v marshal.Marshallable) {
 // PutAttr adds v to the message as a netlink attribute.
 //
 // Preconditions: The serialized attribute (linux.NetlinkAttrHeaderSize +
-// v.SizeBytes()) fits in math.MaxUint16 bytes.
+// v.SizeBytes()) fits in math.MaxUint16 bytes. Use TryPutAttr where the size
+// comes from guest input.
 func (m *Message) PutAttr(atype uint16, v marshal.Marshallable) {
 	l := linux.NetlinkAttrHeaderSize + v.SizeBytes()
 	if l > math.MaxUint16 {
@@ -194,8 +196,13 @@ func (m *Message) PutAttr(atype uint16, v marshal.Marshallable) {
 }
 
 // PutAttrString adds s to the message as a netlink attribute.
+//
+// Preconditions: The serialized attribute fits in math.MaxUint16 bytes.
 func (m *Message) PutAttrString(atype uint16, s string) {
 	l := linux.NetlinkAttrHeaderSize + len(s) + 1
+	if l > math.MaxUint16 {
+		panic(fmt.Sprintf("attribute too large: %d", l))
+	}
 	m.Put(&linux.NetlinkAttrHeader{
 		Type:   atype,
 		Length: uint16(l),
@@ -208,6 +215,34 @@ func (m *Message) PutAttrString(atype uint16, s string) {
 	// Align the attribute.
 	aligned := bits.AlignUp(l, linux.NLA_ALIGNTO)
 	m.putZeros(aligned - l)
+}
+
+// ErrAttrTooLarge is returned by the TryPut functions for an attribute that
+// does not fit the 16-bit netlink attribute length.
+var ErrAttrTooLarge = errors.New("netlink attribute exceeds 65535 bytes")
+
+// TryPutAttr is PutAttr that returns ErrAttrTooLarge, and leaves the message
+// alone, instead of panicking. Linux's nla_put fails the same way (EMSGSIZE).
+func (m *Message) TryPutAttr(atype uint16, v marshal.Marshallable) error {
+	if linux.NetlinkAttrHeaderSize+v.SizeBytes() > math.MaxUint16 {
+		return ErrAttrTooLarge
+	}
+	m.PutAttr(atype, v)
+	return nil
+}
+
+// TryPutAttrString is PutAttrString that returns ErrAttrTooLarge.
+func (m *Message) TryPutAttrString(atype uint16, s string) error {
+	if linux.NetlinkAttrHeaderSize+len(s)+1 > math.MaxUint16 {
+		return ErrAttrTooLarge
+	}
+	m.PutAttrString(atype, s)
+	return nil
+}
+
+// TryPutNestedAttr is PutNestedAttr that returns ErrAttrTooLarge.
+func (m *Message) TryPutNestedAttr(atype uint16, v NestedAttr) error {
+	return m.TryPutAttr(atype, primitive.AsByteSlice(v))
 }
 
 // PutNestedAttr adds v to the message as a netlink nested attribute.
@@ -236,6 +271,22 @@ func (n *NestedAttr) PutAttrString(atype uint16, s string) {
 	m.PutAttrString(atype, s)
 	// m.buf may have been reallocated in PutAttrString, so update the NestedAttr.
 	*n = m.buf
+}
+
+// TryPutAttr is PutAttr that returns ErrAttrTooLarge instead of panicking.
+func (n *NestedAttr) TryPutAttr(atype uint16, v marshal.Marshallable) error {
+	m := Message{buf: *n}
+	err := m.TryPutAttr(atype, v)
+	*n = m.buf
+	return err
+}
+
+// TryPutAttrString is PutAttrString that returns ErrAttrTooLarge.
+func (n *NestedAttr) TryPutAttrString(atype uint16, s string) error {
+	m := Message{buf: *n}
+	err := m.TryPutAttrString(atype, s)
+	*n = m.buf
+	return err
 }
 
 // MessageSet contains a series of netlink messages.

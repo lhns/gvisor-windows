@@ -59,7 +59,7 @@ func TestParseFSAddr32(t *testing.T) {
 }
 
 func TestFSVeneerAddr32(t *testing.T) {
-	list := decodeRange(artCheck, 0, len(artCheck), 0, nil, nil)
+	list := decodeRange(artCheck, 0, len(artCheck), nil, nil)
 	if len(list) != 1 || list[0].cls != clsFS {
 		t.Fatalf("% x: %+v, want one clsFS", artCheck, list)
 	}
@@ -93,7 +93,7 @@ func TestFSVeneerAddr32(t *testing.T) {
 	}
 	// The %fs twin loads the base from TebFS.
 	fsb := append([]byte{0x64}, artCheck[1:]...)
-	l2 := decodeRange(fsb, 0, len(fsb), 0, nil, nil)
+	l2 := decodeRange(fsb, 0, len(fsb), nil, nil)
 	v2, ok := buildFSVeneer(fsb, 0x400000, l2, 0, 0, 0)
 	if !ok || !bytes.Contains(v2.code, gsMov(true, v2.r2, stubasm.TebFS)) || bytes.Contains(v2.code, gsMov(true, v2.r2, stubasm.TebGS)) {
 		t.Errorf("%%fs twin: ok=%v % x", ok, v2.code)

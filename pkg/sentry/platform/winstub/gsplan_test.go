@@ -58,7 +58,7 @@ func TestGSParse(t *testing.T) {
 
 func TestGSClassifyAndScan(t *testing.T) {
 	for _, b := range gsForms {
-		l := decodeRange(b, 0, len(b), 0, nil, nil)
+		l := decodeRange(b, 0, len(b), nil, nil)
 		if len(l) != 1 || l[0].cls != clsFS {
 			t.Errorf("% x: %v, want one clsFS", b, l)
 		}
@@ -69,22 +69,22 @@ func TestGSClassifyAndScan(t *testing.T) {
 		0x65, 0x48, 0x8b, 0x04, 0x25, 0x28, 0, 0, 0, // mov %gs:0x28,%rax (kept)
 		0xc3,
 	}
-	r := scanTextWant(code, 0, 0, fsUnproven, nil)
+	r := scanTextWant(code, 0, fsUnproven, nil)
 	if len(r.sites) != 1 || r.sites[0].off != 9 {
 		t.Fatalf("sites %+v, want only the %%gs one at 9", r.sites)
 	}
-	if r2 := scanTextWant(code, 0, 0, fsAll, nil); len(r2.sites) != 2 {
+	if r2 := scanTextWant(code, 0, fsAll, nil); len(r2.sites) != 2 {
 		t.Errorf("rewrite mode: %d sites, want 2", len(r2.sites))
 	}
 	// The pre-filter must not skip a text with only a %gs prefix byte.
-	if r3 := scanTextWant([]byte{0x65, 0x48, 0, 0x8b, 0x08, 0xc3}, 0, 0, fsUnproven, nil); len(r3.sites) != 1 {
+	if r3 := scanTextWant([]byte{0x65, 0x48, 0x8b, 0x08, 0xc3}, 0, fsUnproven, nil); len(r3.sites) != 1 {
 		t.Errorf("0x65-only text: %d sites, want 1", len(r3.sites))
 	}
 }
 
 func TestGSVeneerEncoding(t *testing.T) {
 	for _, orig := range gsForms {
-		l := decodeRange(orig, 0, len(orig), 0, nil, nil)
+		l := decodeRange(orig, 0, len(orig), nil, nil)
 		if len(l) != 1 {
 			t.Fatalf("% x: %d instructions", orig, len(l))
 		}
@@ -205,7 +205,7 @@ func TestGSNoWindow(t *testing.T) {
 		0x48, 0x89, 0xc8, // mov %rcx,%rax (a branch target)
 		0xc3,
 	}
-	list := decodeRange(code, 0, len(code), 0, nil, nil)
+	list := decodeRange(code, 0, len(code), nil, nil)
 	if len(list) != 4 || list[1].cls != clsFS {
 		t.Fatalf("list %+v", list)
 	}

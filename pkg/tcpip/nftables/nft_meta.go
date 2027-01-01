@@ -19,6 +19,7 @@ import (
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
 // metaKey is the key that determines the specific meta data to retrieve.
@@ -72,7 +73,8 @@ func (key metaKey) String() string {
 	if keyStr, ok := metaKeyStrings[key]; ok {
 		return keyStr
 	}
-	panic(fmt.Sprintf("invalid meta key: %d", int(key)))
+	tcpip.Defects.NFTMetaKey.Hit("meta key %d", int(key))
+	return fmt.Sprintf("invalid meta key: %d", int(key))
 }
 
 // metaDataLengths holds the length in bytes for each supported meta key.

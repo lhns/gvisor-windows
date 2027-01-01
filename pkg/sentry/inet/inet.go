@@ -132,6 +132,10 @@ type Stack interface {
 	// SetForwarding enables or disables packet forwarding between NICs.
 	SetForwarding(protocol tcpip.NetworkProtocolNumber, enable bool) error
 
+	// Forwarding returns the forwarding setting SetForwarding last made
+	// (Linux devconf_all forwarding), which individual NICs may override.
+	Forwarding(protocol tcpip.NetworkProtocolNumber) (bool, error)
+
 	// GetAllowExternalLoopbackTraffic returns whether acceptance of martian
 	// loopback packets (Linux net.ipv4.conf.*.route_localnet) is enabled for the
 	// protocol.

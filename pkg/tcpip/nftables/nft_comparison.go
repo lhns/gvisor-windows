@@ -23,6 +23,7 @@ import (
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/socket/netlink/nlmsg"
 	"gvisor.dev/gvisor/pkg/syserr"
+	"gvisor.dev/gvisor/pkg/tcpip"
 )
 
 // comparison is an operation that compares the data in a register to a given
@@ -55,7 +56,8 @@ func (cop cmpOp) String() string {
 	if copStr, ok := cmpOpStrings[cop]; ok {
 		return copStr
 	}
-	panic(fmt.Sprintf("invalid comparison operator: %d", int(cop)))
+	tcpip.Defects.NFTCmpOp.Hit("comparison operator %d", int(cop))
+	return fmt.Sprintf("invalid comparison operator: %d", int(cop))
 }
 
 // validateComparisonOp ensures the comparison operator is valid.

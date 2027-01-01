@@ -17,7 +17,6 @@
 package winstub
 
 import (
-	"bytes"
 	"strings"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -529,104 +528,6 @@ func resyncGS(code []byte, x ins, next int, ok, lost bool) (int, bool) {
 		}
 	}
 	return next, ok
-}
-
-// decState is what a linear decode carries from one instruction to the next for
-// resyncGS and entryAt: whether the bytes before did not decode (lost), and after an
-// unconditional transfer the 16-aligned boundary that ends the bytes up to the next
-// function entry (dead, -1 if none). org aligns the offsets: offset o is 16-aligned in
-// the guest when (o+org)%16 == 0.
-type decState struct {
-	lost bool
-	dead int
-	org  int
-}
-
-func newDecState(org int) decState { return decState{dead: -1, org: org & 15} }
-
-// at is s as it applies to an instruction at pos (a passed boundary is none).
-func (s decState) at(pos int) decState {
-	if s.dead >= 0 && pos >= s.dead {
-		s.dead = -1
-	}
-	return s
-}
-
-// reset is the state at a forced boundary (stops): in step.
-func (s *decState) reset() { s.lost, s.dead = false, -1 }
-
-// next applies the resync rules to x, decoded at x.off (next and ok as step or the
-// fast path gave them): where decoding goes on and whether it takes x.
-func (s *decState) next(code []byte, x ins, next int, ok bool) (int, bool) {
-	if ok {
-		*s = s.at(x.off)
-	}
-	if ok && s.dead >= 0 && x.off+x.n > s.dead && entryAt(code, x, s.dead) {
-		b := s.dead
-		s.reset()
-		return b, false
-	}
-	next, ok = resyncGS(code, x, next, ok, s.lost)
-	s.lost = !ok
-	switch {
-	case !ok:
-	case endsFlow(code, x):
-		e := x.off + x.n
-		if b := e + (16-(e+s.org)&15)&15; b > e {
-			s.dead = b
-		} else {
-			s.dead = -1
-		}
-	case x.off+x.n >= s.dead:
-		s.dead = -1
-	}
-	return next, ok
-}
-
-// endsFlow reports whether no instruction runs after x: ret, jmp, ud2, hlt, int3.
-func endsFlow(code []byte, x ins) bool {
-	switch x.op {
-	case x86asm.RET, x86asm.LRET, x86asm.JMP, x86asm.UD2, x86asm.HLT:
-		return true
-	}
-	return x.n == 1 && code[x.off] == 0xCC
-}
-
-// entryAt reports whether the decode should drop x and go on at b, the first 16-aligned
-// boundary after an unconditional transfer, which x runs over. Compilers start
-// functions 16-aligned after the previous one's last jump or return; ART puts each
-// compiled method's 4-byte OatQuickMethodHeader right before it, after zero padding.
-// Padding and header bytes decode as anything, and the last such instruction can run
-// over the method's entry and swallow its first instructions (boot.oat's
-// InetAddressHolder.init: `0f 00 89 56 0c 65 48`, str, swallowed `mov %edx,0xc(%rsi)`
-// and the 0x65 of `mov %gs:0x90,%rax`, the card table: the card mark wrote below
-// 16 MiB). Only for %gs (ADR 0086): a 0x65 inside x at or after b that the decode from
-// b reaches in step starts a rewritable %gs instruction that ends after x (an
-// instruction whose own bytes hold a whole %gs instruction keeps them).
-func entryAt(code []byte, x ins, b int) bool {
-	end := x.off + x.n
-	for p := bytes.IndexByte(code[b:end], 0x65); p >= 0; {
-		at := b + p
-		q := b
-		for q < at {
-			y, nq, ok := step(code, q)
-			if !ok || y.n == 0 {
-				break
-			}
-			q = nq
-		}
-		if q == at {
-			if y, _, ok := step(code, at); ok && y.cls == clsFS && !y.badPfx && at+y.n > end {
-				return true
-			}
-		}
-		n := bytes.IndexByte(code[at+1:end], 0x65)
-		if n < 0 {
-			break
-		}
-		p += n + 1
-	}
-	return false
 }
 
 // insnLen is the length step gives the instruction at the start of b (CET,
