@@ -141,6 +141,8 @@ func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 		// lie inside its .text: they are added after the data ranges, which refuse
 		// to overlap code (ADR 0086).
 		data = elfdata.Union(data, elfdata.OatGaps(r, size))
+		// The zero padding before function starts (ADR 0089): inside .text too.
+		data = elfdata.Union(data, elfdata.DebugGaps(r, size))
 	}
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
