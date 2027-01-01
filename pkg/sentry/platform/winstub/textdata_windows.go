@@ -23,7 +23,6 @@ import (
 	"os"
 	"slices"
 	"sort"
-	"sync"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -110,10 +109,7 @@ func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap
 	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{}, nil)
 }
 
-// relData returns the parts of data inside [lo,hi), as offsets from lo. A long list
-// (an oat file's method gaps: 10^4 to 10^5 ranges) is shared by every address space
-// that maps the same piece of the same file: the offsets do not depend on where it is
-// mapped, and nothing changes a list once made (internRngs).
+// relData returns the parts of data inside [lo,hi), as offsets from lo.
 func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 	var out []rng
 	for _, d := range data {
@@ -121,53 +117,56 @@ func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 			out = append(out, rng{s - lo, e - lo})
 		}
 	}
-	return internRngs(out)
+	return out
 }
 
-// Interned range lists: one copy of each list of at least internMin ranges, up to
-// internMaxBytes in all (then lists are not shared). The lists are read-only.
-const (
-	internMin      = 256
-	internMaxBytes = 64 << 20
-)
+// memoMin is the length of a data and unsure list from which the piece's lists are
+// memoized in its file's TextData (an oat file has 10^4 to 10^5 ranges).
+const memoMin = 64
 
-var interned struct {
-	mu    sync.Mutex
-	m     map[uint64][][]rng // by hash
-	bytes int
+// relMemo is what a piece's data and unsure ranges, relative to its start, come to:
+// the lists and the text cache key of them without TLS slots. It depends only on the
+// file's ranges and the piece's file offset and length, not on where it is mapped,
+// so every address space shares one, kept in the TextData (memmap.TextData.MemoGet)
+// and freed with it. It is never changed; the lists have no spare capacity.
+type relMemo struct {
+	data, unsure []rng
+	key          string
 }
 
-// internRngs returns the shared list equal to r, adding r (its capacity cut to its
-// length, so that an append copies) if there is none.
-func internRngs(r []rng) []rng {
-	if len(r) < internMin {
-		return r
-	}
-	h := uint64(14695981039346656037)
-	for _, x := range r {
-		h = (h ^ x.lo) * 1099511628211
-		h = (h ^ x.hi) * 1099511628211
-	}
-	interned.mu.Lock()
-	defer interned.mu.Unlock()
-	for _, c := range interned.m[h] {
-		if slices.Equal(c, r) {
-			return c
+// pieceRel returns the text info of the piece [lo,hi) without its reach and starts,
+// and its text cache key. With a memo (src.TD) the lists are the shared ones and the
+// work of making them and the key is done once per piece of a file; a list that is
+// not long is made every time.
+func pieceRel(lo, hi uint64, data, unsure []hostarch.AddrRange, tls []hostarch.Addr, src platform.TextSource) (textInfo, string) {
+	ti := textInfo{tls: relSlots(lo, tls)}
+	if td := src.TD; td != nil {
+		v, ok := td.MemoGet(src.TDOff, hi-lo)
+		if !ok && len(data)+len(unsure) >= memoMin {
+			m := &relMemo{data: slices.Clip(relData(lo, hi, data)), unsure: slices.Clip(relData(lo, hi, unsure))}
+			m.key = dataKey(textInfo{data: m.data, unsure: m.unsure})
+			v = td.MemoPut(src.TDOff, hi-lo, m)
+			ok = true
+			if profkeys.On && v == any(m) {
+				profkeys.Add("winstub: text data memo, new piece (ns column: bytes held by the TextData)", 1, int64(16*(len(m.data)+len(m.unsure))+len(m.key)))
+			}
+		} else if ok && profkeys.On {
+			profkeys.Count("winstub: text data memo, hit", 0)
+		}
+		if ok {
+			m := v.(*relMemo)
+			ti.data, ti.unsure = m.data, m.unsure
+			if profkeys.On {
+				profkeys.Add("winstub: text data ranges of a piece mapped (ns column: bytes referenced per AS)", 1, int64(16*(len(m.data)+len(m.unsure))))
+			}
+			if len(ti.tls) == 0 {
+				return ti, m.key
+			}
+			return ti, dataKey(ti)
 		}
 	}
-	if interned.bytes+16*len(r) > internMaxBytes {
-		return r
-	}
-	if interned.m == nil {
-		interned.m = map[uint64][][]rng{}
-	}
-	r = slices.Clip(r)
-	interned.m[h] = append(interned.m[h], r)
-	interned.bytes += 16 * len(r)
-	if profkeys.On {
-		profkeys.Add("winstub: text data ranges, new shared list (ns column: bytes)", 1, int64(16*len(r)))
-	}
-	return r
+	ti.data, ti.unsure = relData(lo, hi, data), relData(lo, hi, unsure)
+	return ti, ""
 }
 
 // relSlots returns the slot addresses (sorted) as offsets from lo, the start of the

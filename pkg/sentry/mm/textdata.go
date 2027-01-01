@@ -294,13 +294,15 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 	case routeText:
 		if tm, ok := mm.as.(platform.TextDataMapper); ok {
 			// Not part of a piece (mapTextPieceLocked refused it): this part alone.
-			data, unsure, tls := textArgs(ar, pma.textData, pma.textOff+uint64(ar.Start-pseg.Start()))
+			off := pma.textOff + uint64(ar.Start-pseg.Start())
+			data, unsure, tls, memo := textArgs(ar, pma.textData, off)
 			if profkeys.On {
 				profkeys.Count("mm text pieces: a piece smaller than its mapping", int64(ar.Length()))
 			}
 			// The pages of a file-owned pma are the file's content (ADR 0066).
 			src := mm.textSourceOf(pseg, ar)
-			if data != nil || unsure != nil || tls != nil || src.ID != 0 {
+			src.TD, src.TDOff = pma.textData, off
+			if data != nil || unsure != nil || tls != nil || src.ID != 0 || memo {
 				return tm.MapFileText(ar.Start, []platform.TextPart{{AR: ar, File: pma.file, FR: fr}}, perms, precommit, data, unsure, tls, src)
 			}
 		}
@@ -320,8 +322,10 @@ func (mm *MemoryManager) mapFileLocked(pseg pmaIterator, ar hostarch.AddrRange, 
 // textArgs returns the data ranges, the unsure ranges and the TLS slots of text data
 // td for the piece ar, whose first byte is the Mappable offset lo. Data and unsure
 // ranges are clipped to the piece; the slots lie in the GOT, outside the text, and
-// are not.
-func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr) {
+// are not. If the platform has memoized the piece's ranges (td.MemoGet: a long list,
+// an oat file's), they are not converted again and data and unsure are nil: memo is
+// true.
+func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsure []hostarch.AddrRange, tls []hostarch.Addr, memo bool) {
 	hi := lo + uint64(ar.Length())
 	in := func(rs []memmap.MappableRange) []hostarch.AddrRange {
 		var out []hostarch.AddrRange
@@ -337,7 +341,13 @@ func textArgs(ar hostarch.AddrRange, td *memmap.TextData, lo uint64) (data, unsu
 			tls = append(tls, hostarch.Addr(int64(ar.Start)+d))
 		}
 	}
-	return in(td.Ranges), in(td.FSUnsure), tls
+	if _, ok := td.MemoGet(lo, uint64(ar.Length())); ok {
+		if profkeys.On {
+			profkeys.Count("mm text data: ranges not converted, the platform has them", 0)
+		}
+		return nil, nil, tls, true
+	}
+	return in(td.Ranges), in(td.FSUnsure), tls, false
 }
 
 // textPieceMaxLen bounds a piece, as singleMapThreshold bounds a MapFile call.
@@ -431,7 +441,8 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 	var data, unsure []hostarch.AddrRange
 	var tls []hostarch.Addr
 	if pma.textData != nil {
-		data, unsure, tls = textArgs(piece, pma.textData, pma.textOff)
+		data, unsure, tls, _ = textArgs(piece, pma.textData, pma.textOff)
+		src.TD, src.TDOff = pma.textData, pma.textOff
 	}
 	mm.textPieces.add(piece)
 	if err := tm.MapFileText(piece.Start, parts, perms, precommit, data, unsure, tls, src); err != nil {
