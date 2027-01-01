@@ -216,7 +216,11 @@ type addressSpace struct {
 	nFSOddBase                           atomic.Uint64 // native %fs faults with a base neither 0 nor the guest's (ADR 0075's premise)
 	preBuf                               []*thread     // preRepairOthers' scratch (debug loop only)
 	preCtx                               *ctxBuf
-	evClass                              string // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
+	evClass                              string              // GVISOR_PROFSTATS: what the debug loop's current event is (debug loop only)
+	probeSrc                             platform.TextSource // (probe only) the source of the MapFile call being patched
+	probeAddr                            uint64
+	probeNull                            int               // (probe only) calls to a low address logged
+	probeSite                            map[uint64]string // (probe only) file and section of a %gs ud2 site
 	tmu                                  sync.Mutex
 	byTid                                map[uint32]*thread
 	slots                                [stubasm.MaxThreads]*thread
@@ -584,6 +588,10 @@ func (as *addressSpace) mapFile(addr hostarch.Addr, f memmap.File, fr memmap.Fil
 	if profkeys.On {
 		t0 := qpc()
 		defer func() { profkeys.Count("winstub MapFile: "+at.String(), qpc()-t0) }()
+	}
+	if profkeys.On {
+		as.probeSrc, as.probeAddr = src, uint64(addr)
+		defer func() { as.probeSrc = platform.TextSource{} }()
 	}
 	sf, isSec := f.(SectionFile)
 	lo, hi := uint64(addr), uint64(addr)+fr.Length()

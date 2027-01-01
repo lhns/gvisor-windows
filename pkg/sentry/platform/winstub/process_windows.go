@@ -715,6 +715,10 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.drApply(t)
 			return dbgContinue
 		}
+		if profkeys.On && kind == accessKindExecute && rip < 0x10000 && as.probeNull < 3 {
+			as.probeNull++
+			as.probeNullCall(t, ctx, rip)
+		}
 		// An instruction fetch never uses the %fs base: an execute fault (a call
 		// through a null pointer) is the guest's own, delivered at once.
 		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 && kind != accessKindExecute {

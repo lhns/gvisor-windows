@@ -127,6 +127,13 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 		}
 	}
 	td := ELFTextData(fdReader{ctx, fd}, int64(size))
+	if td != nil && profkeys.On {
+		// (probe only: the file's name and sections, to place %gs sites)
+		td.ProbeName = id.MappedName(ctx)
+		for _, s := range elfdata.ProbeSections(fdReader{ctx, fd}, int64(size)) {
+			td.ProbeSecs = append(td.ProbeSecs, memmap.ProbeSection{Name: s.Name, Off: s.Off, Size: s.Size, Exec: s.Exec})
+		}
+	}
 	if cacheable {
 		storeTextData(key, td)
 	}
@@ -250,14 +257,18 @@ func contentOf(v *vma) memmap.ContentIdentity {
 // the pma segment.
 func (mm *MemoryManager) textSourceOf(pseg pmaIterator, ar hostarch.AddrRange) platform.TextSource {
 	pma := pseg.ValuePtr()
+	var probe platform.TextSource
+	if pma.textData != nil && pma.textData.ProbeName != "" {
+		probe.Probe, probe.ProbeOff = pma.textData, pma.textOff+uint64(ar.Start-pseg.Start())
+	}
 	if pma.private || pma.content == nil || pma.file != memmap.File(mm.mf) {
-		return platform.TextSource{}
+		return probe
 	}
 	id, gen := pma.content.ContentID()
 	if id == 0 || gen == nil {
-		return platform.TextSource{}
+		return probe
 	}
-	return platform.TextSource{ID: id, Gen: gen, Off: pma.textOff + uint64(ar.Start-pseg.Start())}
+	return platform.TextSource{ID: id, Gen: gen, Off: pma.textOff + uint64(ar.Start-pseg.Start()), Probe: probe.Probe, ProbeOff: probe.ProbeOff}
 }
 
 // mapFileLocked maps the part ar of the pma at pseg into mm.as, by the route of
@@ -417,6 +428,8 @@ func (mm *MemoryManager) mapTextPieceLocked(pseg pmaIterator, precommit bool) (e
 	var src platform.TextSource
 	if fileOwned {
 		src = mm.textSourceOf(first, first.Range())
+	} else if p := mm.textSourceOf(first, first.Range()); p.Probe != nil {
+		src.Probe, src.ProbeOff = p.Probe, p.ProbeOff
 	}
 	pma := first.ValuePtr()
 	var data, unsure []hostarch.AddrRange

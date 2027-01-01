@@ -24,6 +24,7 @@ import (
 	"math/bits"
 	"sort"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -81,6 +82,7 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		as.gsSites.Add(1)
 		if profkeys.On {
 			profkeys.Count("winstub %gs site", 0)
+			profkeys.Count("winstub gsloc "+as.probeWhere(base+uint64(x.off)), 0)
 		}
 	}
 	// A jump rel32 reaches the veneer area from code below about 2 GiB; anything
@@ -193,6 +195,8 @@ func (as *addressSpace) patchFS(code []byte, base uint64, site *scanSite, cl *cl
 		profkeys.Count("winstub %fs site: debugger, "+why, 0)
 		if gs {
 			profkeys.Count("winstub %gs site: debugger, "+why, 0)
+			profkeys.Count("winstub gsform "+why+" | "+insnForm(code[x.off:x.off+x.n]), 0)
+			as.probeGSUD2(code, base, x.off, x.n, why, unsure)
 		}
 	}
 	if gs {
@@ -448,7 +452,20 @@ func (as *addressSpace) fsUD2At(a uint64) []byte {
 		if profkeys.On {
 			profkeys.Count("winstub %fs debugger run: "+as.fsWhy[a], 0)
 			profkeys.Count("winstub %fs debugger run: wait for the address space lock", qpc()-t0)
+			if hasGSPrefix(b) {
+				w, ok := as.probeSite[a]
+				if !ok {
+					w = "? (text from the cache) | " + as.fsWhy[a]
+				}
+				profkeys.Count("winstub gsrun "+w, 0)
+			}
 			profkeys.Count(fmt.Sprintf("winstub %%fs debugger run at page offset %#x, % x", a&0xfff, b), 0)
+			// (probe only: the hot list by guest address, sandbox-wide; resolved against the guest's maps)
+			seg := "fs"
+			if hasGSPrefix(b) {
+				seg = "gs"
+			}
+			profkeys.Count(fmt.Sprintf("winstub hotrip %s %#x %s | % x", seg, a, as.fsWhy[a], b), 0)
 			if as.fsHits[a] == 50 {
 				// (the page offset and the bytes around find the site in the file)
 				ctx, _ := as.readStub(a-16, 48)
@@ -1000,4 +1017,120 @@ func (as *addressSpace) fsPinCommit(lo, hi uint64) bool {
 		return false
 	}
 	return true
+}
+
+// insnForm is the instruction's prefixes, opcode and ModRM in hex, without
+// displacement or immediate (probe only: groups %gs sites by encoding form).
+func insnForm(b []byte) string {
+	i := 0
+	for i < len(b) && (b[i] == 0x65 || b[i] == 0x64 || b[i] == 0x66 || b[i] == 0x67 || b[i] == 0xf0 || b[i] == 0xf2 || b[i] == 0xf3 || b[i]&0xf0 == 0x40) {
+		i++
+	}
+	if i < len(b) && b[i] == 0x0f {
+		i++
+		if i < len(b) && (b[i] == 0x38 || b[i] == 0x3a) {
+			i++
+		}
+	}
+	i += 2 // opcode, ModRM
+	if i > len(b) {
+		i = len(b)
+	}
+	return fmt.Sprintf("% x", b[:i])
+}
+
+// (probe only) probeWhere names the file and section of the guest address a in the
+// MapFile call being patched: "<file> <section>", "<file> -" or "? -".
+func (as *addressSpace) probeWhere(a uint64) string {
+	name, sec, _ := as.probeLoc(a)
+	return name + " " + sec
+}
+
+func (as *addressSpace) probeLoc(a uint64) (name, sec string, off uint64) {
+	td := as.probeSrc.Probe
+	if td == nil || a < as.probeAddr {
+		return "?", "-", 0
+	}
+	off = as.probeSrc.ProbeOff + (a - as.probeAddr)
+	sec = "-"
+	for _, s := range td.ProbeSecs {
+		if off >= s.Off && off < s.Off+s.Size {
+			sec = s.Name
+			if !s.Exec {
+				sec += "(noexec)"
+			}
+			break
+		}
+	}
+	return td.ProbeName, sec, off
+}
+
+var probeSamples = struct {
+	sync.Mutex
+	n map[string]int
+}{n: map[string]int{}}
+
+// probeGSUD2 counts a %gs site written as ud2 by file, section and reason, and logs
+// the first 3 per file and section with 16 bytes of context on each side.
+func (as *addressSpace) probeGSUD2(code []byte, base uint64, at, n int, why string, unsure bool) {
+	name, sec, off := as.probeLoc(base + uint64(at))
+	k := fmt.Sprintf("%s %s | %s", name, sec, why)
+	if unsure {
+		k += " (piece start)"
+	}
+	profkeys.Count("winstub gsud2 "+k, 0)
+	if as.probeSite == nil {
+		as.probeSite = map[uint64]string{}
+	}
+	as.probeSite[base+uint64(at)] = k
+	probeSamples.Lock()
+	c := probeSamples.n[name+" "+sec]
+	probeSamples.n[name+" "+sec] = c + 1
+	probeSamples.Unlock()
+	if c < 3 {
+		lo, hi := max(0, at-16), min(len(code), at+n+16)
+		log.Printf("winstub: gsud2 sample %s+%#x %s, %s: % x [% x] % x", name, off, sec, why, code[lo:at], code[at:at+n], code[at+n:hi])
+	}
+}
+
+// (probe only) probeNullCall logs a thread that jumped to a low address: the return
+// address on its stack, the bytes before it, and for an in-place %gs call there
+// (90 ff 14 25 slot) the slot, the trampoline it points to and the Thread field it
+// loads, plus the thread's %gs base as the stub and the Sentry see it.
+func (as *addressSpace) probeNullCall(t *thread, ctx *ctxBuf, rip uint64) {
+	rsp := *ctx.u64(0x98)
+	rb, ok := as.readStub(rsp, 8)
+	if !ok {
+		log.Printf("winstub: nullcall rip %#x rsp %#x: stack unreadable", rip, rsp)
+		return
+	}
+	ret := binary.LittleEndian.Uint64(rb)
+	code, _ := as.readStub(ret-16, 24)
+	teb, tok := as.readTebSlot(t, stubasm.TebGS)
+	log.Printf("winstub: nullcall rip %#x ret %#x bytes before|after: % x | gs: teb %#x (%v) given %#x want %#x; tramps %d", rip, ret, code, teb, tok, t.gsGiven, t.gsWant, as.gsTramps.Load())
+	if len(code) == 24 && code[8] == 0x90 && code[9] == 0xFF && code[10] == 0x14 && code[11] == 0x25 {
+		slot := uint64(binary.LittleEndian.Uint32(code[12:16]))
+		sv, sok := as.readStub(slot, 8)
+		var entry uint64
+		if sok {
+			entry = binary.LittleEndian.Uint64(sv)
+		}
+		tr, _ := as.readStub(entry, gsTrampLen)
+		mine := as.fsGet(slot, 8)
+		off := int32(-1)
+		for i := 0; i+7 <= len(tr); i++ {
+			if tr[i] == 0x48 && tr[i+1] == 0x8B && tr[i+2] == 0x9B {
+				off = int32(binary.LittleEndian.Uint32(tr[i+3:]))
+				break
+			}
+		}
+		var fv []byte
+		if off >= 0 && teb != 0 {
+			fv, _ = as.readStub(teb+uint64(off), 8)
+		}
+		as.mu.Lock()
+		_, known := as.fsWhy[gsTrampKey(off)]
+		as.mu.Unlock()
+		log.Printf("winstub: nullcall in-place call: slot %#x holds % x (%v; Sentry's copy % x), trampoline % x, off %#x (known %v), Thread field % x", slot, sv, sok, mine, tr, off, known, fv)
+	}
 }

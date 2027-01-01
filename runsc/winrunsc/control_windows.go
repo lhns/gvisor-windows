@@ -178,6 +178,12 @@ func (s *sandboxServer) serve(c net.Conn, stdio *boot.Stdio) {
 			return
 		}
 		s.exec(&req, dec, enc)
+	case "memdump": // (as on the run control pipe: the winstub state and PROFSTATS of a created sandbox)
+		if err := writeMemDump(s.in.l, req.Path, req.Free, req.Stacks); err != nil {
+			reply(response{Err: err.Error()})
+			return
+		}
+		reply(response{OK: true})
 	default:
 		reply(response{Err: "unknown request " + req.Op})
 	}
