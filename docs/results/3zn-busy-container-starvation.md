@@ -10,7 +10,7 @@ Setup: container A runs 8 busy loops with no CPU flags on a 4-CPU runner (EPYC 7
 
 Gate, red first (52742550963, windows eecba1ec3; limit is max(2x idle median, 1 s)): native 24.7 s against 1.37 s, rewrite 66 s, rewrite-fxsave 72 s and a timeout. Idle starts are 0.48 to 1.25 s. v0.11.1 is the same (19 to 27 s, 55 to 95 s); v0.11.0 did not answer within an hour in rewrite. `run --rm` and `exec` are 20 to 120x slower.
 
-Thread sampler (diagnosis 52742955799, a High-priority sampler every 250 ms during B's start): runsc has about 5 threads Ready at priority 6 and runs 0.00 to 0.03 cores. A's threads hold the CPUs, Ready at 6 in rewrite and at 7 to 8 in native (the stubs keep Windows' boost). Nobody waits for a lock: runsc is Ready and not running.
+Thread sampler (diagnosis 52742955799, a High-priority sampler every 250 ms during B's start): runsc has about 5 threads Ready at priority 6 and runs 0.00 to 0.03 cores. A's threads hold the CPUs, Ready at 6 in rewrite and at 7 to 8 in native (the stubs keep Windows' boost).
 
 Arms (52742955799, one runner, 2 rounds each, B's start in s):
 
@@ -32,7 +32,7 @@ Boost-only against IDLE against two levels, B's start:
 
 | variant | native | rewrite | run |
 |---|---|---|---|
-| change off | 21.9 to 27 s | 56 to 75 s | 52794827108 |
+| change off | 23 to 27 s | 56 to 75 s | 52794827108 |
 | runsc's boost re-enabled | 11.1 to 12.5 s | 8.0 to 8.2 s | 52794827108 |
 | two levels down (`LOWEST`), first build 080bc490e | 0.95 to 0.99 s | 0.84 to 1.54 s | 52794827108 |
 | IDLE (-15), 5 rounds | median 1.42, 1.52 s | median 0.85 s | 52978446698 |
