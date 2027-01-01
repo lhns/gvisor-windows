@@ -6923,3 +6923,23 @@
   overview: false
   plain: 'When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash.'
   notes: 'Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry''s CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms.'
+
+- id: net-nft-nested-validators
+  title: nftables nested attribute checks never run
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - pkg/tcpip/nftables/nftables_attrs.go
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux.
+  notes: 'Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly.'
