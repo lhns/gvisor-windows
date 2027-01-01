@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -377,6 +378,66 @@ func TestInsnLen(t *testing.T) {
 	}
 	if n := insnLen([]byte{0x06}); n != 0 { // invalid in 64-bit mode
 		t.Errorf("insnLen of an invalid byte is %d", n)
+	}
+}
+
+// TestScanGSResync: after bytes that do not decode, or in an instruction with a
+// prefix the CPU refuses, a linear decode is out of step; an instruction it reads
+// there is dropped when a 0x65 inside it starts a rewritable %gs instruction
+// (resyncGS). In step, a real instruction's bytes win. Serially and in chunks.
+func TestScanGSResync(t *testing.T) {
+	defer func(c, h, p int) { scanMinChunk, scanHead = c, h; runtime.GOMAXPROCS(p) }(scanMinChunk, scanHead, runtime.GOMAXPROCS(0))
+	// boot.oat's trampolines: jmp *%gs:disp32, int3, 7 x 0xff (the last 0xff and the
+	// next entry's 65 ff decode as jmp *-1(%rbp)), one per 8-aligned disp32 below 0x2000.
+	table := []byte{0xc3}
+	var want []int
+	for d := 0; d < 0x2000; d += 8 {
+		want = append(want, len(table))
+		table = append(table, 0x65, 0xff, 0x24, 0x25)
+		table = binary.LittleEndian.AppendUint32(table, uint32(d))
+		table = append(table, 0xcc, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)
+	}
+	// libart: mov %gs:0xd8,%rax behind 67 f0 (lock mov: #UD, no real instruction),
+	// after a jump over them and after a byte that does not decode.
+	lockMov := []byte{0x67, 0xf0, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0, 0}
+	// in step: movabs $imm64,%rax whose immediate holds a %gs instruction's bytes
+	movabs := []byte{0x48, 0xb8, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0}
+	cases := []struct {
+		name string
+		code []byte
+		want []int // the %gs sites
+	}{
+		{"trampoline table", table, want},
+		{"lock mov after a jump", slices.Concat([]byte{0x90, 0xeb, 0x02}, lockMov, []byte{0xc3}), []int{5}},
+		{"lock mov after a bad byte", slices.Concat([]byte{0x90, 0x06}, lockMov, []byte{0xc3}), []int{4}},
+		{"gs bytes in an immediate", slices.Concat([]byte{0x90}, movabs, []byte{0xc3}), nil},
+	}
+	for _, c := range cases {
+		for _, cfg := range []struct {
+			name            string
+			procs, chunk, h int
+		}{{"serial", 1, scanMinChunk, scanHead}, {"chunks", 8, 4 << 10, 64}, {"short heads", 8, 4 << 10, 3}} {
+			runtime.GOMAXPROCS(cfg.procs)
+			scanMinChunk, scanHead = cfg.chunk, cfg.h
+			var got []int
+			for _, s := range scanText(c.code, 0, true, nil).sites {
+				if s.fs {
+					got = append(got, s.off)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("%s, %s: %%gs sites %v, want %v", c.name, cfg.name, got, c.want)
+			}
+		}
+		var dec []int
+		for _, x := range decodeRange(c.code, 0, len(c.code), nil, nil) {
+			if x.cls == clsFS {
+				dec = append(dec, x.off)
+			}
+		}
+		if !slices.Equal(dec, c.want) {
+			t.Errorf("%s: decodeRange finds %%gs instructions at %v, want %v", c.name, dec, c.want)
+		}
 	}
 }
 

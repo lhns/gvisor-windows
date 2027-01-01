@@ -9,13 +9,16 @@
 #  -Kind health: an alpine container with a healthcheck and no timer. -N each of podman version, inspect, exec true and
 #    healthcheck run through the API; then in the engine (runsc exec, timed in the guest with $EPOCHREALTIME) the probe
 #    of podman-portable's healthcheck loop (podman inspect + podman healthcheck run) and its parts, with the events.
+#  -Kind busystart: -N rounds of a container B started (`podman run -d`) and `podman run --rm` and `podman exec` timed, first with no
+#    other container, then while container A runs 8 busy processes with no CPU flags. Gate (windows-profile.yml): the median busy
+#    start_b must be <= max(2 x idle median, 1 s), no timeout (gw:platform-busy-guest-engine-share, pp:engine-win-busy-container-starves-engine).
 #  -Kind healthtrace: the in-guest probe 3 times under runsc --strace (execve, exit_group, wait4, syncs), debug logs on.
 # Readiness is polled from a sidecar alpine container in the app's network namespace (the harness publishes no ports);
 # it prints its date when the app first answers. Times: run_to_up = from the host's `podman run -d` to that answer,
 # start_to_up = from the container's StartedAt.
 # Lines "APPSTART <label> <name> <values>" go to -Out\appstart-<label>.txt; memdumps to -Out\as-<label>-<nn>-<step>.txt.
 param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('native', 'rewrite', 'rewrite-fxsave')][string]$Mode,
-  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace')][string]$Kind, [Parameter(Mandatory)][string]$Out,
+  [Parameter(Mandatory)][ValidateSet('clickhouse', 'dotnet', 'health', 'healthtrace', 'busystart')][string]$Kind, [Parameter(Mandatory)][string]$Out,
   [string]$Label = '', [string]$Extra = '', [int]$N = 3, [string]$RunscExe = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\lib.ps1"   # Find-Podman, Engine-Url, Set-Leg
@@ -32,7 +35,8 @@ function Emit([string]$name, $v) { "APPSTART $Label $name $v" | Tee-Object -Appe
 function F($x) { ([double]$x).ToString('F3', $inv) }
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
 Set-Leg $Mode
-$env:GVISOR_PROFSTATS = '1'; $env:RUNSC_MEM_DUMP = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof"
+$env:RUNSC_MEM_DUMP = '1'
+if ($Kind -ne 'busystart') { $env:GVISOR_PROFSTATS = '1'; $env:RUNSC_CPUPROFILE = "$Out\cpu-$Label.pprof" }   # (busystart: the product-like engine)
 $env:RUNSC_EXTRA_FLAGS = ''
 foreach ($kv in ($Extra -split '\+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "Env:$k" $v; Write-Host "env $k=$v" }
 # APPSTART_DISKCACHE=1: the patched-text cache on disk (ADR 0067), in this user's local cache folder (outside every mount).
@@ -202,6 +206,51 @@ switch ($Kind) {
     }
     Start-App 'wxoff' 'http://127.0.0.1:8080/' @('-e', 'DOTNET_EnableWriteXorExecute=0', $dn); Stop-App; Dump 'stopped-wxoff'
     P run --rm --entrypoint dotnet $dn --info 2>&1 | Out-Null; Dump 'info'
+  }
+  'busystart' {
+    if (-not (Pull $alpine)) { break }
+    P run --rm $alpine true 2>&1 | Out-Null   # (warm-up: the first run patches the binaries)
+    # Scheduling facts, as info lines (priority classes of the session, runsc and the stubs; the foreground boost; the system's quantum setting).
+    function PrioOf($ps) { $g = @($ps | ForEach-Object { try { "$($_.PriorityClass)" } catch { 'unreadable' } } | Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name):$($_.Count)" }); if ($g) { $g -join ',' } else { 'none' } }
+    $cpuName = try { (Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' ProcessorNameString).Trim() } catch { 'unknown' }
+    Emit 'cpu' "$cpuName ($([Environment]::ProcessorCount) logical)"
+    Emit 'win32_priority_separation' $(try { '0x{0:X}' -f (Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' Win32PrioritySeparation) } catch { "unreadable($_)" })
+    Emit 'prio_session' (PrioOf (Get-Process -Id $PID))
+    function PrioProbe([string]$tag) {
+      Emit "prio_runsc$tag" (PrioOf (Get-Process runsc -ErrorAction SilentlyContinue))
+      Emit "prio_boost_runsc$tag" (@(Get-Process runsc -ErrorAction SilentlyContinue | ForEach-Object { try { "$($_.PriorityBoostEnabled)" } catch { 'unreadable' } }) -join ',')
+      Emit "prio_stubs$tag" (PrioOf @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'winstub-*' }))
+    }
+    PrioProbe '_idle'
+    $spin = 'for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done; wait'
+    # Each podman call has a time limit (BUSYSTART_TIMEOUT s, default 120): a call over it is killed, emitted as timeout,
+    # and the engine is probed with `podman info` (60 s limit) before the phase moves on.
+    $lim = if ($env:BUSYSTART_TIMEOUT) { [int]$env:BUSYSTART_TIMEOUT } else { 120 }
+    function TP([int]$secs, [string[]]$a) {
+      $psi = [Diagnostics.ProcessStartInfo]::new($podman); foreach ($x in @('--url', $script:url) + $a) { $psi.ArgumentList.Add($x) }
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
+      $s = Now; $pr = [Diagnostics.Process]::Start($psi); $null = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
+      if (-not $pr.WaitForExit($secs * 1000)) { try { $pr.Kill($true) } catch {}; return 'timeout' }
+      if ($pr.ExitCode -eq 0) { F ((Now) - $s) } else { "fail(rc $($pr.ExitCode))" }
+    }
+    foreach ($phase in 'idle', 'busy') {
+      for ($i = 1; $i -le $N; $i++) {
+        TP 60 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+        if ($phase -eq 'busy') { $a = TP $lim @('run', '-d', '--name', 'busya', $alpine, 'sh', '-c', $spin); Emit "${phase}_start_a_s_$i" $a; Start-Sleep 6; if ($i -eq 1) { PrioProbe '' } }
+        $t = [ordered]@{}
+        $t['start_b'] = TP $lim @('run', '-d', '--name', 'busyb', $alpine, 'sleep', '600')
+        if ($t['start_b'] -ne 'timeout') { $t['run_rm'] = TP $lim @('run', '--rm', $alpine, 'true') }
+        if ($t['start_b'] -ne 'timeout' -and $t['run_rm'] -ne 'timeout') { $t['exec'] = TP $lim @('exec', 'busyb', 'true') }
+        foreach ($k in $t.Keys) { Emit "${phase}_${k}_s_$i" $t[$k] }
+        if ($t.Values -contains 'timeout') {
+          Emit "${phase}_info_after_timeout_s_$i" (TP 60 @('info'))
+          TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+          break
+        }
+        TP 120 @('rm', '-f', '-t', '0', 'busya', 'busyb') | Out-Null
+      }
+    }
+    Dump 'busystart'
   }
   { $_ -in 'health', 'healthtrace' } {
     if (-not (Pull $alpine)) { break }

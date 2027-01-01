@@ -6327,22 +6327,23 @@
   title: Busy guests slow the engine
   track: platform
   kind: defect
-  state: in-progress
+  state: done
   outcome: unrated
-  evidence: []
-  verdict_quote: ''
-  headline: ''
+  evidence:
+  - docs/results/3zn-busy-container-starvation.md
+  - docs/adr/0088-cpu-bound-guest-threads-below-the-sentry.md
+  verdict_quote: Starting container B next to a busy container takes 0.60 to 0.82 s (1.2 to 1.9x idle), against 19.5 to 79 s before.
+  headline: 0.6 to 0.8 s against 19 to 79 s
   depends_on:
   - platform-commit-edge-stuck-engine
   replaced_by: []
   lane: windows-ci
   start: 2026-12-28
-  end: ''
+  end: 2027-01-01
   folded: []
   overview: false
-  plain: Guest threads spinning on every CPU still slow the Sentry's answers up to 100-fold in some runs (idlefork's alone + spinners phase), because runsc and the stubs share one priority class and a P blocked in a host wait is taken back only by Go's sysmon thread, which waits behind the spinners.
-  notes: 'Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs'' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first.'
-
+  plain: Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
+  notes: 'Seen in idlefork (results 3zl) without idle processes, in some legs only (alone + spinners 12,365 to 768,355 calls/s across runs, alone about 1.4 million). Not seen as a stall in cleanstorm since the debugger-loop fix. Candidates: runsc above the stubs'' priority class (hard to reverse: ADR first), handing the P off before a blocking wait. Measure first. 2027-01-01: Fixed by demoting stub threads that stay in guest code for 100 ms by two levels (ADR 0088, results 3zn): busystart gate 53010185420 (native 1.8 to 1.9x idle, rewrite 1.5x, fxsave 1.2x), merge gate 53010190098, oom/cleanstorm 53010195098. Raising runsc, boost-only (8 to 12.5 s), CPU jobs, shares and caps did not help; IDLE priority broke native CPU weights. Remaining native cost: platform-native-fs-repair-under-preemption.'
 - id: sentry-userfaultfd
   title: userfaultfd and MREMAP_DONTUNMAP in the Sentry
   track: sentry
@@ -6683,7 +6684,26 @@
   folded: []
   overview: false
   plain: 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown.
-  notes: 'Leads (results 3zl addendum): in native mode a thread switch loses the guest''s %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job''s processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads.'
+  notes: 'Leads (results 3zl addendum): in native mode a thread switch loses the guest''s %fs base, and each repair is a debugger round trip (about 16,000 in one start: 11 ms each with no timeout, 0.14 ms with polls); in rewrite the start waited for the busy job''s processes to end (24.5 s = their 30 s). Next: per-hop timing of one fault round trip with and without polls; whether Windows CPU-rate (weight) control of the job interacts with the polling threads. 2027-01-01: The busy-host effect has a cause (results 3zn): Go turns off the priority boost for runsc, so the Sentry''s woken threads queue behind spinning guest threads; a poll timeout wakes a debugger thread that preempts a spinner, which is why polls helped. With demotion of guest threads out for more than 100 ms (ADR 0088) the polls are not needed for the case this was opened for. The per-hop timing is no longer needed for that case.'
+- id: platform-native-fs-repair-under-preemption
+  title: Native %fs repairs under preemption
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-busy-guest-engine-share
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite.
+  notes: '91,590 repairs at 0.8 ms each in 5 busy rounds with the change, 59,457 at 13 ms each without (53010587876, GVISOR_PROFSTATS). Each repair is a debugger round trip; see platform-debug-poll-effect for the earlier numbers (about 16,000 in one start). Next: count repairs per preemption and look for a way to avoid the repair when the thread is lowered and resumes on its own.'
 - id: platform-guest-gs-rewrite
   title: Guest %gs rewritten in file-backed code
   track: platform
@@ -6864,7 +6884,7 @@
   folded: []
   overview: false
   plain: Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data.
-  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin.'
+  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites.'
 
 - id: platform-ci-new-flakes-1231
   title: Two new CI flakes
@@ -6884,3 +6904,41 @@
   overview: false
   plain: 'Two cases failed once in ci without a code cause: the sentry-guests case gospin_go (''too few collections: 2'', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach.'
   notes: 'ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case''s timing rule is wrong for loaded runners. Flakes are defects: explain or make robust. 2026-12-31: Also: the vet job reports ''possible misuse of unsafe.Pointer'' at pkg/sentry/platform/winstub/winstub_windows_test.go:1383 as a failure-level annotation (check run 163415041941 on 1a6d81b61), but the job passes; came with the M6 batch. Clean up the test code so vet is silent.'
+
+- id: platform-fs-repair-exec-zero
+  title: FS repair retries a jump to 0
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: 'When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash.'
+  notes: 'Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry''s CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms.'
+
+- id: net-published-port-dnat
+  title: Android flags break port publishing
+  track: net
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence: []
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail.
+  notes: 'pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine 7003/7004 echo 65536/65536 on both; android engine 7001/7002 0 bytes, 7005 loopback timeout, adb offline. Prime suspect --ebpf (egress hook on the DNAT-to-local path, 2e9157429). Brief: scratchpad\briefs\gw-net-published-port-dnat.md. Blocks pp launcher-android-adb-port.'

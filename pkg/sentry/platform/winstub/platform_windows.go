@@ -93,6 +93,7 @@ type Platform struct {
 	// a poisoned %fs base (ADR 0075); fsSample (native mode, WINSTUB_FSSAMPLE=0 turns it
 	// off): one return per fsSampleGap per address space does.
 	fsPoison, fsSample bool
+	demote             *demoter // sleeping guest threads that lose priority (demote_windows.go); nil when off
 }
 
 // New creates the platform.
@@ -194,6 +195,10 @@ func New(opts platform.Options) (*Platform, error) {
 		preRepair: (!rewrite || poison) && envOn("WINSTUB_FSPREREPAIR", true),
 		fsPoison:  poison,
 		fsSample:  !rewrite && envOn("WINSTUB_FSSAMPLE", true),
+	}
+	p.demote = newDemoter(envInt("WINSTUB_DEMOTE_MS", 100), envInt("WINSTUB_DEMOTE_PRIO", demotePrio))
+	if os.Getenv("WINSTUB_PRIOBOOST") == "1" {
+		enableBoost()
 	}
 	if dir := os.Getenv("WINSTUB_TEXTCACHE_DIR"); dir != "" && textCacheOn {
 		p.openTextDisk(dir) // (before any patch: it reserves the shared veneers of its entries)
