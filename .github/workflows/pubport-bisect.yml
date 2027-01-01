@@ -34,9 +34,9 @@ jobs:
       - name: Start engine and nginx
         run: |
           H=test/e2e/podman-acceptance/harness
-          # pp's engine: cgroups enabled (redroid needs them), podman 6.2.0 / netavark 2.x
+          # pp's engine: cgroups enabled (redroid needs them; --privileged for rw /sys/fs/cgroup), podman 6.2.0 / netavark 2.1.0
           sed 's/^cgroups = .*/cgroups = "enabled"/' "$H/containers.conf" >/tmp/containers.conf
-          docker run -d --name eng --runtime runsc-arm --cap-add all --security-opt seccomp=unconfined --security-opt label=disable \
+          docker run -d --name eng --runtime runsc-arm --privileged --cap-add all --security-opt seccomp=unconfined --security-opt label=disable \
             --user root --entrypoint '' -e NETAVARK_FW=nftables \
             -v /tmp/containers.conf:/etc/containers/containers.conf:ro -v "$PWD/$H/storage.conf:/etc/containers/storage.conf:ro" \
             -e CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf --tmpfs /var/lib/containers:rw,exec,mode=755 \
