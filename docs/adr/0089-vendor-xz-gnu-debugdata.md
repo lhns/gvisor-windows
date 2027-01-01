@@ -24,6 +24,10 @@
   becomes a data range, like the oat gaps (ADR 0086): the scanner masks it, decoding restarts exactly at the start, and
   those bytes are never patched. Starts padded with int3 or nops give no range. The ranges travel in the file's
   TextData (cached per file identity in mm's byte-bounded text-data cache, memoized per piece); winstub is unchanged.
+- Pre-filter: the swallow needs `00 65` at a function entry, and entries are 16-aligned in virtual address, so before
+  the section is read or decompressed, the executable sections are scanned for a 0x65 byte at a 16-aligned address after a
+  0x00 byte. A file without one is skipped (counted as "elfdata: debugdata skipped, no candidate"); a file with one is
+  scanned as before.
 - Fallback: any failure (no section, xz error, a malformed ELF, a size or time cap) leaves the file as today's scan,
   counted as "elfdata: debugdata rejected, <reason>".
 

@@ -80,6 +80,14 @@ func DebugGaps(r io.ReaderAt, size int64) []Range {
 		t0 = time.Now()
 	}
 	gaps, why := f.debugGaps()
+	if why == whySkipped {
+		why = "debugdata skipped, no candidate"
+		count(why)
+		if profkeys.On {
+			profkeys.Add("elfdata: "+why, 1, int64(time.Since(t0)))
+		}
+		return nil
+	}
 	if why != "" {
 		why = "debugdata rejected, " + why
 		count(why)
@@ -95,6 +103,9 @@ func DebugGaps(r io.ReaderAt, size int64) []Range {
 	}
 	return gaps
 }
+
+// whySkipped is debugGaps' reason for a file the pre-filter clears: not a rejection.
+const whySkipped = "skipped"
 
 // debugSym is a function extent in the outer file, with the start of the
 // executable section it is in.
@@ -115,29 +126,40 @@ func (f *file) debugGaps() ([]Range, string) {
 		return nil, "no section"
 	}
 	names := f.sectionData(sh[uint64(le.Uint16(f.ehdr[62:]))*shentSize:], 1<<20)
-	var packed []byte
+	var dd []byte // the header of .gnu_debugdata
 	var execs []Range
+	var vas []uint64 // the virtual address of each of execs
 	for i := uint64(1); i < shnum; i++ {
 		s := sh[i*shentSize:]
 		typ, flags, addr, off, sz := le.Uint32(s[4:]), le.Uint64(s[8:]), le.Uint64(s[16:]), le.Uint64(s[24:]), le.Uint64(s[32:])
 		if flags&shfExec != 0 && typ != shtNobits && flags&shfAlloc != 0 && sz != 0 {
 			if o, ok := f.offsetOf(addr); ok && o == off && off+sz > off && off+sz <= f.size {
 				execs = append(execs, Range{off, off + sz})
+				vas = append(vas, addr)
 			}
 		}
 		if n := uint64(le.Uint32(s)); n < uint64(len(names)) {
 			if nm, _, _ := bytes.Cut(names[n:], []byte{0}); string(nm) == debugSection {
-				if packed != nil || typ == shtNobits || sz == 0 {
+				if dd != nil || typ == shtNobits || sz == 0 {
 					return nil, "section"
 				}
-				if packed = f.sectionData(s, debugMaxPacked); packed == nil {
-					return nil, "section"
-				}
+				dd = s
 			}
 		}
 	}
-	if packed == nil {
+	if dd == nil {
 		return nil, "no section"
+	}
+	c := &chunks{f: f, m: map[uint64][]byte{}, limit: debugMaxReadBytes}
+	// Pre-filter: the swallow needs `00 65` at a function entry, and entries are
+	// 16-aligned in virtual address. A file without such a byte pair in its code
+	// cannot have it, so the section is neither read nor decompressed.
+	if !c.hasSwallowCandidate(execs, vas) {
+		return nil, whySkipped
+	}
+	packed := f.sectionData(dd, debugMaxPacked)
+	if packed == nil {
+		return nil, "section"
 	}
 	execs = merge(execs)
 
@@ -164,7 +186,6 @@ func (f *file) debugGaps() ([]Range, string) {
 		return int(min(max(int64(a.End)-int64(b.End), -1), 1))
 	})
 	syms = slices.Compact(syms) // aliases: the same extent under several names
-	c := &chunks{f: f, m: map[uint64][]byte{}, limit: debugMaxReadBytes}
 	var gaps []Range
 	prevEnd := uint64(0)
 	for _, s := range syms {
@@ -189,6 +210,44 @@ func (f *file) debugGaps() ([]Range, string) {
 		prevEnd = s.End
 	}
 	return gaps, ""
+}
+
+// hasSwallowCandidate reports whether a 0x65 byte follows a 0x00 byte at a
+// 16-aligned virtual address in one of the executable sections execs (vas are their
+// addresses): the start of a function whose first instruction has a %gs prefix,
+// after zero padding. It is true when it cannot tell (a read over the cap, or a
+// candidate at a section start whose previous byte is in another section).
+func (c *chunks) hasSwallowCandidate(execs []Range, vas []uint64) bool {
+	for i, x := range execs {
+		// The first file offset of the section at a 16-aligned address.
+		o := x.Start + (-vas[i])&15
+		for o < x.End {
+			base := o &^ (chunkSize - 1)
+			b := c.chunk(base)
+			if b == nil {
+				return true
+			}
+			end := min(x.End, base+uint64(len(b)))
+			for ; o < end; o += 16 {
+				if b[o-base] != 0x65 {
+					continue
+				}
+				switch {
+				case o == x.Start:
+					return true
+				case o > base:
+					if b[o-base-1] == 0 {
+						return true
+					}
+				default:
+					if p := c.view(o-1, 1); p == nil || p[0] == 0 {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // sectionData reads the section whose header is s, or returns nil if it is over max

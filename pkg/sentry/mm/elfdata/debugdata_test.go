@@ -108,3 +108,40 @@ func elfsynthNoSection(text []byte) []byte {
 	b := elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs())))
 	return bytes.Replace(b, []byte(".gnu_debugdata"), []byte(".gnu_debugdatx"), 1)
 }
+
+// TestDebugGapsPrefilter: a file whose code has no 0x65 after a 0x00 at a 16-aligned
+// address returns nil without the section being read: it is corrupt, so it would
+// otherwise be rejected as "xz".
+func TestDebugGapsPrefilter(t *testing.T) {
+	corrupt := elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs()))
+	corrupt[len(corrupt)/2] ^= 0xff
+
+	noZero := elfsynth.Text() // f2 follows f1's ret directly
+	noZero[elfsynth.F2-1] = 0xc3
+	offGrid := elfsynth.Text() // the 0x65 is at 129, not 16-aligned
+	copy(offGrid[elfsynth.F2:], []byte{0, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0, 0})
+	for _, tc := range []struct {
+		name string
+		text []byte
+		skip bool
+	}{
+		{"candidate", elfsynth.Text(), false},
+		{"no zero before the 0x65", noZero, true},
+		{"0x65 off the 16-byte grid", offGrid, true},
+	} {
+		skipped, xzRejected := RefusalCount("debugdata skipped, no candidate"), RefusalCount("debugdata rejected, xz")
+		if got := debugGaps(elfsynth.Outer(tc.text, corrupt)); got != nil {
+			t.Errorf("%s: DebugGaps = %v, want nil", tc.name, got)
+		}
+		if got := RefusalCount("debugdata skipped, no candidate") - skipped; (got == 1) != tc.skip {
+			t.Errorf("%s: skipped %d times, want skip=%v", tc.name, got, tc.skip)
+		}
+		if got := RefusalCount("debugdata rejected, xz") - xzRejected; (got == 1) == tc.skip {
+			t.Errorf("%s: rejected as xz %d times, section read = %v, want %v", tc.name, got, got == 1, !tc.skip)
+		}
+	}
+	// A valid file without a candidate still gives nothing, and one with it its gap.
+	if got := debugGaps(elfsynth.Outer(noZero, elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs())))); got != nil {
+		t.Errorf("no candidate: DebugGaps = %v, want nil", got)
+	}
+}
