@@ -51,7 +51,8 @@ type ins struct {
 	op     x86asm.Op
 	cls    uint8
 	hasTgt bool
-	tgt    int // branch target as an offset in the scanned range
+	badPfx bool // a prefix the CPU refuses (lock on an instruction that takes none: #UD)
+	tgt    int  // branch target as an offset in the scanned range
 	// clsRip: the address is off+n+ripDisp, the destination register rdst
 	rkind   uint8
 	rdst    uint8

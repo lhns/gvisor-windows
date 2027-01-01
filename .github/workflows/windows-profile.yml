@@ -16,7 +16,7 @@ on:
       dyn_sandboxes: {description: 'dyn-forkexec: comma list of WINSTUB_SANDBOX values to compare (default: the default sandbox, appcontainer; other values run the text cache on only)', default: 'default'}
       appmem_runs: {description: 'appmem: comma list of label:release[@SHA][:K=V+K=V] (a podman-portable release zip; @SHA: its runsc.exe built from that full gvisor-windows commit; K=V: environment, MODE=native|rewrite|rewrite-fxsave|default, default rewrite-fxsave); each runner runs them in a rotated order', default: 'r060:v0.6.0,r070:v0.7.0,s070:v0.6.0@a85a9d5d97f0f9c31d83cb3bbe114c580343fad9,s060:v0.6.0@4fc00e2f49e94602fb9e0df75ce167446ebee452'}
       hotspot_runs: {description: 'hotspot: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/hotspot-run.ps1 (kind strace, cache or phase; K=V: environment of that session), run in this order', default: 'strace:rewrite-fxsave,strace:native,phase:rewrite-fxsave,phase:native,cache:rewrite-fxsave:c128-a,cache:rewrite-fxsave:c2048-a:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c512:WINSTUB_TEXTCACHE_MB=512,cache:rewrite-fxsave:c2048-b:WINSTUB_TEXTCACHE_MB=2048,cache:rewrite-fxsave:c128-b,cache:native:n128,cache:native:n2048:WINSTUB_TEXTCACHE_MB=2048'}
-      appstart_runs: {description: 'appstart: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/appstart-run.ps1 (label@SHA: runsc.exe built from that full commit; kind clickhouse, dotnet, health or healthtrace; one job per kind of clickhouse, dotnet and health, healthtrace in the health job), run in this order', default: 'clickhouse:native,clickhouse:rewrite,clickhouse:rewrite-fxsave,dotnet:native,dotnet:rewrite,dotnet:rewrite-fxsave,dotnet:native:dotnet-native-r2,dotnet:rewrite:dotnet-rewrite-r2,dotnet:rewrite-fxsave:dotnet-rewrite-fxsave-r2,health:native,health:rewrite,health:rewrite-fxsave,healthtrace:native,healthtrace:rewrite'}
+      appstart_runs: {description: 'appstart: comma list of kind:mode[:label[:K=V+K=V]] of tools/windows/podman/appstart-run.ps1 (label@SHA: runsc.exe built from that full commit; kind clickhouse, dotnet, health, healthtrace or busystart (own gate, only when listed); one job per kind of clickhouse, dotnet, health and busystart, healthtrace in the health job), run in this order', default: 'clickhouse:native,clickhouse:rewrite,clickhouse:rewrite-fxsave,dotnet:native,dotnet:rewrite,dotnet:rewrite-fxsave,dotnet:native:dotnet-native-r2,dotnet:rewrite:dotnet-rewrite-r2,dotnet:rewrite-fxsave:dotnet-rewrite-fxsave-r2,health:native,health:rewrite,health:rewrite-fxsave,healthtrace:native,healthtrace:rewrite'}
       stress_opts: {description: 'stress: K=V+K=V, -K V of stress-run.ps1 (Minutes, Burst, Idles, IdleMin, IdleMax, Timeout); legs native and rewrite, tripwire on and off', default: 'Minutes=140'}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -1132,7 +1132,7 @@ jobs:
     if: contains(format(',{0},', inputs.jobs), ',appstart,')
     strategy:
       fail-fast: false
-      matrix: {kind: [clickhouse, dotnet, health]}
+      matrix: {kind: [clickhouse, dotnet, health, busystart]}
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -1182,6 +1182,34 @@ jobs:
             "APPSTART $label msmpeng_cpu_s $(([double]$mp1 - [double]$mp0).ToString('F2', [cultureinfo]::InvariantCulture))" | Tee-Object -Append "C:\ci\out\appstart-$label.txt"
           }
           exit $rc
+      # busystart gate (gw:platform-busy-guest-engine-share): starting B while A runs 8 busy loops must stay within 2x the idle start.
+      - name: Busystart gate
+        if: always() && matrix.kind == 'busystart'
+        shell: pwsh
+        run: |
+          function Med($v) { $v = @($v | Sort-Object); if (-not $v.Count) { return $null }; $m = [int][math]::Floor($v.Count / 2); if ($v.Count % 2) { $v[$m] } else { ($v[$m - 1] + $v[$m]) / 2 } }
+          function Rows($f, $name) { @(Get-Content $f | ForEach-Object { if ($_ -match "^APPSTART \S+ ${name}_\d+ (\S+)") { $Matches[1] } }) }
+          function Nums($r) { @($r | Where-Object { $_ -match '^\d+(\.\d+)?$' } | ForEach-Object { [double]::Parse($_, [cultureinfo]::InvariantCulture) }) }
+          function Fmt($x) { if ($null -eq $x) { 'n/a' } else { ([double]$x).ToString('F3', [cultureinfo]::InvariantCulture) } }
+          $wanted = '${{ inputs.appstart_runs }}' -match 'busystart'
+          $files = @(Get-ChildItem C:\ci\out\appstart-*.txt -ErrorAction SilentlyContinue | Where-Object { Select-String -Path $_.FullName -Pattern '^APPSTART \S+ idle_start_b_s_\d' -Quiet })
+          $t = @('label idle_med_s busy_med_s ratio limit_s verdict'); $info = @(); $fail = $false
+          foreach ($f in $files) {
+            $label = $f.BaseName -replace '^appstart-', ''
+            $busy = Rows $f 'busy_start_b_s'; $im = Med (Nums (Rows $f 'idle_start_b_s')); $bm = Med (Nums $busy)
+            $bad = @($busy | Where-Object { $_ -match 'timeout|fail\(' }).Count
+            $lim = if ($null -ne $im) { [math]::Max(2 * $im, 1.0) } else { $null }
+            $why = if ($busy.Count -eq 0) { 'FAIL (no busy rows)' } elseif ($bad) { "FAIL ($bad timeout/fail)" } elseif ($null -eq $im -or $null -eq $bm) { 'FAIL (no numbers)' } elseif ($bm -gt $lim) { 'FAIL' } else { 'PASS' }
+            if ($why -ne 'PASS') { $fail = $true }
+            $t += "$label $(Fmt $im) $(Fmt $bm) $(if ($im -and $bm) { Fmt ($bm / $im) } else { 'n/a' }) $(Fmt $lim) $why"
+            foreach ($k in 'run_rm', 'exec') {
+              $ki = Med (Nums (Rows $f "idle_${k}_s")); $kb = Med (Nums (Rows $f "busy_${k}_s"))
+              $info += "info $label $k idle_med_s=$(Fmt $ki) busy_med_s=$(Fmt $kb) ratio=$(if ($ki -and $kb) { Fmt ($kb / $ki) } else { 'n/a' })"
+            }
+          }
+          if (-not $files.Count) { $t += $(if ($wanted) { $fail = $true; 'FAIL: busystart was requested but no session wrote idle rows' } else { 'no busystart session in this run' }) }
+          $all = $t + $info; $all | Set-Content C:\ci\out\busystart-gate.txt; $all
+          if ($fail) { exit 1 }
       - name: CPU profiles
         if: always()
         continue-on-error: true

@@ -486,6 +486,12 @@ func step(code []byte, off int) (x ins, next int, ok bool) {
 		return ins{}, off + 1, false
 	}
 	x = ins{off: off, n: inst.Len, op: inst.Op}
+	for _, p := range inst.Prefix {
+		if p == 0 {
+			break
+		}
+		x.badPfx = x.badPfx || p&x86asm.PrefixInvalid != 0
+	}
 	classify(inst, code[off:off+inst.Len], &x)
 	if x.cls != clsFS && x.cls != clsFSBad {
 		// (an %fs-prefixed VEX instruction the decoder reads as something else)
@@ -497,6 +503,31 @@ func step(code []byte, off int) (x ins, next int, ok bool) {
 		x.hasTgt, x.tgt = true, off+inst.Len+int(rel)
 	}
 	return x, off + inst.Len, true
+}
+
+// resyncGS is where a linear decode goes on after x, decoded at x.off (next and ok as
+// step gave them), and whether it takes x. lost: the bytes before x.off did not
+// decode. After such bytes (the int3 and 0xff padding between boot.oat's trampolines,
+// `jmp *%gs:off`) the decode is out of step with the code, and x can be read out of
+// the padding's last bytes and swallow the start of a real %gs instruction (`ff 65 ff`
+// = jmp *-1(%rbp) eats the next trampoline's `65 ff`); so can x with a prefix the CPU
+// refuses, which is no real instruction (libart's `67 f0 | 65 48 8b 04 25 d8 ..`). Such
+// an x is not taken if a 0x65 inside it starts a rewritable %gs instruction: the
+// decode goes on at the 0x65. Only out of step and only for %gs (ADR 0086: a rule that
+// makes more sites must be measured); in step, a real instruction's bytes win.
+func resyncGS(code []byte, x ins, next int, ok, lost bool) (int, bool) {
+	if !ok || !lost && !x.badPfx || x.cls == clsFS && !x.badPfx {
+		return next, ok
+	}
+	for p := x.off + 1; p < x.off+x.n; p++ {
+		if code[p] != 0x65 {
+			continue
+		}
+		if y, _, yok := step(code, p); yok && y.cls == clsFS && !y.badPfx {
+			return p, false
+		}
+	}
+	return next, ok
 }
 
 // insnLen is the length step gives the instruction at the start of b (CET,
