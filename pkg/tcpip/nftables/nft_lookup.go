@@ -16,6 +16,7 @@ package nftables
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -136,10 +137,39 @@ func (op *lookupOp) checkCompatibility(cCtx *opCompatCtx) *syserr.AnnotatedError
 	return nil
 }
 
+func (op *lookupOp) isVerdictMapLookup() bool {
+	return op.fillData && op.set != nil && op.set.flags&linux.NFT_SET_MAP != 0 && op.set.dataType == linux.NFT_DATA_VERDICT
+}
+
+// checkJumpTargets checks chains reachable through verdict map entries.
+func (op *lookupOp) checkJumpTargets(cc *chainChecker, ctx *opCompatCtx, depth int) *syserr.AnnotatedError {
+	if !op.isVerdictMapLookup() {
+		return nil
+	}
+	checkElem := func(e *nftSetElem) *syserr.AnnotatedError {
+		if !e.data.isVerdict {
+			return nil
+		}
+		if isJump, nextChain := isJumpOrGotoVerdict(e.data.verdict); isJump {
+			return cc.checkJumpTarget(nextChain, ctx, depth)
+		}
+		return nil
+	}
+	for i := range op.set.elements {
+		if err := checkElem(&op.set.elements[i]); err != nil {
+			return err
+		}
+	}
+	if op.set.catchAllElem != nil {
+		return checkElem(op.set.catchAllElem)
+	}
+	return nil
+}
+
 // lookupPolicy represents the policy for parsing the lookup attributes.
 // Ref: net/netfilter/nft_lookup.c:nft_lookup_policy
 var lookupPolicy = []NlaPolicy{
-	linux.NFTA_LOOKUP_SET:    {nlaType: linux.NLA_STRING, validator: AttrMaxLenValidator(linux.NFT_SET_MAXNAMELEN - 1)},
+	linux.NFTA_LOOKUP_SET:    nameCap(linux.NFT_SET_MAXNAMELEN - 1),
 	linux.NFTA_LOOKUP_SET_ID: {nlaType: linux.NLA_U32},
 	linux.NFTA_LOOKUP_SREG:   {nlaType: linux.NLA_U32},
 	linux.NFTA_LOOKUP_DREG:   {nlaType: linux.NLA_U32},
@@ -149,9 +179,7 @@ var lookupPolicy = []NlaPolicy{
 // initLookup initializes a lookup operation.
 // Ref: net/netfilter/nft_lookup.c:nft_lookup_init()
 func initLookup(tab *Table, exprInfo ExprInfo) (*lookupOp, *syserr.AnnotatedError) {
-	lookupAttrs, err := NfParseWithOpts(exprInfo.ExprData, &NfParseOpts{
-		Policy: lookupPolicy,
-	})
+	lookupAttrs, err := nfParseChecked(exprInfo.ExprData, lookupPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +233,12 @@ func initLookup(tab *Table, exprInfo ExprInfo) (*lookupOp, *syserr.AnnotatedErro
 		}
 		if set.flags&linux.NFT_SET_MAP == 0 {
 			return nil, syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "DREG cannot be set with non-map set")
+		}
+		if dreg > math.MaxUint8 || !isRegister(uint8(dreg)) {
+			return nil, syserr.NewAnnotatedError(syserr.ErrRange, fmt.Sprintf("unsupported register number: %d", dreg))
+		}
+		if (dreg == linux.NFT_REG_VERDICT) != (set.dataType == linux.NFT_DATA_VERDICT) {
+			return nil, syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "lookup DREG does not match set data type")
 		}
 		if dreg != linux.NFT_REG_VERDICT {
 			dregIdx, err = regNumToIdx(uint8(dreg), int(set.dataLen))

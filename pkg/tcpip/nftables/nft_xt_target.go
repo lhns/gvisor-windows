@@ -83,13 +83,13 @@ func initTarget(tab *Table, exprInfo ExprInfo) (operation, *syserr.AnnotatedErro
 		if err != nil {
 			return nil, err
 		}
-		return &compatMASQTarget{revision: rev, infoData: infoData, info: *info}, nil
+		return &compatMASQTarget{revision: rev, infoData: padXTInfo(infoData), info: *info}, nil
 	case TargetSNAT, TargetDNAT:
 		info, err := parseNATTarget(name, tab, rev, infoData)
 		if err != nil {
 			return nil, err
 		}
-		return &compatNATTarget{name: name, revision: rev, infoData: infoData, info: *info}, nil
+		return &compatNATTarget{name: name, revision: rev, infoData: padXTInfo(infoData), info: *info}, nil
 	default:
 		return nil, syserr.NewAnnotatedError(syserr.ErrNoSuchFile, fmt.Sprintf("target extension %s not supported", name))
 	}

@@ -848,6 +848,12 @@ func (as *addressSpace) kill() {
 	Trace("as: process gone")
 	as.mu.Lock()
 	defer as.mu.Unlock()
+	if d := as.p.demote; d != nil {
+		// The demoter sets priorities under its lock and skips dead address
+		// spaces (markDead ran above): no thread handle closes under it.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+	}
 	as.tmu.Lock()
 	for _, t := range as.slots {
 		if t != nil {

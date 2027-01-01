@@ -165,8 +165,8 @@ func (info *ctMatchInfo) init(matchFlags, invertFlags, stateMask uint16) *syserr
 // unmarshalRev1 parses xt_conntrack_mtinfo and fills ctMatchInfo.
 func (info *ctMatchInfo) unmarshalRev1(infoData []byte) *syserr.AnnotatedError {
 	var mtinfo linux.XTConntrackMtinfo
-	if len(infoData) < mtinfo.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "conntrack info data too small for revision 1")
+	if err := checkXTInfoSize(len(infoData), mtinfo.SizeBytes(), "conntrack info data too small for revision 1"); err != nil {
+		return err
 	}
 	mtinfo.UnmarshalBytes(infoData[:mtinfo.SizeBytes()])
 	return info.init(mtinfo.MatchFlags, mtinfo.InvertFlags, uint16(mtinfo.StateMask))
@@ -175,8 +175,8 @@ func (info *ctMatchInfo) unmarshalRev1(infoData []byte) *syserr.AnnotatedError {
 // unmarshalRev2 fills xt_conntrack_mtinfo2 and populates ctMatchInfo.
 func (info *ctMatchInfo) unmarshalRev2(infoData []byte) *syserr.AnnotatedError {
 	var mtinfo linux.XTConntrackMtinfo2
-	if len(infoData) < mtinfo.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "conntrack info data too small for revision 2")
+	if err := checkXTInfoSize(len(infoData), mtinfo.SizeBytes(), "conntrack info data too small for revision 2"); err != nil {
+		return err
 	}
 	mtinfo.UnmarshalBytes(infoData[:mtinfo.SizeBytes()])
 	return info.init(mtinfo.MatchFlags, mtinfo.InvertFlags, mtinfo.StateMask)
@@ -185,8 +185,8 @@ func (info *ctMatchInfo) unmarshalRev2(infoData []byte) *syserr.AnnotatedError {
 // unmarshalRev3 parses xt_conntrack_mtinfo3 and fills ctMatchInfo.
 func (info *ctMatchInfo) unmarshalRev3(infoData []byte) *syserr.AnnotatedError {
 	var mtinfo linux.XTConntrackMtinfo3
-	if len(infoData) < mtinfo.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "conntrack info data too small for revision 3")
+	if err := checkXTInfoSize(len(infoData), mtinfo.SizeBytes(), "conntrack info data too small for revision 3"); err != nil {
+		return err
 	}
 	mtinfo.UnmarshalBytes(infoData[:mtinfo.SizeBytes()])
 	return info.init(mtinfo.MatchFlags, mtinfo.InvertFlags, mtinfo.StateMask)

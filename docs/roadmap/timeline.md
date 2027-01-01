@@ -130,7 +130,7 @@ gantt
     Engine stuck at the commit edge :platform_commit_edge_stuck_engine, 2026-12-27, 2026-12-27
     vDSO check misreads aliased raw clock :platform_vdso_raw_alias_test, 2026-12-24, 2026-12-24
     FS census guest cases miss sometimes :platform_fs_census_guest_miss, 2026-12-29, 2026-12-29
-    Busy guests slow the engine :active, platform_busy_guest_engine_share, 2026-12-28, 2027-01-01
+    Busy guests slow the engine :platform_busy_guest_engine_share, 2026-12-28, 2027-01-01
     Untimed debugger wait slows container s… :platform_kill_waits_for_exit, 2026-12-28, 2026-12-29
     BoringCrypto self-check over patched co… :platform_boringcrypto_patched_hash, 2026-12-29, 2026-12-29
     Guest ranges free for ART and ASAN :platform_guest_layout_art_asan, 2026-12-30, 2026-12-30
@@ -232,7 +232,7 @@ gantt
     Warn about an ignored -p address :net_publish_host_ip_warning, 2026-12-08, 2027-01-01
     Let containers reach host localhost? :net_host_loopback_decision, 2026-12-08, 2027-01-01
     Network create fails after 70 :net_network_create_netlink_dump, 2026-12-23, 2026-12-23
-    Guest-reachable netstack panics become… :active, net_netstack_hardening, 2026-12-31, 2027-01-01
+    Guest-reachable netstack panics become… :net_netstack_hardening, 2026-12-31, 2027-01-01
     Containers' net sysctls reach the engine :net_published_port_dnat, 2026-12-31, 2027-01-01
     section workloads - workloads
     Write the Podman acceptance test :workloads_acceptance_test, 2026-11-26, 2026-11-26
@@ -317,5 +317,5 @@ gantt
     Release v0.11.0 :ops_release_v0110, 2026-12-26, 2026-12-26
 ```
 
-Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `platform-gs-unanalysed-exec`, `platform-gs-left-log-view`, `platform-art-cc-windows`, `platform-debug-poll-effect`, `platform-gs-data-patched`, `platform-ci-new-flakes-1231`, `platform-fs-repair-exec-zero`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-checkpoint-android-state`, `sentry-android-boot-gap`, `sentry-fdtable-exit-flush`, `sentry-android-probe-net-sample`, `sentry-android-nested-statsmap`, `fs-handle-release-on-oplock`, `net-nftables-tests-build`, `net-netstack-fuzz`, `ops-run-on-a-work-machine`
+Not shown (no `start`): `platform-64k-mapping-conflicts`, `platform-hardware-acceleration`, `platform-binary-translation-fallback`, `platform-upx-stub-block-headers`, `platform-large-relocation-cost`, `platform-exec-never-returns-rare`, `platform-gate-pgbench-rewrite-variance`, `platform-engine-death-keyring`, `platform-gs-unanalysed-exec`, `platform-gs-left-log-view`, `platform-art-cc-windows`, `platform-debug-poll-effect`, `platform-native-fs-repair-under-preemption`, `platform-gs-data-patched`, `platform-ci-new-flakes-1231`, `platform-fs-repair-exec-zero`, `sentry-event-loop-iocp`, `sentry-ebpf-tc-attach`, `sentry-userfaultfd`, `sentry-policy-routing`, `sentry-dma-heap`, `sentry-checkpoint-android-state`, `sentry-android-boot-gap`, `sentry-fdtable-exit-flush`, `sentry-android-probe-net-sample`, `sentry-android-nested-statsmap`, `fs-handle-release-on-oplock`, `net-nftables-tests-build`, `net-netstack-fuzz`, `net-winnat-udp-flows`, `net-nft-nested-validators`, `ops-run-on-a-work-machine`
 <!-- END GENERATED: timeline -->

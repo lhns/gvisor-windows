@@ -173,8 +173,8 @@ func (info *natTargetInfo) unmarshalRev0(name string, tab *Table, infoData []byt
 		return syserr.NewAnnotatedError(syserr.ErrNoSuchFile, "NAT revision 0 is only valid for IPv4")
 	}
 	var mr linux.NfNATIPV4MultiRangeCompat
-	if len(infoData) < mr.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "NAT info too small for revision 0")
+	if err := checkXTInfoSize(len(infoData), mr.SizeBytes(), "NAT info too small for revision 0"); err != nil {
+		return err
 	}
 	mr.UnmarshalBytes(infoData[:mr.SizeBytes()])
 	if mr.RangeSize != 1 {
@@ -186,8 +186,8 @@ func (info *natTargetInfo) unmarshalRev0(name string, tab *Table, infoData []byt
 // unmarshalRev1 parses nf_nat_range and fills natTargetInfo.
 func (info *natTargetInfo) unmarshalRev1(name string, tab *Table, infoData []byte) *syserr.AnnotatedError {
 	var r1 linux.NFNATRange
-	if len(infoData) < r1.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "NAT info too small for revision 1")
+	if err := checkXTInfoSize(len(infoData), r1.SizeBytes(), "NAT info too small for revision 1"); err != nil {
+		return err
 	}
 	r1.UnmarshalBytes(infoData[:r1.SizeBytes()])
 	var minAddrSlice []byte
@@ -202,8 +202,8 @@ func (info *natTargetInfo) unmarshalRev1(name string, tab *Table, infoData []byt
 // unmarshalRev2 parses nf_nat_range2 and fills natTargetInfo.
 func (info *natTargetInfo) unmarshalRev2(name string, tab *Table, infoData []byte) *syserr.AnnotatedError {
 	var r2 linux.NFNATRange2
-	if len(infoData) < r2.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "NAT info too small for revision 2")
+	if err := checkXTInfoSize(len(infoData), r2.SizeBytes(), "NAT info too small for revision 2"); err != nil {
+		return err
 	}
 	r2.UnmarshalBytes(infoData[:r2.SizeBytes()])
 	var minAddrSlice []byte
