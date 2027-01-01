@@ -22,11 +22,11 @@ flowchart TB
     net_publish_host_ip_warning["○ Warn about an<br/>ignored -p address"]
     net_network_create_netlink_dump>"✔ Network create fails<br/>after 70"]
     net_netstack_hardening["✔ Guest-reachable<br/>netstack panics become<br/>drops"]
+    net_published_port_dnat>"✔ Containers' net<br/>sysctls reach the<br/>engine"]
     net_nftables_tests_build>"⚠ nftables tests don't<br/>compile"]
     net_netstack_fuzz["○ Fuzz the netstack<br/>rule paths"]
     net_winnat_udp_flows>"⚠ Guest UDP flows are<br/>unbounded on Windows"]
     net_nft_nested_validators>"⚠ nftables nested<br/>attribute checks never<br/>run"]
-    net_published_port_dnat>"⚠ Android flags break<br/>port publishing"]
     net_netstack_windows_link ~~~ net_port_forwarding
     net_netstack_windows_link ~~~ net_bridge_networking
     net_netstack_windows_link ~~~ net_nftables_thread_safety
@@ -41,13 +41,13 @@ flowchart TB
     net_forwarder_api_auth ~~~ net_publish_host_ip_warning
     net_udp_publish ~~~ net_network_create_netlink_dump
     net_publish_host_ip ~~~ net_netstack_hardening
-    net_publish_host_ip_warning ~~~ net_nftables_tests_build
-    net_network_create_netlink_dump ~~~ net_netstack_fuzz
-    net_netstack_hardening ~~~ net_winnat_udp_flows
+    net_publish_host_ip_warning ~~~ net_published_port_dnat
+    net_network_create_netlink_dump ~~~ net_nftables_tests_build
+    net_netstack_hardening ~~~ net_netstack_fuzz
+    net_published_port_dnat ~~~ net_winnat_udp_flows
     net_nftables_tests_build ~~~ net_nft_nested_validators
-    net_netstack_fuzz ~~~ net_published_port_dnat
-    net_winnat_udp_flows ~~~ net_published_port_dnat
-    net_nft_nested_validators ~~~ net_published_port_dnat
+    net_netstack_fuzz ~~~ net_nft_nested_validators
+    net_winnat_udp_flows ~~~ net_nft_nested_validators
     net_netstack_windows_link --> net_port_forwarding
     net_port_forwarding --> net_stale_dnat_after_restart
     net_nftables_thread_safety --> net_stale_dnat_after_restart
@@ -69,10 +69,10 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart,net_forwarder_api_probe,net_forwarder_api_auth,net_network_create_netlink_dump,net_netstack_hardening succ
+    class net_netstack_windows_link,net_port_forwarding,net_bridge_networking,net_nftables_thread_safety,net_linux_nat_seccomp,net_stale_dnat_after_restart,net_forwarder_api_probe,net_forwarder_api_auth,net_network_create_netlink_dump,net_netstack_hardening,net_published_port_dnat succ
     class net_udp_publish,net_publish_host_ip blocked
     class net_publish_host_ip_warning,net_netstack_fuzz next
-    class net_nftables_tests_build,net_winnat_udp_flows,net_nft_nested_validators,net_published_port_dnat finding
+    class net_nftables_tests_build,net_winnat_udp_flows,net_nft_nested_validators finding
 ```
 <!-- END GENERATED: track-net -->
 
@@ -100,7 +100,7 @@ flowchart TB
 | `net-netstack-fuzz` | Fuzz the netstack rule paths | feature | linux-ci | next | unrated |  |  | net-netstack-hardening |  |  |  |  |
 | `net-winnat-udp-flows` | Guest UDP flows are unbounded on Windows | defect | windows-ci | next | unrated |  |  |  |  |  |  | pkg/tcpip/winnat/udp.go |
 | `net-nft-nested-validators` | nftables nested attribute checks never run | defect | linux-ci | next | unrated |  |  |  |  |  |  | pkg/tcpip/nftables/nftables_attrs.go |
-| `net-published-port-dnat` | Android flags break port publishing | defect | linux-ci | next | unrated |  |  |  |  |  |  |  |
+| `net-published-port-dnat` | Containers' net sysctls reach the engine | defect | linux-ci | done | unrated | 2026-12-31 | 2027-01-01 |  |  |  |  | linux-parity 53079748547; linux-parity 53080466670; pubport-bisect 53079748530; pubport-bisect 53080466743 |
 
 ### Details per node
 
@@ -125,7 +125,7 @@ flowchart TB
 | `net-netstack-fuzz` | Fuzz the netstack rule paths |  |  | Fuzz targets for the iptables rule blob, nftables batches with evaluation, and route/rule netlink, to find guest-reachable crashes that reading the code cannot see. | Owner (2026-12-30, ADR 0087 open point 2): a separate node after the hardening build. |  |  |  |  |
 | `net-winnat-udp-flows` | Guest UDP flows are unbounded on Windows |  |  | On the Windows engine, every new guest UDP flow gets its own goroutines and host socket with no limit, so one container can use up host resources (TCP is capped at 1024). | Found in the ADR 0087 read of the fork-only files (2026-12-31): handleUDP starts one goroutine (Dial, relayUDP with two copiers and a 64 KiB buffer each) per flow, and a DNS goroutine per port-53 flow, until udpIdle. winnat/nat.go:163 bounds in-flight TCP at 1024; UDP has no bound. Fix: a flow cap like TCP (drop new flows past it, count), as Linux conntrack caps nf_conntrack_max. Not a panic, so outside ADR 0087. |  |  |  |  |
 | `net-nft-nested-validators` | nftables nested attribute checks never run |  |  | The netstack's nftables parser never runs the checks attached to nested attributes (set descriptions, element lists, element expressions), so malformed nested input reaches the code that uses it instead of failing at parse time as on Linux. | Found while building ADR 0087 (2027-01-01). pkg/tcpip/nftables/nftables_attrs.go validateData returns nil for NLA_NESTED without calling the policy validator; only NLA_NESTED_ARRAY runs it. Dead validators: AttrArrayValidator on NFTA_SET_DESC_CONCAT, NFTA_SET_ELEM_EXPRESSIONS, NFTA_SET_ELEM_LIST_ELEMENTS (nftables_set.go). The string/binary half was fixed on android-netstack-hardening (775cc89f8). Linux nla_validate descends into nested policies. Fix: call the validator with arrayValidatorRuntimeOpts for NLA_NESTED, then parity-check the errnos of malformed element lists; not done in the hardening batch because it changes set-element parsing broadly. |  |  |  |  |
-| `net-published-port-dnat` | Android flags break port publishing |  |  | In an engine started with the Android flags (--binder --ebpf --kernel-release=6.6.0), ports published by netavark (nftables DNAT) get no data, from the host and from the engine's own loopback; the same build without those flags works. adb and scrcpy to Android therefore fail. | pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine 7003/7004 echo 65536/65536 on both; android engine 7001/7002 0 bytes, 7005 loopback timeout, adb offline. Prime suspect --ebpf (egress hook on the DNAT-to-local path, 2e9157429). Brief: scratchpad\briefs\gw-net-published-port-dnat.md. Blocks pp launcher-android-adb-port. |  |  |  |  |
+| `net-published-port-dnat` | Containers' net sysctls reach the engine |  |  | /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux. | pp android-instance runs 53011440987 (gw 5ae8c517) and 53011509287 (gw d843bae97): default engine echo 65536/65536, android engine 0 bytes, adb offline. Bisect on Linux runsc (podman engine in tree runsc, nginx -p 8080:80): every Android flag alone and together, with allow-all cgroup-skb programs attached, passes (53016354140); with redroid booted in pp's engine image (podman 6.2.0, netavark 2.1.0, cgroups on) the DNAT probes time out while the container IP works (53066469433); detaching all of netd's cgroup BPF programs does not help (53067509075). Cause: sysDirChildren bound the /proc/sys/net files to the root netns stack (upstream gvisor.dev/issue/1833), and ip_forward read back a per-inode cache, so the engine still read 1. Without forwarding netstack neither forwards host traffic nor delivers a de-NATed reply for 127.0.0.1 arriving on podman0. Confirmed 53079748530: a privileged alpine writing ip_forward=0 in a plain engine breaks DNAT, the engine writing 1 restores it, also with redroid. Fix: the nine stack-bound net sysctls resolve the calling task's netns per call; ip_forward reads inet.Stack.Forwarding. Red parity case proc_sysnet_netns (53079748547), green 53080466670 and pubport-bisect 53080466743. v0.11.2 ships with the leak as a known issue. Open: pp android.yml gates adb-published and scrcpy-frames on a gw ref with the fix (pp launcher-android-adb-port). |  |  |  |  |
 
 ### Folded items per node
 
