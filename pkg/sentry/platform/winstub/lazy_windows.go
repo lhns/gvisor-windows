@@ -23,6 +23,7 @@ import (
 	"os"
 	"slices"
 
+	"gvisor.dev/gvisor/pkg/sentry/platform"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
@@ -104,7 +105,7 @@ func (as *addressSpace) patchLazy(addr, rip uint64) bool {
 	}
 	// A failure leaves the page unmapped: the thread faults again, now as for any
 	// address that is not mapped, and the Sentry maps it.
-	if err := as.mapText(lo, lo+page, content, nil, nil, nil, nil, nil, as.lazyEntry(addr, rip, lo, content), nil); err != nil {
+	if err := as.mapText(lo, lo+page, content, nil, nil, nil, nil, nil, as.lazyEntry(addr, rip, lo, content), nil, platform.TextSource{}); err != nil {
 		debugf("lazy page %#x: %v", lo, err)
 		return false
 	}
@@ -237,7 +238,7 @@ func (as *addressSpace) walkPage(d *walkText, a uint64) error {
 		reach = []span{}
 	}
 	delete(d.patched, a)
-	if err := as.mapText(a, a+lazyPage, content, nil, nil, nil, nil, reach, nil, nil); err != nil {
+	if err := as.mapText(a, a+lazyPage, content, nil, nil, nil, nil, reach, nil, nil, platform.TextSource{}); err != nil {
 		return err
 	}
 	if v := as.findView(a); v != nil && v.priv != nil {
