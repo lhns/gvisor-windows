@@ -59,15 +59,19 @@ func TestGotoCycleRunTime(t *testing.T) {
 	// Stops the red run quickly instead of after 1 GB of stack.
 	defer debug.SetMaxStack(debug.SetMaxStack(64 << 20))
 
-	vmapGoto := func(target *Chain) *lookupOp {
+	// A verdict map whose catch-all element is `goto target`: an empty key
+	// backend misses every key, so the lookup always takes the catch-all.
+	vmapGoto := func(nf *NFTables, target *Chain) *lookupOp {
 		return &lookupOp{
 			set: &nftSet{
 				name:     "vm",
 				flags:    linux.NFT_SET_MAP,
 				dataType: linux.NFT_DATA_VERDICT,
-				elements: []nftSetElem{{
+				keyLen:   4,
+				backend:  nf.newSetMapBackend(4, 0),
+				catchAllElem: &nftSetElem{
 					data: dataOrVerdict{isVerdict: true, verdict: Verdict{Code: VC(linux.NFT_GOTO), Chain: target}},
-				}},
+				},
 			},
 			fillData: true,
 			dregIdx:  -1,
@@ -87,7 +91,7 @@ func TestGotoCycleRunTime(t *testing.T) {
 		{"vmap-goto", func(t *testing.T, nf *NFTables, tab *Table) {
 			a := addChainOrFail(t, nf, tab, "A", nil /* info */)
 			b := addChainOrFail(t, nf, tab, "B", nil /* info */)
-			addRuleOrFail(t, a, vmapGoto(b))
+			addRuleOrFail(t, a, vmapGoto(nf, b))
 			addRuleOrFail(t, b, gotoTo(t, a))
 			addRuleOrFail(t, inputBase(t, nf, tab), gotoTo(t, a))
 		}},
