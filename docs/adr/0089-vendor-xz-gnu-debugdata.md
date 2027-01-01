@@ -1,0 +1,35 @@
+# 0089. Function starts from .gnu_debugdata, with a vendored xz decoder
+
+- Status: Accepted (owner, 2027-01-01)
+- Date: 2027-01-01
+
+## Context
+- winstub finds guest %gs instructions by a linear decode of mapped text (ADR 0086). Zero padding before an aligned
+  entry with an odd byte count decodes in step as `00 65 ..`: the last zero swallows the 0x65 of a real %gs load, the
+  load stays unrewritten and reads the Windows TEB. ART's nterp handlers (128-byte blocks, zero filled) do this:
+  zygote dies at libart nterp_op_instance_of (boot 53098861452, node platform-gs-zero-pad-swallow).
+- Static count over the 1,353 x86-64 ELFs of redroid 15.0.0_64only-250627 with the real scanner (bcount-probe
+  53172986733; 755,188 sites today): restarting the decode at .dynsym/.symtab symbols, FDE starts or an nterp stride
+  recovers nothing (libart exports no handler symbols, has no .symtab, one FDE covers all of nterp). The function
+  symbols in .gnu_debugdata (Android's mini debug info: an xz-compressed ELF with a .symtab; 1,319 of the 1,353 files
+  carry it) recover all of them: 4 real sites (libart 0x201780 instance_of and 0x200e00 move_exception, 2 more), 0
+  data look-alikes, 0 sites lost.
+- Go's standard library has no xz decoder.
+
+## Decision
+- Vendor github.com/ulikunitz/xz (pure Go, BSD-3-Clause; the latest release, pinned in go.mod) and use it only to
+  decompress .gnu_debugdata.
+- elfdata reads the sized FUNC symbols of that .symtab that lie in executable sections and keeps, as exact restart
+  points, only the starts whose previous byte is 0x00 (the only ones a swallow can hide; functions are otherwise
+  padded with int3 or nops). They travel in the file's TextData like the oat gaps (cached per file identity in mm's
+  byte-bounded text-data cache, memoized per piece) and become points where the scanner starts decoding afresh.
+- Fallback: any failure (no section, xz error, a malformed ELF, a size or time cap) leaves the file as today's scan,
+  counted as "elfdata: debugdata rejected, <reason>".
+
+## Consequences
+- One new dependency in the Sentry, used by one function on untrusted guest files: the decompressed size is capped
+  and the decoder runs on data the guest mapped executable, like the other elfdata readers.
+- Cost: xz ~7.6 ms plus parse ~3.3 ms for libart, ~28 ms for the boot image plus libart (Python figures from the
+  probe; the Go build measures its own, "elfdata: debugdata parsed" with time). Paid once per file identity; the
+  filtered starts are a few per file.
+- Other swallow shapes in code without mini debug info stay as today (counted by the existing resync keys).
