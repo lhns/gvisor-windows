@@ -262,6 +262,7 @@ flowchart TB
 | Podman on CPUs without FSGSBASE | ✔ done · successful | The same acceptance in rewrite mode, which older CPUs and this development VM need because they cannot set the %fs base from user mode. |
 | One download with Podman inside | ✔ done · unrated | lhns/podman-portable ships one binary per OS with runsc, the Podman engine image, the Podman client and a docker name for it; v0.5.0 (on runsc v0.3.0) for Windows and Linux. |
 | Compose output cut before the end | ⏸ parked | Sometimes 'docker compose up --abort-on-container-exit' shows only the first line of a container's output although the container wrote all of it and exited 0, so the acceptance's compose step fails on a missing line. |
+| Appstart ClickHouse and health rows fail | ⚠ open | In the appstart profile, ClickHouse never answers and the in-engine healthcheck probe fails on Windows. Both are the test harness, not the engine. |
 | Pick gVisor as the base | ✔ done · unrated | Of all ways to run Linux code on Windows without admin, gVisor's user-space Linux kernel is the only one that already runs containers. |
 | Podman on Linux without root | ✔ done · successful | This branch's runsc runs an unmodified Podman engine as an ordinary Linux user without Docker or root; all 10 strict steps pass through the user-space NAT. |
 | Name it gvisor-windows | ✔ done · n/a | The project is an unofficial fork of gVisor's Go branch called gvisor-windows. |
@@ -314,6 +315,7 @@ flowchart TB
 - `platform-fs-prefix-swallow`: %fs scan swallows real %fs instructions
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
+- `workloads-appstart-clickhouse-health-windows`: Appstart ClickHouse and health rows fail
 <!-- END GENERATED: ready-now -->
 
 ## Running
@@ -346,7 +348,7 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2027-01-01.
+Generated on 2027-01-02.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
@@ -707,7 +709,7 @@ Each track has its own page with its tree, node table and per-node details.
 - [sentry - sentry](roadmap/tracks/sentry.md): 50 nodes (33 done, 3 in progress, 11 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
-- [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)
+- [workloads - workloads](roadmap/tracks/workloads.md): 28 nodes (26 done, 1 next, 1 parked)
 - [research - research](roadmap/tracks/research.md): 9 nodes (3 done, 6 abandoned)
 - [ops - operations](roadmap/tracks/ops.md): 43 nodes (41 done, 2 next)
 <!-- END GENERATED: tracks -->
