@@ -150,13 +150,12 @@ func (f *file) debugGaps() ([]Range, string) {
 	if dd == nil {
 		return nil, "no section"
 	}
-	c := &chunks{f: f, m: map[uint64][]byte{}, limit: debugMaxReadBytes}
-	// Pre-filter: the swallow needs `00 65` at a function entry, and entries are
-	// 16-aligned in virtual address. A file without such a byte pair in its code
-	// cannot have it, so the section is neither read nor decompressed.
-	if !c.hasSwallowCandidate(execs, vas) {
+	// Pre-filter (see hasSwallowCandidate): a file without a candidate entry in its
+	// code cannot have the swallow, so the section is neither read nor decompressed.
+	if !f.hasSwallowCandidate(execs, vas) {
 		return nil, whySkipped
 	}
+	c := &chunks{f: f, m: map[uint64][]byte{}, limit: debugMaxReadBytes}
 	packed := f.sectionData(dd, debugMaxPacked)
 	if packed == nil {
 		return nil, "section"
@@ -215,42 +214,80 @@ func (f *file) debugGaps() ([]Range, string) {
 	return gaps, ""
 }
 
-// hasSwallowCandidate reports whether a 0x65 byte follows a 0x00 byte at a
-// 16-aligned virtual address in one of the executable sections execs (vas are their
-// addresses): the start of a function whose first instruction has a %gs prefix,
-// after zero padding. It is true when it cannot tell (a read over the cap, or a
-// candidate at a section start whose previous byte is in another section).
-func (c *chunks) hasSwallowCandidate(execs []Range, vas []uint64) bool {
+// swallowLookback is how far before a block the pre-filter reads: the longest zero
+// fill it accepts (127) and the longest transfer it looks for (5 bytes), rounded up.
+const swallowLookback = 160
+
+// hasSwallowCandidate reports whether a function entry could be a swallow victim: a
+// 0x65 byte at a 16-aligned virtual address in one of the executable sections execs
+// (vas are their addresses) that follows an odd number (1..127) of 0x00 bytes, which
+// follow the end of an unconditional transfer (see endsTransfer). The text is
+// streamed through one buffer: nothing is kept. It is true when it cannot tell (a
+// read error or over the cap, or a candidate near a section start, where the bytes
+// before it are in another section).
+//
+// This only decides whether to decompress the symbols. The swallow is `00 65`
+// consumed as one instruction: it needs an odd zero fill, entered only after code
+// that does not fall through, right before a 16-aligned entry. Any form that
+// matches counts, so a false match costs time, never correctness.
+func (f *file) hasSwallowCandidate(execs []Range, vas []uint64) bool {
+	buf := make([]byte, swallowLookback+chunkSize)
+	var total uint64
 	for i, x := range execs {
-		// The first file offset of the section at a 16-aligned address.
-		o := x.Start + (-vas[i])&15
-		for o < x.End {
-			base := o &^ (chunkSize - 1)
-			b := c.chunk(base)
-			if b == nil {
+		for s := x.Start; s < x.End; s += chunkSize {
+			e := min(x.End, s+chunkSize)
+			ws := s - min(s-x.Start, swallowLookback)
+			if total += e - ws; total > debugMaxReadBytes {
 				return true
 			}
-			end := min(x.End, base+uint64(len(b)))
-			for ; o < end; o += 16 {
-				if b[o-base] != 0x65 {
-					continue
-				}
-				switch {
-				case o == x.Start:
+			b := buf[:e-ws]
+			if n, _ := f.r.ReadAt(b, int64(ws)); n != len(b) {
+				return true
+			}
+			// The first 16-aligned virtual address at or after s.
+			o := s + (-(vas[i] + (s - x.Start)) & 15)
+			for ; o < e; o += 16 {
+				if b[o-ws] == 0x65 && zeroFillAfterTransfer(b[:o-ws], ws == x.Start) {
 					return true
-				case o > base:
-					if b[o-base-1] == 0 {
-						return true
-					}
-				default:
-					if p := c.view(o-1, 1); p == nil || p[0] == 0 {
-						return true
-					}
 				}
 			}
 		}
 	}
 	return false
+}
+
+// zeroFillAfterTransfer reports whether pre, the bytes before an entry, ends in an
+// odd number (1..127) of zeros preceded by the end of an unconditional transfer.
+// atStart is true if pre begins at a section start: it is then true if the fill or
+// the transfer would begin before it.
+func zeroFillAfterTransfer(pre []byte, atStart bool) bool {
+	n := len(pre)
+	for k := 1; k <= 127; k++ {
+		if k > n {
+			return atStart
+		}
+		if pre[n-k] != 0 {
+			return false
+		}
+		if k&1 == 0 {
+			continue
+		}
+		q := pre[:n-k]
+		if endsTransfer(q) || (atStart && len(q) < 5) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsTransfer reports whether q ends in an instruction after which execution does
+// not continue: ret (c3), int3 (cc), ud2 (0f 0b), jmp rel8 (eb xx), jmp rel32
+// (e9 xx xx xx xx) or jmp *%reg (ff e0..e7).
+func endsTransfer(q []byte) bool {
+	l := len(q)
+	return l >= 1 && (q[l-1] == 0xc3 || q[l-1] == 0xcc) ||
+		l >= 2 && (q[l-2] == 0xeb || q[l-2] == 0xff && q[l-1]&0xf8 == 0xe0 || q[l-2] == 0x0f && q[l-1] == 0x0b) ||
+		l >= 5 && q[l-5] == 0xe9
 }
 
 // sectionData reads the section whose header is s, or returns nil if it is over max

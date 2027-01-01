@@ -24,10 +24,13 @@
   becomes a data range, like the oat gaps (ADR 0086): the scanner masks it, decoding restarts exactly at the start, and
   those bytes are never patched. Starts padded with int3 or nops give no range. The ranges travel in the file's
   TextData (cached per file identity in mm's byte-bounded text-data cache, memoized per piece); winstub is unchanged.
-- Pre-filter: the swallow needs `00 65` at a function entry, and entries are 16-aligned in virtual address, so before
-  the section is read or decompressed, the executable sections are scanned for a 0x65 byte at a 16-aligned address after a
-  0x00 byte. A file without one is skipped (counted as "elfdata: debugdata skipped, no candidate"); a file with one is
-  scanned as before.
+- Pre-filter: the swallow `00 65` needs an odd zero fill after code that does not fall through, ending at a 16-aligned
+  function entry. Before the section is read or decompressed, the executable sections are streamed once (one buffer, no
+  cache) for a 0x65 byte at a 16-aligned address, preceded by 1, 3, ..., 127 zero bytes, preceded by ret, int3, ud2,
+  `jmp rel8`, `jmp rel32` or `jmp *%reg`. A file without one is skipped (counted as "elfdata: debugdata skipped, no
+  candidate"); a file with one is scanned as before. A false match costs time, never correctness; when it cannot tell
+  (read error, over the read cap, a candidate at a section start) the file is parsed.
+- An ART oat file gets its exact gaps from OatGaps (ADR 0086); DebugGaps is not run on it (not counted separately).
 - Symbols may overlap (clang CFI jump table entries carry the size of the rest of the table; labels and .cold parts nest
   in functions; 123 of 1,477 image files). A gap is taken only after the maximum end of all earlier symbols, so an overlap
   never makes a gap cover code, and the file is not rejected for it.
