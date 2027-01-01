@@ -45,6 +45,10 @@ func (as *addressSpace) mapText(lo, hi uint64, content []byte, buf *[]byte, data
 		}
 	}
 	k.data = dataKey(rel)
+	if profkeys.On && len(rel.data) >= internMin {
+		// What this address space refers to of a big list (shared, internRngs).
+		profkeys.Add("winstub: text data ranges of a piece mapped (ns column: bytes referenced per AS)", 1, int64(16*len(rel.data)))
+	}
 	want := as.basesWith(k, lo)
 	var e *textEntry
 	if as.hasTracerBytes(lo, content) {

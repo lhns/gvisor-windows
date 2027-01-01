@@ -23,10 +23,12 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"sync"
 
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
 
 // Data in text (ADR 0029). An ELF file built with old toolchains has its headers,
@@ -108,7 +110,10 @@ func (as *addressSpace) MapFileLazy(addr hostarch.Addr, f memmap.File, fr memmap
 	return as.mapFile(addr, f, fr, at, precommit, nil, nil, nil, true, file, false, platform.TextSource{}, nil)
 }
 
-// relData returns the parts of data inside [lo,hi), as offsets from lo.
+// relData returns the parts of data inside [lo,hi), as offsets from lo. A long list
+// (an oat file's method gaps: 10^4 to 10^5 ranges) is shared by every address space
+// that maps the same piece of the same file: the offsets do not depend on where it is
+// mapped, and nothing changes a list once made (internRngs).
 func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 	var out []rng
 	for _, d := range data {
@@ -116,7 +121,53 @@ func relData(lo, hi uint64, data []hostarch.AddrRange) []rng {
 			out = append(out, rng{s - lo, e - lo})
 		}
 	}
-	return out
+	return internRngs(out)
+}
+
+// Interned range lists: one copy of each list of at least internMin ranges, up to
+// internMaxBytes in all (then lists are not shared). The lists are read-only.
+const (
+	internMin      = 256
+	internMaxBytes = 64 << 20
+)
+
+var interned struct {
+	mu    sync.Mutex
+	m     map[uint64][][]rng // by hash
+	bytes int
+}
+
+// internRngs returns the shared list equal to r, adding r (its capacity cut to its
+// length, so that an append copies) if there is none.
+func internRngs(r []rng) []rng {
+	if len(r) < internMin {
+		return r
+	}
+	h := uint64(14695981039346656037)
+	for _, x := range r {
+		h = (h ^ x.lo) * 1099511628211
+		h = (h ^ x.hi) * 1099511628211
+	}
+	interned.mu.Lock()
+	defer interned.mu.Unlock()
+	for _, c := range interned.m[h] {
+		if slices.Equal(c, r) {
+			return c
+		}
+	}
+	if interned.bytes+16*len(r) > internMaxBytes {
+		return r
+	}
+	if interned.m == nil {
+		interned.m = map[uint64][][]rng{}
+	}
+	r = slices.Clip(r)
+	interned.m[h] = append(interned.m[h], r)
+	interned.bytes += 16 * len(r)
+	if profkeys.On {
+		profkeys.Add("winstub: text data ranges, new shared list (ns column: bytes)", 1, int64(16*len(r)))
+	}
+	return r
 }
 
 // relSlots returns the slot addresses (sorted) as offsets from lo, the start of the

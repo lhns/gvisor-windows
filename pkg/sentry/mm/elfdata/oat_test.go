@@ -199,7 +199,7 @@ func buildOat(s oatSpec) ([]byte, []uint32) {
 		le.PutUint64(b[dynOff+16*i:], d[0])
 		le.PutUint64(b[dynOff+16*i+8:], d[1])
 	}
-	ph(0, 1, 4, 0, vaBase, oatFileExec)
+	ph(0, 1, 4, 0, vaBase, 0x2000) // (ends where oatexec's va starts)
 	ph(1, 1, 5, oatFileExec, oatVAExec, uint64(len(text)))
 	ph(2, 2, 4, dynOff, vaBase+dynOff, 64)
 

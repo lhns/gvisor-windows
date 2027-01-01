@@ -140,6 +140,12 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 // them corrupts the tables (ADR 0086).
 func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 	data, unsure, lazy := elfdata.Analyze(r, size)
+	if !lazy {
+		// The gaps of an ART oat file (padding and method headers between the methods)
+		// lie inside its .text: they are added after the data ranges, which refuse
+		// to overlap code (ADR 0086).
+		data = elfdata.Union(data, elfdata.OatGaps(r, size))
+	}
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
 		td.TLSSlots = elfdata.TLSSlots(r, size)
@@ -166,6 +172,9 @@ func selfHashOf(r io.ReaderAt, size int64) *memmap.SelfHash {
 
 func mappableRanges(rs []elfdata.Range) []memmap.MappableRange {
 	var out []memmap.MappableRange
+	if len(rs) > 16 {
+		out = make([]memmap.MappableRange, 0, len(rs))
+	}
 	for _, r := range rs {
 		out = append(out, memmap.MappableRange{Start: r.Start, End: r.End})
 	}
