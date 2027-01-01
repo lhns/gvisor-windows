@@ -147,9 +147,13 @@ func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 		// The gaps of an ART oat file (padding and method headers between the methods)
 		// lie inside its .text: they are added after the data ranges, which refuse
 		// to overlap code (ADR 0086).
-		data = elfdata.Union(data, elfdata.OatGaps(r, size))
-		// The zero padding before function starts (ADR 0089): inside .text too.
-		data = elfdata.Union(data, elfdata.DebugGaps(r, size))
+		// The zero padding before function starts (ADR 0089): inside .text too. An
+		// oat file has its exact gaps already, so it is not looked at again.
+		oat := elfdata.OatGaps(r, size)
+		data = elfdata.Union(data, oat)
+		if oat == nil {
+			data = elfdata.Union(data, elfdata.DebugGaps(r, size))
+		}
 	}
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
