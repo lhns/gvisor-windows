@@ -6772,27 +6772,29 @@
   title: Guest-reachable netstack panics become drops
   track: net
   kind: feature
-  state: in-progress
-  outcome: unrated
-  evidence: []
-  verdict_quote: ''
+  state: done
+  outcome: successful
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079285753
+  - https://github.com/lhns/gvisor-windows/actions/runs/53079289875
+  verdict_quote: netstack merge gate 53079289875 SUCCESS (ci 53079285753 SUCCESS earlier)
   headline: ''
   depends_on:
   - sentry-android-hostnet-engine-death
   replaced_by: []
   lane: linux-ci
   start: 2026-12-31
-  end: ''
+  end: 2027-01-01
   folded: []
   overview: false
   plain: Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
-  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Build on android-netstack-hardening: tcpip.Defects (/netstack/defects/<site>, rate-limited log), go-test, linux-parity and windows-android fail on unexpected defects; upstream 325c756d1, 65029521d, f7a72b9a8 ported (red 53015372819); R1 drop+count (red 53013303128, green 53014843705); R4 run time, R2, R3 (red 53018979096); 25 I-distant (red 53018310181, green 53019925703); U1 reachable four ways (set-element dump bound, unbounded names/user data/xt info/set exprs) -> caps with Linux errnos plus EMSGSIZE backstop (red 53020732813, green 53021700005); fork-only read found B1 (ebpf getsockopt NULL optval, --ebpf), fixed; iptables target/filter unknown hook -> ipt_hook; nftables string/binary validators were never run (fixed). Native control: vmap goto cycle is EMLINK. IPv6 forwarding ICMP codes follow net/ipv6/route.c (v6.6) ip6_rt_init_dst_reject and ip6_pkt_discard/prohibit. Follow-up: net-winnat-udp-flows.'
+  notes: 'Owner accepted ADR 0087 (2026-12-30). Audit (docs/adr/0087-audit.md): R1 double NAT, R2 forwarding to prohibit/blackhole/unreachable, R3 REDIRECT without an address, R4 nftables vmap goto cycle (stack overflow, worst: first), R5 REJECT tcp-reset, R6 tun in a bridge; U1 netlink attr > 64 KiB, U2 xt NAT in non-base chains; plus the 25 I-distant sites. Build on android-netstack-hardening: tcpip.Defects (/netstack/defects/<site>, rate-limited log), go-test, linux-parity and windows-android fail on unexpected defects; upstream 325c756d1, 65029521d, f7a72b9a8 ported (red 53015372819); R1 drop+count (red 53013303128, green 53014843705); R4 run time, R2, R3 (red 53018979096); 25 I-distant (red 53018310181, green 53019925703); U1 reachable four ways (set-element dump bound, unbounded names/user data/xt info/set exprs) -> caps with Linux errnos plus EMSGSIZE backstop (red 53020732813, green 53021700005); fork-only read found B1 (ebpf getsockopt NULL optval, --ebpf), fixed; iptables target/filter unknown hook -> ipt_hook; nftables string/binary validators were never run (fixed). Native control: vmap goto cycle is EMLINK. IPv6 forwarding ICMP codes follow net/ipv6/route.c (v6.6) ip6_rt_init_dst_reject and ip6_pkt_discard/prohibit. Follow-up: net-winnat-udp-flows. 2027-01-01: Merged into windows (android-netstack-hardening 17ff90150): full ci 53079285753 and merge gate 53079289875 green; windows-android 53066564566 first real Windows run of the new cases. Follow-ups: net-winnat-udp-flows, net-nft-nested-validators.'
 
 - id: net-netstack-fuzz
   title: Fuzz the netstack rule paths
   track: net
   kind: feature
-  state: blocked
+  state: next
   outcome: unrated
   evidence: []
   verdict_quote: ''
