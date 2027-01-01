@@ -158,6 +158,33 @@ func (t *Task) probeNullCall(addr hostarch.Addr) {
 			show("return address", v, 16, 24)
 		}
 	}
+	// The code the entry point and data_ lead to (the Sentry's view is the
+	// original, unpatched bytes), its vma, and for `jmp|call *%gs:off` the Thread
+	// field at the guest's %gs base.
+	if eb := make([]byte, 16); true {
+		if _, err := t.CopyInBytes(hostarch.Addr(rdi+0x10), eb); err == nil {
+			le := func(b []byte) uint64 {
+				var v uint64
+				for j := 7; j >= 0; j-- {
+					v = v<<8 | uint64(b[j])
+				}
+				return v
+			}
+			for i, what := range []string{"data_", "entry"} {
+				a := le(eb[8*i:])
+				show("code "+what, a, 16, 48)
+				vl, _, _, pl := m.ProbeDescribe(t, hostarch.Addr(a))
+				p("code %s %#x: vma %s; pma %s", what, a, vl, pl)
+				c := make([]byte, 8)
+				if _, err := t.CopyInBytes(hostarch.Addr(a), c); err == nil && c[0] == 0x65 && c[1] == 0xff && (c[2] == 0x14 || c[2] == 0x24) && c[3] == 0x25 {
+					off := uint64(c[4]) | uint64(c[5])<<8 | uint64(c[6])<<16 | uint64(c[7])<<24
+					f := make([]byte, 8)
+					_, ferr := t.CopyInBytes(hostarch.Addr(r.Gs_base+off), f)
+					p("code %s: %%gs jmp/call off %#x: Thread (gs_base %#x) field %#x (%v)", what, off, r.Gs_base, le(f), ferr)
+				}
+			}
+		}
+	}
 	pg := rdi &^ 0xfff
 	page := make([]byte, 4096)
 	got, err := t.CopyInBytes(hostarch.Addr(pg), page)

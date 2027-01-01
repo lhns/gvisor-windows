@@ -1147,6 +1147,12 @@ func (as *addressSpace) probeNullCall(t *thread, ctx *ctxBuf, rip uint64) {
 		log.Printf("winstub: nullcall view at rdi: none")
 	}
 	as.mu.Unlock()
+	// The code the ArtMethod's entry point (and its data_, the JNI entry) leads to:
+	// nterp called it and it went on to address 0 without a call.
+	if eb, ok := as.readStub(rdi+0x10, 16); ok {
+		as.probeCode(t, "data_ (rdi+0x10)", binary.LittleEndian.Uint64(eb[0:8]), teb)
+		as.probeCode(t, "entry (rdi+0x18)", binary.LittleEndian.Uint64(eb[8:16]), teb)
+	}
 	if len(code) == 24 && code[8] == 0x90 && code[9] == 0xFF && code[10] == 0x14 && code[11] == 0x25 {
 		slot := uint64(binary.LittleEndian.Uint32(code[12:16]))
 		sv, sok := as.readStub(slot, 8)
@@ -1171,5 +1177,61 @@ func (as *addressSpace) probeNullCall(t *thread, ctx *ctxBuf, rip uint64) {
 		_, known := as.fsWhy[gsTrampKey(off)]
 		as.mu.Unlock()
 		log.Printf("winstub: nullcall in-place call: slot %#x holds % x (%v; Sentry's copy % x), trampoline % x, off %#x (known %v), Thread field % x", slot, sv, sok, mine, tr, off, known, fv)
+	}
+}
+
+// (probe only) probeCode logs the stub's bytes at a, its view, and for a %gs
+// jmp/call there (in place through a slot, or left as it is) the slot, the
+// trampoline and the Thread field it loads.
+func (as *addressSpace) probeCode(t *thread, what string, a, gsBase uint64) {
+	b, ok := as.readStub(a-16, 48)
+	if !ok {
+		log.Printf("winstub: nullcall code %s %#x: unreadable", what, a)
+		return
+	}
+	as.mu.Lock()
+	vd := "none"
+	if v := as.findView(a); v != nil {
+		pd := "nil"
+		if v.priv != nil {
+			pd = fmt.Sprintf("{id %d shared %v kind %v src %d delta %#x}", v.priv.id, v.priv.shared, v.priv.kind, v.priv.srcID, v.priv.srcDelta)
+		}
+		vd = fmt.Sprintf("%#x-%#x off %#x prot %#x priv %s sys %v lazy %v raw %v walk %v", v.lo, v.hi, v.off, v.prot, pd, v.sys, v.lazy, v.raw, v.walk != nil)
+	}
+	why := as.fsWhy[a]
+	as.mu.Unlock()
+	log.Printf("winstub: nullcall code %s %#x: stub bytes [-16,+32): % x | % x; view %s; fsWhy %q", what, a, b[:16], b[16:], vd, why)
+	c := b[16:]
+	field := func(off uint64) string {
+		fv, ok := as.readStub(gsBase+off, 8)
+		if !ok {
+			return "unreadable"
+		}
+		return fmt.Sprintf("%#x", binary.LittleEndian.Uint64(fv))
+	}
+	switch {
+	case c[0] == 0x90 && c[1] == 0xFF && (c[2] == 0x14 || c[2] == 0x24) && c[3] == 0x25:
+		slot := uint64(binary.LittleEndian.Uint32(c[4:8]))
+		sv, sok := as.readStub(slot, 8)
+		var entry uint64
+		if sok {
+			entry = binary.LittleEndian.Uint64(sv)
+		}
+		tr, _ := as.readStub(entry, gsTrampLen)
+		off := int64(-1)
+		for i := 0; i+7 <= len(tr); i++ {
+			if tr[i] == 0x48 && tr[i+1] == 0x8B && tr[i+2] == 0x9B {
+				off = int64(binary.LittleEndian.Uint32(tr[i+3:]))
+				break
+			}
+		}
+		fd := "-"
+		if off >= 0 {
+			fd = field(uint64(off))
+		}
+		log.Printf("winstub: nullcall code %s: in-place %%gs jmp/call: slot %#x holds %#x (%v; Sentry's copy % x), trampoline % x, off %#x, Thread field (gs %#x) %s", what, slot, entry, sok, as.fsGet(slot, 8), tr, off, gsBase, fd)
+	case c[0] == 0x65 && c[1] == 0xFF && (c[2] == 0x14 || c[2] == 0x24) && c[3] == 0x25:
+		off := uint64(binary.LittleEndian.Uint32(c[4:8]))
+		log.Printf("winstub: nullcall code %s: %%gs jmp/call left as it is, off %#x, Thread field (gs %#x) %s", what, off, gsBase, field(off))
 	}
 }
