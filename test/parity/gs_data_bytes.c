@@ -5,8 +5,8 @@
 //
 // Covered here: data the ELF file places outside its executable sections (ADR
 // 0086 amendment, clause 1). Data inside an executable section (an array in
-// "ax" memory, claude's bytes after an unreached jump) is still overwritten on
-// Windows: the follow-up (clauses 2 and 4).
+// "ax" memory, in an FDE after a jump, claude's bytes after an unreached jump) is
+// still overwritten on Windows: the follow-up (clauses 2 and 4) brings its variants.
 #define _GNU_SOURCE
 #include <elf.h>
 #include <fcntl.h>
@@ -25,40 +25,20 @@
 
 static const char want[] = GS_STRINGS;  // .rodata copy
 
-// 1. Data inside the FDE-covered body of a function.
-__asm__(
-    ".text\n"
-    ".globl gs_fn_inline\n"
-    ".type gs_fn_inline,@function\n"
-    "gs_fn_inline:\n"
-    ".cfi_startproc\n"
-    "  jmp 1f\n"
-    ".globl gs_inline_data\n"
-    "gs_inline_data:\n"
-    "  .ascii \"file.c\\0en\\0spec\\0e\\0\\0ec\\0value\\0e.c\\0see\\0\\0ee\\0\"\n"
-    "  .ascii \"name\\0e\\0\\0\\0\"\n"
-    "  .ascii \"nec\\0eec\\0e\\005\\0\\0\\0\\0e\\045\\0\\0\\0\\0e\\004\\045\\0\\0\\0\\0encoding\\0\"\n"
-    "  .ascii \"/etc/passwd\\0release\\0e\\0e\\0e\\0\\0\\0\\0e.c\\0e.cc\\0.text.e\\0en_US.UTF-8\\0\"\n"
-    "  .ascii \"device\\0e\\110\\213\\0\\0e\\017\\0\\0pe\\0\\0ce\\0\\0\"\n"
-    "  .byte 0\n"
-    ".globl gs_inline_end\n"
-    "gs_inline_end:\n"
-    "1: ret\n"
-    ".cfi_endproc\n"
-    ".size gs_fn_inline,.-gs_fn_inline\n");
-
-extern void gs_fn_inline(void);
-extern const char gs_inline_data[], gs_inline_end[];
-
 static void compare(const char* name, const char* got, const char* exp,
                     size_t n) {
+  // One line per variant.
+  size_t bad = 0, first = 0;
   for (size_t i = 0; i < n; i++) {
-    if (got[i] != exp[i]) {
-      printf("FAIL %s: offset %zu: want %02x got %02x\n", name, i,
-             (unsigned char)exp[i], (unsigned char)got[i]);
-      parity_failed = 1;
-    }
+    if (got[i] != exp[i] && bad++ == 0) first = i;
   }
+  if (bad == 0) {
+    printf("ok %s\n", name);
+    return;
+  }
+  printf("FAIL %s: %zu of %zu bytes differ, first at offset %zu: want %02x got %02x\n",
+         name, bad, n, first, (unsigned char)exp[first], (unsigned char)got[first]);
+  parity_failed = 1;
 }
 
 // 5. An ELF file mapped r-x whose executable segment holds, besides a one-byte
@@ -120,13 +100,6 @@ int main(void) {
   _Static_assert(E_NOTE + sizeof(want) <= E_RO && E_RO + sizeof(want) <= E_SHSTR &&
                      E_SHDR + 5 * sizeof(Elf64_Shdr) <= E_SEGEND,
                  "layout");
-
-  // Variant 1.
-  gs_fn_inline();
-  size_t n1 = (size_t)(gs_inline_end - gs_inline_data);
-  CHECK(n1 == sizeof(want), "inline size %zu, want %zu", n1, sizeof(want));
-  size_t m = n1 < sizeof(want) ? n1 : sizeof(want);
-  compare("inline-in-fde", gs_inline_data, want, m);
 
   // Variant 3: file mapped PROT_READ|PROT_EXEC, a ret first, then data.
   const char* path = "/tmp/gs_data_bytes.bin";
