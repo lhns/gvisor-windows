@@ -524,6 +524,7 @@ func resyncGS(code []byte, x ins, next int, ok, lost bool) (int, bool) {
 			continue
 		}
 		if y, _, yok := step(code, p); yok && y.cls == clsFS && !y.badPfx {
+			probeResync(code, x, p, lost)
 			return p, false
 		}
 	}
