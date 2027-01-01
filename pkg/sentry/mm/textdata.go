@@ -18,8 +18,6 @@
 package mm
 
 import (
-	"container/list"
-	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
 	"slices"
 	"sort"
@@ -29,8 +27,10 @@ import (
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
+	"gvisor.dev/gvisor/pkg/sentry/mm/costlru"
 	"gvisor.dev/gvisor/pkg/sentry/mm/elfdata"
 	"gvisor.dev/gvisor/pkg/sentry/platform"
+	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 	"gvisor.dev/gvisor/pkg/usermem"
 )
@@ -53,7 +53,7 @@ type textDataKey struct {
 
 const (
 	// textDataCacheBytes bounds the cost of the files textDataCache remembers: an
-	// Android zygote maps ~330 oat files, far more than a count of files could hold
+	// Android zygote maps ~330 files, more than a count of files could hold
 	// without the big ones (an oat file has 10^4 to 10^5 ranges) filling memory.
 	textDataCacheBytes = 64 << 20
 	// textDataCacheMax is a backstop on the number of files.
@@ -61,83 +61,36 @@ const (
 )
 
 // textDataCache remembers the text data of the files mapped (least recently used
-// out). A nil result is not stored: it costs nothing to find again, and it would
-// take a place that a file with ranges needs.
-var textDataCache = textDataLRU{budget: textDataCacheBytes, max: textDataCacheMax}
-
-type textDataLRU struct {
-	budget int64 // bound on the sum of the costs of the entries
-	max    int   // bound on the number of entries
-
-	mu    sync.Mutex
-	m     map[textDataKey]*list.Element
-	lru   list.List // of *textDataEntry, most recent first
-	bytes int64     // the sum of the costs of the entries
-}
-
-type textDataEntry struct {
-	key  textDataKey
-	td   *memmap.TextData
-	cost int64
-}
+// out), nil results too: finding them again reads the file's headers on every
+// mapping, and one costs only its entry.
+var textDataCache = costlru.Cache[textDataKey, *memmap.TextData]{Budget: textDataCacheBytes, Max: textDataCacheMax}
 
 // textDataCost approximates what td holds: its ranges, and the per-piece memos that
 // the platform makes from them (16 bytes a range, the memos about as much again).
 func textDataCost(td *memmap.TextData) int64 {
+	if td == nil {
+		return 256
+	}
 	return int64(32*(len(td.Ranges)+len(td.FSUnsure)) + 256)
 }
 
-func (c *textDataLRU) get(k textDataKey) (td *memmap.TextData, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.m[k]
-	if !ok {
-		if profkeys.On {
+func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) {
+	td, ok = textDataCache.Get(k)
+	if profkeys.On {
+		if ok {
+			profkeys.Count("mm: text data cache, hit", 0)
+		} else {
 			profkeys.Count("mm: text data cache, miss", 0)
 		}
-		return nil, false
 	}
-	c.lru.MoveToFront(e)
-	if profkeys.On {
-		profkeys.Count("mm: text data cache, hit", 0)
-	}
-	return e.Value.(*textDataEntry).td, true
+	return td, ok
 }
 
-func (c *textDataLRU) put(k textDataKey, td *memmap.TextData) {
-	if td == nil {
-		return
-	}
-	cost := textDataCost(td)
-	if cost > c.budget {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil {
-		c.m = map[textDataKey]*list.Element{}
-	}
-	if e, ok := c.m[k]; ok {
-		c.lru.MoveToFront(e)
-		return
-	}
-	c.m[k] = c.lru.PushFront(&textDataEntry{k, td, cost})
-	c.bytes += cost
-	for c.bytes > c.budget || c.lru.Len() > c.max {
-		old := c.lru.Back()
-		ent := old.Value.(*textDataEntry)
-		c.lru.Remove(old)
-		delete(c.m, ent.key)
-		c.bytes -= ent.cost
-		if profkeys.On {
-			profkeys.Count("mm: text data cache, evicted", 0)
-		}
+func storeTextData(k textDataKey, td *memmap.TextData) {
+	if n := textDataCache.Put(k, td, textDataCost(td)); n > 0 && profkeys.On {
+		profkeys.Add("mm: text data cache, evicted", int64(n), 0)
 	}
 }
-
-func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) { return textDataCache.get(k) }
-
-func storeTextData(k textDataKey, td *memmap.TextData) { textDataCache.put(k, td) }
 
 // fileIdentity stats fd: its identity (device, inode, size, modification time), its
 // size, and whether the identity is complete (the file system reports the inode and
@@ -195,6 +148,8 @@ func ELFTextData(r io.ReaderAt, size int64) *memmap.TextData {
 		// lie inside its .text: they are added after the data ranges, which refuse
 		// to overlap code (ADR 0086).
 		data = elfdata.Union(data, elfdata.OatGaps(r, size))
+		// The zero padding before function starts (ADR 0089): inside .text too.
+		data = elfdata.Union(data, elfdata.DebugGaps(r, size))
 	}
 	td := &memmap.TextData{Ranges: mappableRanges(data), FSUnsure: mappableRanges(unsure), Lazy: lazy}
 	if !lazy {
