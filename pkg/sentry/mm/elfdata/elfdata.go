@@ -26,6 +26,7 @@ import (
 	"encoding/binary"
 	"io"
 	"sort"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 )
@@ -72,6 +73,8 @@ type file struct {
 	segs  []seg
 	exec  []Range // file ranges of the executable PT_LOAD segments
 	ehdr  []byte  // the ELF header
+
+	oatT0 time.Time // when oatGaps started (only with profkeys.On)
 
 	sh      []byte // the section header table (shdrs)
 	shState int

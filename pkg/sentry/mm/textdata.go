@@ -51,34 +51,67 @@ type textDataKey struct {
 	mtimeNsec          uint32
 }
 
-// textDataCacheSize bounds the files textDataCache remembers (least recently used out).
-const textDataCacheSize = 256
+const (
+	// textDataCacheBytes bounds the cost of the files textDataCache remembers: an
+	// Android zygote maps ~330 oat files, far more than a count of files could hold
+	// without the big ones (an oat file has 10^4 to 10^5 ranges) filling memory.
+	textDataCacheBytes = 64 << 20
+	// textDataCacheMax is a backstop on the number of files.
+	textDataCacheMax = 4096
+)
 
-var textDataCache struct {
-	mu  sync.Mutex
-	m   map[textDataKey]*list.Element
-	lru list.List // of *textDataEntry, most recent first
+// textDataCache remembers the text data of the files mapped (least recently used
+// out). A nil result is not stored: it costs nothing to find again, and it would
+// take a place that a file with ranges needs.
+var textDataCache = textDataLRU{budget: textDataCacheBytes, max: textDataCacheMax}
+
+type textDataLRU struct {
+	budget int64 // bound on the sum of the costs of the entries
+	max    int   // bound on the number of entries
+
+	mu    sync.Mutex
+	m     map[textDataKey]*list.Element
+	lru   list.List // of *textDataEntry, most recent first
+	bytes int64     // the sum of the costs of the entries
 }
 
 type textDataEntry struct {
-	key textDataKey
-	td  *memmap.TextData // nil: nothing to report
+	key  textDataKey
+	td   *memmap.TextData
+	cost int64
 }
 
-func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) {
-	c := &textDataCache
+// textDataCost approximates what td holds: its ranges, and the per-piece memos that
+// the platform makes from them (16 bytes a range, the memos about as much again).
+func textDataCost(td *memmap.TextData) int64 {
+	return int64(32*(len(td.Ranges)+len(td.FSUnsure)) + 256)
+}
+
+func (c *textDataLRU) get(k textDataKey) (td *memmap.TextData, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.m[k]
 	if !ok {
+		if profkeys.On {
+			profkeys.Count("mm: text data cache, miss", 0)
+		}
 		return nil, false
 	}
 	c.lru.MoveToFront(e)
+	if profkeys.On {
+		profkeys.Count("mm: text data cache, hit", 0)
+	}
 	return e.Value.(*textDataEntry).td, true
 }
 
-func storeTextData(k textDataKey, td *memmap.TextData) {
-	c := &textDataCache
+func (c *textDataLRU) put(k textDataKey, td *memmap.TextData) {
+	if td == nil {
+		return
+	}
+	cost := textDataCost(td)
+	if cost > c.budget {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
@@ -88,13 +121,23 @@ func storeTextData(k textDataKey, td *memmap.TextData) {
 		c.lru.MoveToFront(e)
 		return
 	}
-	c.m[k] = c.lru.PushFront(&textDataEntry{k, td})
-	if c.lru.Len() > textDataCacheSize {
+	c.m[k] = c.lru.PushFront(&textDataEntry{k, td, cost})
+	c.bytes += cost
+	for c.bytes > c.budget || c.lru.Len() > c.max {
 		old := c.lru.Back()
+		ent := old.Value.(*textDataEntry)
 		c.lru.Remove(old)
-		delete(c.m, old.Value.(*textDataEntry).key)
+		delete(c.m, ent.key)
+		c.bytes -= ent.cost
+		if profkeys.On {
+			profkeys.Count("mm: text data cache, evicted", 0)
+		}
 	}
 }
+
+func cachedTextData(k textDataKey) (td *memmap.TextData, ok bool) { return textDataCache.get(k) }
+
+func storeTextData(k textDataKey, td *memmap.TextData) { textDataCache.put(k, td) }
 
 // fileIdentity stats fd: its identity (device, inode, size, modification time), its
 // size, and whether the identity is complete (the file system reports the inode and
