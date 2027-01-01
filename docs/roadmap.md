@@ -218,6 +218,8 @@ flowchart TB
 | ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
 | Native %fs repairs under preemption | ⚠ open | In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite. |
+| Zero padding hides a %gs load | ⚠ open | Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote. |
+| %gs sites trap at piece starts | ⚠ open | %gs sites in the first 48 bytes of a mapped text piece without context below are not trusted (the piece may begin inside an instruction) and always go to the debugger, even where the file says exactly where code starts (the start of an oat file's text). |
 | %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
 | Two new CI flakes | ⚠ open | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. |
 | FS repair retries a jump to 0 | ⚠ open | When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash. |
@@ -303,6 +305,8 @@ flowchart TB
 - `platform-debug-poll-effect`: Why debugger polls help busy hosts
 - `platform-native-fs-repair-under-preemption`: Native %fs repairs under preemption
 - `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
+- `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load
+- `platform-gs-piece-start-zone`: %gs sites trap at piece starts
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
 - `platform-ci-new-flakes-1231`: Two new CI flakes
 - `platform-fs-repair-exec-zero`: FS repair retries a jump to 0
@@ -693,7 +697,7 @@ Generated on 2027-01-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 128 nodes (99 done, 1 in progress, 14 next, 1 blocked, 11 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 130 nodes (99 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 48 nodes (32 done, 3 in progress, 10 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)

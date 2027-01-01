@@ -6889,6 +6889,46 @@
   plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
   notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
 
+- id: platform-gs-zero-pad-swallow
+  title: 'Zero padding hides a %gs load'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53098861452
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: 'Hand-written code pads its entry points with zero bytes; when the count is odd, the engine''s code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART''s Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote.'
+  notes: '2027-01-01, boot 53098861452 (android-m6-oat): zygote now reaches beginPreload and dies every start. libart+0x201780 (nterp_op_instance_of, 128-aligned) `65 48 8b 04 25 d8 00 00 00` is left in the stub: the 15 zeros after `eb b8` decode in step as 7x `00 00` + `00 65 48`; rax=0 -> fault at 0xd50 -> NPE in IoUtils$FileReader.<init>, then abort ''Invalid address for an implicit NullPointerException check: 0xd50''. Neither resyncGS (in step, valid) nor OatGaps (libart is not an oat) reaches it. Step 1 (coordinator): static count of the shape (zeros from an unconditional transfer to a 16-aligned rewritable %gs instruction) in libart, other .so and oat files: real sites recovered vs data look-alikes turned into sites; then the rule is decided.'
+
+- id: platform-gs-piece-start-zone
+  title: '%gs sites trap at piece starts'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53098861452
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: '%gs sites in the first 48 bytes of a mapped text piece without context below are not trusted (the piece may begin inside an instruction) and always go to the debugger, even where the file says exactly where code starts (the start of an oat file''s text).'
+  notes: '2027-01-01, boot 53098861452: 516 debugger sites ''start of a range'', e.g. boot.oat+0x9a010/0x9a020 (JNI dlsym trampolines T1/T2, `jmp *%gs:off`) and boot-core-icu4j.oat+0x2e028 (a method''s first `test $7,%gs:0`). Predates the oat batch (zoneNoContext = 48). Fix only if hotsites shows them hot: trust a piece start that is the start of an executable section or a known code start.'
+
 - id: platform-gs-data-patched
   title: '%gs rewrite patches data bytes'
   track: platform

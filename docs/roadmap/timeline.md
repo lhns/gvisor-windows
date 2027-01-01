@@ -136,6 +136,8 @@ gantt
     Guest ranges free for ART and ASAN :platform_guest_layout_art_asan, 2026-12-30, 2026-12-30
     Guest GS base spike :platform_guest_gs_base, 2026-12-29, 2026-12-29
     Guest %gs rewritten in file-backed code :platform_guest_gs_rewrite, 2026-12-30, 2026-12-30
+    Zero padding hides a %gs load :platform_gs_zero_pad_swallow, 2027-01-01, 2027-01-01
+    %gs sites trap at piece starts :platform_gs_piece_start_zone, 2027-01-01, 2027-01-01
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26
