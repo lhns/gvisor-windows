@@ -24,6 +24,7 @@ import (
 	"math/bits"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -1233,5 +1234,97 @@ func (as *addressSpace) probeCode(t *thread, what string, a, gsBase uint64) {
 	case c[0] == 0x65 && c[1] == 0xFF && (c[2] == 0x14 || c[2] == 0x24) && c[3] == 0x25:
 		off := uint64(binary.LittleEndian.Uint32(c[4:8]))
 		log.Printf("winstub: nullcall code %s: %%gs jmp/call left as it is, off %#x, Thread field (gs %#x) %s", what, off, gsBase, field(off))
+	}
+}
+
+// probeLowN counts the low faults probeLowFault logged, sandbox-wide (probe only).
+var probeLowN atomic.Int32
+
+// (probe only) probeLowFault logs a read or write fault below 16 MiB from executable
+// file text that goes to the Sentry (zygote: SEGV_MAPERR at 0x100002 in boot.oat's
+// InetAddressHolder.init+19): registers, the stub's bytes around rip (the Sentry logs
+// the original bytes, "sentry: lowfault"), the ud2/syscall sites recorded near rip,
+// the veneers of the jumps there, and in-place %gs jumps/calls with their Thread field.
+func (as *addressSpace) probeLowFault(t *thread, ctx *ctxBuf, rip, addr, kind uint64) {
+	as.mu.Lock()
+	v := as.findView(rip)
+	vd := "none"
+	var vlo, vhi uint64
+	if v != nil {
+		pd := "nil"
+		if v.priv != nil {
+			pd = fmt.Sprintf("{id %d shared %v kind %v src %d delta %#x}", v.priv.id, v.priv.shared, v.priv.kind, v.priv.srcID, v.priv.srcDelta)
+		}
+		vd = fmt.Sprintf("%#x-%#x off %#x prot %#x priv %s sys %v lazy %v raw %v walk %v", v.lo, v.hi, v.off, v.prot, pd, v.sys, v.lazy, v.raw, v.walk != nil)
+		vlo, vhi = v.lo, v.hi
+	}
+	as.mu.Unlock()
+	if v == nil || v.prot&protX == 0 || v.rwx() {
+		return
+	}
+	if probeLowN.Add(1) > 3 {
+		return
+	}
+	p := func(f string, a ...any) { log.Printf("winstub: lowfault "+f, a...) }
+	var regs [16]uint64
+	for i := range regs {
+		regs[i] = *ctx.u64(0x78 + uintptr(8*i))
+	}
+	gs, gok := as.readTebSlot(t, stubasm.TebGS)
+	p("rip %#x addr %#x kind %d mode rewrite=%v: rax %#x rcx %#x rdx %#x rbx %#x rsp %#x rbp %#x rsi %#x rdi %#x r8 %#x r9 %#x r10 %#x r11 %#x r12 %#x r13 %#x r14 %#x r15 %#x; gs teb slot %#x (%v) given %#x want %#x; view %s",
+		rip, addr, kind, as.p.fsRewrite, regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7], regs[8], regs[9], regs[10], regs[11], regs[12], regs[13], regs[14], regs[15], gs, gok, t.gsGiven, t.gsWant, vd)
+	lo, hi := max(rip-256, vlo), min(rip+256, vhi)
+	b, ok := as.readStub(lo, int(hi-lo))
+	if !ok {
+		p("stub bytes [%#x,%#x): unreadable", lo, hi)
+		return
+	}
+	for a := lo; a < hi; a += 64 {
+		e := min(a+64, hi)
+		p("stub %#x rip%+d:% x", a, int64(a)-int64(rip), b[a-lo:e-lo])
+	}
+	as.mu.Lock()
+	var recs []string
+	for a := lo; a < hi; a++ {
+		var r []string
+		if w, ok := as.fsWhy[a]; ok {
+			r = append(r, fmt.Sprintf("fsWhy %q", w))
+		}
+		if o, ok := as.fsUD2[a]; ok {
+			r = append(r, fmt.Sprintf("fsUD2 orig % x", o))
+		}
+		if as.ud2Sites[a] {
+			r = append(r, "ud2Site")
+		}
+		if s, ok := as.siteCache[a]; ok {
+			r = append(r, fmt.Sprintf("syscall site nr %d entry %#x", s.nr, s.entry))
+		}
+		if ra, ok := as.restartAt[a]; ok {
+			r = append(r, fmt.Sprintf("restartAt %#x", ra))
+		}
+		if s, ok := as.probeSite[a]; ok {
+			r = append(r, "gsud2 "+s)
+		}
+		if len(r) > 0 {
+			recs = append(recs, fmt.Sprintf("%#x rip%+d: %s", a, int64(a)-int64(rip), strings.Join(r, "; ")))
+		}
+	}
+	as.mu.Unlock()
+	for _, r := range recs {
+		p("record %s", r)
+	}
+	// Jumps out of the view (veneers) and in-place %gs jumps/calls in the window.
+	for i := 0; i+8 <= len(b); i++ {
+		a := lo + uint64(i)
+		switch {
+		case b[i] == 0xE9 && i+5 <= len(b):
+			tgt := a + 5 + uint64(int64(int32(binary.LittleEndian.Uint32(b[i+1:]))))
+			if (tgt < vlo || tgt >= vhi) && tgt < 0x80000000 {
+				vb, _ := as.readStub(tgt, 96)
+				p("jmp at %#x rip%+d -> %#x: % x", a, int64(a)-int64(rip), tgt, vb)
+			}
+		case b[i] == 0x90 && b[i+1] == 0xFF && (b[i+2] == 0x14 || b[i+2] == 0x24) && b[i+3] == 0x25:
+			as.probeCode(t, fmt.Sprintf("(lowfault, rip%+d)", int64(a)-int64(rip)), a, gs)
+		}
 	}
 }

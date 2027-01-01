@@ -225,3 +225,74 @@ func (t *Task) probeNullCall(addr hostarch.Addr) {
 		p("  vma op #%d %s", op.Seq, op.Text)
 	}
 }
+
+var probeLowN atomic.Int32
+
+// probeLowFault logs a read or write fault below 16 MiB that mm does not handle,
+// from a file-backed r-x vma (zygote: SEGV_MAPERR at 0x100002 in boot.oat's
+// InetAddressHolder.init+19): registers, the original bytes around rip (the stub's
+// patched ones: "winstub: lowfault"), the vma and pma, and the Thread field of every
+// absolute %gs operand (65 [rex] [0f] op modrm=04|0c|..|3c sib=25 disp32) in them.
+func (t *Task) probeLowFault(addr hostarch.Addr) {
+	r := &t.Arch().Regs
+	m := t.MemoryManager()
+	if m == nil {
+		return
+	}
+	vl, vlo, vhi, pl := m.ProbeDescribe(t, hostarch.Addr(r.Rip))
+	if !strings.Contains(vl, " r-xp ") && !strings.Contains(vl, " r-xs ") || !strings.Contains(vl, "/") {
+		return
+	}
+	if probeLowN.Add(1) > 3 {
+		return
+	}
+	p := func(f string, v ...any) { golog.Printf("sentry: lowfault "+f, v...) }
+	p("pid %d tid %d %q rip %#x addr %#x: rax %#x rbx %#x rcx %#x rdx %#x rsi %#x rdi %#x rbp %#x rsp %#x r8 %#x r9 %#x r10 %#x r11 %#x r12 %#x r13 %#x r14 %#x r15 %#x fs_base %#x gs_base %#x", t.TGIDInRoot(), t.ThreadID(), t.Name(), r.Rip, addr,
+		r.Rax, r.Rbx, r.Rcx, r.Rdx, r.Rsi, r.Rdi, r.Rbp, r.Rsp, r.R8, r.R9, r.R10, r.R11, r.R12, r.R13, r.R14, r.R15, r.Fs_base, r.Gs_base)
+	p("vma at rip: %s", vl)
+	p("pma at rip: %s", pl)
+	lo, hi := max(r.Rip-256, uint64(vlo)), min(r.Rip+256, uint64(vhi))
+	b := make([]byte, hi-lo)
+	got, err := t.CopyInBytes(hostarch.Addr(lo), b)
+	if got < len(b) {
+		p("Sentry bytes [%#x,%#x): %d read (%v)", lo, hi, got, err)
+	}
+	b = b[:got]
+	for i := 0; i < len(b); i += 64 {
+		a := lo + uint64(i)
+		p("orig %#x rip%+d:%s", a, int64(a)-int64(r.Rip), probeHex(b[i:min(i+64, len(b))]))
+	}
+	le := func(x []byte) uint64 {
+		var v uint64
+		for j := len(x) - 1; j >= 0; j-- {
+			v = v<<8 | uint64(x[j])
+		}
+		return v
+	}
+	for i := 0; i < len(b); i++ {
+		if b[i] != 0x65 {
+			continue
+		}
+		j := i + 1
+		if j < len(b) && b[j]&0xf0 == 0x40 {
+			j++
+		}
+		if j < len(b) && b[j] == 0x0f {
+			j++
+		}
+		j++ // opcode
+		if j+6 > len(b) || b[j]&0xc7 != 0x04 || b[j+1] != 0x25 {
+			continue
+		}
+		off := le(b[j+2 : j+6])
+		f := make([]byte, 8)
+		_, ferr := t.CopyInBytes(hostarch.Addr(r.Gs_base+off), f)
+		a := lo + uint64(i)
+		p("%%gs at %#x rip%+d (% x): off %#x, Thread field %#x (%v)", a, int64(a)-int64(r.Rip), b[i:j+6], off, le(f), ferr)
+	}
+	if s := make([]byte, 32); true {
+		if n, _ := t.CopyInBytes(hostarch.Addr(r.Rsp), s); n == 32 {
+			p("stack at rsp: %#x %#x %#x %#x", le(s[0:8]), le(s[8:16]), le(s[16:24]), le(s[24:32]))
+		}
+	}
+}

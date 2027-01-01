@@ -408,6 +408,9 @@ func (app *runApp) execute(t *Task) taskRunState {
 			if ProfStats && at.Execute && addr < 0x10000 { // (probe only)
 				t.probeNullCall(addr)
 			}
+			if ProfStats && !at.Execute && addr < 0x1000000 && probeLowN.Load() < 3 { // (probe only)
+				t.probeLowFault(addr)
+			}
 
 			// Is this a vsyscall that we need emulate?
 			//

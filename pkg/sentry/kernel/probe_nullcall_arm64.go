@@ -17,6 +17,8 @@
 package kernel
 
 import (
+	"sync/atomic"
+
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
@@ -24,3 +26,7 @@ import (
 func (t *Task) probeSyscall(sysno uintptr, args arch.SyscallArguments, rval uintptr, err error) {}
 
 func (t *Task) probeNullCall(addr hostarch.Addr) {}
+
+var probeLowN atomic.Int32
+
+func (t *Task) probeLowFault(addr hostarch.Addr) {}

@@ -747,6 +747,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.setClass("av: %%fs in rwx memory or outside the FDEs run by the debugger")
 			return dbgContinue
 		}
+		if profkeys.On && kind != accessKindExecute && addr < 0x1000000 && probeLowN.Load() < 3 { // (probe only)
+			as.probeLowFault(t, ctx, rip, addr, kind)
+		}
 		if profkeys.On {
 			as.mu.Lock()
 			v := as.findView(addr)
