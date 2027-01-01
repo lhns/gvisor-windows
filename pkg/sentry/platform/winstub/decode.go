@@ -564,6 +564,7 @@ func (s *decState) next(code []byte, x ins, next int, ok bool) (int, bool) {
 	}
 	if ok && s.dead >= 0 && x.off+x.n > s.dead && entryAt(code, x, s.dead) {
 		b := s.dead
+		probeResyncWhy(code, x, b, "entry")
 		s.reset()
 		return b, false
 	}
