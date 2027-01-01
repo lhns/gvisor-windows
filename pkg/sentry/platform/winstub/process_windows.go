@@ -719,7 +719,9 @@ func (as *addressSpace) onException(ev *debugEvent, ctx *ctxBuf, seenBP *bool) u
 			as.probeNull++
 			as.probeNullCall(t, ctx, rip)
 		}
-		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 {
+		// An instruction fetch never uses the %fs base: an execute fault (a call
+		// through a null pointer) is the guest's own, delivered at once.
+		if !as.p.fsRewrite && *t.u64(stubasm.PgFS) != 0 && kind != accessKindExecute {
 			if t.sampled.Load() && as.fsSampleFault(t, ctx, rip, addr) {
 				return dbgContinue
 			}
@@ -987,7 +989,7 @@ func (as *addressSpace) preRepairOthers() {
 func (as *addressSpace) fsBaseLost(ctx *ctxBuf, rip, addr, fsBase uint64) (lost, decided bool) {
 	b, ok := as.readStub(rip, 16)
 	if !ok {
-		return false, false
+		return false, true // (no instruction there to have lost a base)
 	}
 	if !hasFSOnlyPrefix(b) {
 		return false, true
