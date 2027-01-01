@@ -262,7 +262,7 @@ switch ($Kind) {
     # The probe as podman-portable's engine/healthcheck-loop.sh runs it, and its parts, timed in the guest.
     $g = @'
 n=$1; c=$2
-st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>&1; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; }
+st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>/tmp/as.err; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; [ $rc = 0 ] || echo "GUESTERR $name $(head -c 300 /tmp/as.err | tr '\n' ' ')"; }
 for ((i = 0; i < n; i++)); do
   st true /bin/true
   st podman-version podman --version
@@ -285,9 +285,13 @@ done
     }
     $since = [DateTimeOffset]::UtcNow.AddSeconds(-1).ToUnixTimeSeconds()
     # In the engine's own root (`runsc run` serves no exec): a privileged container chroots into it, as the healthcheck
-    # loop's podman sees it (same storage and run state, same Sentry).
-    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
+    # loop's podman sees it (same storage and run state, same Sentry). The chroot gets the engine's storage driver: the image
+    # bakes vfs and start-engine passes the driver under test in the engine's environment, which the chroot does not inherit
+    # (a mismatch makes every podman call that opens the store exit 125).
+    $drv = (P info --format '{{.Store.GraphDriverName}}' 2>&1 | Out-String).Trim()
+    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" -e "STORAGE_DRIVER=$drv" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
     $o | Set-Content "$Out\appstart-$Label-guest.txt"
+    $o | Where-Object { "$_" -match '^GUESTERR' } | Select-Object -First 4 | ForEach-Object { Write-Host "${Label}: $_" }
     $byName = [ordered]@{}
     foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
     foreach ($k in $byName.Keys) { Emit "guest_${k}_s" (($byName[$k] | Where-Object { $_ }) -join ' ') }
