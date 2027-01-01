@@ -102,7 +102,7 @@ foreach ($pf in "$Out\winstub.txt", "$Out\sandbox-stderr.log") { if (Test-Path $
 } }
 # Probe (probe-m6-oat-*): did the oat gaps apply (elfdata counters), how many ranges a piece holds per AS.
 foreach ($pf in "$Out\winstub.txt", "$Out\sandbox-stderr.log") { if (Test-Path $pf) {
-  $s.Add("-- PROFSTATS oat and text data keys in $(Split-Path -Leaf $pf) (ns column of text data keys = bytes):"); $s.AddRange([string[]]@(Select-String -Path $pf -Pattern 'PROFSTATS key (elfdata: oat|mm: text data cache|winstub: text data|winstub %gs site: resync)' | ForEach-Object Line))
+  $s.Add("-- PROFSTATS oat and text data keys in $(Split-Path -Leaf $pf) (ns column of text data keys = bytes):"); $s.AddRange([string[]]@(Select-String -Path $pf -Pattern 'PROFSTATS key (elfdata: (oat|debugdata)|mm: text data cache|winstub: text data|winstub %gs site: resync)' | ForEach-Object Line))
 } }
 # The sandbox process: its raw state (before and after the kill) and its stderr/stdout (std log lines of the
 # platform, a Go panic, init's stdio).
