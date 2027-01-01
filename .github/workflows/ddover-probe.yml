@@ -1,0 +1,56 @@
+# Probe (never merge): which files of the pinned redroid image DebugGaps rejects as
+# "overlapping symbols" and why; what the pre-filter skips (tools/windows/ddover).
+name: ddover-probe
+on:
+  push:
+    branches: [probe-m6-ddover]
+permissions:
+  contents: read
+jobs:
+  ddover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build the probe
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ddover" ./tools/windows/ddover
+      - name: Extract the image and its apexes
+        run: |
+          set -u
+          sudo apt-get install -y -q erofs-utils >/dev/null 2>&1 || echo "no erofs-utils"
+          img=redroid/redroid:15.0.0_64only-250627
+          docker pull -q "$img"
+          c=$(docker create "$img" /init)
+          R=$RUNNER_TEMP/rootfs; mkdir -p "$R"
+          docker export "$c" | tar -x -C "$R" --no-same-owner 2>/dev/null || true
+          docker rm "$c" >/dev/null
+          du -sh "$R"
+          X=$RUNNER_TEMP/apexx; mkdir -p "$X"
+          find "$R" -type f \( -name '*.apex' -o -name '*.capex' \) | sort > apexes.txt
+          echo "apex files: $(wc -l < apexes.txt)"; find "$R" -maxdepth 3 -type d -path '*apex*' | head -50
+          while read -r a; do
+            n=$(basename "$a"); n=${n%.*}; w=$X/w-$n; mkdir -p "$w"
+            unzip -q -o "$a" -d "$w" || { echo "unzip failed: $a"; continue; }
+            if [ -f "$w/original_apex" ]; then unzip -q -o "$w/original_apex" -d "$w/o" && w=$w/o; fi
+            p=$w/apex_payload.img
+            [ -f "$p" ] || { echo "no payload: $a"; ls "$w"; continue; }
+            d=$R/apex/$n; mkdir -p "$d" "$X/mnt"
+            if sudo mount -o loop,ro "$p" "$X/mnt" 2>/dev/null; then
+              sudo cp -a "$X/mnt/." "$d/"; sudo umount "$X/mnt"
+            elif fsck.erofs --extract="$d" "$p" >/dev/null 2>&1; then :
+            else debugfs -R "rdump / $d" "$p" >/dev/null 2>&1 || echo "extract failed: $a"
+            fi
+            echo "apex $n: $(find "$d" -type f | wc -l) files"
+          done < apexes.txt
+          sudo chown -R "$(id -u)" "$R" || true
+      - name: Run
+        run: |
+          set -u
+          "$RUNNER_TEMP/ddover" -root "$RUNNER_TEMP/rootfs" > result.txt 2>&1 || { tail -80 result.txt; exit 1; }
+          sed -n '1,200p' result.txt
+          { echo '```'; sed -n '1,200p' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Per file
+        if: always()
+        run: sed -n '/^== per file/,$p' result.txt | head -400 || true

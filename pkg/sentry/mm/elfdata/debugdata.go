@@ -154,7 +154,7 @@ func (f *file) debugGaps() ([]Range, string) {
 	// Pre-filter: the swallow needs `00 65` at a function entry, and entries are
 	// 16-aligned in virtual address. A file without such a byte pair in its code
 	// cannot have it, so the section is neither read nor decompressed.
-	if !c.hasSwallowCandidate(execs, vas) {
+	if !probeNoPrefilter && !c.hasSwallowCandidate(execs, vas) {
 		return nil, whySkipped
 	}
 	packed := f.sectionData(dd, debugMaxPacked)
@@ -190,6 +190,9 @@ func (f *file) debugGaps() ([]Range, string) {
 	prevEnd := uint64(0)
 	for _, s := range syms {
 		if s.Start < prevEnd {
+			if probeOverlap != nil { // (probe-m6-ddover only)
+				probeOverlap(syms)
+			}
 			return nil, "overlapping symbols"
 		}
 		lo := max(prevEnd, s.sec)
@@ -274,6 +277,7 @@ func (f *file) debugSyms(b []byte, execs []Range) ([]debugSym, string) {
 		return nil, "inner ELF"
 	}
 	var tab []byte
+	var strtab []byte // (probe-m6-ddover only)
 	for i := uint64(0); i < shnum; i++ {
 		s := b[shoff+i*shentSize:]
 		if le.Uint32(s[4:]) != dbgSymtab {
@@ -284,6 +288,7 @@ func (f *file) debugSyms(b []byte, execs []Range) ([]debugSym, string) {
 			return nil, "inner symtab"
 		}
 		tab = b[off : off+sz]
+		strtab = probeStrtab(b, shoff, shnum, uint64(le.Uint32(s[40:])))
 	}
 	if tab == nil {
 		return nil, "inner symtab"
@@ -305,6 +310,7 @@ func (f *file) debugSyms(b []byte, execs []Range) ([]debugSym, string) {
 		for _, x := range execs {
 			if start >= x.Start && start+size <= x.End {
 				syms = append(syms, debugSym{Range{start, start + size}, x.Start})
+				probeName(Range{start, start + size}, strtab, uint64(le.Uint32(tab)), value)
 				break
 			}
 		}
