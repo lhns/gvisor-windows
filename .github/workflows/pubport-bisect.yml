@@ -12,11 +12,13 @@ on:
 jobs:
   # Stage 1 (run 53016354140): every flag alone, all three, and allow-all
   # cgroup-skb programs attached all pass. Stage 2: the same engine with all
-  # Android flags running redroid next to the published container.
+  # Android flags running redroid next to the published container (run
+  # 53019507226: always green, but redroid exited at once with cgroups disabled).
+  # Stage 3: pp's engine image (podman 6.2.0) with cgroups enabled.
   redroid:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
-    env: {RESULTS_DIR: "${{ github.workspace }}/out", PODMAN_IMAGE: "quay.io/podman/stable:v5.7.1", IMG: "docker.io/redroid/redroid:15.0.0_64only-250627"}
+    env: {RESULTS_DIR: "${{ github.workspace }}/out", PODMAN_IMAGE: "quay.io/podman/stable@sha256:6fc7e3c47e3f9f9552f8ae47467297f6e97b3cbb6149cea62b67a5dc65ca15da", IMG: "docker.io/redroid/redroid:15.0.0_64only-250627"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -32,11 +34,14 @@ jobs:
       - name: Start engine and nginx
         run: |
           H=test/e2e/podman-acceptance/harness
+          # pp's engine: cgroups enabled (redroid needs them), podman 6.2.0 / netavark 2.x
+          sed 's/^cgroups = .*/cgroups = "enabled"/' "$H/containers.conf" >/tmp/containers.conf
           docker run -d --name eng --runtime runsc-arm --cap-add all --security-opt seccomp=unconfined --security-opt label=disable \
             --user root --entrypoint '' -e NETAVARK_FW=nftables \
-            -v "$PWD/$H/containers.conf:/etc/containers/containers.conf:ro" -v "$PWD/$H/storage.conf:/etc/containers/storage.conf:ro" \
+            -v /tmp/containers.conf:/etc/containers/containers.conf:ro -v "$PWD/$H/storage.conf:/etc/containers/storage.conf:ro" \
             -e CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf --tmpfs /var/lib/containers:rw,exec,mode=755 \
             -p 8080:8080 "$PODMAN_IMAGE" sleep infinity
+          docker exec eng sh -c 'podman version --format "{{.Server.Version}}"; rpm -q netavark nftables'
           docker exec eng podman run -d --name web -p 8080:80 -p 127.0.0.1:8081:80 docker.io/library/nginx:alpine
           sleep 8
           docker exec eng podman pull -q "$IMG"
@@ -55,6 +60,8 @@ jobs:
             bash test/e2e/pubport/probe.sh "t=$t" | tee -a "$RESULTS_DIR/probes.txt"
             echo "$st" | grep -q 'boot_completed\]: \[1\]' && [ "$i" -ge 3 ] && break
           done
+          docker exec eng podman ps -a
+          docker exec eng podman logs --tail 40 rd || true
           snap after
           docker exec eng podman exec rd /system/bin/getprop | tr -d '\r' | grep -E 'tcp_fwmark|init.svc' | head -60 || true
           docker exec eng sh -c 'nft list ruleset' >"$RESULTS_DIR/nft-after.txt" 2>&1; grep -c . "$RESULTS_DIR/nft-after.txt"
