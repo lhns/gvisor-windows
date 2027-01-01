@@ -1,7 +1,8 @@
 #!/bin/bash
 # Restart gate: once booted, kill system_server (SIGTERM, as `kill PID`) and
-# require that it comes back: a new pid that stays up 30 s, start_count and
-# boot_progress_ams_ready bumped, no new fatal exception in the system process,
+# require that it comes back: a new pid that stays up 30 s, start_count bumped,
+# no new fatal exception in the system process (boot_progress_ams_ready is only
+# logged: the events ring buffer wraps over a long run, so its count is no baseline),
 # and `am start -W` Settings answers ok. Run last (it restarts the framework).
 # restart.sh CONTAINER DIR writes DIR/gates.txt (first line "restart: PASS|FAIL
 # ...") and evidence: apexd's idle exit before the kill, the /apex mounts with
@@ -68,7 +69,6 @@ ok=PASS why=""
 [ "$stable" = yes ] || { ok=FAIL; why="$why no stable pid;"; }
 [ "$now" = "$new" ] || { ok=FAIL; why="$why pid changed after am start;"; }
 [ "${sc1:-0}" -gt "${sc0:-0}" ] 2>/dev/null || { ok=FAIL; why="$why start_count not bumped;"; }
-[ "${a1:-0}" -gt "${a0:-0}" ] 2>/dev/null || { ok=FAIL; why="$why no new ams_ready;"; }
 [ "${f1:-0}" = "${f0:-0}" ] || { ok=FAIL; why="$why $(( f1 - f0 )) new fatal;"; }
 [ "$st" = "Status: ok" ] || { ok=FAIL; why="$why am start: ${st:-no status};"; }
 {

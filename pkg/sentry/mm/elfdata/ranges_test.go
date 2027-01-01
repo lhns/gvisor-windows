@@ -78,8 +78,14 @@ func testELF(sections bool, entry uint64) []byte {
 // without them, from the dynamic table; ranges over the entry point are refused.
 func TestRanges(t *testing.T) {
 	rs := func(b []byte) []Range { return ranges(bytes.NewReader(b), int64(len(b))) }
-	if got, want := rs(testELF(true, 0x400200)), []Range{{Start: 0, End: 120}, {Start: 0x100, End: 0x140}, {Start: 0x300, End: 0x380}}; !reflect.DeepEqual(got, want) {
+	// With sections, every byte outside .text, up to the end of the file
+	// (headers, tables, gaps, the section header table).
+	if got, want := rs(testELF(true, 0x400200)), []Range{{Start: 0, End: 0x200}, {Start: 0x300, End: 0x1100}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with sections: %v, want %v", got, want)
+	}
+	// An entry point outside the executable sections: only the allocated data sections.
+	if got, want := rs(testELF(true, 0x400380)), []Range{{Start: 0, End: 120}, {Start: 0x100, End: 0x140}, {Start: 0x300, End: 0x380}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with sections, entry outside .text: %v, want %v", got, want)
 	}
 	if got, want := rs(testELF(false, 0x400200)), []Range{{Start: 0, End: 64 + 3*56}, {Start: 0x100, End: 0x140}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("without sections: %v, want %v", got, want)

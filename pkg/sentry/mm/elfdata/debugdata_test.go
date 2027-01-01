@@ -81,8 +81,6 @@ func TestDebugGapsReject(t *testing.T) {
 			elfsynth.Sym(0x10000, 16)))))},
 		{"symbol runs out of PT_LOAD", elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(append(f[:2:2],
 			elfsynth.Sym(380, 16)))))},
-		{"overlapping symbols", elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(append(f[:2:2],
-			elfsynth.Sym(F2Mid, 40)))))},
 	} {
 		if got := debugGaps(tc.file); got != nil {
 			t.Errorf("%s: DebugGaps = %v, want nil", tc.name, got)
@@ -92,6 +90,42 @@ func TestDebugGapsReject(t *testing.T) {
 
 // F2Mid is inside f2 (which is [128, 138)).
 const F2Mid = 132
+
+// TestDebugGapsOverlap: overlapping symbols are legitimate ELF shapes (nested
+// labels, aliases of different sizes, CFI jump table entries) and do not reject the
+// file. The gap before f2 is the same, and none is added or lost.
+func TestDebugGapsOverlap(t *testing.T) {
+	f := elfsynth.Funcs()
+	want := []Range{{elfsynth.TextOff + elfsynth.F1End, elfsynth.TextOff + elfsynth.F2}}
+	for _, tc := range []struct {
+		name string
+		add  []elfsynth.Func
+	}{
+		{"nested inside f2", []elfsynth.Func{elfsynth.Sym(F2Mid, 4)}},
+		{"alias of f2 with another size", []elfsynth.Func{elfsynth.Sym(elfsynth.F2, 4)}},
+		{"partial overlap, past the end of f2", []elfsynth.Func{elfsynth.Sym(F2Mid, 40)}},
+		// jump table entries: 8 bytes apart, each as long as the rest of the table.
+		{"stride entries with the table size", []elfsynth.Func{
+			elfsynth.Sym(160, 24), elfsynth.Sym(168, 24), elfsynth.Sym(176, 24)}},
+	} {
+		file := elfsynth.Outer(elfsynth.Text(), elfsynth.Xz(elfsynth.Inner(append(f[:3:3], tc.add...))))
+		if got := debugGaps(file); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: DebugGaps = %v, want %v", tc.name, got, want)
+		}
+	}
+}
+
+// TestDebugGapsOverlapNoGapInside: a symbol that starts inside an earlier symbol's
+// extent gets no gap, even if the bytes before it are zero: they are inside the
+// earlier symbol.
+func TestDebugGapsOverlapNoGapInside(t *testing.T) {
+	f := elfsynth.Funcs()
+	f[0] = elfsynth.Sym(0, elfsynth.F2+4) // f1 as long as the fill and the start of f2
+	file := elfsynth.Outer(elfsynth.Text(), elfsynth.Xz(elfsynth.Inner(f)))
+	if got := debugGaps(file); got != nil {
+		t.Errorf("DebugGaps = %v, want nil", got)
+	}
+}
 
 // TestDebugGapsSize: a decompressed size over the cap is refused.
 func TestDebugGapsSize(t *testing.T) {
@@ -107,4 +141,41 @@ func TestDebugGapsSize(t *testing.T) {
 func elfsynthNoSection(text []byte) []byte {
 	b := elfsynth.Outer(text, elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs())))
 	return bytes.Replace(b, []byte(".gnu_debugdata"), []byte(".gnu_debugdatx"), 1)
+}
+
+// TestDebugGapsPrefilter: a file whose code has no 0x65 after a 0x00 at a 16-aligned
+// address returns nil without the section being read: it is corrupt, so it would
+// otherwise be rejected as "xz".
+func TestDebugGapsPrefilter(t *testing.T) {
+	corrupt := elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs()))
+	corrupt[len(corrupt)/2] ^= 0xff
+
+	noZero := elfsynth.Text() // f2 follows f1's ret directly
+	noZero[elfsynth.F2-1] = 0xc3
+	offGrid := elfsynth.Text() // the 0x65 is at 129, not 16-aligned
+	copy(offGrid[elfsynth.F2:], []byte{0, 0x65, 0x48, 0x8b, 0x04, 0x25, 0xd8, 0, 0, 0})
+	for _, tc := range []struct {
+		name string
+		text []byte
+		skip bool
+	}{
+		{"candidate", elfsynth.Text(), false},
+		{"no zero before the 0x65", noZero, true},
+		{"0x65 off the 16-byte grid", offGrid, true},
+	} {
+		skipped, xzRejected := RefusalCount("debugdata skipped, no candidate"), RefusalCount("debugdata rejected, xz")
+		if got := debugGaps(elfsynth.Outer(tc.text, corrupt)); got != nil {
+			t.Errorf("%s: DebugGaps = %v, want nil", tc.name, got)
+		}
+		if got := RefusalCount("debugdata skipped, no candidate") - skipped; (got == 1) != tc.skip {
+			t.Errorf("%s: skipped %d times, want skip=%v", tc.name, got, tc.skip)
+		}
+		if got := RefusalCount("debugdata rejected, xz") - xzRejected; (got == 1) == tc.skip {
+			t.Errorf("%s: rejected as xz %d times, section read = %v, want %v", tc.name, got, got == 1, !tc.skip)
+		}
+	}
+	// A valid file without a candidate still gives nothing, and one with it its gap.
+	if got := debugGaps(elfsynth.Outer(noZero, elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs())))); got != nil {
+		t.Errorf("no candidate: DebugGaps = %v, want nil", got)
+	}
 }
