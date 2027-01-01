@@ -21,7 +21,7 @@ import "testing"
 // A thread stopped inside the veneer of an addr32 form is reported at the instruction
 // and gets both scratch registers back.
 func TestUnwindAddr32(t *testing.T) {
-	list := decodeRange(artCheck, 0, len(artCheck), nil, nil)
+	list := decodeRange(artCheck, 0, len(artCheck), 0, nil, nil)
 	v, ok := buildFSVeneer(artCheck, 0x400000, list, 0, 0, 0)
 	if !ok {
 		t.Fatal("no veneer")

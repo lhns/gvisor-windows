@@ -144,7 +144,7 @@ func TestScanDifferential(t *testing.T) {
 		for cut := len(code); cut > len(code)-40 && cut > 1; cut -= 3 {
 			piece := code[:cut]
 			for _, from := range []int{0, 1} {
-				list := decodeAllOld(piece[from:])
+				list := decodeAllOld(piece[from:], from)
 				for i := range list {
 					list[i].off += from
 				}
