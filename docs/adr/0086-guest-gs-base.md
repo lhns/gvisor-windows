@@ -168,3 +168,39 @@ Options for the owner:
   check (boot probes 52741449258, 52794429874; fix android-m6-gsaddr32, red 52797131918).
 - The vDSO is mapped with its ELF text data (its .dynstr bytes decoded as %gs instructions otherwise).
 - %gs sites in lazy anonymous text are left as they are and counted (ADR 0053's rule), not rewritten.
+
+## Amendment (accepted by the owner 2027-01-01): bytes outside executable sections are data, never patched
+- Since the build of this ADR (windows 783eaee5b), every %gs look-alike in executable mappings was rewritten or,
+  with no window, overwritten with ud2, in both modes. Most are data: 0x65 ('e') followed by bytes that decode as a
+  memory operand.
+- Measured, %gs sites written with ud2 (all data, none ever executed):
+  - merge-gate apps (windows-profile 52978894668 / 53010906262): 943 of 1,116 sites: 900 in the vDSO's
+    non-allocated .strtab, 42 in .got page tails (libxtables, libzstd), 1 in bash's .data.rel.ro; 0 in postgres,
+    pgbench, python, node, java. Debugger executions of %gs sites: 0.
+  - non-PIE programs (windows-sentry-guests 52978898786 / 53010911521, native + rewrite): claude 2 in .text right
+    after an unconditional jmp (`ff 24 c6 [65 00 00]`, `eb b1 [65 01 00]`), python 9 (BOLT bytes outside any
+    section, .data.rel.ro, .eh_frame_hdr), opencode the vDSO strings; %gs debugger executions: 0.
+  - Android boot (52979035868): 18,053 per boot: 16,524 vDSO-like strings ("ec\0", "e.c", "en", `65 00 00`),
+    105 in .eh_frame, 1,352 in files the probe could not name (probably oat code); executions 0, but ART died
+    early in every zygote (call to address 0, under investigation): this M is provisional.
+  - red test: test/parity/gs_data_bytes.c, batch 1's variants (a non-allocated section and the next segment's page
+    tail in the last page of the r-x segment of a small mapped ELF): on android-m6-gsdata-red 3dfd2041e (windows
+    4c1b7721c) windows-android 53087087677 fails exactly these two, on all three legs; linux-parity 53087087956 passes
+    natively. Data inside an executable section (an FDE-covered string table after a jump, claude's shape) also fails
+    there; it is the residual and stays with the follow-up.
+- Decision (batch 1, 2027-01-01): for a mapped ELF with usable section headers, every byte outside its allocated
+  executable sections (SHF_EXECINSTR) is data: no %gs (or %fs, or syscall) look-alike there is rewritten or trapped.
+  That covers all data sites measured outside Android-only files: the vDSO's .symtab/.strtab, .got page tails,
+  .data.rel.ro, .eh_frame(_hdr), bytes in no section. Files without section headers, and everything inside
+  executable sections, are planned as before (ADR 0086: a %gs site there is never left as it is).
+- Consequence, the residual in plain words: data inside an executable section that looks like a %gs instruction is
+  still overwritten (ud2 or a window jump), in both modes. Measured: merge-gate apps 0 such sites (all 943 were
+  outside executable sections); claude 2 in .text right after a jump (never executed, not known to be read);
+  python 0; opencode 1.19.6 2 in .text (jump-table bytes after a jmp, claude's shape; ud2, 0 executions; 53079845290); Android 1,352 sites in files the probe could not
+  name (probably oat code), plus 5 real %gs loads in libart that the scan misparses (4 listed offsets after a jump, 1 more at a reached place) (`67 f0 | 65 48 8b .. 25 d8 ..`:
+  ud2 lands over the previous instruction and the load itself reads the TEB; node platform-gs-prefix-misparse).
+  Node platform-gs-data-patched stays open for this residual; a follow-up reworks the rules inside executable
+  sections (valid encodings, reach after unconditional jumps) with evidence. A first attempt at those rules left real
+  register-form %gs code (gs_addr32, gs_nowindow failed in ci 53018861681) and was withdrawn.
+- M (left sites that execute): batch 1 leaves only bytes outside executable sections; none executed in the gate apps
+  or the non-PIE programs (0 of 943 and 0 respectively); Android provisional (ART dies early, call to address 0).

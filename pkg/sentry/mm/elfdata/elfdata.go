@@ -152,8 +152,8 @@ func (f *file) shdrs() ([]byte, int) {
 // ranges returns the sorted, disjoint file ranges of the executable PT_LOAD
 // segments of the ELF file r (of size bytes) that hold data, or nil if there are
 // none, r is not an x86-64 ELF file or its headers are inconsistent. With section
-// headers, the data are the allocated sections without SHF_EXECINSTR; without,
-// the headers and what the program headers and the dynamic table locate.
+// headers, the data are all bytes outside the executable sections (dataRanges);
+// without, the headers and what the program headers and the dynamic table locate.
 func ranges(r io.ReaderAt, size int64) []Range {
 	f := &file{r: r, size: uint64(size)}
 	if !f.readHeaders() {
@@ -164,6 +164,18 @@ func ranges(r io.ReaderAt, size int64) []Range {
 
 func (f *file) dataRanges() []Range {
 	data, code, ok := f.fromSections()
+	if ok {
+		// Every byte outside the executable sections is data (ADR 0086 amendment):
+		// besides the tables and read-only data, the non-allocated sections an
+		// image maps with its code (the vDSO's .symtab and .strtab), the next
+		// segment's bytes in the last page of the code (.got) and gaps between
+		// sections. A 0x65 there decodes as a %gs instruction. Only the executable
+		// mappings ever look at these ranges.
+		code = merge(code)
+		if e, ok := f.offsetOf(f.entry); f.entry == 0 || ok && inRanges(code, e) {
+			return subtract([]Range{{0, f.size}}, code) // (past the end of the file a page holds zeros)
+		}
+	}
 	if !ok {
 		data, ok = f.fromDynamic()
 		if !ok {
@@ -435,6 +447,12 @@ func merge(rs []Range) []Range {
 		out = append(out, r)
 	}
 	return out
+}
+
+// inRanges reports whether off lies in one of the sorted ranges rs.
+func inRanges(rs []Range, off uint64) bool {
+	i := sort.Search(len(rs), func(i int) bool { return rs[i].End > off })
+	return i < len(rs) && rs[i].Start <= off
 }
 
 // clip returns the parts of rs (merged) inside the ranges of in (merged).
