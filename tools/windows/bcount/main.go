@@ -66,6 +66,7 @@ type mdiInfo struct {
 
 type setStat struct {
 	bounds             int
+	inData             int // boundaries dropped: strictly inside a data range
 	addReal, addLook   int
 	lostReal, lostLook int
 	s4Missed           int // odd shape-4 cases this set's scan misses
@@ -130,7 +131,7 @@ func main() {
 		if p == "" {
 			continue
 		}
-		st, ok := probe(*root, p, mdi[p])
+		st, ok := safeProbe(*root, p, mdi[p])
 		if !ok {
 			nNonX++
 			continue
@@ -143,6 +144,16 @@ func main() {
 	report(stats, nNonX, nLazy)
 }
 
+func safeProbe(root, path string, mi mdiInfo) (st *fileStat, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Printf("PANIC %s: %v\n", path, r)
+			st, ok = nil, false
+		}
+	}()
+	return probe(root, path, mi)
+}
+
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
@@ -152,7 +163,11 @@ func fatal(err error) {
 // executable segment (functions and untyped labels), and the extents of the
 // sized functions.
 func symBounds(syms []elf.Symbol, segs []*elf.Prog, kind string) (b []int, ex []extent) {
+	var zero []int
 	for _, s := range syms {
+		if s.Name == "oatlastword" || s.Name == "oatbsslastword" {
+			continue // (the last word of the text, not an instruction)
+		}
 		if s.Section == elf.SHN_UNDEF || s.Section == elf.SHN_ABS {
 			continue
 		}
@@ -167,7 +182,19 @@ func symBounds(syms []elf.Symbol, segs []*elf.Prog, kind string) (b []int, ex []
 		b = append(b, o)
 		if t == elf.STT_FUNC && s.Size > 0 && s.Size <= 4<<20 {
 			ex = append(ex, extent{o, o + int(s.Size), kind + ":" + s.Name})
+		} else if s.Size == 0 {
+			zero = append(zero, o)
 		}
+	}
+	// A label without a size (assembly) reaches up to the next symbol, at most 64 KiB.
+	sorted := uniq(slices.Clone(b))
+	for _, o := range uniq(zero) {
+		i, _ := slices.BinarySearch(sorted, o+1)
+		e := o + 64<<10
+		if i < len(sorted) {
+			e = min(e, sorted[i])
+		}
+		ex = append(ex, extent{o, e, kind + "0"})
 	}
 	return
 }
@@ -267,7 +294,7 @@ func hexAround(b []byte, off int) string {
 	return hex.EncodeToString(b[lo:off]) + "|" + hex.EncodeToString(b[off:hi])
 }
 
-var bootRe = regexp.MustCompile(`(^|/)boot[-.][^/]*\.oat$|(^|/)libart\.so$`)
+var bootRe = regexp.MustCompile(`(^|/)boot(-[^/]*)?\.oat$|(^|/)libart\.so$`)
 
 func probe(root, path string, mi mdiInfo) (*fileStat, bool) {
 	full := filepath.Join(root, path)
@@ -326,6 +353,22 @@ func probe(root, path string, mi mdiInfo) (*fileStat, bool) {
 		bset[kB2] = append(bset[kB2], int(d.Start))
 		ex = append(ex, extent{int(d.Start), int(d.End), "fde"})
 	}
+	if filepath.Base(path) == "libart.so" {
+		for i, l := range [][]elf.Symbol{dsyms, ssyms, msyms} {
+			src := []string{"dynsym", "symtab", "mdi"}[i]
+			nn := 0
+			for _, y := range l {
+				if strings.Contains(strings.ToLower(y.Name), "nterp") {
+					nn++
+					if nn <= 40 {
+						fmt.Printf("NTERPSYM %s %s %s value %#x size %d type %v\n", path, src, y.Name, y.Value, y.Size, elf.ST_TYPE(y.Info))
+					}
+				}
+			}
+			fmt.Printf("NTERPSYM %s %s: %d nterp symbols (of %d)\n", path, src, nn, len(l))
+		}
+		st.b3Note = "artNterpAsmInstructionStart/End not found"
+	}
 	if s, ok := findSym("artNterpAsmInstructionStart", dsyms, ssyms, msyms); ok {
 		e, ok2 := findSym("artNterpAsmInstructionEnd", dsyms, ssyms, msyms)
 		switch {
@@ -368,7 +411,10 @@ func probe(root, path string, mi mdiInfo) (*fileStat, bool) {
 	sort.Slice(ex, func(i, j int) bool { return ex[i].s < ex[j].s })
 
 	for _, p := range segs {
-		lo, hi := int(p.Off)&^0xfff, int(p.Off+p.Filesz)
+		lo, hi := int(p.Off)&^0xfff, min(len(b), int(p.Off+p.Filesz))
+		if lo >= hi {
+			continue
+		}
 		code := slices.Clone(b[lo:hi])
 		n := len(code)
 		st.text += int(p.Filesz)
@@ -392,18 +438,28 @@ func probe(root, path string, mi mdiInfo) (*fileStat, bool) {
 		sp := &stepper{code: code, lo: lo, memo: map[[2]int][]int{}, fail: map[[2]int]int{}}
 		var got [nSets]map[int]bool
 		for k := range bset {
+			ss := &st.sets[k]
 			stops := slices.Clone(prod)
+			extra := 0
 			for _, x := range bset[k] {
 				if c := x - lo; c > 0 && c < n {
+					if inData(data, x) {
+						ss.inData++
+						continue
+					}
 					stops = append(stops, c)
+					extra++
 				}
 			}
 			stops = uniq(stops)
+			if extra == 0 {
+				got[k] = s0
+				continue
+			}
 			got[k] = map[int]bool{}
 			for _, s := range winstub.ProbeGSSites(code, stops) {
 				got[k][s.Off] = true
 			}
-			ss := &st.sets[k]
 			for _, c := range sortedKeys(got[k]) {
 				if s0[c] {
 					continue
@@ -495,6 +551,12 @@ func probe(root, path string, mi mdiInfo) (*fileStat, bool) {
 	return st, true
 }
 
+// inData reports whether x lies strictly inside a data range (masked with nops).
+func inData(data []elfdata.Range, x int) bool {
+	i := sort.Search(len(data), func(i int) bool { return int(data[i].End) > x })
+	return i < len(data) && int(data[i].Start) < x
+}
+
 func sortedKeys(m map[int]bool) []int {
 	var out []int
 	for k := range m {
@@ -559,20 +621,22 @@ func report(stats []*fileStat, nNonX, nLazy int) {
 			x.lostLook += y.lostLook
 			x.s4Missed += y.s4Missed
 			x.s4Added += y.s4Added
+			x.inData += y.inData
 		}
 	}
 	for _, s := range stats {
 		add(&tot, s)
 		if bootRe.MatchString(s.name) {
+			fmt.Printf("boot/libart total includes %s\n", s.name)
 			add(&boot, s)
 		}
 	}
 	table := func(title string, s *fileStat) {
 		fmt.Printf("\n== %s: text %d bytes, S0 %d %%gs sites; shape-4 odd %d (S0 misses %d, not real %d), even %d\n", title, s.text, s.s0, s.s4Odd, s.s4OddS0Miss, s.s4OddNotReal, s.s4Even)
-		fmt.Printf("%-4s %9s %9s %9s %9s %9s %9s %9s %10s\n", "set", "bounds", "addReal", "addLook", "lostReal", "lostLook", "s4added", "s4missed", "bytes(u32)")
+		fmt.Printf("%-4s %9s %9s %9s %9s %9s %9s %9s %10s %7s\n", "set", "bounds", "addReal", "addLook", "lostReal", "lostLook", "s4added", "s4missed", "bytes(u32)", "inData")
 		for k, n := range setNames {
 			x := s.sets[k]
-			fmt.Printf("%-4s %9d %9d %9d %9d %9d %9d %9d %10d\n", n, x.bounds, x.addReal, x.addLook, x.lostReal, x.lostLook, x.s4Added, x.s4Missed, 4*x.bounds)
+			fmt.Printf("%-4s %9d %9d %9d %9d %9d %9d %9d %10d %7d\n", n, x.bounds, x.addReal, x.addLook, x.lostReal, x.lostLook, x.s4Added, x.s4Missed, 4*x.bounds, x.inData)
 		}
 		fmt.Printf("extract time: symbols %.1f ms, FDEs %.1f ms, mini debug info xz %.1f ms + parse %.1f ms\n", float64(s.symNs)/1e6, float64(s.fdeNs)/1e6, float64(s.mdiNs)/1e6, float64(s.mdiParseNs)/1e6)
 	}

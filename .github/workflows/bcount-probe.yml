@@ -52,9 +52,9 @@ jobs:
         run: |
           set -eu
           "$RUNNER_TEMP/bcount" -root "$RUNNER_TEMP/rootfs" -list list.txt -mdi mdi.tsv > result.txt 2>&1 || { tail -50 result.txt; exit 1; }
-          grep '^KNOWN' result.txt || echo "no KNOWN line"
+          grep -E '^(KNOWN|NTERPSYM|PANIC)' result.txt || echo "no KNOWN line"
           sed -n '/^files scanned/,/^== per file/p' result.txt
-          { echo '```'; sed -n '/^files scanned/,/^== U look-alike/p' result.txt | head -300; grep '^KNOWN' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; sed -n '/^files scanned/,/^== U look-alike/p' result.txt | head -300; grep -E '^(KNOWN|NTERPSYM|PANIC)' result.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Per file
         if: always()
         run: sed -n '/^== per file/,$p' result.txt || true
