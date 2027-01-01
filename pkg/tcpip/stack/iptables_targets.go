@@ -94,7 +94,8 @@ func (rt *RejectIPv4Target) Action(pkt *PacketBuffer, hook Hook, _ *Route, _ Add
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REJECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("unhandled hook = %s", hook))
+		tcpip.Defects.IPTHook.Hit("REJECT at hook %d", hook)
+		return RuleDrop, 0
 	}
 }
 
@@ -142,7 +143,8 @@ func (rt *RejectIPv6Target) Action(pkt *PacketBuffer, hook Hook, _ *Route, _ Add
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REJECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("unhandled hook = %s", hook))
+		tcpip.Defects.IPTHook.Hit("REJECT at hook %d", hook)
+		return RuleDrop, 0
 	}
 }
 
@@ -236,7 +238,8 @@ func (rt *DNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP A
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for DNAT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return dnatAction(pkt, hook, r, rt.Port, rt.Addr, rt.ChangePort, rt.ChangeAddress)
@@ -288,7 +291,8 @@ func (rt *RedirectTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, address
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REDIRECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return dnatAction(pkt, hook, r, rt.Port, address, true /* changePort */, true /* changeAddress */)
@@ -391,7 +395,8 @@ func (st *SNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, _ Addressab
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for SNAT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return snatAction(pkt, hook, r, st.Port, st.Addr, st.ChangePort, st.ChangeAddress)
@@ -424,7 +429,8 @@ func (mt *MasqueradeTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addre
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for MASQUERADE", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	// addressEP is expected to be set for the postrouting hook.

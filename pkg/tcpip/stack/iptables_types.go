@@ -15,7 +15,6 @@
 package stack
 
 import (
-	"fmt"
 	"net/netip"
 	"strings"
 
@@ -302,7 +301,8 @@ func (fl IPHeaderFilter) match(pkt *PacketBuffer, hook Hook, inNicName, outNicNa
 		srcAddr = hdr.SourceAddress()
 
 	default:
-		panic(fmt.Sprintf("unknown network protocol with EtherType: %d", proto))
+		tcpip.Defects.IPTMatchProtocol.Hit("header filter on network protocol %d", proto)
+		return false
 	}
 
 	// Check the transport protocol.
@@ -332,7 +332,8 @@ func (fl IPHeaderFilter) match(pkt *PacketBuffer, hook Hook, inNicName, outNicNa
 
 		return true
 	default:
-		panic(fmt.Sprintf("unknown hook: %d", hook))
+		tcpip.Defects.IPTHook.Hit("header filter at hook %d", hook)
+		return false
 	}
 }
 
