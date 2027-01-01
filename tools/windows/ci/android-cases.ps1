@@ -87,7 +87,16 @@ foreach ($leg in $legList) {
     $res[$c.n][$leg] = $w
     Write-Host ("CASE {0,-16} {1,-36} {2,6:n1}s  {3}" -f $leg, $c.n, ($sw.Elapsed - $t0).TotalSeconds, $w)
     $keep = $c.n -like 'b*' -or $w -notin 'pass', 'skip'
-    if ($w -notin 'pass', 'skip') { Write-Host "----- $leg $($c.n) ($w)"; Write-Host (($out -split "`n" | Select-Object -Last 40) -join "`n") }
+    if ($w -notin 'pass', 'skip') {
+      # All of a short output; of a long one the head, every FAIL line (a case reports each check) and the tail, so no
+      # failing check is cut away.
+      Write-Host "----- $leg $($c.n) ($w)"
+      $ls = @($out -split "`n")
+      if ($ls.Count -le 200) { Write-Host ($ls -join "`n") } else {
+        $mid = @($ls[40..($ls.Count - 61)] | Where-Object { $_ -match 'FAIL' })
+        Write-Host (@($ls[0..39]) + "... $($ls.Count - 100) lines cut, of them $($mid.Count) FAIL lines (first 200):" + @($mid | Select-Object -First 200) + '...' + @($ls[($ls.Count - 60)..($ls.Count - 1)]) -join "`n")
+      }
+    }
     # The debug log only where it is evidence (binder, failures), at most 20 MB.
     $dl = "$dir\debug.txt"
     if (Test-Path $dl) {
