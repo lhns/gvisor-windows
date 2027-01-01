@@ -5653,6 +5653,30 @@
   plain: 'Native mode with ADR 0058 runs the JDK image''s glibc errno store (page offset 0xba2) in the debugger on every run: it has no window and no padding in reach, which keeps Java''s 8-thread row at about 1.26x of v0.8.0 (known in the merge gate, native column, up to 1.40x).'
   notes: 'Opened 2026-12-15 (owner decision with the ADR 0058 merge: the threads row is known against this node). Interleaved A/B 49587886685 (3 reps): native 1.14-1.35x of v0.8.0 on Check threads, about 1.1x of rewrite; every other Java row within 1.10x. javaprof: 474-485 debugger runs per threads step at 0xba2 (mov %r12d,%fs:(%rbx) after a call; the next instruction is a branch target; padding 6 bytes before, 14 bytes one byte out of a 2-byte jmp''s reach). Option 2: %fs veneer areas within rel32 reach of each library, so 5-byte jumps fit and padding of 7 bytes serves. Option 3 (alternative): prove initial-exec TLS registers native by dataflow (offset from a TPOFF64 GOT slot, callee-saved across the call). Branch targets that trap (WINSTUB_FSTARGETTRAP) were refuted: SIGTRAP in the JVM, 49519457080. Done when the row is back within 1.25x in an interleaved A/B with 3 or more reps and the KNOWN entry in stage2-check.py is removed. 2026-12-16: 2026-12-16: relay through a short padding run (planFSRelay, ADR 0058) takes glibc''s errno store at 0xba2 out of the debugger: debugger runs per javaprof threads step about 520 to 47 (0x7e3 45), native threads level with rewrite (447-471 against 433-438 ms). Java threads vs v0.8.0 in interleaved A/Bs 49857808154 and 49877530164 (3 reps each): 1.04, 1.11, 1.15, 1.20, 1.40, 1.17; the row stays known up to 1.40 (coordinator decision). Done when: native threads level with rewrite (met) and within 1.25x of v0.8.0 (not met: 1.04-1.40x); what is left is the veneers themselves and 0x7e3. 2026-12-17: Closed 2026-12-17: the done-criterion that is a veneer cost is met. The relay (planFSRelay) takes 0xba2 out of the debugger (javaprof threads: about 520 to 47 debugger runs), native threads is level with rewrite; the one-pass relocation (relocApply) cuts relocation per hotspot session from 1926 to 1621 ms (1400 to 1225 with veneers off) and runsc private from 612 to 576 MB, podman run level with veneers off. The rest of the threads row is not a veneer cost: the bisect (49924414144) puts it at the parity merge, known against platform-java-threads-since-v080. Merge gate 49942889719 PASS (threads 1.273x known), count=10 49942882816, dotnet+rabbitmq native 49942896251, windows-platform 49932495262, ci 49932501942.'
 
+- id: sentry-android-ams-restart-flake
+  title: Android system_server restart flake (no new ams_ready)
+  track: sentry
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53011509287
+  - https://github.com/lhns/gvisor-windows/actions/runs/53014873475
+  - https://github.com/lhns/podman-portable/actions/runs/53011509287
+  - https://github.com/lhns/podman-portable/actions/runs/53093362392
+  - https://github.com/lhns/podman-portable/actions/runs/53168962264
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2027-01-01
+  end: 2027-01-01
+  folded: []
+  overview: false
+  plain: After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
+  notes: 'pp restart.sh on gvisor-windows d843bae97: failed once ("no new ams_ready", pp 53011509287), passed once (pp 53014873475): 1 of 2 samples. Not investigated yet. 2027-01-01: Not a flake of the restart: a measuring bug in test/android-probe/restart.sh. It counted boot_progress_ams_ready in logcat''s events ring buffer, which wraps over a long run, so it read 0 before and after good restarts (pp 53011509287, 53093362392; new pid stable 30 s, start_count up, am start ok, no fatal). Fixed: ams_ready is evidence only (restart.sh), pp judges by pid/start_count/am start/fatal (pp 5bf97967, green 53168962264).'
+
 - id: sentry-binder
   title: Android binder in the Sentry
   track: sentry
@@ -6889,6 +6913,66 @@
   plain: With redroid nested in podman-portable's engine, netd's per-uid traffic counters (stats_map) stay 0 0 while fetches succeed; under bare runsc they count bytes.
   notes: 'pp topology probe rerun 5, pp 52740409361 (accounting check passed with stats_map 0 0; baseline 52602031475 nonzero). Not investigated: cgroup skb programs attached on a nested cgroup root, or the bridge path skipping the hook.'
 
+- id: sentry-mm-tests-not-in-ci
+  title: Memory manager tests never run
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53172324523
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: linux-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: The unit tests of the Sentry's memory manager package are in no CI job; listed in linux-parity's go-test they fail before testing anything, so regressions in them go unseen.
+  notes: '2027-01-01: adding ./pkg/sentry/mm to test/parity/gotest.txt (oat cost cuts 2c0b4f245) failed linux-parity go-test 53172324523: TestTextPieceIsTheMapping (4 subtests), TestTextPieceFetchOnlyForCode, TestTextPieceFetchPastEOF, TestMapFileTextSourceOffsets all "NewMemoryFile: invalid argument" (pieceends_test.go:170, piecefetch_test.go:126/200, textdata_test.go:300). The new cache tests moved to pkg/sentry/mm/costlru (2d38dc1eb) instead. Fix: find why pgalloc.NewMemoryFile fails in the job (memfd flags / runner kernel), then list the package.'
+
+- id: sentry-android-display-lowfault
+  title: Android system server reads address 0
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed.
+  notes: '2027-01-01, first Windows boot to boot_completed (android-m6-debugdata 85c8985c2, probe-m6-dd-boot, native, 52 s): sentry lowfault pid 286 tid 318 "android.display" rip 0x71ec10d1 addr 0x0, vma boot-framework.oat r-xp off 0x1e1000, 3 times. Check: is it a null check ART turns into an NPE that the code expects (Linux native shows the same fault), or a missed %gs/%fs site.'
+
+- id: sentry-android-windows-footprint
+  title: Android on Windows uses much memory
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs.
+  notes: '2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. A real cost to cut (main): measure against native Android on Linux with the same image and workload (boot + am start Settings): commit, working set, private bytes; split the Windows side by stub processes, Sentry and memory file before choosing cuts.'
+
 - id: platform-gs-zero-pad-swallow
   title: 'Zero padding hides a %gs load'
   track: platform
@@ -6946,7 +7030,49 @@
   folded: []
   overview: false
   plain: Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data.
-  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites.'
+  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites. 2027-01-01: batch 1 on android-m6-gsdata (fea7b2ed5, test 75dc83806): bytes outside executable sections are no longer patched (ADR 0086 amendment clause 1; Part B e7486f703 in the same batch). Residual: data inside executable sections (absolute or register form) is still overwritten when it looks like a %gs instruction. Measured: gate apps 0 such sites (all 943 were outside executable sections); claude 2 in .text (never executed); python 0; opencode: its Bun binary carries no text data, so unknown; Android: 1,352 sites in files the probe could not name (probably oat), plus the 5 libart misparsed loads (platform-gs-prefix-misparse). The follow-up reworks clauses 2 and 4. 2027-01-01: resyncGS (android-m6-nullcall) adds one more data site on Android (53084132236: high-entropy bytes after a ret in oat .text read as a %gs instruction; the ~16 other added sites are real code); gate apps 0 added (53083998392), non-PIE unchanged. Part of this residual.'
+
+- id: platform-gs-prefix-misparse
+  title: '%gs scan misparses prefixes across instructions'
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53018732730
+  - https://github.com/lhns/gvisor-windows/actions/runs/53084132236
+  - https://github.com/lhns/gvisor-windows/actions/runs/53082860686
+  verdict_quote: 'libart `4d 89 67 f0 | 65 48 8b 04/3c 25 d8..` 2 -> found and rewritten (53084132236); boot 53082860686: 0 nullcall lines'
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: '2027-01-01'
+  folded: []
+  overview: false
+  plain: The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction.
+  notes: 'libart file+0x201982/0x204082/0x204182/0x204382: `67 f0 | 65 48 8b 04|3c 25 d8 00 00 00` (mov %gs:0xd8,%rax|%rdi). It hits windows today. Under investigation together with the zygote call to address 0 (android-m6-nullcall): close it into that if that fix proves it is the cause. 2027-01-01: fixed by resyncGS on android-m6-nullcall (c19d9236f): an instruction decoded out of step or with an invalid prefix (bad lock) is dropped when a 0x65 inside it starts a rewritable %gs instruction, and decoding goes on at the 0x65 (cache v7; red gs_tramp_table 53093881207). Android 53084132236: the libart `67 f0 | 65 48 8b` loads are now rewritten; boot 53082860686 gets past the call to address 0. The same swallow for %fs is left: platform-fs-prefix-swallow.'
+
+- id: platform-fs-prefix-swallow
+  title: '%fs scan swallows real %fs instructions'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53066745708
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine's linear code scan can decode bytes out of step so that one instruction swallows the 0x64 prefix of a real %fs instruction after it; that %fs site is then not rewritten and runs through the debugger on every execution, which is slow but not wrong.
+  notes: '2027-01-01: same decode shape as the %gs case fixed by resyncGS (platform-gs-prefix-misparse; e.g. `ff 64 ..` after undecodable bytes, 53066745708 showed it for 0x65). Left out of the nullcall batch on purpose: a missed %fs site faults and fsFault runs it (cost, not corruption), while extending the resync to 0x64 would rewrite more %fs look-alikes in data. Fix when measured hot: count debugger %fs executions at sites a resync would have found, then decide with a red test.'
 
 - id: platform-ci-new-flakes-1231
   title: Two new CI flakes
