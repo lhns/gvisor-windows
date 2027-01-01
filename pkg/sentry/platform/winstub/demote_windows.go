@@ -38,7 +38,7 @@
 // WINSTUB_DEMOTE_MS (default 100; 0 turns it all off), WINSTUB_DEMOTE_PRIO
 // (default -2, THREAD_PRIORITY_LOWEST). WINSTUB_PRIOBOOST=1 re-enables the Windows boost for runsc
 // (experiment). Nodes: gw platform-busy-guest-engine-share, pp
-// engine-win-busy-container-starves-engine; ADR 0087 (proposed).
+// engine-win-busy-container-starves-engine; ADR 0088.
 package winstub
 
 import (
