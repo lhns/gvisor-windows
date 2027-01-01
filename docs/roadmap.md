@@ -227,7 +227,6 @@ flowchart TB
 | One-off negative WaitGroup panic | ⏸ parked | A "negative WaitGroup counter" panic seen once in safecopy tests is not explained by stack overrun and did not recur in 1600 runs. |
 | Foreign-architecture containers | ○ next | podman run --platform linux/arm64 fails with "Exec format error" on both engines, because the Sentry has no binfmt_misc to hand foreign binaries to qemu. |
 | Audit shared pages as hostile input | ○ next | We check every place the Sentry reads the thread pages and control area that a guest can overwrite, and treat their contents as untrusted. |
-| Android system_server restart flake (no new ams_ready) | ⚠ open | After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails. |
 | Android binder in the Sentry | ▶ in progress | Implement Android's binder IPC (binderfs, /dev/binder) in the Sentry so Android system containers such as redroid can run; upstream gVisor dropped its only binder code, a BINDER_VERSION stub, in 2019. |
 | Real eBPF in the Sentry | ▶ in progress | An eBPF verifier, interpreter, maps, bpffs with pins and the cgroup, socket, tc and tracepoint hooks Android attaches programs to, so per-app traffic accounting, data saver and the per-app firewall work. |
 | Real eBPF traffic-control attach | ⛔ blocked | Attach Android's tc (SCHED_CLS/SCHED_ACT) programs to a clsact qdisc in the Sentry's netstack, so clat (IPv4 over IPv6-only networks) and tethering offload work; ADR 0079 loads them without attaching. |
@@ -292,7 +291,6 @@ flowchart TB
 - `platform-stub-recycle-cost`: Measure stub recycling cost
 - `sentry-shared-pages-hostile-audit`: Audit shared pages as hostile input
 - `ops-cleanup-2026-12-followup`: Finish the December cleanup
-- `sentry-android-ams-restart-flake`: Android system_server restart flake (no new ams_ready)
 - `platform-guest-reads-patched-code`: Guests see patches in their code
 - `platform-large-relocation-cost`: Re-placing large patched pieces is slow
 - `platform-exec-never-returns-rare`: Rare exec that never returns
@@ -348,11 +346,12 @@ Generated on 2027-01-01.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Jan 2027</b>: 3 done</summary>
+<details><summary><b>Jan 2027</b>: 4 done</summary>
 
 - `net-netstack-hardening`: Guest-reachable netstack panics become drops (✔ done · successful). Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
 - `net-published-port-dnat`: Containers' net sysctls reach the engine (✔ fixed). /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
 - `platform-busy-guest-engine-share`: Busy guests slow the engine (✔ fixed). Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
+- `sentry-android-ams-restart-flake`: Android system_server restart flake (no new ams_ready) (✔ fixed). After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
 
 </details>
 
@@ -698,7 +697,7 @@ Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
 - [platform - platform](roadmap/tracks/platform.md): 129 nodes (99 done, 1 in progress, 15 next, 1 blocked, 11 parked, 2 abandoned)
-- [sentry - sentry](roadmap/tracks/sentry.md): 49 nodes (32 done, 3 in progress, 11 next, 1 blocked, 2 parked)
+- [sentry - sentry](roadmap/tracks/sentry.md): 49 nodes (33 done, 3 in progress, 10 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
 - [workloads - workloads](roadmap/tracks/workloads.md): 27 nodes (26 done, 1 parked)

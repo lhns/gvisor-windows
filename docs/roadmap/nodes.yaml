@@ -5657,22 +5657,25 @@
   title: Android system_server restart flake (no new ams_ready)
   track: sentry
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/53011509287
   - https://github.com/lhns/gvisor-windows/actions/runs/53014873475
+  - https://github.com/lhns/podman-portable/actions/runs/53011509287
+  - https://github.com/lhns/podman-portable/actions/runs/53093362392
+  - https://github.com/lhns/podman-portable/actions/runs/53168962264
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
-  start: ''
-  end: ''
+  start: 2027-01-01
+  end: 2027-01-01
   folded: []
   overview: false
   plain: After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
-  notes: 'pp restart.sh on gvisor-windows d843bae97: failed once ("no new ams_ready", pp 53011509287), passed once (pp 53014873475): 1 of 2 samples. Not investigated yet.'
+  notes: 'pp restart.sh on gvisor-windows d843bae97: failed once ("no new ams_ready", pp 53011509287), passed once (pp 53014873475): 1 of 2 samples. Not investigated yet. 2027-01-01: Not a flake of the restart: a measuring bug in test/android-probe/restart.sh. It counted boot_progress_ams_ready in logcat''s events ring buffer, which wraps over a long run, so it read 0 before and after good restarts (pp 53011509287, 53093362392; new pid stable 30 s, start_count up, am start ok, no fatal). Fixed: ams_ready is evidence only (restart.sh), pp judges by pid/start_count/am start/fatal (pp 5bf97967, green 53168962264).'
 
 - id: sentry-binder
   title: Android binder in the Sentry
