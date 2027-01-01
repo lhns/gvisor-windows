@@ -6906,7 +6906,27 @@
   folded: []
   overview: false
   plain: Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data.
-  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites.'
+  notes: 'Found by the M6 lead in Android probe 52794429874: debugger-bound %gs sites by form 65 63 00 (3,714), 65 00 00 (1,254), 65 2e 63 (1,238), 65 6e (1,238), 67 f0 65 (85, invalid): about 7,400 data bytes per Android boot overwritten (patchFS, fsrewrite_windows.go:212). %fs never hit this at scale because a left %fs site faults safely. In windows since 783eaee5b (merge of android-m6-layout); blocks any pp pin of it. Fix direction: rewrite or trap %gs sites only where the bytes are known code; leave and count the rest (likely an ADR 0086 amendment). Brief scratchpad\briefs\m6-gsdata.md. Check the impact on non-Android rewrite-mode guests. 2026-12-31: 2026-12-31: gsaddr32 merged (c3630e642): the zygote abort at art::Thread::InitCpu()+85 (a %gs with 0x67 prefix mis-parsed by the debugger veneer) is fixed; this data-bytes bug is the remaining blocker for any pin. 2026-12-31: 2026-12-31: red test valid: gs_data_bytes (android-m6-gsdata-red 8f7ad27fc) fails in all three Windows legs (windows-android 53009998793), passes on Linux (53010000853). Impact on non-Android guests (windows-profile 52978894668): 943 ud2 writes, all data (900 vDSO .strtab, 42 .got page tails of libxtables/libzstd, 1 bash .data.rel.ro); non-PIE (52978898786): claude 2 in .text after a jmp, python 9 (BOLT gaps, .data.rel.ro, .eh_frame_hdr), opencode vDSO + Bun binary. Android: 16,629 sites. 2027-01-01: batch 1 on android-m6-gsdata (fea7b2ed5, test 75dc83806): bytes outside executable sections are no longer patched (ADR 0086 amendment clause 1; Part B e7486f703 in the same batch). Residual: data inside executable sections (absolute or register form) is still overwritten when it looks like a %gs instruction. Measured: gate apps 0 such sites (all 943 were outside executable sections); claude 2 in .text (never executed); python 0; opencode: its Bun binary carries no text data, so unknown; Android: 1,352 sites in files the probe could not name (probably oat), plus the 5 libart misparsed loads (platform-gs-prefix-misparse). The follow-up reworks clauses 2 and 4.'
+
+- id: platform-gs-prefix-misparse
+  title: '%gs scan misparses prefixes across instructions'
+  track: platform
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53018732730
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction.
+  notes: 'libart file+0x201982/0x204082/0x204182/0x204382: `67 f0 | 65 48 8b 04|3c 25 d8 00 00 00` (mov %gs:0xd8,%rax|%rdi). It hits windows today. Under investigation together with the zygote call to address 0 (android-m6-nullcall): close it into that if that fix proves it is the cause.'
 
 - id: platform-ci-new-flakes-1231
   title: Two new CI flakes
