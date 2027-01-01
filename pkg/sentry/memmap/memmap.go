@@ -17,6 +17,7 @@ package memmap
 
 import (
 	"fmt"
+	"sync"
 
 	"gvisor.dev/gvisor/pkg/context"
 	"gvisor.dev/gvisor/pkg/errors/linuxerr"
@@ -334,6 +335,36 @@ type TextData struct {
 	// SelfHash, if not nil, is a BoringCrypto module in the file: it hashes its own
 	// patched text at load, so the hash it compares with is recomputed (ADR 0084).
 	SelfHash *SelfHash
+
+	memoMu sync.Mutex
+	memo   map[[2]uint64]any
+}
+
+// MemoGet returns what MemoPut stored for the piece of the file at offset off, n
+// bytes long. The platform derives per-piece data from the ranges (as offsets in the
+// piece); the memo keeps it with the ranges, so that every address space shares one
+// copy and it is freed with the TextData.
+func (td *TextData) MemoGet(off, n uint64) (any, bool) {
+	td.memoMu.Lock()
+	defer td.memoMu.Unlock()
+	v, ok := td.memo[[2]uint64{off, n}]
+	return v, ok
+}
+
+// MemoPut stores v for the piece, unless there is one: it returns what the memo holds
+// then. Values are immutable and never removed.
+func (td *TextData) MemoPut(off, n uint64, v any) any {
+	td.memoMu.Lock()
+	defer td.memoMu.Unlock()
+	k := [2]uint64{off, n}
+	if old, ok := td.memo[k]; ok {
+		return old
+	}
+	if td.memo == nil {
+		td.memo = map[[2]uint64]any{}
+	}
+	td.memo[k] = v
+	return v
 }
 
 // SelfHash locates a BoringCrypto module in an ELF file (ADR 0084), as Mappable

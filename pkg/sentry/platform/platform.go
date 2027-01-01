@@ -507,6 +507,13 @@ type TextSource struct {
 	// sections) and the file offset of the first byte, whatever ID is.
 	Probe    *memmap.TextData
 	ProbeOff uint64
+
+	// TD and TDOff: the file's text data and the offset in the file of the piece's
+	// first byte (for memmap.TextData.MemoGet). TD nil: none. Unlike ID, set for a piece
+	// whose pages are not the file's. When the memo holds the piece, the data and unsure
+	// arguments of MapFileText are nil.
+	TD    *memmap.TextData
+	TDOff uint64
 }
 
 // LazyTextMapper is implemented by an AddressSpace that patches code lazily, a
