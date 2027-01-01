@@ -125,6 +125,15 @@ type DefectStats struct {
 	// EMSGSIZE; so do we. Names, user data and xt info are capped on input like
 	// Linux, so this is a composition bug if it happens.
 	NetlinkAttrTooLarge Defect `defect:"netlink_attr_too_large"`
+
+	// IPTHook: an iptables target or header filter ran at a hook the stack
+	// does not define (hooks are the stack's own constants). The packet is
+	// dropped, or the filter does not match.
+	IPTHook Defect `defect:"ipt_hook"`
+
+	// IPTMatchProtocol: an iptables header filter saw a packet that is neither
+	// IPv4 nor IPv6 (only those protocols run the hooks). It does not match.
+	IPTMatchProtocol Defect `defect:"ipt_match_protocol"`
 }
 
 // Defects holds the netstack's defect counters.

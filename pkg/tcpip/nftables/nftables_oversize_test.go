@@ -365,3 +365,38 @@ func TestDumpAttrTooLarge(t *testing.T) {
 		})
 	}
 }
+
+// TestNfParseRunsLengthValidators: NfParseWithOpts applies the length caps of
+// string and binary policies, as nla_validate checks .len for NLA_STRING and
+// NLA_BINARY (validateData used to skip their validators).
+func TestNfParseRunsLengthValidators(t *testing.T) {
+	policy := []NlaPolicy{1: nameCap(4), 2: userDataCap()}
+	attr := func(typ uint16, n int) nlmsg.AttrsView {
+		b := make([]byte, 4+(n+3)&^3)
+		b[0], b[1] = byte(4+n), byte((4+n)>>8)
+		b[2], b[3] = byte(typ), byte(typ>>8)
+		for i := 4; i < 4+n; i++ {
+			b[i] = 'a'
+		}
+		return nlmsg.AttrsView(b)
+	}
+	for _, tc := range []struct {
+		name string
+		typ  uint16
+		n    int
+		want *syserr.Error
+	}{
+		{"name at the cap", 1, 4, nil},
+		{"name over the cap", 1, 5, syserr.ErrRange},
+		{"user data at the cap", 2, linux.NFT_USERDATA_MAXLEN, nil},
+		{"user data over the cap", 2, linux.NFT_USERDATA_MAXLEN + 1, syserr.ErrRange},
+	} {
+		_, err := NfParseWithOpts(attr(tc.typ, tc.n), &NfParseOpts{Policy: policy})
+		switch {
+		case tc.want == nil && err != nil:
+			t.Errorf("%s: NfParseWithOpts = %v, want nil", tc.name, err)
+		case tc.want != nil && (err == nil || err.GetError() != tc.want):
+			t.Errorf("%s: NfParseWithOpts = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
