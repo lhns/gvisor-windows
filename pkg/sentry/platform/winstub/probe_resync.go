@@ -29,12 +29,18 @@ var probeResyncLogged atomic.Int64
 // the sweep, the chunk join and reseam may decide the same site more than once) and
 // logs the first 300 with the bytes around them, to tell code from data.
 func probeResync(code []byte, x ins, p int, lost bool) {
-	if !profkeys.On {
-		return
-	}
 	why := "badpfx"
 	if lost {
 		why = "lost"
+	}
+	probeResyncWhy(code, x, p, why)
+}
+
+// probeResyncWhy is probeResync with the rule named: lost, badpfx, entry (entryAt:
+// p is the aligned boundary decoding resumes at).
+func probeResyncWhy(code []byte, x ins, p int, why string) {
+	if !profkeys.On {
+		return
 	}
 	profkeys.Count("winstub %gs site: resync event, "+why, 0)
 	if probeResyncLogged.Add(1) > 300 {
