@@ -19,6 +19,7 @@ package mm
 
 import (
 	"container/list"
+	"fmt"
 	"gvisor.dev/gvisor/pkg/sentry/profkeys"
 	"io"
 	"slices"
@@ -132,6 +133,18 @@ func textDataOf(ctx context.Context, id memmap.MappingIdentity) *memmap.TextData
 		td.ProbeName = id.MappedName(ctx)
 		for _, s := range elfdata.ProbeSections(fdReader{ctx, fd}, int64(size)) {
 			td.ProbeSecs = append(td.ProbeSecs, memmap.ProbeSection{Name: s.Name, Off: s.Off, Size: s.Size, Exec: s.Exec})
+		}
+	}
+	if profkeys.On {
+		// (probe-m6-opencode only: what each mapped file's text data is, and its sections)
+		name := id.MappedName(ctx)
+		if td == nil {
+			profkeys.Count("mm textdata "+name+": nil", 0)
+		} else {
+			profkeys.Count(fmt.Sprintf("mm textdata %s: ranges %d unsure %d lazy %v", name, len(td.Ranges), len(td.FSUnsure), td.Lazy), 0)
+		}
+		for _, s := range elfdata.ProbeSections(fdReader{ctx, fd}, int64(size)) {
+			profkeys.Count(fmt.Sprintf("mm textdata %s section %s off %#x size %#x exec %v", name, s.Name, s.Off, s.Size, s.Exec), 0)
 		}
 	}
 	if cacheable {

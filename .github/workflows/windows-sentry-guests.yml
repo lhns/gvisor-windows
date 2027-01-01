@@ -454,10 +454,9 @@ jobs:
           # one root: the guests' rootfs plus /python (bsdtar copies the entries of both archives)
           tar -cf nonpie/root.tar "@out/rootfs.tar" "@nonpie/python.tgz"
           $cases = @(
-            @{n='claude'; a=@('-files=nonpie/claude/package/claude:/bin/claude', '/bin/claude', '--version'); want="$($cv.version) (Claude Code)"},
             @{n='opencode'; a=@('-files=nonpie/opencode/package/bin/opencode:/bin/opencode', '/bin/opencode', '--version'); want="$($ov.version)"},
-            @{n='python'; a=@('/python/bin/python3.14', '-c', 'import json, sqlite3, ssl; print("python ok", json.dumps([1, 2]))'); want='python ok [1, 2]'}
-          )
+            @{n='opencode-help'; a=@('-files=nonpie/opencode/package/bin/opencode:/bin/opencode', '/bin/opencode', '--help'); want='opencode'}
+          ) # (probe-m6-opencode: opencode only, the %gs residual in its exec sections after batch 1)
           $fail = 0
           foreach ($leg in $env:LEGS -split '[, ]+' | Where-Object { $_ }) {
             Set-Leg $leg
@@ -468,9 +467,9 @@ jobs:
               $o = & ./sentryguest.exe -sysmounts "-tar=nonpie/root.tar" "-timeout=300s" @($c.a) 2>&1 | Out-String
               $code = $LASTEXITCODE
               Remove-Item Env:GVISOR_PROFSTATS
-              $gl = @($o -split "`n" | Where-Object { $_ -match 'PROFSTATS key winstub (gsud2|gsloc|gsrun|%gs site|%fs debugger run: |event: ud2)|gsud2 sample' } | ForEach-Object { $_.Trim() -replace '^PROFSTATS key winstub ', '' -replace '^.*?winstub: gsud2 sample ', 'sample ' })
+              $gl = @($o -split "`n" | Where-Object { $_ -match 'PROFSTATS key (winstub (gsud2|gsloc|gsrun|%gs site|%fs debugger run: |event: ud2)|mm textdata .*opencode)|gsud2 sample' } | ForEach-Object { $_.Trim() -replace '^PROFSTATS key (winstub )?', '' -replace '^.*?winstub: gsud2 sample ', 'sample ' })
               "GSDATA $leg $($c.n): $($gl.Count) lines" | Tee-Object -Append -FilePath nonpie.txt
-              $gl | Select-Object -First 120 | ForEach-Object { "GSDATA $leg $($c.n) $_" } | Tee-Object -Append -FilePath nonpie.txt
+              $gl | Select-Object -First 600 | ForEach-Object { "GSDATA $leg $($c.n) $_" } | Tee-Object -Append -FilePath nonpie.txt
               $o | Tee-Object -Append -FilePath guests-nonpie.txt
               "exit: $code" | Tee-Object -Append -FilePath guests-nonpie.txt
               $ok = $code -eq 0 -and $o -match [regex]::Escape($c.want)
