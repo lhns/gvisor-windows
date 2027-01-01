@@ -52,3 +52,20 @@ Base: origin/windows at eecba1ec3 (2026-12-30). Line numbers drift; each R/U row
 | I-config | Code disabled by the configuration runsc uses: ipv6.NewProtocol gives HandleRAs=disabled, no SLAAC, DupAddrDetectTransmits=0, so RA/SLAAC/DAD paths never run. Becomes R if a sysctl (accept_ra, autoconf, dad_transmits) is ever wired to them. | 31 | tcpip/network/internal/ip/duplicate_address_detection.go:149,197; tcpip/network/ipv6/icmp.go:420,617; tcpip/network/ipv6/ipv6.go:464,489,494; tcpip/network/ipv6/ndp.go:343,653,660,670,694,837,1158,1169,1187,1209,1304,1432,1437,1448,1453,1464,1469,1492,1713,1772,1785,1790,1830,1838 |
 | I-dump | Marshalling the Sentry's own rule representation back to the guest (getEntries alignment, unknown target/matcher types: only types the parser created exist). | 11 | sentry/socket/netfilter/extensions.go:82,216; sentry/socket/netfilter/ipv4.go:102,112; sentry/socket/netfilter/ipv6.go:105,115; sentry/socket/netfilter/targets.go:228,282,637,675,694 |
 | I-restore | Checkpoint/restore only. | 7 | sentry/socket/netstack/packetmmap/endpoint_state.go:28; tcpip/stack/save_restore.go:92; tcpip/transport/internal/network/endpoint_state.go:63; tcpip/transport/tcp/endpoint_state.go:80,343; tcpip/transport/tcp/protocol_state.go:26,29 |
+
+## Build findings (android-netstack-hardening, 2026-12-31)
+
+- U1 is R, four ways:
+  - the set-element dump bound left out the 4-byte list header: 4095 ipv4_addr elements plus a catch-all panicked on list;
+  - xt match/target info of any size, echoed on dump, plus a bare counter that dumps 28 bytes more than requested;
+  - table, chain, set and object names had no length cap and were dumped in place of by-ID references;
+  - NEWSET set expressions had unvalidated names and unbounded data.
+  - Fixed with Linux's install caps: xt info size (EINVAL), names and user data (ERANGE), set-expression checks (ENOENT/EOPNOTSUPP). An EMSGSIZE backstop counts `netlink_attr_too_large`. NLA_STRING/NLA_BINARY validators were never run by validateData; they are now.
+- B1 (R with --ebpf): netstack/ebpf_sock.go GetSockOpt, NULL optval with a program-set optlen < 0 or > max, panicked after RunCgroup, outside execRecover. Linux only writes ctx.optlen back; fixed.
+- Fork-only files read, no other implicit site found:
+  - ebpf_sock.go (rest), ebpf.go, winnat/tcp.go, winnat/unixhost_windows.go;
+  - link/veth: no fork change to veth.go;
+  - transport/tcp/accept.go: the fork diff adds route keys and the owner clone.
+- Not a panic: winnat/udp.go has no per-flow bound (roadmap net-winnat-udp-flows).
+- R1: after f789a7d07, handlePacket meets a packet that already has NAT only through a composition bug. It counts `nat_rebind`, marks the packet and drops it.
+- The iptables target and header-filter hook switches (I-enum) were converted too (`ipt_hook`, `ipt_match_protocol`).

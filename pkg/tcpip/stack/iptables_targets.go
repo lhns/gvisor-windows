@@ -94,7 +94,8 @@ func (rt *RejectIPv4Target) Action(pkt *PacketBuffer, hook Hook, _ *Route, _ Add
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REJECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("unhandled hook = %s", hook))
+		tcpip.Defects.IPTHook.Hit("REJECT at hook %d", hook)
+		return RuleDrop, 0
 	}
 }
 
@@ -142,7 +143,8 @@ func (rt *RejectIPv6Target) Action(pkt *PacketBuffer, hook Hook, _ *Route, _ Add
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REJECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("unhandled hook = %s", hook))
+		tcpip.Defects.IPTHook.Hit("REJECT at hook %d", hook)
+		return RuleDrop, 0
 	}
 }
 
@@ -226,9 +228,8 @@ type DNATTarget struct {
 func (rt *DNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if rt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"DNATTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			rt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("DNATTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, rt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {
@@ -237,7 +238,8 @@ func (rt *DNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP A
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for DNAT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return dnatAction(pkt, hook, r, rt.Port, rt.Addr, rt.ChangePort, rt.ChangeAddress)
@@ -263,9 +265,8 @@ type RedirectTarget struct {
 func (rt *RedirectTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if rt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"RedirectTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			rt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("RedirectTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, rt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	// Change the address to loopback (127.0.0.1 or ::1) in Output and to
@@ -281,11 +282,17 @@ func (rt *RedirectTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, address
 	case Prerouting:
 		// addressEP is expected to be set for the prerouting hook.
 		address = addressEP.MainAddress().Addr()
+		if !address.IsValid() {
+			// nf_nat_redirect_ipv4/6: no address on the incoming interface is
+			// NF_DROP.
+			return RuleDrop, 0
+		}
 	case Input, Forward, Postrouting:
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for REDIRECT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return dnatAction(pkt, hook, r, rt.Port, address, true /* changePort */, true /* changeAddress */)
@@ -364,7 +371,10 @@ func natAction(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdent
 	}
 
 	if t := pkt.tuple; t != nil {
-		IPTPerformNAT(pkt, hook, r, portsOrIdents, address, dnat, changePort, changeAddress)
+		if !IPTPerformNAT(pkt, hook, r, portsOrIdents, address, dnat, changePort, changeAddress) {
+			// nf_nat_setup_info failed: NF_DROP.
+			return RuleDrop, 0
+		}
 		return RuleAccept, 0
 	}
 
@@ -375,9 +385,8 @@ func natAction(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdent
 func (st *SNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, _ AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if st.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"SNATTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			st.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("SNATTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, st.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {
@@ -386,7 +395,8 @@ func (st *SNATTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, _ Addressab
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for SNAT", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	return snatAction(pkt, hook, r, st.Port, st.Addr, st.ChangePort, st.ChangeAddress)
@@ -409,9 +419,8 @@ type MasqueradeTarget struct {
 func (mt *MasqueradeTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addressEP AddressableEndpoint) (RuleVerdict, int) {
 	// Sanity check.
 	if mt.NetworkProtocol != pkt.NetworkProtocolNumber {
-		panic(fmt.Sprintf(
-			"MasqueradeTarget.Action with NetworkProtocol %d called on packet with NetworkProtocolNumber %d",
-			mt.NetworkProtocol, pkt.NetworkProtocolNumber))
+		tcpip.Defects.IPTTargetProtocol.Hit("MasqueradeTarget on a packet of protocol %d, installed for %d", pkt.NetworkProtocolNumber, mt.NetworkProtocol)
+		return RuleDrop, 0
 	}
 
 	switch hook {
@@ -420,7 +429,8 @@ func (mt *MasqueradeTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addre
 		log.BugTracebackOnce(fmt.Errorf("%s not supported for MASQUERADE", hook))
 		return RuleDrop, 0
 	default:
-		panic(fmt.Sprintf("%s unrecognized", hook))
+		tcpip.Defects.IPTHook.Hit("NAT target at hook %d", hook)
+		return RuleDrop, 0
 	}
 
 	// addressEP is expected to be set for the postrouting hook.

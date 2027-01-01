@@ -159,8 +159,8 @@ func (info *masqTargetInfo) init(netProto tcpip.NetworkProtocolNumber, flags uin
 // unmarshalIPv4 parses nf_nat_ipv4_multi_range_compat and fills masqTargetInfo.
 func (info *masqTargetInfo) unmarshalIPv4(infoData []byte) *syserr.AnnotatedError {
 	var mr linux.NfNATIPV4MultiRangeCompat
-	if len(infoData) < mr.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "masquerade info too small for IPv4")
+	if err := checkXTInfoSize(len(infoData), mr.SizeBytes(), "masquerade info too small for IPv4"); err != nil {
+		return err
 	}
 	mr.UnmarshalBytes(infoData[:mr.SizeBytes()])
 
@@ -173,8 +173,8 @@ func (info *masqTargetInfo) unmarshalIPv4(infoData []byte) *syserr.AnnotatedErro
 // unmarshalIPv6 parses nf_nat_range and fills masqTargetInfo.
 func (info *masqTargetInfo) unmarshalIPv6(infoData []byte) *syserr.AnnotatedError {
 	var r linux.NFNATRange
-	if len(infoData) < r.SizeBytes() {
-		return syserr.NewAnnotatedError(syserr.ErrInvalidArgument, "masquerade info too small for IPv6")
+	if err := checkXTInfoSize(len(infoData), r.SizeBytes(), "masquerade info too small for IPv6"); err != nil {
+		return err
 	}
 	r.UnmarshalBytes(infoData[:r.SizeBytes()])
 	return info.init(header.IPv6ProtocolNumber, r.Flags, r.MinProto, r.MaxProto)

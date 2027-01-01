@@ -50,8 +50,9 @@ jobs:
               if re.search(r"^// parity-skip", s, re.M): continue
               f = re.search(r"^// parity-runsc-flags: (.*)$", s, re.M)
               m = re.search(r"^// parity-mount: (.*)$", s, re.M)
+              d = re.search(r"^// parity-defects: (.*)$", s, re.M)
               cases.append({"n": "p/" + n, "args": ["/t/" + n], "flags": f.group(1).split() if f else [],
-                            "mount": m.group(1) if m else ""})
+                            "mount": m.group(1) if m else "", "defects": d.group(1).split() if d else []})
           for c in sorted(glob.glob("test/binder/cases/*.c")):
               n = os.path.basename(c)[:-2]
               cases.append({"n": "b/" + n, "args": ["/t/bc/" + n], "flags": ["--binder"]})

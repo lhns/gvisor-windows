@@ -113,7 +113,9 @@ func (m *Endpoint) Init(ctx context.Context, opts stack.PacketMMapOpts) error {
 	case linux.TPACKET_V2:
 		m.headerLen = linux.TPACKET2_HDRLEN
 	default:
-		panic(fmt.Sprintf("invalid version %d supplied to InitPacketMMap", m.version))
+		// setsockopt(PACKET_VERSION) only stores V1 or V2.
+		tcpip.Defects.PacketMMapVersion.Hit("TPACKET version %d in Init", m.version)
+		return linuxerr.EINVAL
 	}
 
 	if opts.Req.TpBlockNr != 0 {
@@ -484,6 +486,7 @@ func (m *Endpoint) marshalFrameHeader(version int, t time.Time, pktBuf buffer.Bu
 		}
 		hdr.MarshalBytes(view.AsSlice())
 	default:
-		panic(fmt.Sprintf("invalid version %d supplied to HandlePacket", m.version))
+		// Init only accepts V1 and V2. The header stays unwritten.
+		tcpip.Defects.PacketMMapVersion.Hit("TPACKET version %d in HandlePacket", version)
 	}
 }

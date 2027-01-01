@@ -3188,7 +3188,6 @@ func (ipf *ipForwarding) StateFields() []string {
 		"DynamicBytesFile",
 		"stack",
 		"protocol",
-		"enabled",
 	}
 }
 
@@ -3200,7 +3199,6 @@ func (ipf *ipForwarding) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(0, &ipf.DynamicBytesFile)
 	stateSinkObject.Save(1, &ipf.stack)
 	stateSinkObject.Save(2, &ipf.protocol)
-	stateSinkObject.SaveBool(3, &ipf.enabled)
 }
 
 func (ipf *ipForwarding) afterLoad(context.Context) {}
@@ -3210,7 +3208,6 @@ func (ipf *ipForwarding) StateLoad(ctx context.Context, stateSourceObject state.
 	stateSourceObject.Load(0, &ipf.DynamicBytesFile)
 	stateSourceObject.LoadWait(1, &ipf.stack)
 	stateSourceObject.Load(2, &ipf.protocol)
-	stateSourceObject.LoadBool(3, &ipf.enabled)
 }
 
 func (rl *routeLocalnetData) StateTypeName() string {
