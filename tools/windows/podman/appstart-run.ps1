@@ -148,11 +148,13 @@ switch ($Kind) {
     Time-Run 'run_alpine_s'
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
-    # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
-    # sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails (it then takes the change for a
-    # debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run 49706370808).
-    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
-    if ($env:CH_NOPTRACE -eq '1') {
+    # ptrace refused by a seccomp profile unless CH_NOPTRACE=0 (podman-portable docs/limits.md). The server hashes its loaded
+    # code, which holds the patched syscall sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails
+    # (it then takes the change for a debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run
+    # 49706370808). One start without the profile comes last, as info rows (info-noptrace_*; gw:platform-guest-reads-patched-code).
+    $chBase = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
+    $chArgs = $chBase
+    if ($env:CH_NOPTRACE -ne '0') {
       # (the engine opens the profile: it goes into the store folder, /var/lib/containers in the engine)
       '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$work\storage\noptrace.json"
       $chArgs += @('--security-opt', 'seccomp=/var/lib/containers/noptrace.json')
@@ -193,6 +195,7 @@ switch ($Kind) {
       Emit "local${i}_s" $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" })
       Dump "local$i"
     }
+    if ($env:CH_NOPTRACE -ne '0') { Start-App 'info-noptrace' 'http://127.0.0.1:8123/?query=SELECT%201' ($chBase + @($ch)) -Every 1; Stop-App }
   }
   'dotnet' {
     if (-not (Pull $dn)) { break }
@@ -268,8 +271,8 @@ for ((i = 0; i < n; i++)); do
   st podman-version podman --version
   st inspect podman inspect --format '{{.State.Running}}' "$c"
   st hcrun podman healthcheck run "$c"
-  a=${EPOCHREALTIME/./}; podman inspect --format '{{.State.Running}}' "$c" >/dev/null 2>&1; podman healthcheck run "$c" >/dev/null 2>&1; b=${EPOCHREALTIME/./}
-  echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=0"
+  a=${EPOCHREALTIME/./}; podman inspect --format '{{.State.Running}}' "$c" >/dev/null 2>&1; rc=$?; podman healthcheck run "$c" >/dev/null 2>&1; r2=$?; b=${EPOCHREALTIME/./}
+  [ $rc = 0 ] && rc=$r2; echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=$rc"
   [ "$3" = gap ] && sleep 3
 done
 '@
