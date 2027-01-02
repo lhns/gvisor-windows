@@ -265,6 +265,9 @@ switch ($Kind) {
     # The probe as podman-portable's engine/healthcheck-loop.sh runs it, and its parts, timed in the guest.
     $g = @'
 n=$1; c=$2
+# The engine's podman environment (pid 1 of the engine is `podman system service`, start-engine.ps1), as the loop inherits it;
+# the variables passed in below stay if it cannot be read.
+if [ -r /proc/1/environ ]; then while IFS= read -r -d '' kv; do export "$kv"; done < /proc/1/environ; echo "GUESTENV from the engine: $(tr '\0' ' ' < /proc/1/environ)"; else echo "GUESTENV passed in"; fi
 st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>/tmp/as.err; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; [ $rc = 0 ] || echo "GUESTERR $name $(head -c 300 /tmp/as.err | tr '\n' ' ')"; }
 for ((i = 0; i < n; i++)); do
   st true /bin/true
@@ -288,13 +291,14 @@ done
     }
     $since = [DateTimeOffset]::UtcNow.AddSeconds(-1).ToUnixTimeSeconds()
     # In the engine's own root (`runsc run` serves no exec): a privileged container chroots into it, as the healthcheck
-    # loop's podman sees it (same storage and run state, same Sentry). The chroot gets the engine's storage driver: the image
-    # bakes vfs and start-engine passes the driver under test in the engine's environment, which the chroot does not inherit
-    # (a mismatch makes every podman call that opens the store exit 125).
+    # loop's podman sees it (same storage and run state, same Sentry). The chroot does not inherit the engine's environment,
+    # which carries the storage settings (start-engine.ps1): STORAGE_DRIVER (the image bakes vfs) and CONTAINERS_STORAGE_CONF
+    # (without it podman also reads the image's default config, whose mount_program fuse-overlayfs the engine removed), so
+    # every podman call that opens the store exited 125. The script takes the engine's environment; these are the fallback.
     $drv = (P info --format '{{.Store.GraphDriverName}}' 2>&1 | Out-String).Trim()
-    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" -e "STORAGE_DRIVER=$drv" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
+    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" -e "STORAGE_DRIVER=$drv" -e 'CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf' $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
     $o | Set-Content "$Out\appstart-$Label-guest.txt"
-    $o | Where-Object { "$_" -match '^GUESTERR' } | Select-Object -First 4 | ForEach-Object { Write-Host "${Label}: $_" }
+    $o | Where-Object { "$_" -match '^GUEST(ERR|ENV)' } | Select-Object -First 5 | ForEach-Object { Write-Host "${Label}: $_" }
     $byName = [ordered]@{}
     foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
     foreach ($k in $byName.Keys) { Emit "guest_${k}_s" (($byName[$k] | Where-Object { $_ }) -join ' ') }
