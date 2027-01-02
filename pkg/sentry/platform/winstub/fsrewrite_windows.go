@@ -514,15 +514,15 @@ func (info *fsVenInfo) unwind(rip uint64) (newRip uint64, r1 int, restore bool, 
 		// instruction runs again from the start.
 		o = v.fsO
 		if off <= v.restore {
-			r1, restore = v.r1, true // (up to and including the xchg)
+			r1, restore = int(v.r1), true // (up to and including the xchg)
 		}
 		if v.branch == 2 && off >= v.jmpAt {
 			rspAdj = 8
 		}
 	case off >= v.restore && off < v.restore+v.rlen:
-		o, r1, restore = v.afterO, v.r1, true // the instruction has completed: continue after it (in the restore, r2 first)
+		o, r1, restore = v.afterO, int(v.r1), true // the instruction has completed: continue after it (in the restore, r2 first)
 	case off >= v.saved && off < v.restore:
-		o, r1, restore = v.fsO, v.r1, true
+		o, r1, restore = v.fsO, int(v.r1), true
 	default:
 		for _, bd := range v.bnd {
 			if bd.v > off {
@@ -602,7 +602,7 @@ func (as *addressSpace) fsFix(t *thread, rip uint64) (newRip uint64, ok bool) {
 			*t.reg(r1) = v
 			if info.v.two {
 				if v2, ok := as.readTebSlot(t, stubasm.TebSave2); ok {
-					*t.reg(info.v.r2) = v2
+					*t.reg(int(info.v.r2)) = v2
 				}
 			}
 		} else {

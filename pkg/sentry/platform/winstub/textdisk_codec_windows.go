@@ -296,8 +296,8 @@ func getFSVeneer(d *dec) *fsVeneer {
 			v.bnd[i] = fsBound{uint32(d.uv()), uint32(d.uv()), d.bl()}
 		}
 	}
-	v.r1 = int(d.iv())
-	v.r2 = int(d.iv())
+	v.r1 = uint8(d.iv())
+	v.r2 = int8(d.iv())
 	v.two = d.bl()
 	v.saved, v.restore, v.rlen = uint32(d.uv()), uint32(d.uv()), uint32(d.uv())
 	v.fsO, v.afterO, v.winLen = uint32(d.uv()), uint32(d.uv()), uint32(d.uv())

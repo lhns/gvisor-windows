@@ -18,6 +18,7 @@ package winstub
 
 import (
 	"encoding/binary"
+	"unsafe"
 
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/stubasm"
 	"gvisor.dev/gvisor/pkg/sentry/platform/winstub/x86asm"
@@ -667,26 +668,29 @@ type fsBound struct {
 type fsVeneer struct {
 	code    []byte
 	bnd     []fsBound // every displaced instruction and the %fs one, in code order
-	r1      int
-	r2      int // the second scratch register of an addr32 form (two: it has one)
-	two     bool
+	abs     []uint32  // code offsets of the 8-byte guest addresses in it (relocation)
+	takenO  int64
 	saved   uint32 // code offset of the first instruction after the save
 	restore uint32 // code offset of the restore
 	rlen    uint32 // its length
 	fsO     uint32 // window offset of the %fs instruction
 	afterO  uint32 // window offset of what follows it
 	winLen  uint32
-	abs     []uint32 // code offsets of the 8-byte guest addresses in it (relocation)
 	// A jcc that ends the window jumps to a stub at takenV (0: none) that jumps to
 	// its target, w0+takenO; a thread stopped there is reported at the target.
 	takenV uint32
-	takenO int64
-	branch byte   // 2 call, 4 jmp, 0 neither (fsRaw.branch)
 	jmpAt  uint32 // branch: code offset of the final jmp (after the push of a call)
 	// A %gs trampoline (gsTramp, ADR 0086) of the offset gsOff: the rest of the fields are unused.
-	gsTramp bool
 	gsOff   int32
+	r1      uint8 // register numbers
+	r2      int8  // the second scratch register of an addr32 form (two: it has one)
+	two     bool
+	branch  byte // 2 call, 4 jmp, 0 neither (fsRaw.branch)
+	gsTramp bool
 }
+
+// 128 is a Go size class and there are ~6k veneers per address space: growing past it costs ~25% of their memory.
+var _ [128 - unsafe.Sizeof(fsVeneer{})]byte
 
 // buildFSVeneer builds the veneer for the window list[a..b] of code, which is
 // mapped at base.
@@ -711,7 +715,7 @@ func buildFSVeneer(code []byte, base uint64, list []ins, a, b, s int) (*fsVeneer
 		}
 	}
 	w0 := list[a].off
-	v := &fsVeneer{r1: r1, r2: r2, two: r2 >= 0, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
+	v := &fsVeneer{r1: uint8(r1), r2: int8(r2), two: r2 >= 0, fsO: uint32(list[s].off - w0), winLen: uint32(list[b].off + list[b].n - w0)}
 	v.afterO = uint32(list[s].off + list[s].n - w0)
 	var c []byte
 	taken, hasTaken := 0, false // the target of a jcc at the end, as an offset in code

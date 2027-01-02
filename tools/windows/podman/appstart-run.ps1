@@ -148,11 +148,13 @@ switch ($Kind) {
     Time-Run 'run_alpine_s'
     P run --rm --log-driver k8s-file --entrypoint sh $ch -c 'ls -lL /usr/bin/clickhouse*; nproc' 2>&1 | Set-Content "$Out\appstart-$Label-binary.txt"
     Dump 'pulled'
-    # CH_NOPTRACE=1: ptrace refused by a seccomp profile. The server hashes its loaded code, which holds the patched syscall
-    # sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails (it then takes the change for a
-    # debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run 49706370808).
-    $chArgs = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
-    if ($env:CH_NOPTRACE -eq '1') {
+    # ptrace refused by a seccomp profile unless CH_NOPTRACE=0 (podman-portable docs/limits.md). The server hashes its loaded
+    # code, which holds the patched syscall sites, and exits with code 246 on a mismatch unless ptrace(PTRACE_TRACEME) fails
+    # (it then takes the change for a debugger's breakpoints); skip_binary_checksum_checks does not stop it in 24.8 (run
+    # 49706370808). One start without the profile comes last, as info rows (info-noptrace_*; gw:platform-guest-reads-patched-code).
+    $chBase = @('--ulimit', 'nofile=262144:262144', '-v', 'chlog:/var/log/clickhouse-server') + $ctrEnv
+    $chArgs = $chBase
+    if ($env:CH_NOPTRACE -ne '0') {
       # (the engine opens the profile: it goes into the store folder, /var/lib/containers in the engine)
       '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["ptrace"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' | Set-Content -Encoding ascii "$work\storage\noptrace.json"
       $chArgs += @('--security-opt', 'seccomp=/var/lib/containers/noptrace.json')
@@ -193,6 +195,7 @@ switch ($Kind) {
       Emit "local${i}_s" $(if ($LASTEXITCODE -eq 0) { F ((Now) - $s) } else { "fail(rc $LASTEXITCODE)" })
       Dump "local$i"
     }
+    if ($env:CH_NOPTRACE -ne '0') { Start-App 'info-noptrace' 'http://127.0.0.1:8123/?query=SELECT%201' ($chBase + @($ch)) -Every 1; Stop-App }
   }
   'dotnet' {
     if (-not (Pull $dn)) { break }
@@ -262,14 +265,17 @@ switch ($Kind) {
     # The probe as podman-portable's engine/healthcheck-loop.sh runs it, and its parts, timed in the guest.
     $g = @'
 n=$1; c=$2
-st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>&1; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; }
+# The engine's podman environment (pid 1 of the engine is `podman system service`, start-engine.ps1), as the loop inherits it;
+# the variables passed in below stay if it cannot be read.
+if [ -r /proc/1/environ ]; then while IFS= read -r -d '' kv; do export "$kv"; done < /proc/1/environ; echo "GUESTENV from the engine: $(tr '\0' ' ' < /proc/1/environ)"; else echo "GUESTENV passed in"; fi
+st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>/tmp/as.err; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; [ $rc = 0 ] || echo "GUESTERR $name $(head -c 300 /tmp/as.err | tr '\n' ' ')"; }
 for ((i = 0; i < n; i++)); do
   st true /bin/true
   st podman-version podman --version
   st inspect podman inspect --format '{{.State.Running}}' "$c"
   st hcrun podman healthcheck run "$c"
-  a=${EPOCHREALTIME/./}; podman inspect --format '{{.State.Running}}' "$c" >/dev/null 2>&1; podman healthcheck run "$c" >/dev/null 2>&1; b=${EPOCHREALTIME/./}
-  echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=0"
+  a=${EPOCHREALTIME/./}; podman inspect --format '{{.State.Running}}' "$c" >/dev/null 2>&1; rc=$?; podman healthcheck run "$c" >/dev/null 2>&1; r2=$?; b=${EPOCHREALTIME/./}
+  [ $rc = 0 ] && rc=$r2; echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=$rc"
   [ "$3" = gap ] && sleep 3
 done
 '@
@@ -285,9 +291,14 @@ done
     }
     $since = [DateTimeOffset]::UtcNow.AddSeconds(-1).ToUnixTimeSeconds()
     # In the engine's own root (`runsc run` serves no exec): a privileged container chroots into it, as the healthcheck
-    # loop's podman sees it (same storage and run state, same Sentry).
-    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
+    # loop's podman sees it (same storage and run state, same Sentry). The chroot does not inherit the engine's environment,
+    # which carries the storage settings (start-engine.ps1): STORAGE_DRIVER (the image bakes vfs) and CONTAINERS_STORAGE_CONF
+    # (without it podman also reads the image's default config, whose mount_program fuse-overlayfs the engine removed), so
+    # every podman call that opens the store exited 125. The script takes the engine's environment; these are the fallback.
+    $drv = (P info --format '{{.Store.GraphDriverName}}' 2>&1 | Out-String).Trim()
+    $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" -e "STORAGE_DRIVER=$drv" -e 'CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf' $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
     $o | Set-Content "$Out\appstart-$Label-guest.txt"
+    $o | Where-Object { "$_" -match '^GUEST(ERR|ENV)' } | Select-Object -First 5 | ForEach-Object { Write-Host "${Label}: $_" }
     $byName = [ordered]@{}
     foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
     foreach ($k in $byName.Keys) { Emit "guest_${k}_s" (($byName[$k] | Where-Object { $_ }) -join ' ') }

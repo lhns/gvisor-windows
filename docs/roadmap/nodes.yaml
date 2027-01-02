@@ -6977,21 +6977,23 @@
   title: 'Zero padding hides a %gs load'
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/53098861452
+  - https://github.com/lhns/gvisor-windows/actions/runs/53217943511
+  - https://github.com/lhns/gvisor-windows/actions/runs/53231130617
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2027-01-01'
-  end: ''
+  end: 2027-01-02
   folded: []
   overview: false
   plain: 'Hand-written code pads its entry points with zero bytes; when the count is odd, the engine''s code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART''s Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote.'
-  notes: '2027-01-01, boot 53098861452 (android-m6-oat): zygote now reaches beginPreload and dies every start. libart+0x201780 (nterp_op_instance_of, 128-aligned) `65 48 8b 04 25 d8 00 00 00` is left in the stub: the 15 zeros after `eb b8` decode in step as 7x `00 00` + `00 65 48`; rax=0 -> fault at 0xd50 -> NPE in IoUtils$FileReader.<init>, then abort ''Invalid address for an implicit NullPointerException check: 0xd50''. Neither resyncGS (in step, valid) nor OatGaps (libart is not an oat) reaches it. Step 1 (coordinator): static count of the shape (zeros from an unconditional transfer to a 16-aligned rewritable %gs instruction) in libart, other .so and oat files: real sites recovered vs data look-alikes turned into sites; then the rule is decided.'
+  notes: '2027-01-01, boot 53098861452 (android-m6-oat): zygote now reaches beginPreload and dies every start. libart+0x201780 (nterp_op_instance_of, 128-aligned) `65 48 8b 04 25 d8 00 00 00` is left in the stub: the 15 zeros after `eb b8` decode in step as 7x `00 00` + `00 65 48`; rax=0 -> fault at 0xd50 -> NPE in IoUtils$FileReader.<init>, then abort ''Invalid address for an implicit NullPointerException check: 0xd50''. Neither resyncGS (in step, valid) nor OatGaps (libart is not an oat) reaches it. Step 1 (coordinator): static count of the shape (zeros from an unconditional transfer to a 16-aligned rewritable %gs instruction) in libart, other .so and oat files: real sites recovered vs data look-alikes turned into sites; then the rule is decided. 2027-01-02: 2027-01-02, fixed by android-m6-debugdata 9ed606747 (ADR 0089): zero padding before sized function starts from .gnu_debugdata as data ranges; ci 53231127337 and merge gate 53231130617 green; cost: Android boot 1 file parsed 43 ms, gate apps 59 files skipped 12.9 ms, 0 parsed.'
 
 - id: platform-gs-piece-start-zone
   title: '%gs sites trap at piece starts'
@@ -7175,3 +7177,49 @@
   overview: false
   plain: Writes to /proc/sys/net/ipv4/conf/<interface>/* (such as netavark's conf/podman0/route_localnet=1) are kept per procfs mount but never reach the network stack, so per-interface settings have no effect.
   notes: 'Found while fixing net-published-port-dnat (2027-01-01): conf/all and conf/default are stack-backed and per namespace; conf/<ifname>/ files are stubs. Published ports work without them. Fix: back them with per-NIC stack settings where netstack has them (forwarding, route_localnet), per network namespace.'
+
+- id: workloads-appstart-clickhouse-health-windows
+  title: Appstart ClickHouse and health rows fail
+  track: workloads
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53203508482
+  - https://github.com/lhns/gvisor-windows/actions/runs/53216946287
+  - https://github.com/lhns/gvisor-windows/actions/runs/53233600394
+  - https://github.com/lhns/gvisor-windows/actions/runs/53236241231
+  verdict_quote: ''
+  headline: ''
+  depends_on:
+  - platform-guest-reads-patched-code
+  replaced_by: []
+  lane: windows-ci
+  start: ''
+  end: ''
+  folded: []
+  overview: false
+  plain: In the appstart profile, ClickHouse never answers and the in-engine healthcheck probe fails on Windows. Both are the test harness, not the engine.
+  notes: 'Symptom (windows-profile appstart 53203508482, pp pin vs v0.11.2, same on both): ClickHouse cold/warm run_to_up never answers (connection refused) in native, rewrite and rewrite-fxsave; health guest_inspect_s and guest_hcrun_s fail 10 of 10 in all three modes. Linux runsc answers all four. Verdict ClickHouse: harness configuration, known limit. Every session shows cold/warm_app_state ''exited exit=246'': the server exits on its self-checksum (platform-guest-reads-patched-code), it does not fail to bind. appstart-run.ps1 applies the seccomp no-ptrace workaround only with CH_NOPTRACE=1 in the run''s extra field, and the dispatch had none. Verdict health: harness bug. All 120 guest inspect/hcrun calls exit 125 in about 100 ms, podman --version in the same chroot passes, and the API inspect/hcrun on the same container pass. Only the 3 API health_status events appear in the events file, none from the guest. Probable cause: the chrooted podman inherits the alpine container''s environment, not the engine''s STORAGE_DRIVER=overlay (start-engine.ps1), so it reads the image''s baked driver vfs (build-image.sh) and refuses the store. The chroot probe (b31444174, 2026-12-16) came after the engine got STORAGE_DRIVER (54b340310), so the Windows guest rows likely never produced numbers. Linux uses docker exec, which has no mismatch. guest_probe_s hardcodes rc=0, so its times in these runs measure two failures. Fix on branch appstart-guest-probe-env (3da1aa0fd): STORAGE_DRIVER from podman info passed into the chroot, and a failed part''s stderr written to the job log. Verification: 53216946287 (health 3 modes, ClickHouse 3 modes with CH_NOPTRACE=1). 2027-01-02: 53216946287 green (guest rows and ClickHouse with CH_NOPTRACE=1 answer). Owner decision applied on the branch (51ac81c05): ptrace refused by default (CH_NOPTRACE=0 turns it off), one start without it as ungated info rows (info-noptrace_*), guest_probe_s reports its real exit code, and the Linux rows drop the ch-/dn-/ch_ prefixes so they share rows with Windows (cold_*, warm_*, exec_client_s, local1_s, start1_*, wxoff_*). Verification: 53233600394: ClickHouse answers, info-noptrace reads exited exit=246, rows line up; the guest rows still fail 30 of 30, GUESTERR ''configure storage: overlay: can''t stat program "/usr/bin/fuse-overlayfs"'': the engine also pins CONTAINERS_STORAGE_CONF, which the chroot lacked. Fix c84520cf3: the probe imports the engine''s pid 1 environment (CONTAINERS_STORAGE_CONF passed as fallback). Health verification: 53236241231. 2027-01-02: health 53236241231 (c84520cf3, merged): GUESTENV from the engine (CONTAINERS_STORAGE_CONF, STORAGE_DRIVER=overlay); guest_inspect_s 0.13-0.17 s in all 3 modes (Linux 0.05); guest_hcrun_s still fails: in-guest ''podman healthcheck run'' rc=1 with empty stderr while api_hcrun_s passes (0.2 s). Next: capture its stdout, find why the in-guest healthcheck reports unhealthy.'
+
+- id: platform-veneer-size-class
+  title: Text-cache veneers grew a size class
+  track: platform
+  kind: defect
+  state: done
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53205635138
+  - https://github.com/lhns/gvisor-windows/actions/runs/53223697391
+  - https://github.com/lhns/gvisor-windows/actions/runs/53233379759
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: 2027-01-02
+  end: 2027-01-02
+  folded: []
+  overview: false
+  plain: The %gs fields added to each text-cache veneer pushed it from 128 to 152 bytes, into Go's 160-byte size class, so the engine held about 12 MB more at idle; repacking the fields brings it back.
+  notes: '2027-01-02, pp pin A/B 53205635138: idle180 private +11-13 MB 6d4646cda -> 83f65e764, heap diff all getFSVeneer (~6k veneers per address space, count unchanged). Fix winstub-veneer-size 9016f44be: field reorder, r1 uint8 / r2 int8, compile-time guard <=128 B, cache format unchanged. appmem 53223697391: idle180 278/279/278 -> 266/266/267 MB; ci 53223765869, merge gate 53233379759 green.'

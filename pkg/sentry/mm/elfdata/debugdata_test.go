@@ -191,3 +191,30 @@ func TestDebugGapsPrefilter(t *testing.T) {
 		t.Errorf("no candidate: DebugGaps = %v, want nil", got)
 	}
 }
+
+// TestDebugGapsPrefilterBlocks: the decision does not depend on where the block
+// boundaries fall, with the candidate (the 0x65 at F2) at the end of a block, at the
+// start of the next one and inside it, and for the no-candidate text.
+func TestDebugGapsPrefilterBlocks(t *testing.T) {
+	old := swallowBlock
+	defer func() { swallowBlock = old }()
+	corrupt := elfsynth.Xz(elfsynth.Inner(elfsynth.Funcs()))
+	corrupt[len(corrupt)/2] ^= 0xff
+	noCand := elfsynth.Text()
+	noCand[elfsynth.F2-1] = 0xc3
+	for _, blk := range []uint64{16, 32, elfsynth.F2 - 1, elfsynth.F2, elfsynth.F2 + 1, 1 << 20} {
+		swallowBlock = blk
+		for _, tc := range []struct {
+			text []byte
+			skip bool
+		}{{elfsynth.Text(), false}, {noCand, true}} {
+			skipped := RefusalCount("debugdata skipped, no candidate")
+			if got := debugGaps(elfsynth.Outer(tc.text, corrupt)); got != nil {
+				t.Errorf("block %d: DebugGaps = %v, want nil", blk, got)
+			}
+			if got := RefusalCount("debugdata skipped, no candidate") - skipped; (got == 1) != tc.skip {
+				t.Errorf("block %d: skipped %d times, want skip=%v", blk, got, tc.skip)
+			}
+		}
+	}
+}
