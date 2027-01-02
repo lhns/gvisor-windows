@@ -96,8 +96,8 @@ func TestGSVeneerEncoding(t *testing.T) {
 		}
 		// The base comes from TebGS, never TebFS, and the guest's access has no
 		// segment left.
-		load := gsMov(true, v.r1, stubasm.TebGS)
-		if !bytes.Contains(v.code, load) || bytes.Contains(v.code, gsMov(true, v.r1, stubasm.TebFS)) {
+		load := gsMov(true, int(v.r1), stubasm.TebGS)
+		if !bytes.Contains(v.code, load) || bytes.Contains(v.code, gsMov(true, int(v.r1), stubasm.TebFS)) {
 			t.Errorf("% x: veneer does not load the base from TebGS: % x", orig, v.code)
 		}
 		if r, _ := parseFS(orig); r.branch() != 0 {
