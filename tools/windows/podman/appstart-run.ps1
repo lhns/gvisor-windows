@@ -268,7 +268,12 @@ n=$1; c=$2
 # The engine's podman environment (pid 1 of the engine is `podman system service`, start-engine.ps1), as the loop inherits it;
 # the variables passed in below stay if it cannot be read.
 if [ -r /proc/1/environ ]; then while IFS= read -r -d '' kv; do export "$kv"; done < /proc/1/environ; echo "GUESTENV from the engine: $(tr '\0' ' ' < /proc/1/environ)"; else echo "GUESTENV passed in"; fi
-st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/dev/null 2>/tmp/as.err; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; [ $rc = 0 ] || echo "GUESTERR $name $(head -c 300 /tmp/as.err | tr '\n' ' ')"; }
+st() { local a=${EPOCHREALTIME/./} name=$1; shift; "$@" >/tmp/as.out 2>/tmp/as.err; local rc=$? b=${EPOCHREALTIME/./}; echo "GUEST $name $a $b $(( (b - a) / 1000 )) rc=$rc"; [ $rc = 0 ] || echo "GUESTERR $name $(head -c 300 /tmp/as.err | tr '\n' ' ')"; [ $rc = 0 ] || echo "GUESTOUT $name $(head -c 300 /tmp/as.out | tr '\n' ' ')"; }
+# Once: the health state as the guest's podman sees it, and one healthcheck run with debug logs (why it returns 1).
+echo "GUESTHEALTH $(podman inspect --format '{{json .State.Health}}' "$c" 2>&1 | head -c 1500 | tr '\n' ' ')"
+podman --log-level=debug healthcheck run "$c" >/tmp/as.out 2>/tmp/as.err; echo "GUESTDBG rc=$? out=$(head -c 300 /tmp/as.out | tr '\n' ' ')"
+tail -n 40 /tmp/as.err | cut -c1-400 | sed 's/^/GUESTDBG /'
+echo "GUESTHEALTH after $(podman inspect --format '{{json .State.Health}}' "$c" 2>&1 | head -c 1500 | tr '\n' ' ')"
 for ((i = 0; i < n; i++)); do
   st true /bin/true
   st podman-version podman --version
@@ -298,7 +303,7 @@ done
     $drv = (P info --format '{{.Store.GraphDriverName}}' 2>&1 | Out-String).Trim()
     $o = P run --rm --privileged --network host --log-driver k8s-file -v /:/host -e "S=$b64" -e "STORAGE_DRIVER=$drv" -e 'CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf' $alpine sh -c "printf %s `$S | base64 -d > /host/tmp/as.sh; chroot /host bash /tmp/as.sh $gn hc $gap" 2>&1
     $o | Set-Content "$Out\appstart-$Label-guest.txt"
-    $o | Where-Object { "$_" -match '^GUEST(ERR|ENV)' } | Select-Object -First 5 | ForEach-Object { Write-Host "${Label}: $_" }
+    $o | Where-Object { "$_" -match '^GUEST(ERR|OUT|ENV|HEALTH|DBG)' } | Select-Object -First 60 | ForEach-Object { Write-Host "${Label}: $_" }
     $byName = [ordered]@{}
     foreach ($l in $o) { if ("$l" -match '^GUEST (\S+) \d+ \d+ (\d+) rc=(\d+)') { $byName[$Matches[1]] = @($byName[$Matches[1]]) + $(if ($Matches[3] -eq '0') { (F ([double]$Matches[2] / 1000)) } else { 'fail' }) } }
     foreach ($k in $byName.Keys) { Emit "guest_${k}_s" (($byName[$k] | Where-Object { $_ }) -join ' ') }
