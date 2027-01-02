@@ -218,6 +218,10 @@ func (f *file) debugGaps() ([]Range, string) {
 // fill it accepts (127) and the longest transfer it looks for (5 bytes), rounded up.
 const swallowLookback = 160
 
+// swallowBlock is the pre-filter's read size. One large read is much cheaper than
+// many 64 KiB ones through the file (a variable so tests can use small blocks).
+var swallowBlock uint64 = 1 << 20
+
 // hasSwallowCandidate reports whether a function entry could be a swallow victim: a
 // 0x65 byte at a 16-aligned virtual address in one of the executable sections execs
 // (vas are their addresses) that follows an odd number (1..127) of 0x00 bytes, which
@@ -230,28 +234,82 @@ const swallowLookback = 160
 // consumed as one instruction: it needs an odd zero fill, entered only after code
 // that does not fall through, right before a 16-aligned entry. Any form that
 // matches counts, so a false match costs time, never correctness.
+//
+// It runs at MMap time, before mm's locks are taken, and must stay there: reading
+// the file takes filesystem locks that are ranked above mm's (ADR 0089). So it is
+// kept cheap instead: big reads, and bytes.Index (SIMD) for the "00 65" pair that
+// every candidate contains, with the full rule applied only at those hits.
 func (f *file) hasSwallowCandidate(execs []Range, vas []uint64) bool {
-	buf := make([]byte, swallowLookback+chunkSize)
+	var buf []byte
 	var total uint64
+	var readNs, checkNs time.Duration
+	if profkeys.On {
+		defer func() {
+			profkeys.Add("elfdata: debugdata prefilter, read", 1, int64(readNs))
+			profkeys.Add("elfdata: debugdata prefilter, check", 1, int64(checkNs))
+			profkeys.Add("elfdata: debugdata prefilter, bytes read", 1, int64(total))
+		}()
+	}
+	var zeroSixtyFive = []byte{0x00, 0x65}
 	for i, x := range execs {
-		for s := x.Start; s < x.End; s += chunkSize {
-			e := min(x.End, s+chunkSize)
+		// A small section does not read a whole block.
+		if need := swallowLookback + min(swallowBlock, x.End-x.Start); uint64(len(buf)) < need {
+			buf = make([]byte, need)
+		}
+		for s := x.Start; s < x.End; s += swallowBlock {
+			e := min(x.End, s+swallowBlock)
 			ws := s - min(s-x.Start, swallowLookback)
 			if total += e - ws; total > debugMaxReadBytes {
 				return true
 			}
 			b := buf[:e-ws]
-			if n, _ := f.r.ReadAt(b, int64(ws)); n != len(b) {
+			var t0 time.Time
+			if profkeys.On {
+				t0 = time.Now()
+			}
+			n, _ := f.r.ReadAt(b, int64(ws))
+			if profkeys.On {
+				readNs += time.Since(t0)
+				t0 = time.Now()
+			}
+			if n != len(b) {
 				return true
 			}
-			// The first 16-aligned virtual address at or after s.
-			o := s + (-(vas[i] + (s - x.Start)) & 15)
-			for ; o < e; o += 16 {
-				if b[o-ws] == 0x65 && zeroFillAfterTransfer(b[:o-ws], ws == x.Start) {
-					return true
-				}
+			found := f.swallowHit(b, ws, s, x.Start, vas[i], zeroSixtyFive)
+			if profkeys.On {
+				checkNs += time.Since(t0)
+			}
+			if found {
+				return true
 			}
 		}
+	}
+	return false
+}
+
+// swallowHit applies the pre-filter rule to the entries at [s, s+len(b)-(s-ws)) of
+// the section that starts at xs (virtual address va), where b holds the file bytes
+// from ws. pair is {0x00, 0x65}.
+func (f *file) swallowHit(b []byte, ws, s, xs, va uint64, pair []byte) bool {
+	aligned := func(o uint64) bool { return (va+(o-xs))&15 == 0 }
+	from := s - ws // index in b of the first entry
+	// A 0x65 at the section start has nothing before it: the fill would begin in
+	// another section, so the pre-filter cannot tell.
+	if s == xs && b[0] == 0x65 && aligned(s) {
+		return true
+	}
+	// A hit's 0x00 may be the byte before the first entry, so search from there.
+	for q := max(from, 1) - 1; q < uint64(len(b)); {
+		i := bytes.Index(b[q:], pair)
+		if i < 0 {
+			return false
+		}
+		p := q + uint64(i) + 1 // index of the 0x65
+		o := ws + p
+		if aligned(o) && zeroFillAfterTransfer(b[:p], ws == xs) {
+			return true
+		}
+		q = p // the 0x65 cannot start a pair, the next one starts after it
 	}
 	return false
 }
