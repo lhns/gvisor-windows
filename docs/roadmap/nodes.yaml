@@ -6933,6 +6933,46 @@
   plain: The unit tests of the Sentry's memory manager package are in no CI job; listed in linux-parity's go-test they fail before testing anything, so regressions in them go unseen.
   notes: '2027-01-01: adding ./pkg/sentry/mm to test/parity/gotest.txt (oat cost cuts 2c0b4f245) failed linux-parity go-test 53172324523: TestTextPieceIsTheMapping (4 subtests), TestTextPieceFetchOnlyForCode, TestTextPieceFetchPastEOF, TestMapFileTextSourceOffsets all "NewMemoryFile: invalid argument" (pieceends_test.go:170, piecefetch_test.go:126/200, textdata_test.go:300). The new cache tests moved to pkg/sentry/mm/costlru (2d38dc1eb) instead. Fix: find why pgalloc.NewMemoryFile fails in the job (memfd flags / runner kernel), then list the package.'
 
+- id: sentry-android-display-lowfault
+  title: Android system server reads address 0
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: On the Windows engine system_server's display thread reads address 0 from boot-framework.oat code three times during boot; the boot completes anyway, so it is probably an ART implicit null check, but it is not confirmed.
+  notes: '2027-01-01, first Windows boot to boot_completed (android-m6-debugdata 85c8985c2, probe-m6-dd-boot, native, 52 s): sentry lowfault pid 286 tid 318 "android.display" rip 0x71ec10d1 addr 0x0, vma boot-framework.oat r-xp off 0x1e1000, 3 times. Check: is it a null check ART turns into an NPE that the code expects (Linux native shows the same fault), or a missed %gs/%fs site.'
+
+- id: sentry-android-windows-footprint
+  title: Android on Windows uses much memory
+  track: sentry
+  kind: defect
+  state: next
+  outcome: unrated
+  evidence:
+  - https://github.com/lhns/gvisor-windows/actions/runs/53186034320
+  verdict_quote: ''
+  headline: ''
+  depends_on: []
+  replaced_by: []
+  lane: windows-ci
+  start: '2027-01-01'
+  end: ''
+  folded: []
+  overview: false
+  plain: A booted Android container on the Windows engine commits 12.3 GB and the engine's processes hold 3.8 GB private and 9.8 GB working set, far above what the same boot needs on Linux; a cost to cut once Android runs.
+  notes: '2027-01-01, boot 53186034320 (native, 52 s to boot_completed, 4 CPUs/16 GB runner): peak commit 12,279 MB of 19,323, min available RAM 5,371 MB, peak runsc tree private 3,844 MB, working set 9,845 MB, CPU 344.7 s. A real cost to cut (main): measure against native Android on Linux with the same image and workload (boot + am start Settings): commit, working set, private bytes; split the Windows side by stub processes, Sentry and memory file before choosing cuts.'
+
 - id: platform-gs-zero-pad-swallow
   title: 'Zero padding hides a %gs load'
   track: platform
