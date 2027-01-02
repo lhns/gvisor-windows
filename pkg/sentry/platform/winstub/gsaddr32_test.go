@@ -95,7 +95,7 @@ func TestFSVeneerAddr32(t *testing.T) {
 	fsb := append([]byte{0x64}, artCheck[1:]...)
 	l2 := decodeRange(fsb, 0, len(fsb), nil, nil)
 	v2, ok := buildFSVeneer(fsb, 0x400000, l2, 0, 0, 0)
-	if !ok || !bytes.Contains(v2.code, gsMov(true, v2.r2, stubasm.TebFS)) || bytes.Contains(v2.code, gsMov(true, v2.r2, stubasm.TebGS)) {
+	if !ok || !bytes.Contains(v2.code, gsMov(true, int(v2.r2), stubasm.TebFS)) || bytes.Contains(v2.code, gsMov(true, int(v2.r2), stubasm.TebGS)) {
 		t.Errorf("%%fs twin: ok=%v % x", ok, v2.code)
 	}
 }

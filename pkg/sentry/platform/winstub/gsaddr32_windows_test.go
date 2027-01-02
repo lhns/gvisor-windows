@@ -39,7 +39,7 @@ func TestUnwindAddr32(t *testing.T) {
 	}
 	for _, c := range cases {
 		rip, r1, restore, _ := info.unwind(info.lo + uint64(c.off))
-		if rip != info.w0+c.newRip || !restore || r1 != v.r1 {
+		if rip != info.w0+c.newRip || !restore || r1 != int(v.r1) {
 			t.Errorf("off %d: rip %#x r1 %d restore %v, want rip %#x r1 %d restore true", c.off, rip, r1, restore, info.w0+c.newRip, v.r1)
 		}
 	}
