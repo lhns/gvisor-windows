@@ -32,13 +32,13 @@ start_app() {
 }
 stop_app() { $P rm -f -t 5 poll app >/dev/null 2>&1 </dev/null; }
 
-start_app ch-cold 'http://127.0.0.1:8123/?query=SELECT%201' --ulimit nofile=262144:262144 "$ch"
+start_app cold 'http://127.0.0.1:8123/?query=SELECT%201' --ulimit nofile=262144:262144 "$ch"
 $P exec app sh -c 'nproc; echo threads $(ls /proc/1/task | wc -l); echo maps $(wc -l < /proc/1/maps)' >"$out/appstart-$label-ch-proc.txt" 2>&1 </dev/null
 t=""; for i in 1 2 3; do s=$(now); $P exec app clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 </dev/null; t="$t $(sub "$(now)" "$s")"; done
-emit ch_exec_client_s "$t"
+emit exec_client_s "$t"
 stop_app
-start_app ch-warm 'http://127.0.0.1:8123/?query=SELECT%201' --ulimit nofile=262144:262144 "$ch"; stop_app
-for i in 1 2; do s=$(now); $P run --rm --entrypoint clickhouse "$ch" local --query 'SELECT 1' >/dev/null 2>&1 </dev/null; emit "ch_local${i}_s" "$(sub "$(now)" "$s")"; done
+start_app warm 'http://127.0.0.1:8123/?query=SELECT%201' --ulimit nofile=262144:262144 "$ch"; stop_app
+for i in 1 2; do s=$(now); $P run --rm --entrypoint clickhouse "$ch" local --query 'SELECT 1' >/dev/null 2>&1 </dev/null; emit "local${i}_s" "$(sub "$(now)" "$s")"; done
 # How much of ClickHouse's text a started server touches (the size of lazy per-page patching): Rss of the executable's
 # r-x mapping on the runner's own Docker: the server (its integrity check reads the whole text, so this is all of it) and
 # clickhouse local in a 5 s query (no check: about what one process runs).
@@ -53,8 +53,8 @@ for v in server local; do
   emit "ch_stock_text_rss_$v" "$(tr '\n' ';' <"$out/appstart-$label-ch-text-$v.txt")"
   docker rm -f chstock >/dev/null 2>&1
 done
-for i in 1 2 3; do start_app "dn-start$i" 'http://127.0.0.1:8080/' "$dn"; stop_app; done
-start_app dn-wxoff 'http://127.0.0.1:8080/' -e DOTNET_EnableWriteXorExecute=0 "$dn"; stop_app
+for i in 1 2 3; do start_app "start$i" 'http://127.0.0.1:8080/' "$dn"; stop_app; done
+start_app wxoff 'http://127.0.0.1:8080/' -e DOTNET_EnableWriteXorExecute=0 "$dn"; stop_app
 
 $P run -d --name hc --health-cmd true --health-interval disable $alpine sleep 1000000 >/dev/null </dev/null
 $P healthcheck run hc >/dev/null 2>&1 </dev/null
@@ -70,9 +70,9 @@ for ((i = 0; i < 10; i++)); do
   st podman-version podman --version
   st inspect podman inspect --format "{{.State.Running}}" "$c"
   st hcrun podman healthcheck run "$c"
-  a=${EPOCHREALTIME/./}; podman inspect --format "{{.State.Running}}" "$c" >/dev/null 2>&1; podman healthcheck run "$c" >/dev/null 2>&1; b=${EPOCHREALTIME/./}
-  echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=0"
+  a=${EPOCHREALTIME/./}; podman inspect --format "{{.State.Running}}" "$c" >/dev/null 2>&1; rc=$?; podman healthcheck run "$c" >/dev/null 2>&1; r2=$?; b=${EPOCHREALTIME/./}
+  [ $rc = 0 ] && rc=$r2; echo "GUEST probe $a $b $(( (b - a) / 1000 )) rc=$rc"
 done' </dev/null >"$out/appstart-$label-guest.txt" 2>&1
-awk '$1 == "GUEST" { v[$2] = v[$2] " " sprintf("%.3f", $5 / 1000) } END { for (k in v) print k v[k] }' "$out/appstart-$label-guest.txt" |
+awk '$1 == "GUEST" { v[$2] = v[$2] " " ($6 == "rc=0" ? sprintf("%.3f", $5 / 1000) : "fail") } END { for (k in v) print k v[k] }' "$out/appstart-$label-guest.txt" |
   while read -r k vals; do emit "guest_${k}_s" "$vals"; done
 $P rm -f -t 0 hc >/dev/null 2>&1 </dev/null
