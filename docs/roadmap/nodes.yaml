@@ -6977,21 +6977,23 @@
   title: 'Zero padding hides a %gs load'
   track: platform
   kind: defect
-  state: next
+  state: done
   outcome: unrated
   evidence:
   - https://github.com/lhns/gvisor-windows/actions/runs/53098861452
+  - https://github.com/lhns/gvisor-windows/actions/runs/53217943511
+  - https://github.com/lhns/gvisor-windows/actions/runs/53231130617
   verdict_quote: ''
   headline: ''
   depends_on: []
   replaced_by: []
   lane: windows-ci
   start: '2027-01-01'
-  end: ''
+  end: 2027-01-02
   folded: []
   overview: false
   plain: 'Hand-written code pads its entry points with zero bytes; when the count is odd, the engine''s code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART''s Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote.'
-  notes: '2027-01-01, boot 53098861452 (android-m6-oat): zygote now reaches beginPreload and dies every start. libart+0x201780 (nterp_op_instance_of, 128-aligned) `65 48 8b 04 25 d8 00 00 00` is left in the stub: the 15 zeros after `eb b8` decode in step as 7x `00 00` + `00 65 48`; rax=0 -> fault at 0xd50 -> NPE in IoUtils$FileReader.<init>, then abort ''Invalid address for an implicit NullPointerException check: 0xd50''. Neither resyncGS (in step, valid) nor OatGaps (libart is not an oat) reaches it. Step 1 (coordinator): static count of the shape (zeros from an unconditional transfer to a 16-aligned rewritable %gs instruction) in libart, other .so and oat files: real sites recovered vs data look-alikes turned into sites; then the rule is decided.'
+  notes: '2027-01-01, boot 53098861452 (android-m6-oat): zygote now reaches beginPreload and dies every start. libart+0x201780 (nterp_op_instance_of, 128-aligned) `65 48 8b 04 25 d8 00 00 00` is left in the stub: the 15 zeros after `eb b8` decode in step as 7x `00 00` + `00 65 48`; rax=0 -> fault at 0xd50 -> NPE in IoUtils$FileReader.<init>, then abort ''Invalid address for an implicit NullPointerException check: 0xd50''. Neither resyncGS (in step, valid) nor OatGaps (libart is not an oat) reaches it. Step 1 (coordinator): static count of the shape (zeros from an unconditional transfer to a 16-aligned rewritable %gs instruction) in libart, other .so and oat files: real sites recovered vs data look-alikes turned into sites; then the rule is decided. 2027-01-02: 2027-01-02, fixed by android-m6-debugdata 9ed606747 (ADR 0089): zero padding before sized function starts from .gnu_debugdata as data ranges; ci 53231127337 and merge gate 53231130617 green; cost: Android boot 1 file parsed 43 ms, gate apps 59 files skipped 12.9 ms, 0 parsed.'
 
 - id: platform-gs-piece-start-zone
   title: '%gs sites trap at piece starts'

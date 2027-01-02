@@ -218,7 +218,6 @@ flowchart TB
 | ART's CC collector on the Windows engine | ⏸ parked | Old or custom Android images that run ART's CC collector need a 1 GiB heap at 0x6000000 in the low 4 GiB; on Windows the engine loads executables at 0x10000000-0x20000000, inside that range, so CC cannot start there. |
 | Why debugger polls help busy hosts | ⚠ open | 100 ms debugger polls of the stubs in a CPU job turn a 12 to 25 s container start under busy jobs into about 1.5 s, and no other change we tried (more Go Ps, timer wakeups, debugger or engine priority) matched them; the mechanism is unknown. |
 | Native %fs repairs under preemption | ⚠ open | In native mode the Sentry repairs a busy thread's lost %fs base after each preemption, and next to a busy container that takes about one CPU, so B's start stays at 1.8 to 1.9x idle against 1.2 to 1.5x in rewrite. |
-| Zero padding hides a %gs load | ⚠ open | Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote. |
 | %gs sites trap at piece starts | ⚠ open | %gs sites in the first 48 bytes of a mapped text piece without context below are not trusted (the piece may begin inside an instruction) and always go to the debugger, even where the file says exactly where code starts (the start of an oat file's text). |
 | %gs rewrite patches data bytes | ⚠ open | Since ADR 0086 every %gs site is either rewritten or patched to trap, never left alone; byte patterns in data that only look like %gs instructions (text such as 'ec', 'en', 'e.c') are therefore overwritten with ud2 in rewrite mode, silently corrupting the data. |
 | %fs scan swallows real %fs instructions | ⚠ open | The engine's linear code scan can decode bytes out of step so that one instruction swallows the 0x64 prefix of a real %fs instruction after it; that %fs site is then not rewritten and runs through the debugger on every execution, which is slow but not wrong. |
@@ -312,7 +311,6 @@ flowchart TB
 - `net-winnat-udp-flows`: Guest UDP flows are unbounded on Windows
 - `sentry-android-display-lowfault`: Android system server reads address 0
 - `sentry-android-windows-footprint`: Android on Windows uses much memory
-- `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load
 - `platform-gs-piece-start-zone`: %gs sites trap at piece starts
 - `platform-gs-data-patched`: %gs rewrite patches data bytes
 - `platform-fs-prefix-swallow`: %fs scan swallows real %fs instructions
@@ -350,19 +348,20 @@ _None._
 <!-- BEGIN GENERATED: timeline -->
 [The timeline](roadmap/timeline.md) shows every dated node as a bar from its start to its end.
 
-Generated on 2027-01-01.
+Generated on 2027-01-02.
 <!-- END GENERATED: timeline -->
 
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Jan 2027</b>: 5 done</summary>
+<details><summary><b>Jan 2027</b>: 6 done</summary>
 
 - `net-netstack-hardening`: Guest-reachable netstack panics become drops (✔ done · successful). Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
 - `net-published-port-dnat`: Containers' net sysctls reach the engine (✔ fixed). /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
 - `platform-busy-guest-engine-share`: Busy guests slow the engine (✔ fixed). Go turns off Windows' priority boost for runsc while the stubs keep it, so busy guest threads outrank the Sentry's woken threads; guest threads out for more than 100 ms are now lowered two levels, and a container starts in 0.6 to 0.8 s next to a busy one instead of 19 to 79 s.
 - `platform-gs-prefix-misparse`: %gs scan misparses prefixes across instructions (✔ fixed). The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction.
 - `sentry-android-ams-restart-flake`: Android system_server restart flake (no new ams_ready) (✔ fixed). After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
+- `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load (✔ fixed). Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote.
 
 </details>
 
@@ -707,7 +706,7 @@ Generated on 2027-01-01.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 132 nodes (100 done, 1 in progress, 17 next, 1 blocked, 11 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 132 nodes (101 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 52 nodes (33 done, 3 in progress, 13 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)
