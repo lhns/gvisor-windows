@@ -356,7 +356,7 @@ Generated on 2027-01-02.
 ## Done, by month
 
 <!-- BEGIN GENERATED: done-by-month -->
-<details><summary><b>Jan 2027</b>: 6 done</summary>
+<details><summary><b>Jan 2027</b>: 7 done</summary>
 
 - `net-netstack-hardening`: Guest-reachable netstack panics become drops (✔ done · successful). Every netstack panic a container can reach with packets or the rules it installs becomes a dropped packet or a refused call, counted and logged, as Linux does; a container can no longer end the engine (ADR 0087).
 - `net-published-port-dnat`: Containers' net sysctls reach the engine (✔ fixed). /proc/sys/net acted on the engine's network namespace whichever container wrote it, so Android's netd, writing ip_forward=0 at start, turned off forwarding in the engine and ports published by netavark (nftables DNAT) got no data, from the host and from the engine's own loopback. Any privileged container could do the same; the Android flags only let Android boot. Each container's net sysctls now act on its own namespace, as on Linux.
@@ -364,6 +364,7 @@ Generated on 2027-01-02.
 - `platform-gs-prefix-misparse`: %gs scan misparses prefixes across instructions (✔ fixed). The engine's code scan sometimes reads the last bytes of one instruction as prefixes of the next, so a real %gs load in libart (the thread's self pointer) is not rewritten and ud2 lands over the previous instruction.
 - `sentry-android-ams-restart-flake`: Android system_server restart flake (no new ams_ready) (✔ fixed). After podman-portable's restart check kills system_server inside redroid, Android sometimes never reports a new activity manager ready, so the restart test fails.
 - `platform-gs-zero-pad-swallow`: Zero padding hides a %gs load (✔ fixed). Hand-written code pads its entry points with zero bytes; when the count is odd, the engine's code scan reads the last zero and the 0x65 of the next instruction as one add, so a real %gs load (ART's Thread self pointer in the interpreter) is not rewritten, reads the Windows thread block instead and crashes zygote.
+- `platform-veneer-size-class`: Text-cache veneers grew a size class (✔ fixed). The %gs fields added to each text-cache veneer pushed it from 128 to 152 bytes, into Go's 160-byte size class, so the engine held about 12 MB more at idle; repacking the fields brings it back.
 
 </details>
 
@@ -708,7 +709,7 @@ Generated on 2027-01-02.
 Each track has its own page with its tree, node table and per-node details.
 
 - [runsc - runsc](roadmap/tracks/runsc.md): 11 nodes (11 done)
-- [platform - platform](roadmap/tracks/platform.md): 132 nodes (101 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
+- [platform - platform](roadmap/tracks/platform.md): 133 nodes (102 done, 1 in progress, 16 next, 1 blocked, 11 parked, 2 abandoned)
 - [sentry - sentry](roadmap/tracks/sentry.md): 52 nodes (33 done, 3 in progress, 13 next, 1 blocked, 2 parked)
 - [fs - files](roadmap/tracks/fs.md): 42 nodes (40 done, 1 parked, 1 abandoned)
 - [net - network](roadmap/tracks/net.md): 21 nodes (11 done, 8 next, 2 blocked)

@@ -139,6 +139,7 @@ gantt
     Zero padding hides a %gs load :platform_gs_zero_pad_swallow, 2027-01-01, 2027-01-02
     %gs sites trap at piece starts :platform_gs_piece_start_zone, 2027-01-01, 2027-01-02
     %gs scan misparses prefixes across inst… :platform_gs_prefix_misparse, 2027-01-01, 2027-01-01
+    Text-cache veneers grew a size class :platform_veneer_size_class, 2027-01-02, 2027-01-02
     section sentry - sentry
     Recover faults in Go :sentry_go_fault_recovery, 2026-11-26, 2026-11-26
     Sentry builds for Windows :sentry_windows_build, 2026-11-26, 2026-11-26

@@ -124,6 +124,7 @@ flowchart TB
     platform_gs_zero_pad_swallow>"✔ Zero padding hides a<br/>%gs load"]
     platform_gs_piece_start_zone>"⚠ %gs sites trap at<br/>piece starts"]
     platform_gs_prefix_misparse>"✔ %gs scan misparses<br/>prefixes across<br/>instructions"]
+    platform_veneer_size_class>"✔ Text-cache veneers<br/>grew a size class"]
     platform_64k_mapping_conflicts["⏸ Handle 64 KB mapping<br/>conflicts"]
     platform_hardware_acceleration["⏸ Use hardware<br/>acceleration when<br/>available"]
     platform_binary_translation_fallback["⏸ Binary translation<br/>as a fallback"]
@@ -267,9 +268,10 @@ flowchart TB
     platform_guest_gs_base ~~~ platform_gs_zero_pad_swallow
     platform_guest_layout_art_asan ~~~ platform_gs_piece_start_zone
     platform_guest_gs_rewrite ~~~ platform_gs_prefix_misparse
-    platform_gs_zero_pad_swallow ~~~ platform_64k_mapping_conflicts
-    platform_gs_piece_start_zone ~~~ platform_hardware_acceleration
-    platform_gs_prefix_misparse ~~~ platform_binary_translation_fallback
+    platform_gs_zero_pad_swallow ~~~ platform_veneer_size_class
+    platform_gs_piece_start_zone ~~~ platform_64k_mapping_conflicts
+    platform_gs_prefix_misparse ~~~ platform_hardware_acceleration
+    platform_veneer_size_class ~~~ platform_binary_translation_fallback
     platform_64k_mapping_conflicts ~~~ platform_upx_stub_block_headers
     platform_hardware_acceleration ~~~ platform_large_relocation_cost
     platform_binary_translation_fallback ~~~ platform_exec_never_returns_rare
@@ -284,6 +286,8 @@ flowchart TB
     platform_debug_poll_effect ~~~ platform_fs_prefix_swallow
     platform_native_fs_repair_under_preemption ~~~ platform_ci_new_flakes_1231
     platform_gs_data_patched ~~~ platform_fs_repair_exec_zero
+    platform_fs_prefix_swallow ~~~ platform_fs_repair_exec_zero
+    platform_ci_new_flakes_1231 ~~~ platform_fs_repair_exec_zero
     platform_trap_cost -.-> platform_veh_on_guest_stack_unsafe
     platform_tls_register -.-> platform_veh_on_guest_stack_unsafe
     platform_trap_cost --> platform_exception_stack
@@ -352,7 +356,7 @@ flowchart TB
     platform_guest_layout_art_asan --> platform_art_cc_windows
     platform_kill_waits_for_exit --> platform_debug_poll_effect
     platform_busy_guest_engine_share --> platform_native_fs_repair_under_preemption
-    linkStyle 143,144,179,190,197 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
+    linkStyle 146,147,182,193,200 stroke:#e69500,stroke-width:3px,stroke-dasharray:2 3
     classDef vsucc fill:#2e9e4f,stroke:#1b6b34,color:#fff
     classDef succ fill:#bfe8c8,stroke:#2e9e4f,color:#111
     classDef mixed fill:#ffd37a,stroke:#c98a00,color:#111
@@ -367,7 +371,7 @@ flowchart TB
     classDef decided fill:#ece0f7,stroke:#7b3fb5,stroke-dasharray:2 2,color:#111
     classDef finding fill:#ffe0b2,stroke:#d84315,stroke-width:2px,color:#111
     classDef waiting fill:#e3f2fd,stroke:#1f6fc5,stroke-dasharray:5 5,color:#111
-    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_stub_blocked_by_defender,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment,platform_memory_release_test_flaky,platform_fs_return_window_flaky,platform_upx_tool_missed_syscall,platform_fxsave_avx_state_lost,platform_native_fs_base_lost_silent,platform_native_fs_near_veneers,platform_java_threads_since_v080,platform_lazy_piece_ends,platform_stub_spin_under_exec_load,platform_stub_commit_per_process,platform_vdso_reader_bound,platform_fs_unrewritten_sites_silent,platform_vdso_raw_alias_test,platform_commit_edge_stuck_engine,platform_busy_guest_engine_share,platform_kill_waits_for_exit,platform_fs_census_guest_miss,platform_boringcrypto_patched_hash,platform_guest_gs_base,platform_gs_zero_pad_swallow,platform_gs_prefix_misparse succ
+    class platform_elf_alignment_survey,platform_trap_cost,platform_4k_section_views,platform_exception_stack,platform_veh_on_guest_stack_unsafe,platform_debug_event_cost,platform_faults_per_exec,platform_stub_controller,platform_page_verification,platform_syscall_fast_path,platform_controller_wakeups,platform_winstub,platform_fp_state,platform_static_guest_from_memory,platform_retire_prototype,platform_memory_release,platform_split_syscall_unpatched,platform_map_files_without_sections,platform_own_vdso,platform_busybox_on_windows,platform_veneer_address_in_child,platform_rare_hang_under_exec_load,platform_unsupported_errno,platform_avx512_state_lost,platform_avx_on_non_avx_cpu,platform_fs_veneer_capacity,platform_rewrite_mode_slow_engine,platform_rewrite_glibc_init_crash,platform_unrewritten_fs_in_library,platform_rewrite_heap_corruption,platform_resume_inside_fs_window,platform_fault_under_fs_jump,platform_text_cache_pie,platform_shared_veneers_fill,platform_windows_engine_memory,platform_avx512_default_check,platform_windows_streaming_text_decode,platform_windows_fs_no_window_sites,platform_stub_blocked_by_defender,platform_scan_patches_elf_data,platform_jvm_stack_walk_crash,platform_fxsave_postgres_start,platform_pg_first_run_after_pull,platform_tripwire_in_releases,platform_engine_hang_after_idle,platform_docker_run_hang_clean_machine,platform_idle_memory_return,platform_large_exec_enomem,platform_fsrealwindows_flaky,platform_fs_indirect_branch,platform_stub_lockdown_token,platform_stub_network_block,platform_scan_patches_tables_in_text,platform_rx_anon_data_patched,platform_fde_decoder_resync,platform_java_native_slower,platform_upx_anon_rx_segv,platform_dynamorio_single_segment,platform_memory_release_test_flaky,platform_fs_return_window_flaky,platform_upx_tool_missed_syscall,platform_fxsave_avx_state_lost,platform_native_fs_base_lost_silent,platform_native_fs_near_veneers,platform_java_threads_since_v080,platform_lazy_piece_ends,platform_stub_spin_under_exec_load,platform_stub_commit_per_process,platform_vdso_reader_bound,platform_fs_unrewritten_sites_silent,platform_vdso_raw_alias_test,platform_commit_edge_stuck_engine,platform_busy_guest_engine_share,platform_kill_waits_for_exit,platform_fs_census_guest_miss,platform_boringcrypto_patched_hash,platform_guest_gs_base,platform_gs_zero_pad_swallow,platform_gs_prefix_misparse,platform_veneer_size_class succ
     class platform_tls_register,platform_restricted_stub,platform_syscall_site_survey,platform_no_fsgsbase_fallback,platform_exception_dispatch_depth,platform_cheap_text_relocation,platform_dynamorio_mode,platform_textcache_bound mixed
     class platform_zpoline_hooks,platform_wx_window_64k,platform_patch_cache dead
     class platform_fs_base_repair,platform_textcache_default_256,platform_patch_cache_disk,platform_fast_scan_decoder,platform_guest_layout_art_asan,platform_guest_gs_rewrite unrated
@@ -518,6 +522,7 @@ flowchart TB
 | `platform-fs-prefix-swallow` | %fs scan swallows real %fs instructions | defect | windows-ci | next | unrated |  |  |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/53066745708 |
 | `platform-ci-new-flakes-1231` | Two new CI flakes | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
 | `platform-fs-repair-exec-zero` | FS repair retries a jump to 0 | defect | windows-ci | next | unrated |  |  |  |  |  |  |  |
+| `platform-veneer-size-class` | Text-cache veneers grew a size class | defect | windows-ci | done | unrated | 2027-01-02 | 2027-01-02 |  |  |  |  | https://github.com/lhns/gvisor-windows/actions/runs/53205635138; https://github.com/lhns/gvisor-windows/actions/runs/53223697391; https://github.com/lhns/gvisor-windows/actions/runs/53233379759 |
 
 ### Details per node
 
@@ -655,6 +660,7 @@ flowchart TB
 | `platform-fs-prefix-swallow` | %fs scan swallows real %fs instructions |  |  | The engine's linear code scan can decode bytes out of step so that one instruction swallows the 0x64 prefix of a real %fs instruction after it; that %fs site is then not rewritten and runs through the debugger on every execution, which is slow but not wrong. | 2027-01-01: same decode shape as the %gs case fixed by resyncGS (platform-gs-prefix-misparse; e.g. `ff 64 ..` after undecodable bytes, 53066745708 showed it for 0x65). Left out of the nullcall batch on purpose: a missed %fs site faults and fsFault runs it (cost, not corruption), while extending the resync to 0x64 would rewrite more %fs look-alikes in data. Fix when measured hot: count debugger %fs executions at sites a resync would have found, then decide with a red test. |  |  |  |  |
 | `platform-ci-new-flakes-1231` | Two new CI flakes |  |  | Two cases failed once in ci without a code cause: the sentry-guests case gospin_go ('too few collections: 2', a GC count in a timed window) and the windows-android case ebpf_sockfilter_accept, which timed out natively (120 s) waiting for retransmitted data after detach. | ci 52794258019 (branch android-fix-double-nat 22c09b99c; windows head ci 52794219709 green; jobs 163418321147, 163415968885); rerun of the failed jobs 52794258019 attempt 2. A native failure means the case's timing rule is wrong for loaded runners. Flakes are defects: explain or make robust. 2026-12-31: Also: the vet job reports 'possible misuse of unsafe.Pointer' at pkg/sentry/platform/winstub/winstub_windows_test.go:1383 as a failure-level annotation (check run 163415041941 on 1a6d81b61), but the job passes; came with the M6 batch. Clean up the test code so vet is silent. |  |  |  |  |
 | `platform-fs-repair-exec-zero` | FS repair retries a jump to 0 |  |  | When a guest jumps to address 0, the Windows engine first retries the fault 100,000 times as a possible lost %fs base before delivering SIGSEGV: about 15 s of Sentry CPU per crash. | Found by the M6 lead in Android boot probe 52979035868 (zygote crash loop every ~20 s: most of the Sentry's CPU over 25 min). repairFS treats an execute fault at rip 0 as a %fs base loss. Fix: an execute fault at an unmapped rip is never an FS repair case; deliver SIGSEGV at once. Red test: a guest that calls a null function pointer must get SIGSEGV within ms. |  |  |  |  |
+| `platform-veneer-size-class` | Text-cache veneers grew a size class |  |  | The %gs fields added to each text-cache veneer pushed it from 128 to 152 bytes, into Go's 160-byte size class, so the engine held about 12 MB more at idle; repacking the fields brings it back. | 2027-01-02, pp pin A/B 53205635138: idle180 private +11-13 MB 6d4646cda -> 83f65e764, heap diff all getFSVeneer (~6k veneers per address space, count unchanged). Fix winstub-veneer-size 9016f44be: field reorder, r1 uint8 / r2 int8, compile-time guard <=128 B, cache format unchanged. appmem 53223697391: idle180 278/279/278 -> 266/266/267 MB; ci 53223765869, merge gate 53233379759 green. |  |  |  |  |
 
 ### Folded items per node
 
